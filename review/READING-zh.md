@@ -1,6 +1,8 @@
 # 二元 Goldbach 均方估计核读指南
 
-这份指南供独立核读使用。页码和公式号对应 [v1.0.0 论文](https://github.com/czynb666/goldbach-19-8/releases/download/v1.0.0/goldbach-19-8.pdf)。该版没有经过人工数学核读。欢迎记录证明中的缺口、反例和需要补充的细节。
+这份指南供独立核读使用。[当前工作稿](../paper/goldbach-19-8.pdf)的第 2、3、4、5、6、7 节分别从第 4、9、13、17、21、26 页开始。第 28 页列出了 Lean 检查范围。
+
+下表和正文中的页码对应 [v1.0.0 论文](https://github.com/czynb666/goldbach-19-8/releases/download/v1.0.0/goldbach-19-8.pdf)。该版没有经过人工数学核读。欢迎记录证明中的缺口、反例和需要补充的细节。
 
 ## 待核实的命题
 
@@ -30,7 +32,7 @@ $$
 
 ## Lean 复核范围
 
-[形式化说明](../lean/README.md)列出四个模块及其输入。可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。
+[形式化说明](../lean/STATUS.md)区分了两条条件性推论。工作稿补充了从四项估计到均方界的 Bessel 不等式推导，尚未在 Lean 中证明这四项估计在实际模型上成立。这里先看 v1.0.0 的推论。可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。
 
 ## 记录核读结果
 

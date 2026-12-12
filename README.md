@@ -4,7 +4,7 @@
 
 [中文核读指南](review/READING-zh.md) · [Recheck of v1.0.0](verification/v1/README.md)
 
-**AI tools**  gpt, claude, gemini
+**AI tools**  GPT, Claude, Gemini
 
 **Co-authors with equal standing**, in display order
 
@@ -12,7 +12,7 @@
 |---|---|
 | [Tianbao Zhou](https://orcid.org/0009-0003-8457-0296) | Peking University, Jiandu Tech |
 | Lutong Zou | Harvard University, Jiandu Tech |
-| Kairui Yang | Peking University, Jiandu tech |
+| Kairui Yang | Peking University, Jiandu Tech |
 
 ## What is claimed
 
@@ -30,7 +30,7 @@ The estimate would imply $O_\varepsilon(X^{3/8+\varepsilon})$ exceptions to bina
 
 ## Bibliography
 
-The [source index](paper/anc/references.tsv) follows the 56 references in citation order. It gives the publication link, a source consulted and a short explanation of the comparison or method. Four recent works are marked as preprints. The cited exceptional-set bounds address a different quantity from the sum of squared errors in Theorem 1.1.
+The [source index](paper/anc/references.tsv) follows the 57 references in citation order. It gives the publication link, a source consulted and a short explanation of the comparison or method. Five recent works are marked as preprints. The cited exceptional-set bounds address a different quantity from the sum of squared errors in Theorem 1.1.
 
 ## Reproducing the checks
 
