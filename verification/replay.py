@@ -76,7 +76,7 @@ def inventory(path, negative=None):
     block = {b"inductive", b"in", b"meta"} | {k.encode() for k in kinds}
     records = 0
     changed = 0
-    test_target = tuple("CombinedAudit.paper_bounds_of_grh_and_grid".split("."))
+    test_target = tuple("CombinedAudit.paper_bounds_of_grh_and_critical".split("."))
 
     with path.open("rb") as f:
         for raw in f:
@@ -158,7 +158,7 @@ def replay(mode):
         with copy.open("wb") as dest:
             inventory(file, dest)
         print("Changed one proof in", copy, flush=True)
-        target = "CombinedAudit.paper_bounds_of_grh_and_grid"
+        target = "CombinedAudit.paper_bounds_of_grh_and_critical"
         for program, opt in [("leanchecker-paranoid", "--from-export"), ("lean4lean", "--import")]:
             result = subprocess.run([program, opt, str(copy)], stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True)

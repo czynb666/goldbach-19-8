@@ -16,22 +16,20 @@ open GoldbachDensityCircle AddCircle Finset
 private instance : Fact (0 < (1 : ℝ)) := ⟨zero_lt_one⟩
 
 private theorem step_log {d r : ℝ} (hd : 0 < d) (hr : 0 < r) (h : r ≤ d) :
-    (r / d) ^ 2 ≤ 2 * (Real.log (d+r) - Real.log d) := by
+    r / d ≤ 2 * (Real.log (d+r) - Real.log d) := by
   have hdr : 0 < d+r := by positivity
   have hlog := Real.one_sub_inv_le_log_of_pos (div_pos hdr hd)
   rw [Real.log_div hdr.ne' hd.ne', inv_div] at hlog
-  have ht : r / d ≤ 1 := (div_le_one hd).mpr h
   calc
-    _ ≤ r / d := by nlinarith [div_nonneg hr.le hd.le]
     _ ≤ 2 * (1 - d / (d+r)) := by field_simp; nlinarith
     _ ≤ _ := by linarith
 
 /-- A finite logarithmic sum on a family of nonoverlapping intervals. -/
-theorem interval_sum {ι : Type*} (s : Finset ι) (d r : ι → ℝ)
+theorem interval_sum_first {ι : Type*} (s : Finset ι) (d r : ι → ℝ)
     {L U : ℝ} (hL : 0 < L) (hLU : L ≤ U)
     (hb : ∀ i ∈ s, L ≤ d i ∧ d i + r i ≤ U ∧ 0 < r i ∧ r i ≤ d i)
     (hs : ∀ i ∈ s, ∀ j ∈ s, i ≠ j → d i ≤ d j → d i + r i ≤ d j) :
-    ∑ i ∈ s, (r i / d i) ^ 2 ≤ 2 * (Real.log U - Real.log L) := by
+    ∑ i ∈ s, (r i / d i) ≤ 2 * (Real.log U - Real.log L) := by
   classical
   induction s using Finset.strongInductionOn generalizing L with
   | _ s ih =>
@@ -49,6 +47,19 @@ theorem interval_sum {ι : Type*} (s : Finset ι) (d r : ι → ℝ)
       (fun a ha b hb' => hs a (mem_of_mem_erase ha) b (mem_of_mem_erase hb'))
     rw [← sum_erase_add _ _ hi]
     linarith only [ht, step_log hdi hr hd, Real.log_le_log hL hl]
+
+theorem interval_sum {ι : Type*} (s : Finset ι) (d r : ι → ℝ)
+    {L U : ℝ} (hL : 0 < L) (hLU : L ≤ U)
+    (hb : ∀ i ∈ s, L ≤ d i ∧ d i + r i ≤ U ∧ 0 < r i ∧ r i ≤ d i)
+    (hs : ∀ i ∈ s, ∀ j ∈ s, i ≠ j → d i ≤ d j → d i + r i ≤ d j) :
+    ∑ i ∈ s, (r i / d i) ^ 2 ≤ 2 * (Real.log U - Real.log L) := by
+  apply le_trans _ (interval_sum_first s d r hL hLU hb hs)
+  apply sum_le_sum
+  intro i hi
+  obtain ⟨hl, _, hr, hd⟩ := hb i hi
+  have hp := hL.trans_le hl
+  have ht : r i / d i ≤ 1 := (div_le_one hp).mpr hd
+  nlinarith [div_nonneg hr.le hp.le]
 
 variable {Q : ℕ} {i j : ℕ × ℕ} {x : AddCircle (1 : ℝ)}
 

@@ -32,6 +32,16 @@ import Goldbach19.AllModels
 import Goldbach19.Levels
 import Goldbach19.GridCount
 import Goldbach19.GridGeometry
+import Goldbach19.ReducePhase
+import Goldbach19.Cumulative
+import Goldbach19.KernelPacking
+import Goldbach19.ExponentialGrid
+import Goldbach19.GridAbel
+import Goldbach19.WeightedGrid
+import Goldbach19.SampleGrid
+import Goldbach19.FoldedGrid
+import Goldbach19.Denominators
+import Goldbach19.CriticalCount
 
 /-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 
@@ -153,6 +163,21 @@ theorem paper_bounds_of_grh_and_grid {ψ : ℝ → ℝ}
     (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
       ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
   paper_bounds_of_grh_and_high hg hψ hm hreg hε (ArcChoice.high_of_grid hψ hm hε hgrid)
+
+/-- It suffices to treat critical blocks. The folded estimate and
+the elimination of noncritical blocks use primitive Dirichlet GRH. -/
+theorem paper_bounds_of_grh_and_critical {ψ : ℝ → ℝ}
+    (hg : Goldbach19.DirichletGRH) (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) (hreg : ContDiffOn ℝ 1 ψ (Set.Icc 0 1))
+    {ε : ℝ} (hε : 0 < ε) (hcrit : ArcChoice.CriticalCount ψ (ε/2)) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
+  paper_bounds_of_grh_and_grid hg hψ hm hreg hε
+    (ArcChoice.grid_of_critical hg hψ hreg (by positivity) hcrit)
 
 open Goldbach19.GraphBounds
 

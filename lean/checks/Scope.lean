@@ -67,3 +67,25 @@ import Goldbach19
 #check Goldbach19.ArcChoice.level_bound
 #check Goldbach19.ArcChoice.high_of_grid
 #check CombinedAudit.paper_bounds_of_grh_and_grid
+#check KcDeviation.lemma5_additive_grid_l2
+#print axioms KcDeviation.lemma5_additive_grid_l2
+#check Goldbach19.Additive.reduce_phase
+#check Goldbach19.Additive.cumulative
+#check Goldbach19.Additive.geometric_sum
+#print Goldbach19.Additive.residual
+#check Goldbach19.Additive.periodic_grid
+#check Goldbach19.Additive.weighted_grid
+#check Goldbach19.Additive.discrepancy_integral
+#check Goldbach19.Additive.sample_grid
+#print Goldbach19.ArcChoice.near
+#print Goldbach19.ArcChoice.foldedSet
+#check Goldbach19.ArcChoice.Block.all_residues
+#check Goldbach19.ArcChoice.Block.folded
+#print Goldbach19.ArcChoice.atDenom
+#check Goldbach19.ArcChoice.Block.per_denominator
+#check Goldbach19.ArcChoice.Block.range_energy
+#print Goldbach19.ArcChoice.Critical
+#print Goldbach19.ArcChoice.CriticalCount
+#check Goldbach19.ArcChoice.critical_of_excess
+#check Goldbach19.ArcChoice.grid_of_critical
+#check CombinedAudit.paper_bounds_of_grh_and_critical

@@ -1,9 +1,10 @@
 # Additional finite tests
 
-Run `python3 verify.py --stress` from the repository root. The command runs the six original programs, then the eleven programs in this directory. The [log](../stress.log) includes both sets. The first nine checks were designed against [v1.0.0](https://github.com/czynb666/goldbach-19-8/tree/v1.0.0). A test exercises the indicated identities or finite cases. It cannot prove an asymptotic estimate or certify the analytic argument.
+Run `python3 verify.py --stress` from the repository root. The command runs the six original programs, then the twelve programs in this directory. The [log](../stress.log) includes both sets. The first nine checks were designed against [v1.0.0](https://github.com/czynb666/goldbach-19-8/tree/v1.0.0). A test exercises the indicated identities or finite cases. It cannot prove an asymptotic estimate or certify the analytic argument.
 
 | Program | What to check |
 |---|---|
+| [folded.py](folded.py) | Exact unit-group fibres, circular distances including ties, multiplicities of residue covers and the strict critical inequalities |
 | [blocks.py](blocks.py) | Exact rational tests of translated grids, half-open height and denominator ranges, fourth-moment summation and strict peak cutoffs. Includes synthetic heights and a separate integer check of 8,194 Mangoldt prefixes at a single rational point. |
 | [selector.py](selector.py) | Checks the current Lean selector at half-open mediant boundaries, the signed packing on either side, and exact short-arc thresholds. All comparisons use rational arithmetic. |
 | [grid.py](grid.py) | Fourier normalization and nonunit terms. This test uses floating-point complex exponentials and a sine kernel. The last few digits can vary. |

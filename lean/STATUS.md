@@ -1,6 +1,6 @@
 # What remains to prove in Lean
 
-**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [combined theorem](Goldbach19.lean#L131) takes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$, and one [additional fourth-moment bound](../verification/lean/scope.log#L351-L362). The missing argument must supply that bound for a suitable cutoff.
+**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [most restricted implication](Goldbach19.lean#L169) assumes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$ and [CriticalCount](../verification/lean/scope.log#L589-L610) at $\delta=\varepsilon/2$. This last hypothesis is open. The bounds for all noncritical blocks follow from the proved estimates.
 
 ## The original implication and the unrestricted Fourier transfer
 
@@ -58,7 +58,7 @@ For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count 
 
 ## Fixed cells and real scales
 
-The [two-moment theorem](Goldbach19.lean#L103) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
+The [two-moment theorem](Goldbach19.lean#L113) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
 
 1. [ArcChoice](Goldbach19/ArcChoice.lean) chooses a reduced fraction $a/q$ with $1\le q\le Q=\lfloor\sqrt{4X}\rfloor$ minimizing $q|\beta|$, where $\beta$ is the signed circular displacement. A tie is resolved by minimizing $\beta$, then by a fixed enumeration. The map is measurable. The chosen label satisfies $q|\beta|\le 1/(Q+1)$ and every other label satisfies $q|\beta|\ge 1/(2Q)$. These geometric inequalities are verified separately. Identifying the selection point for point with the paper's mediant convention has not been formalized.
 2. [FiniteCells](Goldbach19/FiniteCells.lean) proves square integrability of $D^2,MD,M^2-G$ for every finite measurable partition. The original [three estimates](Goldbach19/ArcChoice.lean#L133) ask for numerical bounds at the same scales. The structure named Cutoff fixes just two constant ranges of the weight. The new theorem adds monotonicity on the nonnegative half-line, as in the paper.
@@ -84,7 +84,7 @@ $$
 
 ## The short arcs and the remaining fourth moment
 
-Write $H=X^{65/96}$. The [two local conditions](../verification/lean/scope.log#L228-L254) enter [an intermediate theorem](Goldbach19.lean#L116). A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$. For $X>4096$ any short label is necessarily the selected one.
+Write $H=X^{65/96}$. The [two local conditions](../verification/lean/scope.log#L228-L254) enter [an intermediate theorem](Goldbach19.lean#L126). A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$. For $X>4096$ any short label is necessarily the selected one.
 
 * **ShortError is proved under GRH** for the cutoff used here. It gives $|D(t)|\ll H$ when the selected label is short. The proof needs only Lipschitz continuity on $[0,1]$ in addition to the two constant ranges.
 * **HighFourth remains a hypothesis.** For each $\varepsilon>0$ the required bound is $\int_E |S|^4\ll_\varepsilon X^{19/8+\varepsilon}$ for all sufficiently large integer $X$. Here $E$ consists of points where $|S|>H$ and no reduced label of order at most $Q$ is short. The set depends only on the prime sum and explicit rational distances.
@@ -103,7 +103,7 @@ Let $r=\exp(-1/X)$, $U(s)=\sum_{n\ge1}r^n a_n e(ns)$ and $J(s)=(1-r e(s))^{-1}$.
 2. [DampedEnergy](Goldbach19/DampedEnergy.lean) integrates over $[-1/2,1/2]$ using $|J(s)|\le4X/(1+X|s|)$. It gives $\int|UJ|^2\le4608 A^2 X X^{1/144}$. [DampedPrefix](Goldbach19/DampedPrefix.lean) identifies coefficient $m$ of $UJ$ with $r^m\sum_{j=0}^m a_j$. Bessel therefore bounds the sum of squared partial sums for $m<4X$ by $e^8\int|UJ|^2$.
 3. [DampedAbel](Goldbach19/DampedAbel.lean) uses $\psi(1)=0$ and the Lipschitz constant $K$ on $[0,1]$. Summation by parts and Cauchy–Schwarz bound the squared weighted sum by $K^2/X$ times that sum of squares. The exponent is $4/3+3/144=2(65/96)$. [DampedShort](Goldbach19/DampedShort.lean) identifies the weighted sum with the actual discrepancy, including the circular displacement and zero frequency. Continuous differentiability on $[0,1]$ supplies a Lipschitz constant.
 
-The [printed types](../verification/lean/scope.log#L298-L362) and [dependency traversal](../verification/lean/dependencies.log#L272-L394) show where GRH and the extra fourth moment enter.
+The [printed types](../verification/lean/scope.log#L298-L362) and [dependency traversal](../verification/lean/dependencies.log#L272-L402) show where GRH and the extra fourth moment enter.
 
 ### From high values to the mean square
 
@@ -111,7 +111,7 @@ The [printed types](../verification/lean/scope.log#L298-L362) and [dependency tr
 
 ## A sufficient count on finite samples
 
-[The grid theorem](Goldbach19.lean#L145) replaces HighFourth by [GridCount](../verification/lean/scope.log#L385-L404). **The count is still a hypothesis.** Take $\delta=\varepsilon/2$. For every sufficiently large integer $X$, choose any shift $t$ on the circle and consider
+[The grid theorem](Goldbach19.lean#L155) replaces HighFourth by [GridCount](../verification/lean/scope.log#L385-L404). **The count is still a hypothesis.** Take $\delta=\varepsilon/2$. For every sufficiently large integer $X$, choose any shift $t$ on the circle and consider
 
 $$
 x_j=t+\frac{j}{4X}\pmod 1,\qquad 0\le j<4X .
@@ -138,18 +138,42 @@ The grid spacing is $1/(4X)$ even across the seam. For each of those fractions, 
 
 [Exact tests with synthetic heights](../verification/stress/blocks.py) illustrate the half-open intervals, ties and the shift average. A proof of the count must use the arithmetic of the prime sum.
 
+## Critical blocks
+
+Put $Y=4X$. For **every** block above and each $1\le q\le Y$, $T\ge0$, [Block.folded](../verification/lean/scope.log#L552-L565) proves
+
+$$
+V^2\,\#\{j\in J:\|q x_j\|_{\mathbb R/\mathbb Z}\le T\}
+ \le C_\psi Y(q+YT)\log^4(3Y).
+$$
+
+Here the double bars mean distance to the nearest integer. The proof assumes primitive Dirichlet GRH and a $C^1$ cutoff on $[0,1]$. It uses no fourth-moment or block-counting hypothesis. For $T=H/Y$ and $q\le H$ the right side is at most $2C_\psi YH\log^4(3Y)$. This gives the power bound of (2.11) for these samples. The paper obtains two logarithms before absorbing losses.
+
+1. [ExponentialGrid](Goldbach19/ExponentialGrid.lean) uses the [upstream additive estimate](../verification/lean/scope.log#L448-L460) for the exponential weight. It replaces the pole by the positive-frequency part of the geometric series with a uniformly bounded error on the half period. [ReducePhase](Goldbach19/ReducePhase.lean) identifies the principal coefficient on each residue with the coefficient at its reduced centre, including residue zero.
+2. [Cumulative](Goldbach19/Cumulative.lean) and [WeightedGrid](Goldbach19/WeightedGrid.lean) convert the bounds on symmetric intervals into an integral against $1/(1+Y\|z\|)$ on the circle. The cost is one logarithm. [GridAbel](Goldbach19/GridAbel.lean) transfers the estimate to the actual smooth cutoff via the energies of damped prefixes.
+3. For each residue keep the samples within $T/q$ of its centre. [KernelPacking](Goldbach19/KernelPacking.lean) sums the translated geometric kernels over separated points, costing one more logarithm. [SampleGrid](Goldbach19/SampleGrid.lean) sums over all residues before applying the weighted estimate. [FoldedGrid](Goldbach19/FoldedGrid.lean) proves the inclusion of the folded set in the union. Multiple covers at ties are harmless.
+4. [Denominators](Goldbach19/Denominators.lean) takes $T=1/\sqrt Y$ and uses the width of the selected cell. For any selected denominator $q$, the number $N_q$ of observations satisfies $N_q V^2\ll_\psi Y^{3/2}\log^4(3Y)$. For nonempty blocks, both $V^2$ and $|J|V^2/P$ satisfy this same estimate.
+
+For fixed $\delta>0$ and sufficiently large $X$, let $D=X^{3/2+\delta/4}$. Absorbing constants and logarithms gives $V^2\le D$ and $|J|V^2\le PD$ on nonempty blocks. [critical_of_excess](Goldbach19/CriticalCount.lean#L99) proves that if $|J|V^4>X^{27/8+\delta}$, then all the following hold on that block.
+
+* $P>X^{3/8+\delta/2}$ and $|J|>X^{3/8+\delta/2}$.
+* $PV^2>X^{15/8+3\delta/4}$ and $V^2\le D$.
+* The folded bound holds for all $q,T$ above with $X^{\delta/4}$ in place of $C_\psi\log^4(3Y)$.
+
+These conditions define [Critical](Goldbach19/CriticalCount.lean#L13). They impose no assumption that the block exceeds the target. The remaining task is a uniform bound $|J|V^4\le K(4X)X^{19/8+\delta}$ on blocks satisfying those conditions. The [final implication](../verification/lean/scope.log#L622-L634) uses this hypothesis through [grid_of_critical](Goldbach19/CriticalCount.lean#L130), GridCount and HighFourth. The [dependency traversal](../verification/lean/dependencies.log#L759-L893) includes the new folded estimate. The theorem on limiting exponents has yet to be connected to these blocks.
+
 ## Missing analytic and combinatorial steps
 
 | Paper | What the Lean project still needs |
 |---|---|
-| §2 | Derive the all-residue bound including the derivative for the chosen smooth weight under Dirichlet GRH. Establish the high-value set, its separation and its bounds on every required grid. |
+| §2 | The smooth-weight derivative estimate in Lemma 2.1 is open. The proof of the folded bound for these samples bypasses it. Relate any further estimates on observations to the precise critical blocks above. |
 | §§3–4 | Pass from the finite identity to the decomposition with common coefficients. Prove the bilinear bound, grouping, prime extraction and sample estimates on that same set. |
 | §§5–6 | Produce a graph from those actual incidences. Supply the degree, lattice, rational approximation and path multiplicity bounds for that graph. Verify the five estimates and the remaining limiting inequalities on a common sequence of scales. |
 | Proposition 6.2 | Deduce the integral fourth-moment estimate for the Farey discrepancy from the preceding argument. |
-| §7 | Prove the mixed estimate for the same partition, or prove HighFourth directly or via GridCount. |
+| §7 | The alternative route suffices for the main theorem once CriticalCount is proved. The sharper mixed estimate in the paper remains separate. |
 
 In particular, [EndpointPowers.Params.fourth_bound](Goldbach19/EndpointPowers.lean#L317) concerns a real-valued expression in the limiting exponents. Its input includes a comparison on a row. No function on the circle occurs in its conclusion. [PathArithmetic](Goldbach19/PathArithmetic.lean) and [GraphBounds](Goldbach19/GraphBounds.lean) prove integer and finite graph lemmas under their own hypotheses. They are not used to prove the existence of the functions or estimates in `HasFourierBounds`.
 
-A related [external Lean theorem on exponential weights](https://github.com/CGandGameEngineLearner/goldbach-proofs/blob/af7ca74cd72348f7786722e0e3f59ae2cc05890b/lean/Conjectures/Goldbach/KcDeviationGridMeanSquare/Lemma5Grid.lean#L971) uses GRH and subtracts a polar term. Its weight, main term and derivative coverage differ from Lemma 2.1. The paper gives its own proof of the latter.
+The [upstream exponential-weight theorem](Conjectures/Goldbach/KcDeviationGridMeanSquare/Lemma5Grid.lean#L971) is now a dependency of the folded estimate. The [original source and license](README.md#source-of-the-external-dependency) are recorded separately. Its pole and weight differ from those of the paper's Lemma 2.1.
 
 A successful build checks that Lean accepted the declarations with their stated assumptions. An axiom inspection reports logical dependencies and leaves hypotheses in the statement untouched.

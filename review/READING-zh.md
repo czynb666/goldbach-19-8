@@ -51,7 +51,17 @@ $$
 
 核查时请区分选中分母的上限 $Q$ 和同时比较所有主项时的上限 $4X$。这里对所有平移要求统一的计数上界。Lean 已证明[间距和误差比较](../lean/Goldbach19/GridGeometry.lean)以及[从计数到积分的推导](../lean/Goldbach19/GridCount.lean)。[有限例子](../verification/stress/blocks.py)使用人为设定的高度检验分组和平均。另有一个[真实素数和的边界例子](../verification/stress/README.md#why-model-dominance-has-no-cutoff-at-4096)。在 $X=4097$、$\theta=1/30$ 时，该点属于 HighFourth 所用的集合，但所选主项超过 $|S|/2$。短弧唯一性的起点不能直接移用到全主项比较。
 
-Lean 已证明整数尺度到实尺度的覆盖。直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。[依赖清单](../verification/lean/dependencies.log#L303)显示，图计数与实际素数和之间的环节仍缺证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
+[折叠计数](../verification/lean/scope.log#L552-L565)现已由本原 Dirichlet GRH 和截断条件推出。记 $Y=4X$，每个区块在所有 $1\le q\le Y$、$T\ge0$ 下都有
+
+$$
+V^2 \#\{j\in J:\|qx_j\|\le T\}\ll_\psi Y(q+YT)\log^4(3Y).
+$$
+
+请核对分母 1、非互素分子、圆周接缝及等距并列。Lean 用指数权和分部求和避开了引理 2.1 的导数界，比正文多两个对数因子。对原始选中分母取 $T=Y^{-1/2}$，再按 $q$ 求和。由此在固定 $\delta>0$ 时可排除小分母和小区块。
+
+[最窄的充分条件](../verification/lean/scope.log#L589-L634)仍须证明临界区块的统一计数界。此时 $P$ 和 $|J|$ 都严格大于 $X^{3/8+\delta/2}$，$PV^2>X^{15/8+3\delta/4}$，$V^2\le X^{3/2+\delta/4}$。所有折叠界还必须同时成立，允许把常数和对数换成 $X^{\delta/4}$。请从这一批实际点出发，检查第 3–6 节能否补上这一步。第 6 节末的指数运算在闭边界上允许等号，不能直接去掉 $\varepsilon$。
+
+Lean 已证明整数尺度到实尺度的覆盖。直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。[依赖清单](../verification/lean/dependencies.log#L759-L893)显示，图计数与实际素数和之间的环节仍缺证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
 
 复核 v1.0.0 时，可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。
 

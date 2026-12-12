@@ -221,6 +221,10 @@ def check_source():
     assert all(label.startswith("e-") for label in labels)
     available = set(labels) | set(re.findall(r"\\label\{([^}]+)\}",
                                   (Path(__file__).resolve().parents[1] / "src/graph.tex").read_text()))
+    grouping = path.with_name("grouping.tex").read_text(encoding="ascii")
+    assert grouping.count(r"\label{b-group}") == 1
+    assert r"\ref{b-group}" in src
+    available.add("b-group")
     assert set(re.findall(r"\\(?:eq)?ref\{([^}]+)\}",src)) <= available
     stack = []
     for match in re.finditer(r"\\(begin|end)\{([^}]+)\}",src):

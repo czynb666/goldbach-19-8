@@ -22,7 +22,10 @@ private def roots : List Name :=
    `Goldbach19.Damped.short_error, `CombinedAudit.paper_bounds_of_grh_and_high,
    `Goldbach19.ArcChoice.high_of_grid, `CombinedAudit.paper_bounds_of_grh_and_grid,
    `Goldbach19.ArcChoice.extension_integral,
-   `Goldbach19.RowFamily.no_excess, `Goldbach19.EndpointPowers.Params.fourth_bound]
+   `Goldbach19.RowFamily.no_excess, `Goldbach19.EndpointPowers.Params.fourth_bound,
+   `Goldbach19.ArcChoice.Block.folded, `Goldbach19.ArcChoice.Block.per_denominator,
+   `Goldbach19.ArcChoice.critical_of_excess,
+   `CombinedAudit.paper_bounds_of_grh_and_critical]
 
 run_cmd do
   let env ← getEnv
