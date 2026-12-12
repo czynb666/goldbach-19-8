@@ -1,0 +1,74 @@
+import Goldbach19.GoldbachTransfer
+import Goldbach19.EndpointPowers
+import Goldbach19.PathArithmetic
+import Goldbach19.GraphBounds
+
+/-! Matching conventions and interfaces across the four modules. -/
+
+/-! Checks relating the notation of the four modules to the stated inputs. -/
+namespace CombinedAudit
+open ArithmeticFunction GoldbachDensityTransfer Goldbach19
+
+theorem positive_phase {n : ℕ} (hn : 0 < n) :
+    HasSum (fun q : ℕ =>
+      (((moebius q : ℤ) : ℂ) ^ 2 / (q.totient : ℂ) ^ 2) *
+        ∑ a ∈ (Finset.range q).filter (fun a => a.Coprime q),
+          Complex.exp (2 * Real.pi * Complex.I * n * (a : ℂ) / q))
+      (singularSeries n : ℂ) := by
+  simpa only [ramanujanMass, GoldbachDensity.rationalPhase, Complex.star_def,
+    map_mul, map_div₀, map_pow, map_sum, map_intCast, map_natCast, map_neg,
+    map_ofNat, Complex.conj_ofReal, ← Complex.exp_conj, Complex.conj_I, neg_mul,
+    mul_neg, neg_neg, div_pow] using (singularSeries_hasSum hn).star
+
+theorem positive_summands (n : ℕ) :
+    (∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) =
+      mangoldtConvolution n := by
+  unfold mangoldtConvolution
+  apply Finset.sum_subset
+  · intro k hk
+    exact Finset.mem_range.mpr (by have := Finset.mem_Ico.mp hk; omega)
+  · intro k hk h
+    have hk' := Finset.mem_range.mp hk
+    have ne : ¬ (1 ≤ k ∧ k < n) := mt Finset.mem_Ico.mpr h
+    rcases show k = 0 ∨ k = n by omega with rfl | rfl <;> simp
+
+theorem paper_transfer {ε : ℝ} (hε : 0 < ε)
+    (hMS : ∃ A : ℝ, ∃ N : ℕ, ∀ Y : ℕ, N ≤ Y →
+      ∑ n ∈ Finset.Ioc Y (2 * Y),
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ A * (Y : ℝ) ^ (19 / 8 + ε)) :
+    ∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε) := by
+  apply exceptionalCount_of_meanSquare19_8 hε
+  simpa only [positive_summands, sq_abs] using hMS
+
+open Goldbach19.GraphBounds
+
+theorem primitive_for_row {V : Type*} (p : Path V ℕ) (hp : Separated p)
+    (hs : p.s.Prime) (ht : p.t.Prime) (hl : p.l.Prime) (hf : p.f.Prime) :
+    IsCoprime ((p.s : ℤ) * p.l) ((p.t : ℤ) * p.f) :=
+  PathArithmetic.primitive_of_primes hs hl ht hf hp.1 hp.2.2.1 hp.2.2.2 hp.2.1
+
+theorem boundary_exponents_exist :
+    ∃ p : Goldbach19.EndpointPowers.Params, p.fourth = 19 / 4 ∧
+      p.row (3 / 2) (3 / 2) = 0 ∧ p.zStar = 3 / 2 := by
+  let p : Goldbach19.EndpointPowers.Params :=
+    ⟨1/20, 0, 0, 1/20, 0, 0, 0, by norm_num, by norm_num, by norm_num, by norm_num,
+     by norm_num, by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+     by norm_num, by norm_num⟩
+  have h : p.Boundary (3/2) (3/2) := by
+    norm_num [Goldbach19.EndpointPowers.Params.Boundary, p]
+  obtain ⟨_, _, _, _, hz, _, _, hf⟩ := p.boundary_scales h
+  exact ⟨p, hf, (p.equality_iff (by norm_num) le_rfl hz.ge).mpr h, hz⟩
+
+#check positive_phase
+#print axioms positive_phase
+#check positive_summands
+#print axioms positive_summands
+#check paper_transfer
+#print axioms paper_transfer
+#check primitive_for_row
+#print axioms primitive_for_row
+#check boundary_exponents_exist
+#print axioms boundary_exponents_exist
+end CombinedAudit

@@ -1,0 +1,35 @@
+# A mean-square estimate for the binary Goldbach problem under Dirichlet GRH
+
+[Read the manuscript](paper/goldbach-19-8.pdf) · [TeX source](paper/main.tex) · [Lean 4 checks](lean/README.md) · [Reproduction instructions](#reproducing-the-checks)
+
+**AI tools**  gpt, claude, gemini
+
+**Co-authors with equal standing**, in display order
+
+| Co-author | Affiliation |
+|---|---|
+| [Tianbao Zhou](https://orcid.org/0009-0003-8457-0296) | Peking University, Jiandu Tech |
+| Lutong Zou | Harvard University, Jiandu Tech |
+| Kairui Yang | Peking University, Jiandu tech |
+
+## What is claimed
+
+For $R(n)=\sum_{j+k=n,\ j,k\ge1}\Lambda(j)\Lambda(k)$ and the Hardy–Littlewood singular series $\mathfrak S(n)$, the manuscript gives a proposed proof under the generalized Riemann hypothesis for Dirichlet $L$-functions of
+
+$$
+\sum_{X<n\le2X}|R(n)-n\mathfrak S(n)|^2\ll_\varepsilon X^{19/8+\varepsilon}.
+$$
+
+The estimate would imply $O_\varepsilon(X^{3/8+\varepsilon})$ exceptions to binary Goldbach among the even numbers from 4 to $X$. The proof uses a fourth moment of a smooth Farey discrepancy, a bilinear estimate on the original observations, and a count of labelled two-step paths in rational grids. The loss $\varepsilon$ is arbitrary.
+
+**Verification status.** AI systems generated the arguments and the manuscript. The human authors have not checked any part of the proof for mathematical correctness. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. In particular, the Lean result concerning the exceptional set takes the displayed mean-square bound as a hypothesis. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
+
+## Reproducing the checks
+
+* Run `python3 verify.py` to reproduce the integer and rational test cases with Python's standard library. The [finite test log](verification/finite.log) records the tested ranges.
+* Run `python3 verify.py --paper` with a standard pdfLaTeX installation to compile the paper in a fresh directory and check its references. From inside the source archive the document entry point is `main.tex`.
+* See the [Lean build and theorem inventory](lean/README.md) for the pinned toolchain, the exact dependency source and how to reproduce the checks. See [verification](verification/README.md) for the scope of the evidence.
+
+## Redistribution
+
+The original material is released under [CC BY 4.0](LICENSE). The retained Goldbach project dependency includes its original Apache 2.0 license. The public TeX source archive includes the finite tests as ancillary files. The Lean sources and their check logs are distributed here.
