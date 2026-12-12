@@ -34,9 +34,14 @@ $$
 
 [逐项核对 Lean 定理原文](../verification/lean/scope.log)时，请先看不等号左端。第一个出现 $19/8$ 的地方是原始定理的假设。后面无须 GRH 的 [coefficient_error](../lean/Goldbach19/FareyTransfer.lean#L21) 控制的是 $\widehat G(n)-n\mathfrak S(n)$ 的平方和。论文主定理要控制的则是 $R(n)-n\mathfrak S(n)$ 的平方和。
 
-[反向推导](../lean/Goldbach19/FourierScope.lean)说明自由选择见证时取 $D=0$、$M=S$、$G=S^2$，前三项为零，第四项就是所求均方。允许改变常数时，两套前提等价。固定论文的全圆模型后，Lean 已证明系数误差这一项，剩下 $\int|D|^4$、$\int|M_0D|^2$、$\int|M_0^2-G|^2$ 三项。新的 [ArcChoice.Bounds](../verification/lean/scope.log#L122) 固定分区并已处理可积性。请检查三项数值界能否同时成立。Lean 另已证明从整数尺度到实数尺度的覆盖，直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。
+[反向推导](../lean/Goldbach19/FourierScope.lean)说明自由选择见证时取 $D=0$、$M=S$、$G=S^2$，前三项为零，第四项就是所求均方。允许改变常数时，两套前提等价。对论文的非增权，Lean 还证明了[模型延拓误差](../verification/lean/scope.log#L171-L185)满足 $\int |M_0^2-G|^2\ll_\eta X^{2+\eta}$。核查时请留意非增性单列为一个前提。仅靠截止函数两端的取值，无法使用这里的分部求和。
 
-[依赖清单](../verification/lean/dependencies.log#L104)显示，最后一步仍未用到图计数的证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
+现在有两条推论可供核对，两条都需要额外解析输入。
+
+1. [第一条](../verification/lean/scope.log#L186-L209)仍需 $\int|D|^4$ 与 $\int|M_0D|^2$ 的界。二者使用同一权、同一分区及同一尺度。
+2. [第二条](../verification/lean/scope.log#L228-L286)令 $H=X^{65/96}$。若选中分数满足 $q\le X^{1/3}$ 且 $q|\beta|\le X^{-2/3}$，需证明 $|D|\ll H$。在没有任何这种既约分数且 $|S|>H$ 的点集上，需证明 $|S|^4$ 的积分为 $O_\varepsilon(X^{19/8+\varepsilon})$。请特别检查从 GRH 的指数权估计到本文光滑权的过渡，以及图计数所用观测点是否来自同一批大值点。
+
+Lean 已证明整数尺度到实尺度的覆盖。直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。[依赖清单](../verification/lean/dependencies.log#L152)显示，图计数与实际素数和之间的环节仍缺证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
 
 复核 v1.0.0 时，可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。
 

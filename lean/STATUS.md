@@ -54,16 +54,42 @@ $$
 \le 5(4B+KX^{19/8}).
 $$
 
-For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count follow. The [actual Lean output](../verification/lean/scope.log) shows both the definition of the assumption and where it enters these theorems. The existence of cell assignments satisfying the three estimates at every sufficiently large integer scale is open in this development.
+For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count follow. The [actual Lean output](../verification/lean/scope.log) shows both the definition of the assumption and where it enters these theorems. For a fixed selector, monotonicity supplies one of these estimates as described below.
 
 ## Fixed cells and real scales
 
-Start with the [actual remaining assumption](../verification/lean/scope.log#L122) and the [combined theorem](Goldbach19.lean#L70). Here is what enters them.
+The [two-moment theorem](Goldbach19.lean#L92) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
 
 1. [ArcChoice](Goldbach19/ArcChoice.lean) chooses a reduced fraction $a/q$ with $1\le q\le Q=\lfloor\sqrt{4X}\rfloor$ minimizing $q|\beta|$, where $\beta$ is the signed circular displacement. A tie is resolved by minimizing $\beta$, then by a fixed enumeration. The map is measurable. The chosen label satisfies $q|\beta|\le 1/(Q+1)$ and every other label satisfies $q|\beta|\ge 1/(2Q)$. These geometric inequalities are verified separately. Identifying the selection point for point with the paper's mediant convention has not been formalized.
-2. [FiniteCells](Goldbach19/FiniteCells.lean) proves square integrability of $D^2,MD,M^2-G$ for every finite measurable partition. The [fixed choice](Goldbach19/ArcChoice.lean#L133) now needs only **numerical estimates** for the three integrals at the same scales. The cutoff conditions in this transfer only fix its two constant ranges. The proof in the paper also uses smoothness and monotonicity.
+2. [FiniteCells](Goldbach19/FiniteCells.lean) proves square integrability of $D^2,MD,M^2-G$ for every finite measurable partition. The original [three estimates](Goldbach19/ArcChoice.lean#L133) ask for numerical bounds at the same scales. The structure named Cutoff fixes just two constant ranges of the weight. The new theorem adds monotonicity on the nonnegative half-line, as in the paper.
 3. [RealScales](Goldbach19/RealScales.lean) gives the same exponent for every real $x\ge2$ using two consecutive integer blocks and a larger constant for small scales. The integer block with $m=\lfloor x\rfloor$ alone can omit $2m+1$. This argument applies after returning to the fixed sequence of actual convolution errors.
-4. The [dependency report](../verification/lean/dependencies.log#L104) lists the inspected theorems used by the combined result. In particular the finite graph and endpoint estimates have not been used to prove the three missing bounds. The [example at frequency five](../verification/lean/at-five.log) distinguishes the coefficient of $G$ from the actual convolution.
+4. The [dependency report](../verification/lean/dependencies.log#L152) lists the inspected theorems used by the combined result. The finite graph and endpoint estimates still need to be linked to the prime sums. The [example at frequency five](../verification/lean/at-five.log) distinguishes the coefficient of $G$ from the actual convolution.
+
+## The extension estimate is proved
+
+Fix $X\ge1$, $Q=\lfloor\sqrt{4X}\rfloor$ and an observation $t$. Write $d_i=|\beta_i|$ for the distance to $i=(q,a)$. For each omitted label put $r_i=1/(4Qq)$. The lower bound $qd_i\ge1/(2Q)$ puts $[d_i,d_i+r_i]$ in $[1/(2Q^2),1]$. On each side of $t$ these intervals are disjoint by [rational separation](Goldbach19/ArcPacking.lean). Summing
+
+$$
+(r_i/d_i)^2\le 2\big(\log(d_i+r_i)-\log d_i\big)
+$$
+
+on the two sides gives $\sum_{i\ne i(t)}(qd_i)^{-2}\le64Q^2\log(2Q^2)$. The [kernel bound](Goldbach19/WeightDecay.lean) $2|\beta||T(\beta)|\le1$ follows by summing first differences of the actual nonincreasing weight. After cancelling the selected term in $G$, [ModelExtension](Goldbach19/ModelExtension.lean) uses the upstream totient ratio bound to conclude, for every $\eta>0$,
+
+$$
+|M^2-G|\ll_\eta Q^{2+\eta},\qquad
+\int |M^2-G|^2\ll_\eta X^{2+\eta}.
+$$
+
+[Lean prints this theorem](../verification/lean/scope.log#L171-L185) without a GRH or prime-sum hypothesis. Thus the [remaining two inputs](Goldbach19/TwoBounds.lean) are bounds of order $X^{19/8+\varepsilon}$ for $\int|D|^4$ and $\int|MD|^2$.
+
+## Alternative test on short arcs and large values
+
+The [second theorem](Goldbach19.lean#L105) has two different **unproved** inputs. Read [their definitions](../verification/lean/scope.log#L228-L254) and the [dependency list](../verification/lean/dependencies.log#L203). Put $H=X^{65/96}$. A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$.
+
+* **ShortError** requires $|D(t)|\ll H$ when the selected label is short. For $X>4096$ any short label is necessarily the selected label.
+* **HighFourth** requires $\int_E |S|^4\ll_\varepsilon X^{19/8+\varepsilon}$. Here $E$ consists of points where $|S|>H$ and no reduced label of order at most $Q$ is short. The set depends only on the prime sum and explicit rational distances.
+
+[ShortArcs](Goldbach19/ShortArcs.lean) proves $|M|\ll H$ outside the short arcs. Choose $B\ge H$ dominating the two pointwise bounds. Then $\min(|D|,|M|)\le B$, so $|MD|^2\le2(|D|^4+B^2|S|^2)$. At $|D|>2B$ one must have $t\in E$ and $|D|\le2|S|$. At all other points $|D|^4\le8B^2(|S|^2+|M|^2)$. [HighMinor](Goldbach19/HighMinor.lean) integrates these estimates using the checked second moments of [the prime sum](Goldbach19/PrimeEnergy.lean) and [the model](Goldbach19/LocalEnergy.lean). The exponents meet exactly at $2(65/96)+1+1/48=19/8$. This suffices for the mean square. The sharper estimate for the mixed term in §7 is a separate question.
 
 ## Missing analytic and combinatorial steps
 
@@ -73,7 +99,7 @@ Start with the [actual remaining assumption](../verification/lean/scope.log#L122
 | §§3–4 | Pass from the finite identity to the decomposition with common coefficients. Prove the bilinear bound, grouping, prime extraction and sample estimates on that same set. |
 | §§5–6 | Produce a graph from those actual incidences. Supply the degree, lattice, rational approximation and path multiplicity bounds for that graph. Verify the five estimates and the remaining limiting inequalities on a common sequence of scales. |
 | Proposition 6.2 | Deduce the integral fourth-moment estimate for the Farey discrepancy from the preceding argument. |
-| §7 | Prove the mixed and model-extension estimates with uniform constants on the same partition. Use the checked width bounds or verify the identification with the mediant partition. |
+| §7 | Prove the mixed estimate for the same partition, or supply ShortError and HighFourth via the alternative route. |
 
 In particular, [EndpointPowers.Params.fourth_bound](Goldbach19/EndpointPowers.lean#L317) concerns a real-valued expression in the limiting exponents. Its input includes a comparison on a row. No function on the circle occurs in its conclusion. [PathArithmetic](Goldbach19/PathArithmetic.lean) and [GraphBounds](Goldbach19/GraphBounds.lean) prove integer and finite graph lemmas under their own hypotheses. They are not used to prove the existence of the functions or estimates in `HasFourierBounds`.
 

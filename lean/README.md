@@ -28,13 +28,21 @@ The inspection files report the axioms of selected declarations and show [the pr
 | [RealScales](Goldbach19/RealScales.lean) | Integer blocks cover the interval for every real scale, including the extra odd endpoint | An eventual estimate for a fixed nonnegative sequence |
 | [FiniteCells](Goldbach19/FiniteCells.lean) | Integrability for finite measurable choices of the local model | A finite set of labels with measurable fibres |
 | [ArcChoice](Goldbach19/ArcChoice.lean) | Measurable minimizer, both distance estimates and integrability for a fixed partition | Three quantitative bounds on the integrals |
+| [ArcPacking](Goldbach19/ArcPacking.lean) | A uniform logarithmic sum over all omitted rational centres | The preferred label and positive order |
+| [WeightDecay](Goldbach19/WeightDecay.lean) | The geometric bound for the complete weighted polynomial | Nonincreasing cutoff on the positive half-line including zero |
+| [ModelExtension](Goldbach19/ModelExtension.lean) | Pointwise extension error and its squared integral at exponent $2+\eta$ | The same cutoff, no GRH |
+| [TwoBounds](Goldbach19/TwoBounds.lean) | Supplies the third integral bound | The fourth and mixed moments |
+| [PrimeEnergy](Goldbach19/PrimeEnergy.lean) | Pointwise kernel size and Parseval for the actual prime weights | The same cutoff |
+| [ShortArcs](Goldbach19/ShortArcs.lean) | Bounds the mixed term using the fourth moment, the prime energy and local information | ShortError and the discrepancy fourth moment |
+| [LocalEnergy](Goldbach19/LocalEnergy.lean) | Second moment of the chosen model by summing over all rational centres | The same cutoff |
+| [HighMinor](Goldbach19/HighMinor.lean) | Reduces the remaining fourth moment to large values of the prime sum on minor arcs | ShortError and HighFourth |
 | [HeathBrown](Goldbach19/HeathBrown.lean) | Exact order-40 truncated Möbius convolution for the actual von Mangoldt function | The subsequent grouping and bilinear estimates |
 | [RowFamily](Goldbach19/RowFamily.lean) | Aggregation over denominators and the row exponent in the limit | Rows, five power estimates and the remaining endpoint conditions |
 | [EndpointPowers](Goldbach19/EndpointPowers.lean) | Rational constants and inequalities for the limiting exponents, including the contradiction to a strict excess | The hypotheses on the parameters and the inequalities from the analytic and combinatorial estimates |
 | [PathArithmetic](Goldbach19/PathArithmetic.lean) | Integer arithmetic of prime-labelled paths, primitive products, exact middle numerators and edge residues | The incidence graph and rational approximations |
 | [GraphBounds](Goldbach19/GraphBounds.lean) | Counting pairs of paths through middle vertices of possibly differing degrees | The row graph, selected paths, exclusions and path counts at given endpoints |
 
-For the [fixed-partition implication](Goldbach19.lean#L70), start with [the hypotheses as printed by Lean](../verification/lean/scope.log#L122). See [replaying proof terms](../verification/REPLAY.md) for the separate checker runs.
+For the [two-moment theorem](Goldbach19.lean#L92), read [the exact inputs](../verification/lean/scope.log#L186). The [alternative theorem](Goldbach19.lean#L105) uses [a local bound and a minor-arc fourth moment](../verification/lean/scope.log#L228). See [replaying proof terms](../verification/REPLAY.md) for the separate checker runs.
 
 The theorem `CombinedAudit.paper_transfer` uses the explicit sum over positive indices, a real singular series and the exponent $19/8+\varepsilon$. The conclusion concerns the genuine prime-pair exceptional set. The implication has a mathematical hypothesis even when the Lean axiom report lists only standard logical axioms.
 

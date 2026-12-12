@@ -1,6 +1,6 @@
 # Rechecking the exported proofs
 
-**All 115 requested theorems were present as theorem records and passed the four runs.** They include conditional implications. For the main implication, read [the three bounds assumed in Lean](lean/scope.log#L122) alongside [the proof dependencies](lean/dependencies.log#L104). Replaying a proof preserves every mathematical premise.
+**All 140 requested theorems were present as theorem records and passed the four runs.** They include conditional implications. For the main implication, read [the two bounds assumed in Lean](lean/scope.log#L186) alongside [the proof dependencies](lean/dependencies.log#L152). Replaying a proof preserves every mathematical premise.
 
 ## Reproduce the checks
 
@@ -23,10 +23,10 @@ The [positive run](lean/replay.log) records the export size, SHA-256, executable
 |---|---|
 | `leanchecker` | Accepted, exit 0 |
 | `leanchecker-paranoid` | Accepted, exit 0 |
-| `nanoda_bin` | 43,406 declarations checked, exit 0 |
-| `lean4lean` | 41,475 declarations checked, exit 0 |
+| `nanoda_bin` | 49,423 declarations checked, exit 0 |
+| `lean4lean` | 47,412 declarations checked, exit 0 |
 
-The two Lean checker builds use the Lean kernel. The four runs include two other implementations, Lean4Lean and Nanoda. Their totals use different counting conventions. The inventory found 41,478 declaration records, including four quotient records and 919 inductive blocks. Counting the quotient package once gives 41,475. Expanding the 919 blocks into 919 types, 1,007 constructors and 921 recursors gives 43,406 when retaining the four quotient records. The project target count remains 115.
+The two Lean checker builds use the Lean kernel. The four runs include two other implementations, Lean4Lean and Nanoda. Their totals use different counting conventions. The inventory found 47,415 declaration records, including four quotient records and 959 inductive blocks. Counting the quotient package once gives 47,412. Expanding the 959 blocks into 959 types, 1,047 constructors and 961 recursors gives 49,423 when retaining the four quotient records. The project target count remains 140.
 
 ## Negative control
 
@@ -34,4 +34,4 @@ In a disposable copy only, the script replaces the proof value of `Goldbach19.Ex
 
 ## Scope
 
-The [dependency inspection](../lean/checks/Dependencies.lean) follows references in the types and bodies of the project's compiled declarations, traversing helpers and showing which of the 115 named theorems are reached. It stops at external modules. This explains, for example, why the graph results and distance bounds can each be valid while their analytic application remains open. The [frequency-five example](../lean/checks/CheckAtFive.lean) gives a separate, concrete test of which coefficient the model theorem controls.
+The [dependency inspection](../lean/checks/Dependencies.lean) follows references in the types and bodies of the project's compiled declarations, traversing helpers and showing which of the 140 named theorems are reached. It stops at external modules. This explains, for example, why the graph results and distance bounds can each be valid while their analytic application remains open. The [frequency-five example](../lean/checks/CheckAtFive.lean) gives a separate, concrete test of which coefficient the model theorem controls.

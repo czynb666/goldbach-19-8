@@ -18,6 +18,8 @@ private def roots : List Name :=
    `Goldbach19.ExtendedModel.exceptionalCount_of_three_moments,
    `CombinedAudit.paper_mean_square_of_three_moments,
    `CombinedAudit.paper_bounds_of_arc_estimates, `Goldbach19.ArcChoice.widths,
+   `CombinedAudit.paper_bounds_of_two, `CombinedAudit.paper_bounds_of_high,
+   `Goldbach19.ArcChoice.extension_integral,
    `Goldbach19.RowFamily.no_excess, `Goldbach19.EndpointPowers.Params.fourth_bound]
 
 run_cmd do

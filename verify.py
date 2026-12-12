@@ -78,11 +78,11 @@ def build():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paper", action="store_true", help="also rebuild the paper")
-    parser.add_argument("--stress", action="store_true", help="run the nine additional stress tests")
+    parser.add_argument("--stress", action="store_true", help="run the ten additional stress tests")
     args = parser.parse_args()
     sources()
     finite(PAPER / "anc", 6)
     if args.stress:
-        finite(ROOT / "verification/stress", 9)
+        finite(ROOT / "verification/stress", 10)
     if args.paper:
         build()

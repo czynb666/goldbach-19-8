@@ -1,9 +1,10 @@
 # Additional finite tests
 
-Run `python3 verify.py --stress` from the repository root. The command runs the six original programs, then the nine programs in this directory. The [log](../stress.log) includes both sets. These checks were designed against [v1.0.0](https://github.com/czynb666/goldbach-19-8/tree/v1.0.0). A test exercises the indicated identities or finite cases. It cannot prove an asymptotic estimate or certify the analytic argument.
+Run `python3 verify.py --stress` from the repository root. The command runs the six original programs, then the ten programs in this directory. The [log](../stress.log) includes both sets. The first nine checks were designed against [v1.0.0](https://github.com/czynb666/goldbach-19-8/tree/v1.0.0). A test exercises the indicated identities or finite cases. It cannot prove an asymptotic estimate or certify the analytic argument.
 
 | Program | What to check |
 |---|---|
+| [selector.py](selector.py) | Checks the current Lean selector at half-open mediant boundaries, the signed packing on either side, and exact short-arc thresholds. All comparisons use rational arithmetic. |
 | [grid.py](grid.py) | Fourier normalization and nonunit terms. This test uses floating-point complex exponentials and a sine kernel. The last few digits can vary. |
 | [grouping.py](grouping.py) | Möbius cutoff, prime extraction and grouping with exact arithmetic. |
 | [samples.py](samples.py) | Sample exponents, nonunit projections, collisions and repeated labels. |

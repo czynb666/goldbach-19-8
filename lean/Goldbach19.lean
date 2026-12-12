@@ -13,6 +13,14 @@ import Goldbach19.RowFamily
 import Goldbach19.RealScales
 import Goldbach19.FiniteCells
 import Goldbach19.ArcChoice
+import Goldbach19.ArcPacking
+import Goldbach19.WeightDecay
+import Goldbach19.ModelExtension
+import Goldbach19.TwoBounds
+import Goldbach19.PrimeEnergy
+import Goldbach19.ShortArcs
+import Goldbach19.LocalEnergy
+import Goldbach19.HighMinor
 
 /-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 
@@ -78,6 +86,33 @@ theorem paper_bounds_of_arc_estimates {ψ : ℝ → ℝ} (hψ : ExtendedModel.Cu
   have hm := ArcChoice.momentInput_of_bounds hψ h
   exact ⟨paper_mean_square_of_three_moments hψ hε hm,
     ExtendedModel.exceptionalCount_of_three_moments hψ hε hm⟩
+
+/-- With the paper's monotone cutoff, the model extension is proved
+in Lean. Two estimates involving the prime sum remain as inputs. -/
+theorem paper_bounds_of_two {ψ : ℝ → ℝ} (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) {ε : ℝ} (hε : 0 < ε) (h : ArcChoice.TwoBounds ψ ε) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
+  paper_bounds_of_arc_estimates hψ hε (ArcChoice.bounds_of_two hψ hm hε h)
+
+/-- An alternative route through a pointwise estimate on short arcs
+and the high-value fourth moment of the prime sum on the minor arcs.
+Both analytic estimates remain hypotheses. -/
+theorem paper_bounds_of_high {ψ : ℝ → ℝ} (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) {ε : ℝ} (hε : 0 < ε)
+    (hs : ArcChoice.ShortError ψ) (hh : ArcChoice.HighFourth ψ ε) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
+  paper_bounds_of_two hψ hm hε (ArcChoice.two_of_short hψ hm hε
+    (ArcChoice.fourth_of_high hψ hm hε hs hh) hs)
 
 open Goldbach19.GraphBounds
 
