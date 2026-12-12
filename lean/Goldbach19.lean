@@ -62,6 +62,8 @@ import Goldbach19.FlatProduct
 import Goldbach19.FlatLength
 import Goldbach19.FlatCount
 import Goldbach19.NarrowCount
+import Goldbach19.FiveCount
+import Goldbach19.FiveTheorem
 
 /-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 
@@ -289,6 +291,79 @@ theorem deviations_of_grh_and_narrow {ψ : ℝ → ℝ}
           (n:ℝ)*singularSeries n|)).card : ℝ) ≤ C * x^(19/8+ε) / H^2 :=
   deviations_of_grh_and_flat hg hψ hm hreg hε
     ((Boxes.flat_iff_narrow hψ hm (by positivity)).mpr hnarrow)
+
+/-- Interface isolating the five-factor estimate proved by `Boxes.five_count`. -/
+theorem paper_bounds_of_grh_and_five {ψ : ℝ → ℝ}
+    (hg : Goldbach19.DirichletGRH) (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) (hreg : ContDiffOn ℝ 1 ψ (Set.Icc 0 1))
+    {ε : ℝ} (hε : 0 < ε) (hfive : Boxes.FiveCount ψ (ε/2)) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
+  paper_bounds_of_grh_and_narrow hg hψ hm hreg hε
+    ((Boxes.narrow_iff_five hψ hm (by positivity)).mpr hfive)
+
+/-- Two-sided deviations conditional on the same count and GRH. -/
+theorem deviations_of_grh_and_five {ψ : ℝ → ℝ}
+    (hg : Goldbach19.DirichletGRH) (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) (hreg : ContDiffOn ℝ 1 ψ (Set.Icc 0 1))
+    {ε : ℝ} (hε : 0 < ε) (hfive : Boxes.FiveCount ψ (ε/2)) :
+    ∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x → ∀ H : ℝ, 0 < H →
+      (((Finset.Ioc ⌊x⌋₊ ⌊2*x⌋₊).filter (fun n =>
+        H < |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n-k)) -
+          (n:ℝ)*singularSeries n|)).card : ℝ) ≤ C * x^(19/8+ε) / H^2 :=
+  deviations_of_grh_and_narrow hg hψ hm hreg hε
+    ((Boxes.narrow_iff_five hψ hm (by positivity)).mpr hfive)
+
+/-! ## The full implication with no auxiliary counting hypotheses -/
+
+open scoped ContDiff
+
+theorem fixed_cutoff : ∃ ψ : ℝ → ℝ, ExtendedModel.Cutoff ψ ∧
+    AntitoneOn ψ (Set.Ici 0) ∧ ContDiffOn ℝ 1 ψ (Set.Icc 0 1) := by
+  let ψ := fun x : ℝ => Real.smoothTransition (2-2*x)
+  have h : ContDiff ℝ ∞ ψ := by
+    apply Real.smoothTransition.contDiff.comp
+    fun_prop
+  refine ⟨ψ,⟨?_,?_⟩,?_,(h.of_le (by simp)).contDiffOn⟩
+  · intro x _ hx
+    exact Real.smoothTransition.one_of_one_le (by linarith)
+  · intro x hx
+    exact Real.smoothTransition.zero_of_nonpos (by linarith)
+  · intro x _ y _ hxy
+    exact Real.smoothTransition.monotone (by linarith)
+
+/-- Primitive Dirichlet GRH implies the dyadic mean-square bound on all
+real scales and the bound for the exceptional set of even integers. -/
+theorem paper_bounds_of_grh (hg : Goldbach19.DirichletGRH) {ε : ℝ} (hε : 0 < ε) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) := by
+  obtain ⟨ψ,hψ,hm,hreg⟩ := fixed_cutoff
+  exact paper_bounds_of_grh_and_five hg hψ hm hreg hε (Boxes.five_count hψ hm (by positivity))
+
+/-- Count deviations of either sign, with no restriction on parity. -/
+theorem deviations_of_grh (hg : Goldbach19.DirichletGRH) {ε : ℝ} (hε : 0 < ε) :
+    ∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x → ∀ H : ℝ, 0 < H →
+      (((Finset.Ioc ⌊x⌋₊ ⌊2*x⌋₊).filter (fun n =>
+        H < |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n-k)) -
+          (n:ℝ)*singularSeries n|)).card : ℝ) ≤ C * x^(19/8+ε) / H^2 := by
+  obtain ⟨ψ,hψ,hm,hreg⟩ := fixed_cutoff
+  exact deviations_of_grh_and_five hg hψ hm hreg hε (Boxes.five_count hψ hm (by positivity))
+
+#print Goldbach19.DirichletGRH
+#check Goldbach19.Boxes.five_count
+#print axioms Goldbach19.Boxes.five_count
+#check paper_bounds_of_grh
+#print axioms paper_bounds_of_grh
+#check deviations_of_grh
+#print axioms deviations_of_grh
 
 open Goldbach19.GraphBounds
 

@@ -1,6 +1,6 @@
 # Which Goldbach estimate is being compared?
 
-This comparison concerns the statements in the cited versions as read on 12 December 2026. It does not certify their proofs or establish priority. The target here is the [first theorem of the manuscript](../paper/src/introduction.tex) under primitive Dirichlet GRH. The [Lean implication](../lean/Goldbach19.lean#L203-L215) also assumes a uniform product count.
+This comparison concerns the statements in the cited versions as read on 12 December 2026. It does not certify their proofs or establish priority. The target here is the [first theorem of the manuscript](../paper/src/introduction.tex) under primitive Dirichlet GRH. The [Lean theorem](../lean/Goldbach19.lean#L341) now proves the counting estimate internally.
 
 | Quantity | Bound stated, suppressing an arbitrary positive power loss | Source |
 |---|---|---|

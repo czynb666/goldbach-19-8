@@ -75,7 +75,7 @@ def build():
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "paper"
         shutil.copytree(PAPER, work, ignore=shutil.ignore_patterns("*.pdf", "*.aux", "*.log", "*.out"))
-        env = dict(os.environ, SOURCE_DATE_EPOCH="1797033600")
+        env = dict(os.environ, SOURCE_DATE_EPOCH="1797091200")
         for _ in range(3):
             proc = subprocess.run(["pdflatex", "-no-shell-escape", "-halt-on-error",
                                    "-interaction=nonstopmode", "-file-line-error", "main.tex"],

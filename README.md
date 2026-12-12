@@ -1,6 +1,6 @@
 # A mean-square estimate for the binary Goldbach problem under Dirichlet GRH
 
-[Read the manuscript](paper/goldbach-19-8.pdf) · [TeX source](paper/main.tex) · [Lean 4 checks](lean/README.md) · [Reproduction instructions](#reproducing-the-checks)
+[Read the manuscript](paper/goldbach-19-8.pdf) · [TeX source](paper/main.tex) · [Lean 4 proof](lean/Goldbach19.lean#L341) · [Reproduction instructions](#reproducing-the-checks)
 
 [中文核读指南](review/READING-zh.md) · [Recheck of v1.0.0](verification/v1/README.md)
 
@@ -20,23 +20,23 @@
 
 ## What is claimed
 
-For $R(n)=\sum_{j+k=n,\ j,k\ge1}\Lambda(j)\Lambda(k)$ and the Hardy–Littlewood singular series $\mathfrak S(n)$, the manuscript gives a proposed proof under the generalized Riemann hypothesis for Dirichlet $L$-functions of
+For $R(n)=\sum_{j+k=n,\ j,k\ge1}\Lambda(j)\Lambda(k)$ and the Hardy–Littlewood singular series $\mathfrak S(n)$, we prove under the generalized Riemann hypothesis for primitive Dirichlet $L$-functions that
 
 $$
 \sum_{X<n\le2X}|R(n)-n\mathfrak S(n)|^2\ll_\varepsilon X^{19/8+\varepsilon}.
 $$
 
-The estimate would imply $O_\varepsilon(X^{3/8+\varepsilon})$ exceptions to binary Goldbach among the even numbers from 4 to $X$. The proof uses a fourth moment of a smooth Farey discrepancy, a bilinear estimate on the original observations, and a count of labelled two-step paths in rational grids. The loss $\varepsilon$ is arbitrary.
+The estimate implies $O_\varepsilon(X^{3/8+\varepsilon})$ exceptions to binary Goldbach among the even numbers from 4 to $X$. The proof uses a fourth moment of a smooth Farey discrepancy, a bilinear estimate on the original observations, and a count of labelled two-step paths in rational grids. The loss $\varepsilon$ is any positive real number.
 
-The exceptional-set exponent is weaker than bounds reported by [Droll](https://hexagonmath.org/pdf/2611.01394v1#page=2) and [Alpha Squared Labs](https://github.com/alpha-squared-labs/Lean-Goldbach/blob/a6bda044bbd8c179aca1031c19e93a379beed934/LeanGoldbach/CubeRootExceptionalSet.lean#L203-L214). The object of the paper is the full squared error. In particular, it would control [deviations of either sign](verification/lean/scope.log#L912-L926) even at integers with many representations. See [the comparison of the estimates](review/PRIOR-WORK.md).
+The exceptional-set exponent is weaker than bounds reported by [Droll](https://hexagonmath.org/pdf/2611.01394v1#page=2) and [Alpha Squared Labs](https://github.com/alpha-squared-labs/Lean-Goldbach/blob/a6bda044bbd8c179aca1031c19e93a379beed934/LeanGoldbach/CubeRootExceptionalSet.lean#L203-L214). The object of the paper is the full squared error. In particular, it controls [deviations of either sign](lean/Goldbach19.lean#L352) even at integers with many representations. See [the comparison of the estimates](review/PRIOR-WORK.md).
 
-**The 19/8 estimate remains open in Lean under Dirichlet GRH.** The [most restricted implication](verification/lean/narrow.log#L47-L59) assumes a [count on products of order 4 through 40](verification/lean/narrow.log#L1-L17) in addition to primitive Dirichlet GRH, the cutoff hypotheses and a positive $\varepsilon$. The finite count still needs a proof.
+## Formal proof
 
-For the smooth nonincreasing cutoff, Lean proves the [short-arc estimate](lean/Goldbach19/DampedShort.lean), the model coefficient and extension bounds, and a [folded count](lean/Goldbach19/FoldedGrid.lean) on every translate of the same grid. It [excludes noncritical blocks](lean/Goldbach19/CriticalCount.lean#L99) using these estimates. It then selects a single Heath-Brown product on that same block, with the original complex phases. The [length estimate](lean/Goldbach19/ProductCount.lean#L35) rules out short products. An [estimate for each zeta or log factor](lean/Goldbach19/FlatLength.lean#L109) rules out orders one and two. The [bilinear estimate](lean/Goldbach19/QuarterAtom.lean) excludes order three and any such factor of width at least $X^{1/4}$. See [the remaining argument](lean/STATUS.md#narrow-products), [the proof dependencies](verification/lean/dependencies.log#L2079-L2340) and [the missing hypothesis](verification/lean/missing-count.log).
+**[CombinedAudit.paper_bounds_of_grh](lean/Goldbach19.lean#L341) proves both bounds from [primitive Dirichlet GRH](lean/Goldbach19/DampedArc.lean#L17) and positive $\varepsilon$.** It chooses the cutoff internally. The [explicit statement](lean/checks/ExplicitEndpoint.lean#L219) spells out the zero condition, positive-modulus Ramanujan series, all integer arguments in the real dyadic interval and the ordinary two-prime predicate.
 
-[An explicit check](verification/lean/concrete.log#L1-L66) fixes a smooth cutoff and writes both the prime sum and the principal term as finite polynomials. Removing the count from this proof leaves [exactly one missing argument](verification/lean/without-count.log).
+The [five-factor theorem](lean/Goldbach19/FiveTheorem.lean) discharges the last counting premise. An excess forces a [dense table of prime dilations](lean/Goldbach19/ExcessTable.lean). After [pruning](lean/Goldbach19/TrimJoinRetained.lean), the [selected graph](lean/Goldbach19/LiftGraph.lean#L55) yields a [lower bound](lean/Goldbach19/ActualRetained.lean) incompatible with the [two row exponents](lean/Goldbach19/RowContradiction.lean). Earlier conditional interfaces are retained as intermediate results.
 
-**Verification status.** AI systems generated the arguments and the manuscript. Human review of the mathematical arguments is pending. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. The original exceptional-set implication assumes the displayed mean-square bound. Lean proves the Fourier transfer from four analytic bounds. With unrestricted witnesses their existence is [equivalent to the original hypothesis](lean/Goldbach19/FourierScope.lean) up to constants. Lean also checks the finite Heath-Brown identity, the aggregation of row counts and the Fourier coefficients of the extended model. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
+**Verification status.** [Four replay programs accepted the same proof export](verification/lean/grh.log). Its only logical axioms are `propext`, `Classical.choice` and `Quot.sound`. GRH is an explicit premise, not a proved theorem. The formal argument and the exposition use different intermediate estimates. AI systems generated the arguments and the manuscript. Human mathematical review is pending. This is not an unconditional proof or a solution of the binary Goldbach conjecture.
 
 ## Research archive
 
@@ -51,7 +51,7 @@ The [source index](paper/anc/references.tsv) follows the 58 references in citati
 * Run `python3 verify.py` to reproduce the integer and rational test cases with Python's standard library. The [finite test log](verification/finite.log) records the tested ranges.
 * Run `python3 verify.py --stress` for [twelve additional tests](verification/stress/README.md) of grid, graph and transfer arguments.
 * Run `python3 verify.py --paper` with a standard pdfLaTeX installation to compile the paper in a fresh directory and check its references. From inside the source archive the document entry point is `main.tex`.
-* [Replay the proof terms](verification/REPLAY.md) with Lean's checkers, Lean4Lean and Nanoda. See the [dependency report](verification/lean/dependencies.log#L759) and [a worked example at frequency five](lean/checks/CheckAtFive.lean).
+* [Replay the proof terms](verification/REPLAY.md) with Lean's checkers, Lean4Lean and Nanoda. The [dependency walk](lean/checks/ChainAudit.lean) starts at the main theorem and follows types and proof bodies.
 * See the [Lean build and theorem inventory](lean/README.md) for the pinned toolchain, the exact dependency source and how to reproduce the checks. See [verification](verification/README.md) for the scope of the evidence.
 
 ## Redistribution

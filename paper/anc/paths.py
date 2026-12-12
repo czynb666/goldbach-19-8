@@ -225,6 +225,10 @@ def check_source():
     assert grouping.count(r"\label{b-group}") == 1
     assert r"\ref{b-group}" in src
     available.add("b-group")
+    grid = path.with_name("grid.tex").read_text(encoding="ascii")
+    assert grid.count(r"\label{a-observations}") == 1
+    assert r"\ref{a-observations}" in src
+    available.add("a-observations")
     assert set(re.findall(r"\\(?:eq)?ref\{([^}]+)\}",src)) <= available
     stack = []
     for match in re.finditer(r"\\(begin|end)\{([^}]+)\}",src):

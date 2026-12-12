@@ -1,6 +1,17 @@
 # Lean 4 verification
 
-**The 19/8 bound is not proved in Lean from GRH.** See the [exact hypotheses and open steps](STATUS.md).
+**Lean proves both bounds from primitive Dirichlet GRH.** The main theorem is
+[`CombinedAudit.paper_bounds_of_grh`](Goldbach19.lean#L341). For every $\varepsilon>0$ it gives:
+
+- For every real $x\ge 2$, the sum over all integers $x<n\le 2x$ of
+  $|\sum_{1\le k<n}\Lambda(k)\Lambda(n-k)-n\mathfrak S(n)|^2$ is $O_\varepsilon(x^{19/8+\varepsilon})$.
+- For every integer $X\ge 1$, the number of even integers $4\le n\le X$ that are not sums of two primes is $O_\varepsilon(X^{3/8+\varepsilon})$.
+
+[`Goldbach19.DirichletGRH`](Goldbach19/DampedArc.lean#L17) says that for every primitive Dirichlet character of positive modulus, including conductor one, every zero of its L-function in the open critical strip has real part $1/2$. This is a hypothesis, not a result of the formalization. No cutoff, moment estimate or counting bound is required from the caller. See [the proof guide](STATUS.md).
+
+[`CombinedAudit.deviations_of_grh`](Goldbach19.lean#L352) also bounds the number of terms in the same interval whose absolute error exceeds $H>0$ by $O_\varepsilon(x^{19/8+\varepsilon}/H^2)$, without a parity restriction.
+
+## Reproduce the checks
 
 Use Lean 4.36.0 and Mathlib at revision `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`, as pinned by the toolchain and manifest. Run the following from this directory with elan installed.
 
@@ -8,21 +19,30 @@ Use Lean 4.36.0 and Mathlib at revision `fc4f59e577feb1a4956671bc04ac18aaaf8cd84
 lake exe cache get
 lake build Goldbach19
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 Goldbach19.lean
-lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/AuditCurrent.lean
-lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Scope.lean
-lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Dependencies.lean
-lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Concrete.lean
-lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/CheckAtFive.lean
-lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Multipliers.lean
+STATEMENT_MODE=grh lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/ChainAuditStatement.lean
+lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/ExplicitEndpoint.lean
+CHAIN_AUDIT_ROOT=CombinedAudit.paper_bounds_of_grh lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/ChainAudit.lean
 ```
 
-The inspection files report the axioms of selected declarations and show [the precise hypotheses](../verification/lean/scope.log). The import graph is rooted at [Goldbach19.lean](Goldbach19.lean).
+Require exit status zero for each command. Keep both selectors explicit: the five-factor implication has a different type but the same logical axioms.
 
-| File | What the file checks | Input still required |
+1. [ChainAuditStatement](checks/ChainAuditStatement.lean) checks definitional equality of the entire compiled theorem type against `DirichletGRH → ∀ {ε : ℝ}, 0 < ε → Bounds ε` (writing `Bounds` for the two conclusions). Look for `STATEMENT OK mode=grh target=CombinedAudit.paper_bounds_of_grh`.
+2. [ExplicitEndpoint](checks/ExplicitEndpoint.lean) proves `endpoint_iff` and applies the theorem in `paper_bounds` with the strip hypothesis, positive-modulus Ramanujan series and ordinary two-prime predicate written out. It identifies the classical Euler product, extends the exception bound to real $X$ by taking floors and checks both exponents. Its `five_control` confirms that the older `paper_bounds_of_grh_and_five` still expects a counting argument.
+3. [ChainAudit](checks/ChainAudit.lean) traverses all dependencies for axioms and kernel-checks the reachable `Goldbach19` and `Conjectures` declarations in the loaded environment. Look for `CHAIN_OK` with root `CombinedAudit.paper_bounds_of_grh`. The recorded walk reached 76,780 declarations, including 2,305 in these two module families. Of these, 1,871 are theorem targets. The only axioms were `propext`, `Classical.choice` and `Quot.sound`.
+
+For a separate check of exported proof terms, see the [replay instructions](../verification/REPLAY.md) and [GRH replay results](../verification/lean/grh.log). All four checker runs accepted the same export. The two negative controls rejected an altered proof of the main theorem. These results concern the dependencies of this root, not every declaration in the library or the auxiliary inspection files.
+
+## How the proof fits together
+
+[`fixed_cutoff`](Goldbach19.lean#L325) constructs $\psi(x)=\operatorname{smoothTransition}(2-2x)$. [FiveTheorem](Goldbach19/FiveTheorem.lean) proves `Goldbach19.Boxes.five_count` for any nonincreasing cutoff satisfying `ExtendedModel.Cutoff` and any positive loss, without GRH. The main theorem supplies this proof at loss $\varepsilon/2$ to [`paper_bounds_of_grh_and_five`](Goldbach19.lean#L296).
+
+The count passes from `FiveCount` through `NarrowCount`, `FlatCount`, `ProductCount` and `CriticalCount` to `GridCount`. The grid estimate gives `HighFourth`; GRH enters in the folded estimates for the grid reduction and in the short-arc estimate. The two moment bounds then give the mean square and the exceptional count. The table lists local inputs to these steps and related lemmas, not additional assumptions of the main theorem.
+
+| File | Result | Local inputs or scope |
 |---|---|---|
 | [GoldbachTransfer](Goldbach19/GoldbachTransfer.lean) | Absolute convergence for positive integers and a uniform positive lower bound for positive even integers, then a dyadic-to-global exceptional-count estimate | The dyadic mean-square inequality for the actual Mangoldt convolution |
 | [FourierTransfer](Goldbach19/FourierTransfer.lean) | Exact flat-weight coefficients, Bessel transfer and the exceptional-count implication | Four estimates for the actual discrepancy, mixed term, model extension and coefficient error |
-| [FourierScope](Goldbach19/FourierScope.lean) | Equivalence of the unrestricted four-bound assumption and the original eventual mean square | Neither side is established |
+| [FourierScope](Goldbach19/FourierScope.lean) | Equivalence of the unrestricted four-bound assumption and the original eventual mean square | The converse allows an arbitrary model |
 | [ExtendedModel](Goldbach19/ExtendedModel.lean) | Integrability and exact coefficients of the global sum of translated squares | Flat, absolutely summable model weights |
 | [RankinTail](Goldbach19/RankinTail.lean) | Uniform absolute bound for the truncation and a denominator tail with exponent 3/4 | Positive indices and cutoff |
 | [ModelError](Goldbach19/ModelError.lean) | Squared coefficient error at a square-root cutoff | Input supplied by RankinTail |
@@ -59,29 +79,24 @@ The inspection files report the axioms of selected declarations and show [the pr
 | [FlatAbel](Goldbach19/FlatAbel.lean), [FlatAtom](Goldbach19/FlatAtom.lean) and [Rectangle](Goldbach19/Rectangle.lean) | Sum first over the selected zeta or log variable | The original cutoff remains on the full product |
 | [FlatProduct](Goldbach19/FlatProduct.lean) and [FlatLength](Goldbach19/FlatLength.lean) | For each such factor of width $W$, $WV\le LX^\eta$ for every positive loss and $X$ large enough | The threshold is uniform over the products |
 | [JointSieve](Goldbach19/JointSieve.lean), [OrbitPairs](Goldbach19/OrbitPairs.lean) and [ReturnSum](Goldbach19/ReturnSum.lean) | Amplified collisions and simultaneous returns on the original observations | Explicit size and height conditions |
-| [WeightedPair](Goldbach19/WeightedPair.lean), [QuarterAtom](Goldbach19/QuarterAtom.lean) and [NarrowCount](Goldbach19/NarrowCount.lean) | The signed pairing with a monotone cutoff eliminates every zeta or log factor at or above the quarter power | [NarrowCount](STATUS.md#narrow-products) remains open for orders 4 through 40 |
-| [FlatCount](Goldbach19/FlatCount.lean) | ProductCount is equivalent to a count restricted to orders 3 through 40 and the proved width bounds | FlatCount remains open |
-| [ProductCount](Goldbach19/ProductCount.lean) | CriticalCount is equivalent to a count on long products | The count itself is open |
-| [CriticalCount](Goldbach19/CriticalCount.lean) | Every sufficiently large block exceeding the target satisfies the critical restrictions | CriticalCount is an extra hypothesis only for the deduction of GridCount |
-| [HeathBrown](Goldbach19/HeathBrown.lean) | Exact order-40 truncated Möbius convolution for the actual von Mangoldt function | The subsequent grouping and bilinear estimates |
+| [WeightedPair](Goldbach19/WeightedPair.lean), [QuarterAtom](Goldbach19/QuarterAtom.lean) and [NarrowCount](Goldbach19/NarrowCount.lean) | The signed pairing eliminates every zeta or log factor at or above the quarter power | `flat_iff_narrow` reduces the count to orders 4 through 40 |
+| [FlatCount](Goldbach19/FlatCount.lean) | ProductCount is equivalent to a count restricted to orders 3 through 40 and the proved width bounds | `products_iff_flat` |
+| [ProductCount](Goldbach19/ProductCount.lean) | CriticalCount is equivalent to a count on long products | `critical_of_products` uses the selected product on the same block |
+| [CriticalCount](Goldbach19/CriticalCount.lean) | Every sufficiently large block exceeding the target satisfies the critical restrictions | `grid_of_critical` uses GRH and the critical count |
+| [GroupTest](Goldbach19/GroupTest.lean), [WidthGap](Goldbach19/WidthGap.lean) and [FiveBlock](Goldbach19/FiveBlock.lean) | A narrow block exceeding the bound must have exactly five large zeta or log factors | Tests on subsets of factors |
+| [FiveCount](Goldbach19/FiveCount.lean) | `narrow_iff_five` reduces the narrow count to the five-factor estimate | Monotone cutoff and positive loss |
+| [FivePrefix](Goldbach19/FivePrefix.lean) and [ExcessTable](Goldbach19/ExcessTable.lean) | An excess forces a dense table on a band of primes | The two shortest large factors determine a prefix threshold |
+| [TrimJoinRetained](Goldbach19/TrimJoinRetained.lean), [LiftGraph](Goldbach19/LiftGraph.lean) and [ActualRetained](Goldbach19/ActualRetained.lean) | Prune the table, select a graph and derive a row inequality | The same observations throughout |
+| [RowPower](Goldbach19/RowPower.lean), [RowContradiction](Goldbach19/RowContradiction.lean) and [FiveTheorem](Goldbach19/FiveTheorem.lean) | The row bound rules out the dense table, proving `five_count` | Monotone cutoff and positive loss, no GRH |
+| [HeathBrown](Goldbach19/HeathBrown.lean#L151) | Exact order-40 truncated Möbius convolution for the actual von Mangoldt function | $Y\ge16$ and $n\le Y$ |
 | [RowFamily](Goldbach19/RowFamily.lean) | Aggregation over denominators and the row exponent in the limit | Rows, five power estimates and the remaining endpoint conditions |
 | [EndpointPowers](Goldbach19/EndpointPowers.lean) | Rational constants and inequalities for the limiting exponents, including the contradiction to a strict excess | The hypotheses on the parameters and the inequalities from the analytic and combinatorial estimates |
 | [PathArithmetic](Goldbach19/PathArithmetic.lean) | Integer arithmetic of prime-labelled paths, primitive products, exact middle numerators and edge residues | The incidence graph and rational approximations |
 | [GraphBounds](Goldbach19/GraphBounds.lean) | Counting pairs of paths through middle vertices of possibly differing degrees | The row graph, selected paths, exclusions and path counts at given endpoints |
 
-For the [two-moment theorem](Goldbach19.lean#L132), read [the exact inputs](../verification/lean/scope.log#L186). The [alternative theorem](Goldbach19.lean#L145) uses [a local bound and a minor-arc fourth moment](../verification/lean/scope.log#L228). The [GRH implication](Goldbach19.lean#L160) proves the local bound and still uses [HighFourth](../verification/lean/scope.log#L351-L362). A [further implication](Goldbach19.lean#L174) replaces that input by [a uniform count on finite samples](../verification/lean/scope.log#L385-L404). The [critical-block implication](Goldbach19.lean#L188) requires this estimate only on [critical blocks](STATUS.md#critical-blocks). The [product implication](Goldbach19.lean#L203) uses [ProductCount](STATUS.md#long-products). It also gives [a two-sided deviation estimate](Goldbach19.lean#L218). The [narrow-product implication](Goldbach19.lean#L268) has an [explicit remaining count](../verification/lean/narrow.log#L47-L59). The [inspection file](checks/NarrowAudit.lean) prints its inputs. See [replaying proof terms](../verification/REPLAY.md) for the separate checker runs.
+## Earlier interfaces
 
-The theorem `CombinedAudit.paper_transfer` uses the explicit sum over positive indices, a real singular series and the exponent $19/8+\varepsilon$. The conclusion concerns the genuine prime-pair exceptional set. The implication has a mathematical hypothesis even when the Lean axiom report lists only standard logical axioms.
-
-The files in [checks](checks) contain extra inspection commands and the source of the integration checks. The current inspection imports all the listed modules together. Project-specific scripts or a private service are unnecessary for the build above.
-
-## Check with a concrete cutoff
-
-[Concrete.lean](checks/Concrete.lean) is a separate inspection file. It verifies a fixed smooth nonincreasing function, identifies the finite polynomials and checks the singular series and the exceptional set against explicit formulas. [The result](../verification/lean/concrete.log#L54-L66) still needs a count. See [the deliberate omission test](../verification/REPLAY.md#removing-the-count) for the precise missing argument. These ten auxiliary theorems are checked by Lean separately from the 338 replay targets.
-
-## Counting multiples of a single point
-
-[Multipliers.lean](Goldbach19/Multipliers.lean) gives a finite determinant proof for §3. Its [nine public results](../verification/lean/multipliers.log) are included among the 338 replay targets. The [new implication](Goldbach19.lean#L241) uses this proof to restrict each zeta and log factor. See [what remains](STATUS.md#individual-factor-lengths).
+In v1.0.0, [`paper_transfer`](Goldbach19.lean#L97) took the mean square as an input. The [two-moment](Goldbach19.lean#L135), [high-value](Goldbach19.lean#L163), [grid](Goldbach19.lean#L177) and [narrow-product](Goldbach19.lean#L270) implications isolate successive steps. The separate [concrete cutoff check](checks/Concrete.lean) spells out the polynomials and assumes a critical count. Omitting that argument tests this particular interface, not the hypotheses of `paper_bounds_of_grh`.
 
 ## Source of the external dependency
 
