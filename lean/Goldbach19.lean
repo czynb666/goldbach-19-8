@@ -42,6 +42,17 @@ import Goldbach19.SampleGrid
 import Goldbach19.FoldedGrid
 import Goldbach19.Denominators
 import Goldbach19.CriticalCount
+import Goldbach19.FactorSupport
+import Goldbach19.FactorTuples
+import Goldbach19.GridParseval
+import Goldbach19.DyadicBoxes
+import Goldbach19.SignedBoxes
+import Goldbach19.PieceSupport
+import Goldbach19.SelectPiece
+import Goldbach19.PieceCoefficients
+import Goldbach19.GridMass
+import Goldbach19.ProductLength
+import Goldbach19.ProductCount
 
 /-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 
@@ -178,6 +189,45 @@ theorem paper_bounds_of_grh_and_critical {ψ : ℝ → ℝ}
       ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
   paper_bounds_of_grh_and_grid hg hψ hm hreg hε
     (ArcChoice.grid_of_critical hg hψ hreg (by positivity) hcrit)
+
+/-- A remaining hypothesis on the long products selected from critical blocks.
+It is equivalent to CriticalCount for this cutoff and positive loss. -/
+theorem paper_bounds_of_grh_and_products {ψ : ℝ → ℝ}
+    (hg : Goldbach19.DirichletGRH) (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) (hreg : ContDiffOn ℝ 1 ψ (Set.Icc 0 1))
+    {ε : ℝ} (hε : 0 < ε) (hprod : Boxes.ProductCount ψ (ε/2)) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
+  paper_bounds_of_grh_and_critical hg hψ hm hreg hε
+    (Boxes.critical_of_products hψ hm (by positivity) hprod)
+
+/-- A consequence for errors of either sign, with no restriction to even n
+or to integers having few representations. -/
+theorem deviations_of_grh_and_products {ψ : ℝ → ℝ}
+    (hg : Goldbach19.DirichletGRH) (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) (hreg : ContDiffOn ℝ 1 ψ (Set.Icc 0 1))
+    {ε : ℝ} (hε : 0 < ε) (hprod : Boxes.ProductCount ψ (ε/2)) :
+    ∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x → ∀ H : ℝ, 0 < H →
+      (((Finset.Ioc ⌊x⌋₊ ⌊2*x⌋₊).filter (fun n =>
+        H < |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n-k)) -
+          (n:ℝ)*singularSeries n|)).card : ℝ) ≤ C * x^(19/8+ε) / H^2 := by
+  obtain ⟨C,hC,h⟩ := (paper_bounds_of_grh_and_products hg hψ hm hreg hε hprod).1
+  refine ⟨C,hC,?_⟩
+  intro x hx H hH
+  apply (le_div_iff₀ (by positivity : 0 < H^2)).mpr
+  rw [← nsmul_eq_mul, ← Finset.sum_const]
+  apply le_trans _ (h x hx)
+  apply le_trans _ (Finset.sum_le_sum_of_subset_of_nonneg
+    (Finset.filter_subset (fun n : ℕ => H < |(∑ k ∈ Finset.Ico 1 n,
+      vonMangoldt k * vonMangoldt (n-k)) - (n:ℝ)*singularSeries n|) _)
+    (fun _ _ _ => sq_nonneg _))
+  apply Finset.sum_le_sum
+  intro n hn
+  exact pow_le_pow_left₀ hH.le (Finset.mem_filter.mp hn).2.le 2
 
 open Goldbach19.GraphBounds
 

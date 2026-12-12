@@ -89,3 +89,25 @@ import Goldbach19
 #check Goldbach19.ArcChoice.critical_of_excess
 #check Goldbach19.ArcChoice.grid_of_critical
 #check CombinedAudit.paper_bounds_of_grh_and_critical
+#check LinnikK3Outside.MinorDivisorBounds.divisor_card_pow_le_rpow
+#print axioms LinnikK3Outside.MinorDivisorBounds.divisor_card_pow_le_rpow
+#print Goldbach19.Boxes.Shape
+#print Goldbach19.Boxes.piece
+#check Goldbach19.Boxes.expand
+#check Goldbach19.Boxes.piece_eq_tuples
+#print Goldbach19.Boxes.length
+#check Goldbach19.Boxes.piece_support
+#check Goldbach19.Boxes.signed_expansion
+#print Goldbach19.Boxes.Large
+#check Goldbach19.Boxes.selected
+#check Goldbach19.Boxes.parseval
+#check Goldbach19.Boxes.block_energy
+#check Goldbach19.Boxes.pairing_energy
+#check Goldbach19.Boxes.coefficient_bound
+#check Goldbach19.Boxes.energy_eventually
+#print Goldbach19.Boxes.ProductBlock
+#print Goldbach19.Boxes.ProductCount
+#check Goldbach19.Boxes.products_of_excess
+#check Goldbach19.Boxes.critical_iff_products
+#check CombinedAudit.paper_bounds_of_grh_and_products
+#check CombinedAudit.deviations_of_grh_and_products

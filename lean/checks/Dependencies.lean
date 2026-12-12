@@ -25,7 +25,10 @@ private def roots : List Name :=
    `Goldbach19.RowFamily.no_excess, `Goldbach19.EndpointPowers.Params.fourth_bound,
    `Goldbach19.ArcChoice.Block.folded, `Goldbach19.ArcChoice.Block.per_denominator,
    `Goldbach19.ArcChoice.critical_of_excess,
-   `CombinedAudit.paper_bounds_of_grh_and_critical]
+   `CombinedAudit.paper_bounds_of_grh_and_critical,
+   `Goldbach19.Boxes.products_of_excess, `Goldbach19.Boxes.critical_iff_products,
+   `CombinedAudit.paper_bounds_of_grh_and_products,
+   `CombinedAudit.deviations_of_grh_and_products]
 
 run_cmd do
   let env ← getEnv

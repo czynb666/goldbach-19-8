@@ -19,6 +19,8 @@ PAPER = ROOT / "paper"
 def sources():
     folder = ROOT / "lean/Conjectures"
     expected = {
+        "Goldbach/LinnikK3GrhOutsideL2Mass/MinorDivisorBounds.lean":
+            "3d10d764b54a2834008f183d469c7aa6026c2ed800b811b309503e1d6e2b8cf3",
         "Goldbach/GrhGoldbachExceptionDensity.lean":
             "cdd98688f629374c4635eb35f2ff636c49e0569a23d755d9e511e1027d73a1f4",
         "Goldbach/KcDeviationGridMeanSquare/ExplicitFormulaL2.lean":
