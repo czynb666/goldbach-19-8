@@ -2,6 +2,8 @@
 
 [Read the manuscript](paper/goldbach-19-8.pdf) · [TeX source](paper/main.tex) · [Lean 4 checks](lean/README.md) · [Reproduction instructions](#reproducing-the-checks)
 
+[中文核读指南](review/READING-zh.md) · [Recheck of v1.0.0](verification/v1/README.md)
+
 **AI tools**  gpt, claude, gemini
 
 **Co-authors with equal standing**, in display order
