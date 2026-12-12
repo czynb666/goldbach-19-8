@@ -2,6 +2,7 @@
 """Reproduce finite checks. Use --paper to rebuild the manuscript with pdfLaTeX."""
 import argparse
 import collections
+import csv
 import hashlib
 import os
 from pathlib import Path
@@ -27,6 +28,15 @@ def sources():
     duplicates = [k for k, v in items.items() if v != 1]
     if not items or duplicates or set(items) != cited:
         raise SystemExit(f"Duplicate {duplicates}, missing {cited-set(items)}, unused {set(items)-cited}")
+    with (PAPER / "anc/references.tsv").open(encoding="utf-8", newline="") as table:
+        rows = list(csv.DictReader(table, delimiter="\t"))
+    if [r["citation_key"] for r in rows] != list(items):
+        raise SystemExit("Bibliography and source index differ in content or order")
+    if [int(r["number"]) for r in rows] != list(range(1, len(items) + 1)):
+        raise SystemExit("Incorrect numbering in the source index")
+    urls = {r["publication_or_record"].lower() for r in rows}
+    if len(urls) != len(items) or not all(r["relevance"] and r["checked_source"] for r in rows):
+        raise SystemExit("Duplicate publication links or missing source notes")
     print(f"Matched all {len(items)} bibliography entries to citations in the text.", flush=True)
 
 

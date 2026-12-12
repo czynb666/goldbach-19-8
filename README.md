@@ -24,6 +24,10 @@ The estimate would imply $O_\varepsilon(X^{3/8+\varepsilon})$ exceptions to bina
 
 **Verification status.** AI systems generated the arguments and the manuscript. The human authors have not checked any part of the proof for mathematical correctness. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. In particular, the Lean result concerning the exceptional set takes the displayed mean-square bound as a hypothesis. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
 
+## Bibliography
+
+The [source index](paper/anc/references.tsv) follows the 56 references in citation order. It gives the publication link, a source consulted and a short explanation of the comparison or method. Four recent works are marked as preprints. The cited exceptional-set bounds address a different quantity from the sum of squared errors in Theorem 1.1.
+
 ## Reproducing the checks
 
 * Run `python3 verify.py` to reproduce the integer and rational test cases with Python's standard library. The [finite test log](verification/finite.log) records the tested ranges.
