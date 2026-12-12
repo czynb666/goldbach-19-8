@@ -176,6 +176,18 @@ $$
 
 The lower bound on $L$ uses $V^2\le X^{3/2+\delta/4}$. The [actual counting premise](Goldbach19/ProductCount.lean#L28) asks for the same uniform bound on $|J|V^4$ only for blocks carrying such a product. [The equivalence](Goldbach19/ProductCount.lean#L82) goes both ways. Neither direction establishes either count. The [proof of the implication](../verification/lean/dependencies.log#L997-L1176) uses the selection and the grid energy estimates. With this premise, [the last theorem](Goldbach19.lean#L210) bounds the number of absolute errors above any $H>0$ by $C X^{19/8+\varepsilon}/H^2$.
 
+## Counting multipliers
+
+The folded count fixes a multiplier and varies the point. For the other direction, [count_hits](checks/Multipliers.lean#L178) fixes a point $x$ on the circle. Put $S=\{1\le m\le M : \|mx\|\le s\}$ for positive $M,s$, where the norm is distance to the nearest integer. For $Y\ge0$, suppose $m+Y\|mx\|\ge H>0$ for all $m\in S$. Then
+
+$$
+|S|\le 10Ms+4(M+Ys)/H.
+$$
+
+For nonempty $S$, write $e_m$ for the signed displacement of $mx$ from the nearest integer. Minimize $G=qs+M|e_q|$ over $q\in S$. The determinant $qe_m-me_q$ is integral and belongs to $[-G,G]$. Distinct multipliers with equal determinant differ by at least $q$, since a smaller difference would itself be a hit of lower cost. Their projected coordinates $ms+M e_m$ for $e_q\ge0$ and $ms-M e_m$ for $e_q<0$ lie in $[-Ms,2Ms]$ and are $G$-separated. Counting both the integers and the points over each one gives $|S|G\le(2G+1)(G+3Ms)$. Now use $G\le2Ms$, $H\le M+Ys$ and $MsH\le(M+Ys)G$.
+
+At a [critical observation](checks/Multipliers.lean#L223-L244) take $Y=4X$, $M\le Y$. The given point belongs to its own folded set at radius $\|mx\|$. Its contribution yields $H=V^2/(X^{\delta/4}Y)$. This [separate Lean check](../verification/lean/multipliers.log) does not supply the bilinear estimate or ProductCount.
+
 ## A fixed smooth cutoff
 
 [Concrete.lean](checks/Concrete.lean) instantiates the result with $\psi(x)=\operatorname{smoothTransition}(2-2x)$. The transition in Mathlib is smooth, nondecreasing, zero up to 0 and one from 1 onward. Lean verifies all the required cutoff properties. [The inspection](../verification/lean/concrete.log#L1-L54) uses finite polynomials on $0\le n<4X$. The zero terms vanish, and the endpoint $4X$ has zero weight. It also expresses the singular series as the real part of the positive-phase sum and identifies the exceptional set with even integers $4\le n\le X$ admitting no two-prime representation.

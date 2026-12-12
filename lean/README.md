@@ -13,6 +13,7 @@ lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 c
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Dependencies.lean
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Concrete.lean
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/CheckAtFive.lean
+lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Multipliers.lean
 ```
 
 The inspection files report the axioms of selected declarations and show [the precise hypotheses](../verification/lean/scope.log). The import graph is rooted at [Goldbach19.lean](Goldbach19.lean).
@@ -71,6 +72,10 @@ The files in [checks](checks) contain extra inspection commands and the source o
 ## Check with a concrete cutoff
 
 [Concrete.lean](checks/Concrete.lean) is a separate inspection file. It verifies a fixed smooth nonincreasing function, identifies the finite polynomials and checks the singular series and the exceptional set against explicit formulas. [The result](../verification/lean/concrete.log#L54-L66) still needs a count. See [the deliberate omission test](../verification/REPLAY.md#removing-the-count) for the precise missing argument. These ten auxiliary theorems are checked by Lean separately from the 251 replay targets.
+
+## Counting multiples of a single point
+
+[Multipliers.lean](checks/Multipliers.lean) gives a finite determinant proof for the second count in the collision argument of §3. The [nine public results](../verification/lean/multipliers.log) in this auxiliary file are checked separately from the 251 replay targets. The main implication does not depend on this file. See [the precise bound](STATUS.md#counting-multipliers).
 
 ## Source of the external dependency
 
