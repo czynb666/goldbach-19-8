@@ -1,11 +1,12 @@
 import Goldbach19.GoldbachTransfer
+import Goldbach19.FourierTransfer
 import Goldbach19.EndpointPowers
 import Goldbach19.PathArithmetic
 import Goldbach19.GraphBounds
 
-/-! Matching conventions and interfaces across the four modules. -/
+/-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 
-/-! Checks relating the notation of the four modules to the stated inputs. -/
+/-! Checks relating the notation of the original four modules to the stated inputs. -/
 namespace CombinedAudit
 open ArithmeticFunction GoldbachDensityTransfer Goldbach19
 

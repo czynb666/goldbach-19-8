@@ -312,6 +312,8 @@ theorem no_excess {vertices edges paths z t : ℝ}
   have hz := (p.rich_pairs hV hE hP hD).1
   linarith only [p.row_formula z t, p.row_strict ht htz hz hs, hR, hP]
 
+/-- A numerical inequality for limiting exponents only. The parameters and row
+comparisons are inputs. This result does not bound an integral or a sum. -/
 theorem fourth_bound {z t : ℝ} (ht : 6 / 5 ≤ t) (htz : t ≤ z) (hz : z ≤ p.zStar)
     (hR : 0 ≤ p.row z t) :
     p.fourth ≤ 19 / 4 ∧ p.fourth / 2 ≤ 19 / 8 := by
