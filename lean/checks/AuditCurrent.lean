@@ -168,3 +168,15 @@ import Goldbach19
 #print axioms Goldbach19.Damped.short_error_lipschitz
 #print axioms Goldbach19.Damped.short_error
 #print axioms CombinedAudit.paper_bounds_of_grh_and_high
+#print axioms Goldbach19.ExtendedModel.prime_energy_log
+#print axioms Goldbach19.ArcChoice.kernel_outside
+#print axioms Goldbach19.ArcChoice.high_avoids_all
+#print axioms Goldbach19.ArcChoice.high_dominant
+#print axioms Goldbach19.Levels.sum_fourth
+#print axioms Goldbach19.Levels.bands
+#print axioms Goldbach19.ArcChoice.integrate_samples
+#print axioms Goldbach19.ArcChoice.level_bound
+#print axioms Goldbach19.ArcChoice.high_of_grid
+#print axioms Goldbach19.ArcChoice.Block.separated
+#print axioms Goldbach19.ArcChoice.Block.comparison
+#print axioms CombinedAudit.paper_bounds_of_grh_and_grid

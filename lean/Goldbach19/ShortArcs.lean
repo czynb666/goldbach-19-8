@@ -93,7 +93,7 @@ theorem finite_mixed (hψ : Cutoff ψ) (hm : AntitoneOn ψ (Set.Ici 0)) (hx : 0 
 def Short (X : ℕ) (j : ℕ × ℕ) (t : AddCircle (1 : ℝ)) : Prop :=
   (j.1 : ℝ) ≤ (X : ℝ) ^ (1/3 : ℝ) ∧ cost j t ≤ (X : ℝ) ^ (-2/3 : ℝ)
 
-private theorem kernel_outside (hψ : Cutoff ψ) (hm : AntitoneOn ψ (Set.Ici 0)) (hx : 0 < X)
+theorem kernel_outside (hψ : Cutoff ψ) (hm : AntitoneOn ψ (Set.Ici 0)) (hx : 0 < X)
     {j : ℕ × ℕ} {t : AddCircle (1 : ℝ)} (hout : ¬ Short X j t) :
     ‖positiveFrequencySeries (weights ψ X) (t - (arcCenter j : AddCircle (1 : ℝ)))‖ ≤
       4 * (j.1 : ℝ) * (X : ℝ) ^ (2/3 : ℝ) := by

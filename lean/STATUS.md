@@ -1,6 +1,6 @@
 # What remains to prove in Lean
 
-**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [combined theorem](Goldbach19.lean#L127) takes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$, and one [additional fourth-moment bound](../verification/lean/scope.log#L351-L362). The missing argument must supply that bound for a suitable cutoff.
+**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [combined theorem](Goldbach19.lean#L131) takes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$, and one [additional fourth-moment bound](../verification/lean/scope.log#L351-L362). The missing argument must supply that bound for a suitable cutoff.
 
 ## The original implication and the unrestricted Fourier transfer
 
@@ -58,7 +58,7 @@ For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count 
 
 ## Fixed cells and real scales
 
-The [two-moment theorem](Goldbach19.lean#L99) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
+The [two-moment theorem](Goldbach19.lean#L103) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
 
 1. [ArcChoice](Goldbach19/ArcChoice.lean) chooses a reduced fraction $a/q$ with $1\le q\le Q=\lfloor\sqrt{4X}\rfloor$ minimizing $q|\beta|$, where $\beta$ is the signed circular displacement. A tie is resolved by minimizing $\beta$, then by a fixed enumeration. The map is measurable. The chosen label satisfies $q|\beta|\le 1/(Q+1)$ and every other label satisfies $q|\beta|\ge 1/(2Q)$. These geometric inequalities are verified separately. Identifying the selection point for point with the paper's mediant convention has not been formalized.
 2. [FiniteCells](Goldbach19/FiniteCells.lean) proves square integrability of $D^2,MD,M^2-G$ for every finite measurable partition. The original [three estimates](Goldbach19/ArcChoice.lean#L133) ask for numerical bounds at the same scales. The structure named Cutoff fixes just two constant ranges of the weight. The new theorem adds monotonicity on the nonnegative half-line, as in the paper.
@@ -84,7 +84,7 @@ $$
 
 ## The short arcs and the remaining fourth moment
 
-Write $H=X^{65/96}$. The [two local conditions](../verification/lean/scope.log#L228-L254) enter [an intermediate theorem](Goldbach19.lean#L112). A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$. For $X>4096$ any short label is necessarily the selected one.
+Write $H=X^{65/96}$. The [two local conditions](../verification/lean/scope.log#L228-L254) enter [an intermediate theorem](Goldbach19.lean#L116). A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$. For $X>4096$ any short label is necessarily the selected one.
 
 * **ShortError is proved under GRH** for the cutoff used here. It gives $|D(t)|\ll H$ when the selected label is short. The proof needs only Lipschitz continuity on $[0,1]$ in addition to the two constant ranges.
 * **HighFourth remains a hypothesis.** For each $\varepsilon>0$ the required bound is $\int_E |S|^4\ll_\varepsilon X^{19/8+\varepsilon}$ for all sufficiently large integer $X$. Here $E$ consists of points where $|S|>H$ and no reduced label of order at most $Q$ is short. The set depends only on the prime sum and explicit rational distances.
@@ -109,6 +109,35 @@ The [printed types](../verification/lean/scope.log#L298-L362) and [dependency tr
 
 [ShortArcs](Goldbach19/ShortArcs.lean) proves $|M|\ll H$ outside the short arcs. Choose $B\ge H$ dominating the two pointwise bounds. Then $\min(|D|,|M|)\le B$, so $|MD|^2\le2(|D|^4+B^2|S|^2)$. At $|D|>2B$ one must have $t\in E$ and $|D|\le2|S|$. At all other points $|D|^4\le8B^2(|S|^2+|M|^2)$. [HighMinor](Goldbach19/HighMinor.lean) integrates these estimates using the checked second moments of [the prime sum](Goldbach19/PrimeEnergy.lean) and [the model](Goldbach19/LocalEnergy.lean). The exponents meet exactly at $2(65/96)+1+1/48=19/8$. This suffices for the mean square. The sharper estimate for the mixed term in §7 is a separate question.
 
+## A sufficient count on finite samples
+
+[The grid theorem](Goldbach19.lean#L145) replaces HighFourth by [GridCount](../verification/lean/scope.log#L385-L404). **The count is still a hypothesis.** Take $\delta=\varepsilon/2$. For every sufficiently large integer $X$, choose any shift $t$ on the circle and consider
+
+$$
+x_j=t+\frac{j}{4X}\pmod 1,\qquad 0\le j<4X .
+$$
+
+Use one set $J$ of indices, a positive $V$ and $P\ge1$. For every $j$ in $J$, require the following properties.
+
+1. $V\le |S(x_j)|<2V$ and $|S(x_j)|>X^{11/16+\delta/2}$.
+2. The denominator $q_j$ of the selected centre of order $Q$ satisfies $P\le q_j<2P$.
+3. For **every** reduced fraction $a/q$ with $1\le q\le4X$ and $0\le a<q$, the corresponding main term $M_{q,a}(x_j)=\mu(q)T(x_j-a/q)/\varphi(q)$ satisfies $2|M_{q,a}(x_j)|\le |S(x_j)|$.
+
+The missing estimate, uniform in the shift, the subset and the two ranges, is
+
+$$
+\#J\, V^4 \le K_{\psi,\delta}\,(4X) X^{19/8+\delta}.
+$$
+
+The grid spacing is $1/(4X)$ even across the seam. For each of those fractions, every discrepancy on the same set lies between $V/2$ inclusive and $3V$ exclusive in absolute value. [Lean proves both facts](Goldbach19/GridGeometry.lean). They describe the geometry available for proving the count. The implication from the count to the integral uses the following separate steps.
+
+* [AllModels](Goldbach19/AllModels.lean) shows that all points of $E$ satisfy property 3 for large $X$. The kernel bound and $q/\varphi(q)\ll q^{1/192}$ give $|M_{q,a}|\ll X^{2/3+1/192}$ simultaneously. The exponent is smaller than $65/96$ by $1/192$. The eventual quantifier is essential. The [finite example at $X=4097$](../verification/stress/README.md#why-model-dominance-has-no-cutoff-at-4096) gives a point of $E$ that fails property 3. This example is checked separately from the Lean proof.
+* [PrimeEnergy](Goldbach19/PrimeEnergy.lean) gives $\int |S|^2\le4X\log^2(4X)$. The points at or below the height threshold in property 1 therefore contribute at most $4 X^{19/8+\delta}\log^2(4X)$ to the fourth moment.
+* [Levels](Goldbach19/Levels.lean) groups the remaining points by comparable denominators, at a cost of at most $1+\log(4X)/\log 2$. For the heights, remove the interval $[V,2V)$ starting at the current minimum $V$. Every remaining height is at least $2V$, so the count bound for all heights above $V$ costs at most twice the bound for an individual interval. Removing a single minimum at a time then bounds the fourth moment by that bound times the harmonic number of the sample size.
+* [GridCount](Goldbach19/GridCount.lean) integrates over the shift. Translation invariance gives $4X$ copies of the integral on the retained set. Dividing by $4X$ cancels the sampling factor. The two logarithms are absorbed by $X^{\varepsilon/2}$. The [checked implication](../verification/lean/scope.log#L433-L447) follows by applying the GRH theorem above. The [dependency trace](../verification/lean/dependencies.log#L400-L524) records the actual proof chain.
+
+[Exact tests with synthetic heights](../verification/stress/blocks.py) illustrate the half-open intervals, ties and the shift average. A proof of the count must use the arithmetic of the prime sum.
+
 ## Missing analytic and combinatorial steps
 
 | Paper | What the Lean project still needs |
@@ -117,7 +146,7 @@ The [printed types](../verification/lean/scope.log#L298-L362) and [dependency tr
 | §§3–4 | Pass from the finite identity to the decomposition with common coefficients. Prove the bilinear bound, grouping, prime extraction and sample estimates on that same set. |
 | §§5–6 | Produce a graph from those actual incidences. Supply the degree, lattice, rational approximation and path multiplicity bounds for that graph. Verify the five estimates and the remaining limiting inequalities on a common sequence of scales. |
 | Proposition 6.2 | Deduce the integral fourth-moment estimate for the Farey discrepancy from the preceding argument. |
-| §7 | Prove the mixed estimate for the same partition, or prove HighFourth for the GRH route above. |
+| §7 | Prove the mixed estimate for the same partition, or prove HighFourth directly or via GridCount. |
 
 In particular, [EndpointPowers.Params.fourth_bound](Goldbach19/EndpointPowers.lean#L317) concerns a real-valued expression in the limiting exponents. Its input includes a comparison on a row. No function on the circle occurs in its conclusion. [PathArithmetic](Goldbach19/PathArithmetic.lean) and [GraphBounds](Goldbach19/GraphBounds.lean) prove integer and finite graph lemmas under their own hypotheses. They are not used to prove the existence of the functions or estimates in `HasFourierBounds`.
 
