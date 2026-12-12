@@ -32,6 +32,22 @@ The two Lean checker builds use the Lean kernel. The four runs include two other
 
 In a disposable copy only, the script replaces the proof value of `CombinedAudit.paper_bounds_of_grh_and_critical` with the index of its proposition. It requires exit 1 and a kernel declaration type mismatch naming that theorem. [Both checks](lean/negative.log) rejected the altered proof. Lean4Lean also emitted a PANIC diagnostic while formatting the intentional failure. Its output still reported the designated type mismatch. The log retains the relevant diagnostic lines and omits the backtrace. The original export and source files were unchanged.
 
+## Removing the count
+
+This is a source-level test of [an auxiliary check](../lean/checks/Concrete.lean). Build the main module first and run the following from the lean directory. The first invocation should succeed. The second should stop at the missing argument to the translation lemma. The temporary copy omits the count from the hypotheses, leaves a placeholder where the proof uses it, and drops the inspection commands after the theorem.
+
+~~~sh
+lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Concrete.lean
+workdir=$(mktemp -d)
+sed -e 's/ (hcount : count (ε\/2)) :/ :/' \
+    -e 's/hε (translate hcount)/hε (translate ?_)/' \
+    -e '/^#print ψ/,$d' checks/Concrete.lean > "$workdir/ConcreteWithoutCount.lean"
+echo 'end Concrete' >> "$workdir/ConcreteWithoutCount.lean"
+lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 "$workdir/ConcreteWithoutCount.lean"
+~~~
+
+Compare the [accepted theorem](lean/concrete.log#L54-L76) with the [expected error](lean/without-count.log). The recorded run used a temporary file under .lake. The unsolved goal is the same finite count at half the requested loss. This tests the premises of the displayed derivation, with no claim about other possible proofs.
+
 ## Scope
 
 The [dependency inspection](../lean/checks/Dependencies.lean) follows references in the types and bodies of the project's compiled declarations, traversing helpers and showing which of the 209 named theorems are reached. It stops at external modules. This explains, for example, why the graph results and distance bounds can each be valid while their analytic application remains open. The [frequency-five example](../lean/checks/CheckAtFive.lean) gives a separate, concrete test of which coefficient the model theorem controls.

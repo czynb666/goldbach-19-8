@@ -61,6 +61,8 @@ $$
 
 [最窄的充分条件](../verification/lean/scope.log#L589-L634)仍须证明临界区块的统一计数界。此时 $P$ 和 $|J|$ 都严格大于 $X^{3/8+\delta/2}$，$PV^2>X^{15/8+3\delta/4}$，$V^2\le X^{3/2+\delta/4}$。所有折叠界还必须同时成立，允许把常数和对数换成 $X^{\delta/4}$。请从这一批实际点出发，检查第 3–6 节能否补上这一步。第 6 节末的指数运算在闭边界上允许等号，不能直接去掉 $\varepsilon$。
 
+可先看[具体截断函数核查](../verification/lean/concrete.log)。此处取 $\psi(x)=\operatorname{smoothTransition}(2-2x)$，把主项和素数和写成有限多项式，并把例外集直接写成不存在两个素数表示的偶数集。第 54 行证明该固定权下两种计数前提等价。第 55–66 行展示实际推论。临时删去计数前提后，[Lean 恰好留下一个计数目标](../verification/lean/without-count.log)。这一步可以用来区分条件推论和主定理的完整证明。
+
 Lean 已证明整数尺度到实尺度的覆盖。直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。[依赖清单](../verification/lean/dependencies.log#L759-L893)显示，图计数与实际素数和之间的环节仍缺证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
 
 复核 v1.0.0 时，可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。

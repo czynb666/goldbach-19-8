@@ -28,6 +28,8 @@ The estimate would imply $O_\varepsilon(X^{3/8+\varepsilon})$ exceptions to bina
 
 For the smooth nonincreasing cutoff, Lean proves the [short-arc estimate](lean/Goldbach19/DampedShort.lean), the model coefficient and extension bounds, and a [folded count](lean/Goldbach19/FoldedGrid.lean) on every translate of the same grid. It [excludes noncritical blocks](lean/Goldbach19/CriticalCount.lean#L99) using these estimates. See [the remaining argument](lean/STATUS.md#critical-blocks) and [the actual proof dependencies](verification/lean/dependencies.log#L759-L893).
 
+[An explicit check](verification/lean/concrete.log#L1-L66) fixes a smooth cutoff and writes both the prime sum and the principal term as finite polynomials. Removing the count from this proof leaves [exactly one missing argument](verification/lean/without-count.log).
+
 **Verification status.** AI systems generated the arguments and the manuscript. The human authors have not checked any part of the proof for mathematical correctness. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. The original exceptional-set implication assumes the displayed mean-square bound. Lean proves the Fourier transfer from four analytic bounds. With unrestricted witnesses their existence is [equivalent to the original hypothesis](lean/Goldbach19/FourierScope.lean) up to constants. Lean also checks the finite Heath-Brown identity, the aggregation of row counts and the Fourier coefficients of the extended model. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
 
 ## Bibliography

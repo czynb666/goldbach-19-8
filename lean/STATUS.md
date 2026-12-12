@@ -162,6 +162,12 @@ For fixed $\delta>0$ and sufficiently large $X$, let $D=X^{3/2+\delta/4}$. Absor
 
 These conditions define [Critical](Goldbach19/CriticalCount.lean#L13). They impose no assumption that the block exceeds the target. The remaining task is a uniform bound $|J|V^4\le K(4X)X^{19/8+\delta}$ on blocks satisfying those conditions. The [final implication](../verification/lean/scope.log#L622-L634) uses this hypothesis through [grid_of_critical](Goldbach19/CriticalCount.lean#L130), GridCount and HighFourth. The [dependency traversal](../verification/lean/dependencies.log#L759-L893) includes the new folded estimate. The theorem on limiting exponents has yet to be connected to these blocks.
 
+## A fixed smooth cutoff
+
+[Concrete.lean](checks/Concrete.lean) instantiates the result with $\psi(x)=\operatorname{smoothTransition}(2-2x)$. The transition in Mathlib is smooth, nondecreasing, zero up to 0 and one from 1 onward. Lean verifies all the required cutoff properties. [The inspection](../verification/lean/concrete.log#L1-L54) uses finite polynomials on $0\le n<4X$. The zero terms vanish, and the endpoint $4X$ has zero weight. It also expresses the singular series as the real part of the positive-phase sum and identifies the exceptional set with even integers $4\le n\le X$ admitting no two-prime representation.
+
+For this cutoff, [count_iff](checks/Concrete.lean#L118) proves the equivalence of the explicit finite count and CriticalCount. [check_bounds](checks/Concrete.lean#L136) displays the primitive-character zero hypothesis, $\varepsilon>0$ and the explicit count at $\varepsilon/2$. No construction of the weight is left to the reader. Omitting the last argument gives the [unfilled goal](../verification/lean/without-count.log). This identifies the dependency of this particular proof. It says nothing about whether a proof of the count can be found.
+
 ## Missing analytic and combinatorial steps
 
 | Paper | What the Lean project still needs |

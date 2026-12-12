@@ -11,6 +11,7 @@ lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 G
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/AuditCurrent.lean
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Scope.lean
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Dependencies.lean
+lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Concrete.lean
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/CheckAtFive.lean
 ```
 
@@ -60,6 +61,10 @@ For the [two-moment theorem](Goldbach19.lean#L113), read [the exact inputs](../v
 The theorem `CombinedAudit.paper_transfer` uses the explicit sum over positive indices, a real singular series and the exponent $19/8+\varepsilon$. The conclusion concerns the genuine prime-pair exceptional set. The implication has a mathematical hypothesis even when the Lean axiom report lists only standard logical axioms.
 
 The files in [checks](checks) contain extra inspection commands and the source of the integration checks. The current inspection imports all the listed modules together. Project-specific scripts or a private service are unnecessary for the build above.
+
+## Check with a concrete cutoff
+
+[Concrete.lean](checks/Concrete.lean) is a separate inspection file. It verifies a fixed smooth nonincreasing function, identifies the finite polynomials and checks the singular series and the exceptional set against explicit formulas. [The result](../verification/lean/concrete.log#L54-L66) still needs a count. See [the deliberate omission test](../verification/REPLAY.md#removing-the-count) for the precise missing argument. These ten auxiliary theorems are checked by Lean separately from the 209 replay targets.
 
 ## Source of the external dependency
 
