@@ -55,6 +55,10 @@ The inspection files report the axioms of selected declarations and show [the pr
 | [SignedBoxes](Goldbach19/SignedBoxes.lean) and [SelectPiece](Goldbach19/SelectPiece.lean) | A large product paired on the same samples and phases | Nonempty block at scale X at least 4 |
 | [GridParseval](Goldbach19/GridParseval.lean) and [GridMass](Goldbach19/GridMass.lean) | Exact discrete Parseval on the translated grid and two energy estimates | Cutoff hypotheses for the prime estimate |
 | [PieceCoefficients](Goldbach19/PieceCoefficients.lean) and [ProductLength](Goldbach19/ProductLength.lean) | Uniform coefficient and energy bounds at any positive power loss | Cutoff and block hypotheses for the energy estimate |
+| [Multipliers](Goldbach19/Multipliers.lean) and [CapSum](Goldbach19/CapSum.lean) | Determinant spacing and geometric sums on the original circle | The single-point estimate uses the folded bound |
+| [FlatAbel](Goldbach19/FlatAbel.lean), [FlatAtom](Goldbach19/FlatAtom.lean) and [Rectangle](Goldbach19/Rectangle.lean) | Sum first over the selected zeta or log variable | The original cutoff remains on the full product |
+| [FlatProduct](Goldbach19/FlatProduct.lean) and [FlatLength](Goldbach19/FlatLength.lean) | For each such factor of width $W$, $WV\le LX^\eta$ for every positive loss and $X$ large enough | The threshold is uniform over the products |
+| [FlatCount](Goldbach19/FlatCount.lean) | ProductCount is equivalent to a count restricted to orders 3 through 40 and the proved width bounds | FlatCount remains open |
 | [ProductCount](Goldbach19/ProductCount.lean) | CriticalCount is equivalent to a count on long products | The count itself is open |
 | [CriticalCount](Goldbach19/CriticalCount.lean) | Every sufficiently large block exceeding the target satisfies the critical restrictions | CriticalCount is an extra hypothesis only for the deduction of GridCount |
 | [HeathBrown](Goldbach19/HeathBrown.lean) | Exact order-40 truncated Möbius convolution for the actual von Mangoldt function | The subsequent grouping and bilinear estimates |
@@ -63,7 +67,7 @@ The inspection files report the axioms of selected declarations and show [the pr
 | [PathArithmetic](Goldbach19/PathArithmetic.lean) | Integer arithmetic of prime-labelled paths, primitive products, exact middle numerators and edge residues | The incidence graph and rational approximations |
 | [GraphBounds](Goldbach19/GraphBounds.lean) | Counting pairs of paths through middle vertices of possibly differing degrees | The row graph, selected paths, exclusions and path counts at given endpoints |
 
-For the [two-moment theorem](Goldbach19.lean#L124), read [the exact inputs](../verification/lean/scope.log#L186). The [alternative theorem](Goldbach19.lean#L137) uses [a local bound and a minor-arc fourth moment](../verification/lean/scope.log#L228). The [GRH implication](Goldbach19.lean#L152) proves the local bound and still uses [HighFourth](../verification/lean/scope.log#L351-L362). A [further implication](Goldbach19.lean#L166) replaces that input by [a uniform count on finite samples](../verification/lean/scope.log#L385-L404). The [critical-block implication](Goldbach19.lean#L180) requires this estimate only on [critical blocks](STATUS.md#critical-blocks). The [product implication](Goldbach19.lean#L195) uses [ProductCount](STATUS.md#long-products). It also gives [a two-sided deviation estimate](Goldbach19.lean#L210). See [replaying proof terms](../verification/REPLAY.md) for the separate checker runs.
+For the [two-moment theorem](Goldbach19.lean#L132), read [the exact inputs](../verification/lean/scope.log#L186). The [alternative theorem](Goldbach19.lean#L145) uses [a local bound and a minor-arc fourth moment](../verification/lean/scope.log#L228). The [GRH implication](Goldbach19.lean#L160) proves the local bound and still uses [HighFourth](../verification/lean/scope.log#L351-L362). A [further implication](Goldbach19.lean#L174) replaces that input by [a uniform count on finite samples](../verification/lean/scope.log#L385-L404). The [critical-block implication](Goldbach19.lean#L188) requires this estimate only on [critical blocks](STATUS.md#critical-blocks). The [product implication](Goldbach19.lean#L203) uses [ProductCount](STATUS.md#long-products). It also gives [a two-sided deviation estimate](Goldbach19.lean#L218). See [replaying proof terms](../verification/REPLAY.md) for the separate checker runs.
 
 The theorem `CombinedAudit.paper_transfer` uses the explicit sum over positive indices, a real singular series and the exponent $19/8+\varepsilon$. The conclusion concerns the genuine prime-pair exceptional set. The implication has a mathematical hypothesis even when the Lean axiom report lists only standard logical axioms.
 
@@ -71,11 +75,11 @@ The files in [checks](checks) contain extra inspection commands and the source o
 
 ## Check with a concrete cutoff
 
-[Concrete.lean](checks/Concrete.lean) is a separate inspection file. It verifies a fixed smooth nonincreasing function, identifies the finite polynomials and checks the singular series and the exceptional set against explicit formulas. [The result](../verification/lean/concrete.log#L54-L66) still needs a count. See [the deliberate omission test](../verification/REPLAY.md#removing-the-count) for the precise missing argument. These ten auxiliary theorems are checked by Lean separately from the 251 replay targets.
+[Concrete.lean](checks/Concrete.lean) is a separate inspection file. It verifies a fixed smooth nonincreasing function, identifies the finite polynomials and checks the singular series and the exceptional set against explicit formulas. [The result](../verification/lean/concrete.log#L54-L66) still needs a count. See [the deliberate omission test](../verification/REPLAY.md#removing-the-count) for the precise missing argument. These ten auxiliary theorems are checked by Lean separately from the 290 replay targets.
 
 ## Counting multiples of a single point
 
-[Multipliers.lean](checks/Multipliers.lean) gives a finite determinant proof for the second count in the collision argument of §3. The [nine public results](../verification/lean/multipliers.log) in this auxiliary file are checked separately from the 251 replay targets. The main implication does not depend on this file. See [the precise bound](STATUS.md#counting-multipliers).
+[Multipliers.lean](Goldbach19/Multipliers.lean) gives a finite determinant proof for §3. Its [nine public results](../verification/lean/multipliers.log) are included among the 290 replay targets. The [new implication](Goldbach19.lean#L241) uses this proof to restrict each zeta and log factor. See [what remains](STATUS.md#individual-factor-lengths).
 
 ## Source of the external dependency
 

@@ -1,6 +1,6 @@
 # What remains to prove in Lean
 
-**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [most restricted implication](Goldbach19.lean#L195) assumes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$ and [ProductCount](../verification/lean/scope.log#L703-L735) at $\delta=\varepsilon/2$. This last hypothesis is open. The bounds for all noncritical blocks follow from the proved estimates.
+**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [most restricted implication](Goldbach19.lean#L241) assumes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$ and [FlatCount](../verification/lean/scope.log#L863-L898) at $\delta=\varepsilon/2$. This last hypothesis is open. The bounds for all noncritical blocks follow from the proved estimates.
 
 ## The original implication and the unrestricted Fourier transfer
 
@@ -58,7 +58,7 @@ For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count 
 
 ## Fixed cells and real scales
 
-The [two-moment theorem](Goldbach19.lean#L124) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
+The [two-moment theorem](Goldbach19.lean#L132) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
 
 1. [ArcChoice](Goldbach19/ArcChoice.lean) chooses a reduced fraction $a/q$ with $1\le q\le Q=\lfloor\sqrt{4X}\rfloor$ minimizing $q|\beta|$, where $\beta$ is the signed circular displacement. A tie is resolved by minimizing $\beta$, then by a fixed enumeration. The map is measurable. The chosen label satisfies $q|\beta|\le 1/(Q+1)$ and every other label satisfies $q|\beta|\ge 1/(2Q)$. These geometric inequalities are verified separately. Identifying the selection point for point with the paper's mediant convention has not been formalized.
 2. [FiniteCells](Goldbach19/FiniteCells.lean) proves square integrability of $D^2,MD,M^2-G$ for every finite measurable partition. The original [three estimates](Goldbach19/ArcChoice.lean#L133) ask for numerical bounds at the same scales. The structure named Cutoff fixes just two constant ranges of the weight. The new theorem adds monotonicity on the nonnegative half-line, as in the paper.
@@ -84,7 +84,7 @@ $$
 
 ## The short arcs and the remaining fourth moment
 
-Write $H=X^{65/96}$. The [two local conditions](../verification/lean/scope.log#L228-L254) enter [an intermediate theorem](Goldbach19.lean#L137). A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$. For $X>4096$ any short label is necessarily the selected one.
+Write $H=X^{65/96}$. The [two local conditions](../verification/lean/scope.log#L228-L254) enter [an intermediate theorem](Goldbach19.lean#L145). A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$. For $X>4096$ any short label is necessarily the selected one.
 
 * **ShortError is proved under GRH** for the cutoff used here. It gives $|D(t)|\ll H$ when the selected label is short. The proof needs only Lipschitz continuity on $[0,1]$ in addition to the two constant ranges.
 * **HighFourth remains a hypothesis.** For each $\varepsilon>0$ the required bound is $\int_E |S|^4\ll_\varepsilon X^{19/8+\varepsilon}$ for all sufficiently large integer $X$. Here $E$ consists of points where $|S|>H$ and no reduced label of order at most $Q$ is short. The set depends only on the prime sum and explicit rational distances.
@@ -111,7 +111,7 @@ The [printed types](../verification/lean/scope.log#L298-L362) and [dependency tr
 
 ## A sufficient count on finite samples
 
-[The grid theorem](Goldbach19.lean#L166) replaces HighFourth by [GridCount](../verification/lean/scope.log#L385-L404). **The count is still a hypothesis.** Take $\delta=\varepsilon/2$. For every sufficiently large integer $X$, choose any shift $t$ on the circle and consider
+[The grid theorem](Goldbach19.lean#L174) replaces HighFourth by [GridCount](../verification/lean/scope.log#L385-L404). **The count is still a hypothesis.** Take $\delta=\varepsilon/2$. For every sufficiently large integer $X$, choose any shift $t$ on the circle and consider
 
 $$
 x_j=t+\frac{j}{4X}\pmod 1,\qquad 0\le j<4X .
@@ -160,7 +160,7 @@ For fixed $\delta>0$ and sufficiently large $X$, let $D=X^{3/2+\delta/4}$. Absor
 * $PV^2>X^{15/8+3\delta/4}$ and $V^2\le D$.
 * The folded bound holds for all $q,T$ above with $X^{\delta/4}$ in place of $C_\psi\log^4(3Y)$.
 
-These conditions define [Critical](Goldbach19/CriticalCount.lean#L13). They impose no assumption that the block exceeds the target. The remaining task is a uniform bound $|J|V^4\le K(4X)X^{19/8+\delta}$ on blocks satisfying those conditions. The [final implication](../verification/lean/scope.log#L622-L634) uses this hypothesis through [grid_of_critical](Goldbach19/CriticalCount.lean#L130), GridCount and HighFourth. The [dependency traversal](../verification/lean/dependencies.log#L997-L1176) includes the new folded estimate. The theorem on limiting exponents has yet to be connected to these blocks.
+These conditions define [Critical](Goldbach19/CriticalCount.lean#L13). They impose no assumption that the block exceeds the target. The remaining task is a uniform bound $|J|V^4\le K(4X)X^{19/8+\delta}$ on blocks satisfying those conditions. The [final implication](../verification/lean/scope.log#L622-L634) uses this hypothesis through [grid_of_critical](Goldbach19/CriticalCount.lean#L130), GridCount and HighFourth. The [dependency traversal](../verification/lean/dependencies.log#L999-L1179) includes the new folded estimate. The theorem on limiting exponents has yet to be connected to these blocks.
 
 ## Long products
 
@@ -174,11 +174,11 @@ $$
 LV^2>X^{19/8+\delta/2},\qquad X^{7/8+\delta/4}<L<4X.
 $$
 
-The lower bound on $L$ uses $V^2\le X^{3/2+\delta/4}$. The [actual counting premise](Goldbach19/ProductCount.lean#L28) asks for the same uniform bound on $|J|V^4$ only for blocks carrying such a product. [The equivalence](Goldbach19/ProductCount.lean#L82) goes both ways. Neither direction establishes either count. The [proof of the implication](../verification/lean/dependencies.log#L997-L1176) uses the selection and the grid energy estimates. With this premise, [the last theorem](Goldbach19.lean#L210) bounds the number of absolute errors above any $H>0$ by $C X^{19/8+\varepsilon}/H^2$.
+The lower bound on $L$ uses $V^2\le X^{3/2+\delta/4}$. The [actual counting premise](Goldbach19/ProductCount.lean#L28) asks for the same uniform bound on $|J|V^4$ only for blocks carrying such a product. [The equivalence](Goldbach19/ProductCount.lean#L82) goes both ways. Neither direction establishes either count. The [proof of the implication](../verification/lean/dependencies.log#L999-L1179) uses the selection and the grid energy estimates. With this premise, [the deviation bound](Goldbach19.lean#L218) bounds the number of absolute errors above any $H>0$ by $C X^{19/8+\varepsilon}/H^2$.
 
 ## Counting multipliers
 
-The folded count fixes a multiplier and varies the point. For the other direction, [count_hits](checks/Multipliers.lean#L178) fixes a point $x$ on the circle. Put $S=\{1\le m\le M : \|mx\|\le s\}$ for positive $M,s$, where the norm is distance to the nearest integer. For $Y\ge0$, suppose $m+Y\|mx\|\ge H>0$ for all $m\in S$. Then
+The folded count fixes a multiplier and varies the point. For the other direction, [count_hits](Goldbach19/Multipliers.lean#L178) fixes a point $x$ on the circle. Put $S=\{1\le m\le M : \|mx\|\le s\}$ for positive $M,s$, where the norm is distance to the nearest integer. For $Y\ge0$, suppose $m+Y\|mx\|\ge H>0$ for all $m\in S$. Then
 
 $$
 |S|\le 10Ms+4(M+Ys)/H.
@@ -186,7 +186,27 @@ $$
 
 For nonempty $S$, write $e_m$ for the signed displacement of $mx$ from the nearest integer. Minimize $G=qs+M|e_q|$ over $q\in S$. The determinant $qe_m-me_q$ is integral and belongs to $[-G,G]$. Distinct multipliers with equal determinant differ by at least $q$, since a smaller difference would itself be a hit of lower cost. Their projected coordinates $ms+M e_m$ for $e_q\ge0$ and $ms-M e_m$ for $e_q<0$ lie in $[-Ms,2Ms]$ and are $G$-separated. Counting both the integers and the points over each one gives $|S|G\le(2G+1)(G+3Ms)$. Now use $G\le2Ms$, $H\le M+Ys$ and $MsH\le(M+Ys)G$.
 
-At a [critical observation](checks/Multipliers.lean#L223-L244) take $Y=4X$, $M\le Y$. The given point belongs to its own folded set at radius $\|mx\|$. Its contribution yields $H=V^2/(X^{\delta/4}Y)$. This [separate Lean check](../verification/lean/multipliers.log) does not supply the bilinear estimate or ProductCount.
+At a [critical observation](Goldbach19/Multipliers.lean#L223-L244) take $Y=4X$, $M\le Y$. The given point belongs to its own folded set at radius $\|mx\|$. Its contribution yields $H=V^2/(X^{\delta/4}Y)$. The [multiplier bound](../verification/lean/multipliers.log) now enters the proof of the next reduction.
+
+## Individual factor lengths
+
+For a zeta or logarithm factor, let $W$ be the left endpoint of its dyadic interval. Let $L$ be the product of all left endpoints. The [uniform estimate](Goldbach19/FlatLength.lean#L109) proves for any $\eta>0$ and all sufficiently large $X$ that
+
+$$
+W V\le L X^\eta .
+$$
+
+It applies to every such factor of every ProductBlock, with a single threshold. The argument keeps the original cutoff on the product. [Separating one variable](Goldbach19/Rectangle.lean) leaves coefficients on integers $m\le 2^{80}L/W$. [Abel summation](Goldbach19/FlatAtom.lean#L103) bounds the inner sum by a logarithm times $\min(W,\|mx\|^{-1})$, with value $W$ at a zero of the norm. Summing the [dyadic bounds](Goldbach19/CapSum.lean#L61) and using the signed pairing gives, with $d=\min(\eta/2,1/32)$,
+
+$$
+WV\le X^d\big(L+W X^{2+\delta/4}/V^2\big).
+$$
+
+Since $2V>X^{11/16+\delta/2}$, the second term including $X^d$ is at most $WV/2$ eventually. Also $2X^d\le X^\eta$ eventually. These two inequalities yield the stated estimate.
+
+Take $\eta=\delta/16$. From $L<4X$ we get [the width restriction](Goldbach19/FlatCount.lean#L35) $W\le X^{5/16-\delta/4}$ for large $X$. There are $j$ zeta or log factors in total, including the single log. The $j$ Möbius factors each have width at most $X^{1/16}$ for $X\ge4$. If $j\le2$, multiplying the widths gives at most $X^{3/4}$, contradicting $L>X^{7/8+\delta/4}$.
+
+[FlatCount](Goldbach19/FlatCount.lean#L92) restricts the same bound on $|J|V^4$ to $3\le j\le40$ and both inequalities for every zeta or log factor. For a nonincreasing cutoff and positive loss, [products_iff_flat](Goldbach19/FlatCount.lean#L111) shows that this is equivalent to ProductCount. The [conditional theorem](../verification/lean/scope.log#L899-L911) and [two-sided deviations](../verification/lean/scope.log#L912-L926) still assume FlatCount. The [dependency list](../verification/lean/dependencies.log#L1475-L1692) includes the determinant bound and the factor estimates.
 
 ## A fixed smooth cutoff
 
@@ -199,7 +219,7 @@ For this cutoff, [count_iff](checks/Concrete.lean#L118) proves the equivalence o
 | Paper | What the Lean project still needs |
 |---|---|
 | §2 | The smooth-weight derivative estimate in Lemma 2.1 is open. The proof of the folded bound for these samples bypasses it. Relate any further estimates on observations to the precise critical blocks above. |
-| §§3–4 | The signed selection and the product energy bound are proved. Control long flat factors, then prove the bilinear bound, grouping, prime extraction and sample estimates on that same set. |
+| §§3–4 | Signed selection, product energy and the individual length restriction are proved. Prove the bilinear bound, grouping, prime extraction and sample estimates on that same set. |
 | §§5–6 | Produce a graph from those actual incidences. Supply the degree, lattice, rational approximation and path multiplicity bounds for that graph. Verify the five estimates and the remaining limiting inequalities on a common sequence of scales. |
 | Proposition 6.2 | Deduce the integral fourth-moment estimate for the Farey discrepancy from the preceding argument. |
 | §7 | The alternative route suffices for the main theorem once CriticalCount is proved. The sharper mixed estimate in the paper remains separate. |

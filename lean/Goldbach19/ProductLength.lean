@@ -61,7 +61,7 @@ theorem length_energy (hψ : Cutoff ψ) (hm : AntitoneOn ψ (Set.Ici 0))
   apply (mul_le_mul_of_nonneg_left hp (sq_nonneg (loss (4*X)))).trans_eq
   ring
 
-private theorem depth_bound {d : ℝ} (hd : 0 < d) {Y : ℕ} (hy : 0 < Y) :
+theorem depth_bound {d : ℝ} (hd : 0 < d) {Y : ℕ} (hy : 0 < Y) :
     (depth Y:ℝ) ≤ (1 + 1/d / Real.log 2) * (Y:ℝ)^d := by
   have h2 : 0 < Real.log 2 := Real.log_pos (by norm_num)
   have hr : (2:ℝ)^(Nat.log 2 Y) ≤ (Y:ℝ) := by

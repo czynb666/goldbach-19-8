@@ -1,6 +1,6 @@
 # Rechecking the exported proofs
 
-**All 251 requested theorems were present as theorem records and passed the four runs.** They include conditional implications. The [integral route](lean/scope.log#L351-L363) assumes GRH and a high-value fourth moment in addition to the cutoff conditions. The [finite alternative](lean/scope.log#L433-L447) uses a uniform count on translated grids. The [last implication](lean/scope.log#L748-L760) still assumes a count on critical blocks carrying a long product. See the [proof dependencies](lean/dependencies.log#L997-L1176). Replaying a proof preserves every mathematical premise.
+**All 290 requested theorems were present as theorem records and passed the four runs.** They include conditional implications. The [integral route](lean/scope.log#L351-L363) assumes GRH and a high-value fourth moment in addition to the cutoff conditions. The [finite alternative](lean/scope.log#L433-L447) uses a uniform count on translated grids. The [last implication](lean/scope.log#L899-L911) still assumes a count on critical blocks carrying a long product with restricted factor lengths. See the [proof dependencies](lean/dependencies.log#L1475-L1692). Replaying a proof preserves every mathematical premise.
 
 ## Reproduce the checks
 
@@ -23,14 +23,14 @@ The [positive run](lean/replay.log) records the export size, SHA-256, executable
 |---|---|
 | `leanchecker` | Accepted, exit 0 |
 | `leanchecker-paranoid` | Accepted, exit 0 |
-| `nanoda_bin` | 75,859 declarations checked, exit 0 |
-| `lean4lean` | 73,241 declarations checked, exit 0 |
+| `nanoda_bin` | 75,988 declarations checked, exit 0 |
+| `lean4lean` | 73,368 declarations checked, exit 0 |
 
-The two Lean checker builds use the Lean kernel. The four runs include two other implementations, Lean4Lean and Nanoda. Their totals use different counting conventions. The inventory found 73,244 declaration records, including four quotient records and 1,251 inductive blocks. Counting the quotient package once gives 73,241. Expanding the 1,251 blocks into 1,251 types, 1,362 constructors and 1,253 recursors gives 75,859 when retaining the four quotient records. The project target count remains 251.
+The two Lean checker builds use the Lean kernel. The four runs include two other implementations, Lean4Lean and Nanoda. Their totals use different counting conventions. The inventory found 73,371 declaration records, including four quotient records and 1,252 inductive blocks. Counting the quotient package once gives 73,368. Expanding the 1,252 blocks into 1,252 types, 1,363 constructors and 1,254 recursors gives 75,988 when retaining the four quotient records. The project target count is 290.
 
 ## Negative control
 
-In a disposable copy only, the script replaces the proof value of `CombinedAudit.paper_bounds_of_grh_and_products` with the index of its proposition. It requires exit 1 and a kernel declaration type mismatch naming that theorem. [Both checks](lean/negative.log) rejected the altered proof. Lean4Lean also emitted a PANIC diagnostic while formatting the intentional failure. Its output still reported the designated type mismatch. The log retains the relevant diagnostic lines and omits the backtrace. The original export and source files were unchanged.
+In a disposable copy only, the script replaces the proof value of `CombinedAudit.paper_bounds_of_grh_and_flat` with the index of its proposition. It requires exit 1 and a kernel declaration type mismatch naming that theorem. [Both checks](lean/negative.log) rejected the altered proof. Lean4Lean also emitted a PANIC diagnostic while formatting the intentional failure. Its output still reported the designated type mismatch. The log retains the relevant diagnostic lines and omits the backtrace. The original export and source files were unchanged.
 
 ## Removing the count
 
@@ -50,4 +50,4 @@ Compare the [accepted theorem](lean/concrete.log#L54-L76) with the [expected err
 
 ## Scope
 
-The [dependency inspection](../lean/checks/Dependencies.lean) follows references in the types and bodies of the project's compiled declarations, traversing helpers and showing which of the 251 named theorems are reached. It stops at external modules. This explains, for example, why the graph results and distance bounds can each be valid while their analytic application remains open. The [frequency-five example](../lean/checks/CheckAtFive.lean) gives a separate, concrete test of which coefficient the model theorem controls.
+The [dependency inspection](../lean/checks/Dependencies.lean) follows references in the types and bodies of the project's compiled declarations, traversing helpers and showing which of the 290 named theorems are reached. It stops at external modules. This explains, for example, why the graph results and distance bounds can each be valid while their analytic application remains open. The [frequency-five example](../lean/checks/CheckAtFive.lean) gives a separate, concrete test of which coefficient the model theorem controls.

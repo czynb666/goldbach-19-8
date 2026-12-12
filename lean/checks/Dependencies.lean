@@ -28,7 +28,10 @@ private def roots : List Name :=
    `CombinedAudit.paper_bounds_of_grh_and_critical,
    `Goldbach19.Boxes.products_of_excess, `Goldbach19.Boxes.critical_iff_products,
    `CombinedAudit.paper_bounds_of_grh_and_products,
-   `CombinedAudit.deviations_of_grh_and_products]
+   `CombinedAudit.deviations_of_grh_and_products,
+   `Goldbach19.Boxes.flat_eventually, `Goldbach19.Boxes.products_iff_flat,
+   `CombinedAudit.paper_bounds_of_grh_and_flat,
+   `CombinedAudit.deviations_of_grh_and_flat]
 
 run_cmd do
   let env ← getEnv

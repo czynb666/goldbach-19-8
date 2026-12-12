@@ -65,13 +65,15 @@ $$
 
 [临界区块的充分条件](../verification/lean/scope.log#L589-L634)仍须证明临界区块的统一计数界。此时 $P$ 和 $|J|$ 都严格大于 $X^{3/8+\delta/2}$，$PV^2>X^{15/8+3\delta/4}$，$V^2\le X^{3/2+\delta/4}$。所有折叠界还必须同时成立，允许把常数和对数换成 $X^{\delta/4}$。请从这一批实际点出发，检查第 3–6 节能否补上这一步。第 6 节末的指数运算在闭边界上允许等号，不能直接去掉 $\varepsilon$。
 
-[乘积版本](../verification/lean/scope.log#L703-L760)已把上述条件等价地限制到有长乘积的区块。这里 $X$ 是整数区间尺度，$Y=4X$，用 $L$ 表示论文第 3 节中的乘积长度。用同一组点和相位展开后，Lean 证明若超出目标，就能选到 $L>X^{7/8+\delta/4}$ 且 $LV^2>X^{19/8+\delta/2}$ 的乘积。尚须排除这些乘积造成的超额贡献。[双侧偏差推论](../lean/Goldbach19.lean#L210)保留了完全相同的计数前提。
+[乘积版本](../verification/lean/scope.log#L703-L760)已把上述条件等价地限制到有长乘积的区块。这里 $X$ 是整数区间尺度，$Y=4X$，用 $L$ 表示论文第 3 节中的乘积长度。用同一组点和相位展开后，Lean 证明若超出目标，就能选到 $L>X^{7/8+\delta/4}$ 且 $LV^2>X^{19/8+\delta/2}$ 的乘积。尚须排除这些乘积造成的超额贡献。[双侧偏差推论](../lean/Goldbach19.lean#L218)保留了完全相同的计数前提。
 
-[另一方向的倍数计数](../lean/STATUS.md#counting-multipliers)固定原观测点，改变乘数。可先核对同一行列式的两个乘数之差，再由折叠集合包含原观测点验证高度下界。此文件的[九项声明](../verification/lean/multipliers.log)单独核验，尚未用来证明双线性界。
+[另一方向的倍数计数](../lean/STATUS.md#counting-multipliers)固定原观测点，改变乘数。可先核对同一行列式的两个乘数之差，再由折叠集合包含原观测点验证高度下界。这[九项声明](../verification/lean/multipliers.log)均已纳入重放。
+
+[单个因子的长度限制](../lean/Goldbach19/FlatLength.lean#L109)适用于每个权为 $1$ 或 $\log$ 的因子。若其区间左端点为 $W$，则任取 $\eta>0$，在充分大的尺度上统一有 $WV\le L X^\eta$。取 $\eta=\delta/16$ 可得 $W\le X^{5/16-\delta/4}$，从而排除 $j=1,2$。[剩余计数](../verification/lean/scope.log#L863-L898)只涉及 $3\le j\le40$。它与乘积版本等价。请从[新定理的精确前提](../verification/lean/scope.log#L899-L911)开始，继续核查第 3 节的双线性估计和分组步骤。
 
 可先看[具体截断函数核查](../verification/lean/concrete.log)。此处取 $\psi(x)=\operatorname{smoothTransition}(2-2x)$，把主项和素数和写成有限多项式，并把例外集直接写成不存在两个素数表示的偶数集。第 54 行证明该固定权下两种计数前提等价。第 55–66 行展示实际推论。临时删去计数前提后，[Lean 恰好留下一个计数目标](../verification/lean/without-count.log)。这一步可以用来区分条件推论和主定理的完整证明。
 
-Lean 已证明整数尺度到实尺度的覆盖。直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。[依赖清单](../verification/lean/dependencies.log#L997-L1176)显示，图计数与实际素数和之间的环节仍缺证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
+Lean 已证明整数尺度到实尺度的覆盖。直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。[依赖清单](../verification/lean/dependencies.log#L999-L1179)显示，图计数与实际素数和之间的环节仍缺证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
 
 复核 v1.0.0 时，可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。
 

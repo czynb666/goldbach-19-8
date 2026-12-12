@@ -1,6 +1,6 @@
 # Which Goldbach estimate is being compared?
 
-This comparison concerns the statements in the cited versions as read on 12 December 2026. It does not certify their proofs or establish priority. The target here is the [first theorem of the manuscript](../paper/src/introduction.tex) under primitive Dirichlet GRH. The [Lean implication](../lean/Goldbach19.lean#L195-L207) also assumes a uniform product count.
+This comparison concerns the statements in the cited versions as read on 12 December 2026. It does not certify their proofs or establish priority. The target here is the [first theorem of the manuscript](../paper/src/introduction.tex) under primitive Dirichlet GRH. The [Lean implication](../lean/Goldbach19.lean#L203-L215) also assumes a uniform product count.
 
 | Quantity | Bound stated, suppressing an arbitrary positive power loss | Source |
 |---|---|---|
@@ -9,7 +9,7 @@ This comparison concerns the statements in the cited versions as read on 12 Dece
 | Even integers with weighted prime-pair count below $49\%$ of the main term, including exceptions | $X^{69/200}$ | [Alpha Squared Labs, conditional theorems](https://github.com/alpha-squared-labs/Lean-Goldbach/blob/a6bda044bbd8c179aca1031c19e93a379beed934/LeanGoldbach/CubeRootExceptionalSet.lean#L203-L214) |
 | $\sum_{X<n\le 2X}\lvert R(n)-n\mathfrak S(n)\rvert^2$ with von Mangoldt weights, including powers | $X^{19/8}$ | [This manuscript](../paper/src/introduction.tex#L18-L30) |
 
-The first three rows concern counts. The exceptional-set corollary of the last row has exponent $3/8$, weaker than the two earlier exceptional-set bounds. For example, the lower threshold of $49\%$ allows the weighted count at an individual integer to be twice its predicted value. The count gives no direct control of that excess. The mean square would bound the number of errors of either sign larger than $X^{3/4}$ by $O_\varepsilon(X^{7/8+\varepsilon})$. [Lean checks the implication for every positive threshold](../lean/Goldbach19.lean#L210-L229) with the same extra premise.
+The first three rows concern counts. The exceptional-set corollary of the last row has exponent $3/8$, weaker than the two earlier exceptional-set bounds. For example, the lower threshold of $49\%$ allows the weighted count at an individual integer to be twice its predicted value. The count gives no direct control of that excess. The mean square would bound the number of errors of either sign larger than $X^{3/4}$ by $O_\varepsilon(X^{7/8+\varepsilon})$. [Lean checks the implication for every positive threshold](../lean/Goldbach19.lean#L218-L237) with the same extra premise.
 
 ## Droll
 
