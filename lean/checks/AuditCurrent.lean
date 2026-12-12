@@ -88,3 +88,13 @@ import Goldbach19
 #print axioms Goldbach19.ExtendedModel.square_coeff
 #print axioms Goldbach19.ExtendedModel.model_integrable
 #print axioms Goldbach19.ExtendedModel.model_coeff
+#print axioms Goldbach19.rankin_tail
+#print axioms Goldbach19.model_error_of_tail
+#print axioms Goldbach19.scale_square
+#print axioms Goldbach19.ExtendedModel.coefficient_error
+#print axioms Goldbach19.ExtendedModel.weights_flat
+#print axioms Goldbach19.ExtendedModel.primeWeights_summable
+#print axioms Goldbach19.ExtendedModel.primeWeights_flat
+#print axioms Goldbach19.ExtendedModel.finite_transfer
+#print axioms Goldbach19.ExtendedModel.mean_square_of_three_moments
+#print axioms Goldbach19.ExtendedModel.exceptionalCount_of_three_moments

@@ -32,7 +32,11 @@ $$
 
 ## Lean 复核范围
 
-[形式化说明](../lean/STATUS.md)区分了两条条件性推论。工作稿补充了从四项估计到均方界的 Bessel 不等式推导，尚未在 Lean 中证明这四项估计在实际模型上成立。[反向推导](../lean/Goldbach19/FourierScope.lean)说明自由选择见证时取 $D=0$、$M=S$、$G=S^2$，前三项为零，第四项就是所求均方。允许改变常数时，两套前提等价。实际模型的估计仍需逐项核对。可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。
+[逐项核对 Lean 定理原文](../verification/lean/scope.log)时，请先看不等号左端。第一个出现 $19/8$ 的地方是原始定理的假设。后面无须 GRH 的 [coefficient_error](../lean/Goldbach19/FareyTransfer.lean#L21) 控制的是 $\widehat G(n)-n\mathfrak S(n)$ 的平方和。论文主定理要控制的则是 $R(n)-n\mathfrak S(n)$ 的平方和。
+
+[反向推导](../lean/Goldbach19/FourierScope.lean)说明自由选择见证时取 $D=0$、$M=S$、$G=S^2$，前三项为零，第四项就是所求均方。允许改变常数时，两套前提等价。固定论文的全圆模型后，Lean 已证明系数误差这一项，剩下 $\int|D|^4$、$\int|M_0D|^2$、$\int|M_0^2-G|^2$ 三项及其可积性。请特别检查 [MomentInput](../lean/Goldbach19/FareyTransfer.lean#L130) 中的分区选择和上界是否能在同一组对象上实现。详见[形式化说明](../lean/STATUS.md)。
+
+复核 v1.0.0 时，可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。
 
 ## 记录核读结果
 

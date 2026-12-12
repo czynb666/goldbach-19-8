@@ -2,7 +2,7 @@
 
 **There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The numerical value 19/8 occurs both in an exponent calculation and in mathematical hypotheses. It is important to inspect the full types.
 
-## Two conditional implications
+## The original implication and the unrestricted Fourier transfer
 
 1. [The original theorem](Goldbach19/GoldbachTransfer.lean#L191) takes the dyadic mean square as an explicit argument `hMS`. The [integration check](Goldbach19.lean) verifies the positive phase and the convolution over positive indices, then assumes that same mean square in `CombinedAudit.paper_transfer`. The conclusion is the prime-pair exceptional count with exponent $3/8+\varepsilon$.
 2. [The Fourier transfer](Goldbach19/FourierTransfer.lean#L46) proves a finite inequality at integer scale $X$. The coefficients must agree with the von Mangoldt function through $2X$. Given an integrable comparison $G$ and a splitting of their exponential sum as $D+M$, with the indicated square-integrability, the squared error is at most
@@ -34,6 +34,28 @@ With a free multiplicative constant and the same threshold quantifiers, the two 
 * [RowFamily](Goldbach19/RowFamily.lean) applies the finite row theorem for each denominator and proves $D(\sum P_q)^2\le NL^2(\sum E_q)^2$. The cap $L$ is required on **all** separated paths of the enlarged row. With five separate power estimates and $Q$ tending to infinity, this supplies the row comparison used by `Params.no_excess`. The remaining exponent conditions still enter as hypotheses.
 * [ExtendedModel](Goldbach19/ExtendedModel.lean) defines the sum of translated squares $G$ from §7. For absolutely summable weights zero at 0 and equal to 1 on $[1,2X]$, it proves integrability and $\widehat G(n)=(n-1)\mathfrak S_P(n)$ for $1\le n\le 2X$.
 
+## Transfer for the specified global model
+
+For this model the **coefficient error** in the fourth term above has a Lean proof. For all positive $n,P$, [rankin_tail](Goldbach19/RankinTail.lean#L170) gives a single constant $C$ such that
+
+$$
+|\mathfrak S_P(n)|\le Cn^{1/16},\qquad
+|\mathfrak S(n)-\mathfrak S_P(n)|\le Cn^{1/16}/P^{3/4}.
+$$
+
+[ModelError](Goldbach19/ModelError.lean) combines these estimates on $X<n\le 2X$ when $X\le P^2$. The error per coefficient is at most $6CX^{11/16}$. Summing the squares over $X$ integers gives exponent $1+2(11/16)=19/8$. The paper proves a sharper bound for this term. [The Lean result](Goldbach19/FareyTransfer.lean#L21) requires no GRH. Its left side involves the Fourier coefficients of $G$, **not** the Mangoldt convolution $R(n)$.
+
+In [FareyTransfer](Goldbach19/FareyTransfer.lean), $P=\lfloor\sqrt{4X}\rfloor$ and the weights of $T$ and $S$ are formed with the same cutoff, which equals one on $[0,1/2]$ and vanishes on $[1,\infty)$. Given a cell map taking $t$ to a pair $(q,a)$, Lean uses the local term $\mu(q)T(t-a/q)/\varphi(q)$ and the discrepancy $S-M$. No geometry of the map is needed for the transfer. In particular, the file does not construct the paper's mediant partition.
+
+The [remaining hypothesis](Goldbach19/FareyTransfer.lean#L93) requires square integrability of the three functions $D^2,MD,M^2-G$ and upper bounds $B$ for their squared norms. It implies
+
+$$
+\sum_{X<n\le2X}|R(n)-n\mathfrak S(n)|^2
+\le 5(4B+KX^{19/8}).
+$$
+
+For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count follow. The [actual Lean output](../verification/lean/scope.log) shows both the definition of the assumption and where it enters these theorems. The existence of cell assignments satisfying the three estimates at every sufficiently large integer scale is open in this development.
+
 ## Missing analytic and combinatorial steps
 
 | Paper | What the Lean project still needs |
@@ -42,7 +64,7 @@ With a free multiplicative constant and the same threshold quantifiers, the two 
 | §§3–4 | Pass from the finite identity to the decomposition with common coefficients. Prove the bilinear bound, grouping, prime extraction and sample estimates on that same set. |
 | §§5–6 | Produce a graph from those actual incidences. Supply the degree, lattice, rational approximation and path multiplicity bounds for that graph. Verify the five estimates and the remaining limiting inequalities on a common sequence of scales. |
 | Proposition 6.2 | Deduce the integral fourth-moment estimate for the Farey discrepancy from the preceding argument. |
-| §7 | Construct the paper's cell model $M$ and prove the mixed, model-extension and singular-series error estimates with uniform constants. Match the integer-scale formal statement to the full range of the paper. |
+| §7 | Supply the paper's cell map and prove the mixed and model-extension estimates with uniform constants. Match the integer-scale formal statement to the full range of the paper. |
 
 In particular, [EndpointPowers.Params.fourth_bound](Goldbach19/EndpointPowers.lean#L317) concerns a real-valued expression in the limiting exponents. Its input includes a comparison on a row. No function on the circle occurs in its conclusion. [PathArithmetic](Goldbach19/PathArithmetic.lean) and [GraphBounds](Goldbach19/GraphBounds.lean) prove integer and finite graph lemmas under their own hypotheses. They are not used to prove the existence of the functions or estimates in `HasFourierBounds`.
 

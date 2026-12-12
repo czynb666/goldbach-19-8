@@ -9,9 +9,10 @@ lake exe cache get
 lake build Goldbach19
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 Goldbach19.lean
 lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/AuditCurrent.lean
+lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 checks/Scope.lean
 ```
 
-The last two commands show the types of cross-module checks and inspect the axioms of selected declarations. The import graph is rooted at [Goldbach19.lean](Goldbach19.lean).
+The inspection files report the axioms of selected declarations and show [the precise hypotheses](../verification/lean/scope.log). The import graph is rooted at [Goldbach19.lean](Goldbach19.lean).
 
 | File | What the file checks | Input still required |
 |---|---|---|
@@ -19,6 +20,9 @@ The last two commands show the types of cross-module checks and inspect the axio
 | [FourierTransfer](Goldbach19/FourierTransfer.lean) | Exact flat-weight coefficients, Bessel transfer and the exceptional-count implication | Four estimates for the actual discrepancy, mixed term, model extension and coefficient error |
 | [FourierScope](Goldbach19/FourierScope.lean) | Equivalence of the unrestricted four-bound assumption and the original eventual mean square | Neither side is established |
 | [ExtendedModel](Goldbach19/ExtendedModel.lean) | Integrability and exact coefficients of the global sum of translated squares | Flat, absolutely summable model weights |
+| [RankinTail](Goldbach19/RankinTail.lean) | Uniform absolute bound for the truncation and a denominator tail with exponent 3/4 | Positive indices and cutoff |
+| [ModelError](Goldbach19/ModelError.lean) | Squared coefficient error at a square-root cutoff | Input supplied by RankinTail |
+| [FareyTransfer](Goldbach19/FareyTransfer.lean) | Combines the proved coefficient error with Bessel, then derives the exceptional count | A cutoff and a cell map satisfying the three moment estimates, including integrability |
 | [HeathBrown](Goldbach19/HeathBrown.lean) | Exact order-40 truncated Möbius convolution for the actual von Mangoldt function | The subsequent grouping and bilinear estimates |
 | [RowFamily](Goldbach19/RowFamily.lean) | Aggregation over denominators and the row exponent in the limit | Rows, five power estimates and the remaining endpoint conditions |
 | [EndpointPowers](Goldbach19/EndpointPowers.lean) | Rational constants and inequalities for the limiting exponents, including the contradiction to a strict excess | The hypotheses on the parameters and the inequalities from the analytic and combinatorial estimates |
@@ -31,4 +35,4 @@ The files in [checks](checks) contain extra inspection commands and the source o
 
 ## Source of the external dependency
 
-[GrhGoldbachExceptionDensity.lean](Conjectures/Goldbach/GrhGoldbachExceptionDensity.lean) is an unmodified copy from [goldbach-proofs, revision af7ca74c](https://github.com/CGandGameEngineLearner/goldbach-proofs/blob/af7ca74cd72348f7786722e0e3f59ae2cc05890b/lean/Conjectures/Goldbach/GrhGoldbachExceptionDensity.lean). Its SHA-256 is `cdd98688f629374c4635eb35f2ff636c49e0569a23d755d9e511e1027d73a1f4`. It imports Mathlib and supplies the convolution, exceptional set and auxiliary results on exceptional integers. The [Apache 2.0 license](Conjectures/LICENSE) of the upstream project applies to that file. The proof modules listed above and the integration file were written for this paper.
+[GrhGoldbachExceptionDensity.lean](Conjectures/Goldbach/GrhGoldbachExceptionDensity.lean) is an unmodified copy from [goldbach-proofs, revision af7ca74c](https://github.com/CGandGameEngineLearner/goldbach-proofs/blob/af7ca74cd72348f7786722e0e3f59ae2cc05890b/lean/Conjectures/Goldbach/GrhGoldbachExceptionDensity.lean). Its SHA-256 is `cdd98688f629374c4635eb35f2ff636c49e0569a23d755d9e511e1027d73a1f4`. It imports Mathlib and supplies the convolution, exceptional set and auxiliary results on exceptional integers. The [Apache 2.0 license](Conjectures/LICENSE) of the upstream project applies to that file. The proof modules and the integration file were prepared for this paper. Parts of the Euler product argument in [RankinTail](Goldbach19/RankinTail.lean) adapt the Apache-licensed dependency as indicated in the source.

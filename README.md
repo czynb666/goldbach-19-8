@@ -12,7 +12,7 @@
 |---|---|
 | [Tianbao Zhou](https://orcid.org/0009-0003-8457-0296) | Peking University, Jiandu Tech |
 | Lutong Zou | Harvard University, Jiandu Tech |
-| Kairui Yang | Peking University, Jiandu Tech |
+| [Kairui Yang](https://orcid.org/0009-0005-6853-9998) | Peking University, Jiandu Tech |
 
 ## What is claimed
 
@@ -24,7 +24,7 @@ $$
 
 The estimate would imply $O_\varepsilon(X^{3/8+\varepsilon})$ exceptions to binary Goldbach among the even numbers from 4 to $X$. The proof uses a fourth moment of a smooth Farey discrepancy, a bilinear estimate on the original observations, and a count of labelled two-step paths in rational grids. The loss $\varepsilon$ is arbitrary.
 
-**Lean does not prove the 19/8 estimate from Dirichlet GRH.** The [formalization status](lean/STATUS.md) lists the missing steps and the precise hypotheses of both conditional implications.
+**Lean does not prove the 19/8 estimate from Dirichlet GRH.** Lean proves a $19/8$ estimate for the coefficient error of the extended model $G$. The estimate for $R(n)$ still requires **three moment bounds** for the actual prime sum and its local model. See the [missing steps](lean/STATUS.md) and [theorem statements](verification/lean/scope.log).
 
 **Verification status.** AI systems generated the arguments and the manuscript. The human authors have not checked any part of the proof for mathematical correctness. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. The original exceptional-set implication assumes the displayed mean-square bound. Lean proves the Fourier transfer from four analytic bounds. With unrestricted witnesses their existence is [equivalent to the original hypothesis](lean/Goldbach19/FourierScope.lean) up to constants. Lean also checks the finite Heath-Brown identity, the aggregation of row counts and the Fourier coefficients of the extended model. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
 
@@ -41,4 +41,4 @@ The [source index](paper/anc/references.tsv) follows the 57 references in citati
 
 ## Redistribution
 
-The original material is released under [CC BY 4.0](LICENSE). The retained Goldbach project dependency includes its original Apache 2.0 license. The public TeX source archive includes the finite tests as ancillary files. The Lean sources and their check logs are distributed here.
+The original material is released under [CC BY 4.0](LICENSE). The Goldbach project dependency and the portions adapted from it retain their [Apache 2.0 terms](lean/Conjectures/LICENSE). The public TeX source archive includes the finite tests as ancillary files. The Lean sources and their check logs are distributed here.
