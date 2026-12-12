@@ -1,0 +1,138 @@
+"""Exact exponent and modular checks for QUARTER.md and ROW-AUDIT.md."""
+from fractions import Fraction as F
+from itertools import product, permutations
+from collections import Counter, defaultdict
+from math import gcd, prod
+
+def check_bounds(delta, refined=False):
+    fourth = F(1,4)
+    c = F(1,2)+2*delta
+    lower = fourth-(delta/3 if refined else 3*delta)
+    upper = fourth+delta
+    extrema = {}
+    count = 0
+    # All maxima are achieved at endpoints by successive affine interpolation.
+    for u,twov in [(F(0),lower),(F(0),upper),(upper-lower,lower)]:
+        g = 1-twov
+        for a,kappa,sigma in product((g-c,2*c-g),(F(0),u/2),(F(0),4*delta-u if refined else 4*delta+u)):
+            for r in (1-u+kappa,1-kappa):
+                v = twov/2
+                b = 2-a
+                H = 2*u+2*sigma
+                z = 1+twov+4*u+6*sigma
+                gaps = {
+                    'area':2+a+g-3*H-2*z,
+                    'line':1-kappa+g-3*H-z,
+                    'volume':2-2*a-z,
+                    'distinct':6*a-z,
+                    'grid':min(b,F(17,10))-z,
+                    'prime denominator':a-v+kappa/2,
+                    'prime mean':r-v-F(1,2),
+                    'threshold':F(9,16)-a-v-u,
+                    'branch nondegenerate':a-u-max(v+a/4,v+F(1,16)),
+                    'collision':twov-kappa-8*delta-max(0,4*a-r),
+                    'degree':a-H-sigma,
+                    'lambda':b-a-1-twov,
+                    'support':2*r-b
+                }
+                for name,value in gaps.items():
+                    assert isinstance(value,F)
+                    extrema[name] = min(extrema.get(name,(value,(u,twov,a,kappa,sigma,r))),
+                                        (value,(u,twov,a,kappa,sigma,r)))
+                count += 1
+    assert extrema['area'][0] == F(1,2)-(78 if refined else 190)*delta
+    if refined:
+        assert extrema['distinct'][0] == F(1,4)-43*delta
+    assert extrema['line'][0] >= F(1,2)-132*delta
+    assert all(value[0]>0 for name,value in extrema.items() if name != ('distinct' if refined else 'area'))
+    print('delta',delta,'vertices with multiplicities',count)
+    print({k:str(v[0]) for k,v in extrema.items()})
+    print('minimal area at',tuple(map(str,extrema['area'][1])))
+
+def check_edges():
+    names = Counter()
+    # On three composite moduli, use all residues of the unit group.
+    primes = [3,5,7,11,13]
+    for q in [16*17,17*19,23*29]:
+        assert max(primes)**2 < q
+        edges = defaultdict(list)
+        for c in range(1,q):
+            if gcd(c,q)>1:
+                continue
+            for s,t in permutations(primes,2):
+                a = s*c*pow(t,-1,q)%q
+                edges[c].append((a,s,t))
+            assert len({z[0] for z in edges[c]})==len(edges[c])
+        for c in edges:
+            seen = {}
+            for z,s,t in edges[c]:
+                for y,l,f in edges[z]:
+                    U,V = s*l,t*f
+                    assert (U*c-V*y)%q==0
+                    if c==y:
+                        names['return']+=1
+                        continue
+                    if t==l:
+                        assert s*c%q==f*y%q
+                        names['middle']+=1
+                    elif s==f:
+                        assert l*c%q==t*y%q
+                        names['outer']+=1
+                    else:
+                        assert gcd(U,V)==1
+                        u,vv=seen.setdefault(y,(U,V))
+                        assert (U*vv-V*u)%q==0
+                        names['primitive']+=1
+    print('two-step',names)
+
+def check_nonunit():
+    names=Counter()
+    for s,t,l,f in permutations((3,5,7,11),4):
+        for q,z,kind in [(t*t*13,1,'t squared'),(t*l*13,1,'both'),(f*13,f,'f')]:
+            x=t*z*pow(s,-1,q)%q
+            y=l*z//f if z==f else l*z*pow(f,-1,q)%q
+            assert (s*x-t*z)%q==0 and (l*z-f*y)%q==0
+            j1=(s*x-t*z)//q
+            j2=(l*z-f*y)//q
+            assert s*l*x-t*f*y==q*(l*j1+t*j2)
+            assert z==(s*x-q*j1)//t==(f*y+q*j2)//l
+            assert gcd(x,q)==(f if kind=='f' else t)
+            assert gcd(y,q)==(l if kind=='both' else 1)
+            assert gcd(z,q)==(f if kind=='f' else 1)
+            names[kind]+=1
+    print('unreduced',names)
+
+def check_lifts():
+    # Exact rational model on a composite q including one or both lift factors.
+    labels=(5,7,11,13,17,19)
+    lifts=(2,3)
+    P=prod(lifts)
+    for q in (23*29,2*23,6*23):
+        for c in range(q):
+            angle=F(c,q)
+            y=(P*angle)%1
+            choices=[((P//p)*angle)%1 for p in lifts]
+            k=[int(p*x-y)%p for x,p in zip(choices,lifts)]
+            K=next(i for i in range(P) if all(i%p==j for p,j in zip(lifts,k)))
+            assert (y+K)/P==angle
+            H=int(y*q)
+            assert (H+q*K)%P==0
+            if q%3==0:
+                assert H%3==0 and ((q//3)*choices[0])%1==0
+        for a in permutations(labels):
+            u,v=prod(a[::2]),prod(a[1::2])
+            x=1
+            for s,t in zip(a[::2],a[1::2]):
+                z=x*s*pow(t,-1,q)%q
+                assert (s*x-t*z)%q==0
+                x=z
+            assert (u-v*x)%q==0 and gcd(u,v)==1
+    print('CRT and three-step checks passed')
+
+if __name__=='__main__':
+    for d in (380,400,600):
+        check_bounds(F(1,d))
+    check_bounds(F(1,172),True)
+    check_edges()
+    check_nonunit()
+    check_lifts()

@@ -1,0 +1,49 @@
+"""Seat 3: finite incidence, reduced-host and moment-only obstruction checks."""
+from cmath import exp, pi
+from fractions import Fraction
+from math import gcd, isqrt
+
+Q, c, s, C = 256, 3, 11, 4  # fixed common c/s, width C/(sQ); sqrt(Y)=Q
+H = max(t for t in range(1, Q) if t**32 <= Q**23)
+primes = [q for q in range(Q//2+1, Q+1) if all(q % d for d in range(2, isqrt(q)+1))]
+active, pairs = [], 0
+for q in primes:
+    direct = [(u, s*u-c*q) for u in range(1,q) if Q*abs(s*u-c*q) <= C*q]
+    via_j = [((c*q+j)//s,j) for j in range(-C,C+1) if j and Q*abs(j) <= C*q and (c*q+j)%s == 0]
+    assert direct == via_j
+    if direct:
+        active.append(q)
+    pairs += len(direct)
+    for u, j in direct:
+        for r in range(-(q//2),q//2+1):
+            if not r:
+                continue
+            a = u*pow(r,-1,q) % q
+            ell = (r*a-u)//q
+            g = gcd(j,abs(r))
+            host = Fraction(c+s*ell,s*r)
+            assert host.denominator == s*abs(r)//g
+            assert Fraction(a,q) - host == Fraction(j,s*r*q)
+            assert abs(a*host.denominator-q*host.numerator) == abs(j)//g
+print(f'Q={Q}, primes={len(primes)}, common-window primes={active}, 2*sum(m_q)/Q={Fraction(2*pairs,Q)}')
+
+q, r, u = 241, 3, 66
+N, j = q-1, s*u-c*q
+a = u*pow(r,-1,q) % q
+host = Fraction(c+s*((r*a-u)//q),s*r)
+print(f'reduction: q={q}, r={r}, j={j}, a={a}, host={host}, defect={a*host.denominator-host.numerator*q}')
+T = C*q//Q
+W = {j*pow(t,-1,q)%q for t in range(1,H+1) for j in range(-T,T+1) if j and gcd(j,t)==1}
+a0 = next(a for a in range(1,q) if a not in W)
+# One centered surrogate row: S=sqrt(q)*(N*1_{a0}-1) on units, S(0)=0. Not an arithmetic polynomial.
+f = {a:(N*(a==a0)-1)**2 for a in range(1,q)}  # |S(a)|^2/q
+D0 = sum(f.values())
+assert D0 == N*(N-1)
+phase = [exp(-2j*pi*i/q) for i in range(q)]
+Ds = [sum(v*phase[a*r%q] for a,v in f.items()) for r in range(1,q)]
+assert max(abs(z-((N*N-2*N)*phase[a0*r%q]-1)) for r,z in enumerate(Ds,1)) < 1e-7
+observed = {a:v for a,v in f.items() if a not in W}
+Js = [sum(v*phase[a*r%q] for a,v in observed.items()) for r in range(1,q)]
+weights = [sum(v for a,v in observed.items() if a*r%q in W) for r in range(1,q)]
+assert sum(weights)==len(W)*sum(observed.values()) and sum(x*x for x in weights)<=len(W)*D0**2
+print(f'surrogate: H={H}, removed={len(W)}/{N}, a*={a0}, D0={D0}, min|D_r|/D0={min(map(abs,Ds))/D0:.8f}, min|D_r^J|/D0={min(map(abs,Js))/D0:.8f}')

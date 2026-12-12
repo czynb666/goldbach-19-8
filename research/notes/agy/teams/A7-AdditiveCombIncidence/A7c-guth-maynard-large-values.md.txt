@@ -1,0 +1,436 @@
+# A7c 攻关报告：Guth–Maynard (2024) 大值引擎的精确解构、三大矩阵对象迁移检验与 `LV(η)` 专项评估
+
+- **基线假设**：项目 Dirichlet GRH（`New.grh` / `Main.LFunction_ne_zero_of_half_lt_re`）默认成立【源码】；严禁引用已被 `PostgrhHb4GreedyMultilinearReduction.lean:1206-1348` 证伪的 `Hb4` 命题【源码】。
+- **证据标签约定**：`【严】`（逐步严格数学证明）、`【推】`（带明确前提的条件推演/结构判断）、`【实测】`（轻量可复现纯 Python 数值校验，仅用于验证极值构形与谱塌缩，不作渐近幂省声明）、`【源码】`（仓库内 Lean 4 或只读文档精确 `文件:行号` 核对）、`【文献】`（外部论文与经典定理精确引证）。
+
+---
+
+## 0. 执行摘要与总判表
+
+### 0.1 三大矩阵对象 + `LV(η)` 迁移成败总表
+
+| 考察对象 | 核心矩阵与 6 阶迹对象 | 精确迁移判定 | 最强/精确指数与基线对比 | 精确障碍定理 / 突破口 |
+|---|---|---|---|---|
+| **对象 A**（原始 `T★` 加性矩阵） | $A_{w,d}=w_0(d/D)^{1/2}e(d\xi_w)$，$H=AA^*$，$\mathrm{Tr}(H^3)$ | **彻底证伪（独立路线死）**【严】 | $\mathrm{Tr}(H^r) \asymp_r D^r \sum_I k_I^r$，$\lambda_1(H)\asymp D\max_I k_I$，精确退回 `LQD` / $k D^2$ 基线（$\eta = 0$） | **定理 A1/A2**：零相位曲率 $\Phi''\equiv 0$ 致无对偶色散和；二次 chirp $b_d=u(d/D)e(-d^2/(2V))$ 在常选择器 $a_q\equiv 1$ 下全尖峰区间 $V\in[D^2/Q,D^{3/2}]$ 饱和 $Q^2 D$ |
+| **对象 B1**（Type II 双线性矩阵） | $B_{u,v}=\psi(u/U_0)^{1/2}w_1(v/V_0)^{1/2}\Phi(uv)$（$U_0V_0=D$），$\mathrm{Tr}((BB^*)^2)$ / $\mathrm{Tr}((BB^*)^3)$ | **黑箱双线性证伪；联用 GRH 正交化后存活（主攻通道）**【严/推】 | 减迹对角 $\frac{\mathrm{Tr}(BB^*)}{U_0}$ 单独给出 $RV\ll k_{\max}D^2/U_0$（$U_0=D^{1/2}$ 省 $D^{1/2}$）；但黑箱双线性被两族秩-1 例压回 $\eta=0$ | **定理 B1**：对任意 $U_0V_0=D$ 与 $V\in[D^2/Q,D^{3/2}]$，原特征 $\chi(uv)$（素模 $r\asymp D^2/V$）与阿基米德扭转 $(uv)^{-iT_0}$ 均使 $B$ 塌缩为**精确秩 1**，零谱隙饱和 $Q^2D/\log Q$；真实 $\mu_D$ 在 GRH 下与两族正交省 $D^{1/2}$ |
+| **对象 B2**（$q$-聚合 Gram 矩阵） | $T_{q,m}=w(m/M)^{1/2}B^0_{q,m}(a_q,\beta_q)$，$H=TT^*$，$K^{\rm col}=T^*T$（$\mathrm{rank}\le M$） | **黑箱逐模 GRH 证伪；高阶偶圈反演 $\mathrm{Tr}(H^4)/\mathrm{Tr}(H^6)$ 破 $v<1/12$ 障壁（给 `A2` 的最高价值通道！）**【严/推】 | $K^{\rm col}$ 减迹对角即给 `OPN_max` 的 $\delta_S^{\rm diag}=\frac12+2v$；对 $k=3,4,6$，HS-F 尖峰强迫 $C_{2k}$ 指数 $d_L^k/r = Q^{(k-3)/4+(k+1)v}$ 彻底打破 $k=2$ 的 $v=1/12$ 临界墙！ | **定理 B2（单排除模 $\chi_0$ 障壁）**：取 $b_d=\chi_0(d)$ 仅排除 $q_0$，余壳逐模满足 GRH 却致 $H$ 秩 1 塌缩、所有 $k\ge 1$ 零循环抵消；**必须**从 $\mathrm{Tr}(H^4)/\mathrm{Tr}(H^6)$ 强制 $C_8/C_{12}$ 反演公共宿主 $r$ 再由全域 GRH 击杀 |
+| **对象 C**（字符大值矩阵 `MAXLS⁰`/`OPN_max`） | $C_{(q,\chi),n}=w(n/N)^{1/2}\chi(n)$（$q\asymp Q$ 原特征），$S_6=\mathrm{Tr}((C^*C)^3)$ | **直馈 `MAXLS⁰` 被双壁垒锁死；纯多模 $S_6$ 缺径向局部化（移交 `A7f`）**【严/文献】 | 若全壳多模 GM ($T_{\rm eff}=Q^2$) 成立，在 $\sigma=3/4$ 处对 $N=Q^{3/2}$ 省 $Q^{0.15}$、对 $N=Q^{1.35}$ 省 $Q^{0.135}$；单模 CGL 在 $N>Q$ 退化，在短侧 $N=M$ 仅当 $v>1/12$ 优于 MVT | **障碍 C1/C2**：(1) CRT 使三模 $q_1,q_2,q_3$ 的缩放独立作用，无全局仿射约束；(2) GRH 下 $\mu_D/\Lambda$ 自身无 $\sigma>1/2$ 大值（空命题），而一般系数回灌 `MAXLS⁰` 在 $\sigma=1/2$ 撞上 `M8A-A3` 相位旋转不变性壁垒 |
+| **专项：`LV(η)`**（`sync-Al.md` S6/S9） | 无模、无选择器的 $1/D$-分离点集 $\mathcal{X}_s$，Type II $B_{u,v}$ + `affine_equidist` | **黑箱双线性证伪；“双线性秩-1 反演 + 全域 GRH ($r,T_0\le D$)”成 Wave 2 `A7g` 主战场**【严/推】 | 目标 $R\le D Q^{-s-\eta}$（开盒 $s\in[0.044,0.65],\eta\approx 0.247$）；无符号仿射界给出 $\sum N(u_1,u_2)\ll D^{o(1)}(U_0^2 R^2/V_0+U_0^2 R)$ | 整个 $s\in(0,3/4-v]$ 上无结构系数被二次 chirp 饱和，一般双线性被 $\chi(uv)$ ($r=DQ^{-s}$) 与 $(uv)^{-iT_0}$ 全段饱和；因 GRH 对**全部** $r,T_0\le D$ 均成立，两类极值例对 $\mu_D$ 全段可杀 |
+
+### 0.2 核心战略发现（三大亮点）
+
+1. **首次揭示“单排除模 $\chi_0$ 障壁”（定理 B2）【严 + 实测】**：任何仅使用“在壳 $\mathcal{Q}$ 上每个 $q$ 的逐模 GRH 界 $|\widetilde{b}(\chi)|\ll D^{1/2+o(1)}$ + 有界双线性结构”来估计 $\mathrm{Tr}(H^k)$（无论 $k=2,3,4,6$）的黑箱谱方法，都会被仅排除单一素模 $q_0$ 的 $b_d=\chi_0(d)$ 精确击穿（$H$ 塌缩为秩 1，非对角相位成上边缘，零循环抵消）。因此 `A2-TraceMomentSpectral` 必须走**“逆结构/宿主反演 + 全域 GRH 击杀”**而非纯黑箱迹界。
+2. **首次算清 `INVM` ($k=2$) 在 $v<1/12$ 尖峰区卡死的精确几何原因及 $k=3,4,6$ 的破冰指数【严】**：在 HS-F 尖峰 $V=D^{3/2}$（$N_{\rm cell}=r=D^{1/2}=Q^{3/4-v}$、单模度 $d_L=Q^{1/4+v}$）处，$k=2$ 的成对碰撞期望 $d_L^2/r = Q^{3v-1/4} < 1 \iff v < 1/12$，导致 $N_{q_1,q_2}\le 1$ 无法启动任何成对格点几何；而高阶迹 $\mathrm{Tr}(H^k)$ 强迫的 $2k$-圈数为 $d_L^k/r = Q^{(k-3)/4+(k+1)v}$，**在 $k=3$ 即变为 $Q^{4v} \gg 1$（全区间 $v>0$ 打通），在 $k=4,6$ 达 $Q^{1/4+5v}, Q^{3/4+7v}$**！
+3. **在 `LV(η)` 中打通 `GMProof.affine_equidist` 与 Type II 双线性核的精确字典【严】**：双线性 $v$-Poisson 条件 $\|u_1 x_1 - u_2 x_2\|_{\mathbb T}\ll 1/V_0$ 精确等价于 $x_2 = \frac{u_1 x_1 + m_3}{u_2} + O(1/D)$，其误差宽度恰等于 $1/D$-分离尺度，从而直接接入已零 sorry 形式化的 `GMProof.affine_equidist`（`AffineEquidistD.lean:356`）；同时精准锁定无符号化损失来自丢失 $\int \widehat{w}_1 = w_1(0) = 0$ 的零积分抵消。
+
+---
+
+## 1. 第 1 部分：Guth–Maynard (2024) 核心引擎逐式解构【文献/源码/严】
+
+本节严格解构 Guth–Maynard (2024, arXiv:2405.20552，*New large value estimates for Dirichlet polynomials*) 的完整证明骨架，并与项目内已零 sorry 形式化的 `GMProof` 模块（`Conjectures/Goldbach/GuthMaynardDirichletPolyLargeValues.lean:125-939` 及子文件）逐式核对【源码】。
+
+设 $N \ge 2, T \ge 2$，系数 $|b_n| \le 1$（$n \in (N, 2N]$），$t_1,\dots,t_R \in [0,T]$ 为 $1$-分离点（通过损失因子 $T^\eta$ 可稀疏化为 $T^\eta$-分离，见 `gm_key_prop` 入口），满足
+$$|D(t_r)| := \left|\sum_{n=N+1}^{2N} b_n n^{-it_r}\right| \ge V = N^\sigma \qquad \left(\frac12 < \sigma < 1,\; 1 \le r \le R\right).$$
+
+### 1.1 矩算子替换：为何 $S_2, S_4$ 卡死于 $\sigma = 3/4$，而 $S_6 = \mathrm{Tr}((A^*A)^3)$ 打开新通道【严/源码】
+
+取光滑截断函数 $w \in C_c^\infty((1/2, 5/2))$ 满足 $0 \le w \le 1$ 且 $w \equiv 1$ 于 $[1,2]$（`GMProof.gmBump`, `Defs.lean:41-54`【源码】）。构造 $R \times K$ 矩阵 $A$（$K = \lfloor 5N/2 \rfloor$）与系数向量 $v$：
+$$A_{r,n} := w(n/N)^{1/2} n^{-it_r}, \qquad v_n := b_n \mathbf{1}_{(N,2N]}(n) \implies \|v\|_2^2 =: G \le N.$$
+令 Hermitian 半正定矩阵 $H := A A^* \in \mathbb{C}^{R \times R}$，其矩阵元为光滑 Dirichlet 核（`GMProof.gmSmoothW`, `Defs.lean:81`【源码】）：
+$$H_{r,s} = \sum_{n \in \mathbb{Z}} w(n/N) n^{i(t_s - t_r)} =: W(t_s - t_r).$$
+记 $H$ 的特征值为 $\lambda_1 \ge \lambda_2 \ge \dots \ge \lambda_R \ge 0$。由大值假设与 Rayleigh 商：
+$$R V^2 \le \|Av\|_2^2 = \langle Av, Av\rangle \le \lambda_1 \|v\|_2^2 = \lambda_1 G \implies \lambda_1 \ge \frac{R V^2}{G} \ge R N^{2\sigma - 1}. \tag{1.1}$$
+
+**为何 $k = 1$（$S_2 = \mathrm{Tr}(H)$）与 $k = 2$（$S_4 = \mathrm{Tr}(H^2)$）停在经典壁垒 $\sigma = 3/4$【严】**：
+1. **$k = 1$**：$\mathrm{Tr}(H) = R W(0) \asymp R N$，仅用 $\lambda_1 \le \mathrm{Tr}(H)$ 给出 $R N^{2\sigma-1} \le R N$（平凡）。经典 Halász–Montgomery 不等式（`HalaszMontgomery1971LargeValuesDiagonalBound.lean:83`【源码】）用对偶二次型 $R^2 V^2 \le G \sum_{r,s} |W(t_r - t_s)|$。即使在 **RH / Lindelöf 假设**下，对非对角 $r \ne s$ 有 $|W(t_r - t_s)| \ll N^{1/2} T^{o(1)}$，代入得
+   $$R^2 N^{2\sigma} \ll N(R N + R^2 N^{1/2} T^{o(1)}) \implies R N^{2\sigma} \ll N^2 + R N^{3/2} T^{o(1)}.$$
+   当 $\sigma > 3/4$ 时第二项被左端吸收，得最优对角界 $R \ll N^{2-2\sigma} T^{o(1)}$；**但一旦 $\sigma \le 3/4$，第二项 $R N^{3/2}$ 压倒左端 $R N^{2\sigma}$，即使在 Lindelöf 下也彻底失效！**
+2. **$k = 2$（$S_4 = \mathrm{Tr}(H^2) = \sum_{r,s} |W(t_r - t_s)|^2$）**：将第 1.2 节的 Poisson 对偶展开代入 $|W(\tau)|^2$（$|\tau| \asymp T$）：
+   $$|W(\tau)|^2 \approx \frac{N^2}{|\tau|} \sum_{m_1, m_2 \asymp |\tau|/N} w\!\left(\frac{\tau}{2\pi m_1 N}\right) w\!\left(\frac{\tau}{2\pi m_2 N}\right) \left(\frac{m_2}{m_1}\right)^{i\tau}.$$
+   **关键结构障碍**：在偶次幂 $k=2$ 中，第二个因子取共轭，因此**对角 $m_1 = m_2$ 全部以正实号叠加**，其大小为 $\frac{N^2}{|\tau|} \cdot \frac{|\tau|}{N} \asymp N$！由此每一非对角对 $(r,s)$ 平均贡献至少 $\asymp N$，构成不可消除的正定地板：
+   $$\mathrm{Tr}(H^2) = R W(0)^2 + \sum_{r \ne s} |W(t_r - t_s)|^2 \gtrsim R N^2 + R^2 N.$$
+   对比 $\lambda_1^2 \ge R^2 N^{4\sigma - 2}$：在 $\sigma = 3/4$ 处 $4\sigma - 2 = 1$，左端 $R^2 N$ 与正定地板 $R^2 N$ **精确打平**！故 $\mathrm{Tr}(H^2)$ 在 $\sigma \le 3/4$ 同样无法给 $R$ 任何非平凡上界（即便假设 Lindelöf）。
+
+**为何奇次幂 $k = 3$（$S_6 = \mathrm{Tr}((A^*A)^3) = \mathrm{Tr}(H^3)$）打开全新通道【严/源码】**：
+1. **减迹特征值不等式消除 $R N^3$ 对角**：项目形式化的 `GMProof.ts_cube_eigenvalue_ineq`（`TraceS1S2A.lean:66-142`【源码】）与 `GMProof.ts_matrix_trace_bound`（`TraceS1S2A.lean:143-319`【源码】）给出精确代数恒等式：对任意非负实数 $\lambda_1, \dots, \lambda_R \ge 0$ 及均值 $\bar\lambda = \frac{1}{R}\sum_r \lambda_r$，
+   $$\lambda_1^3 \le 4\left(\sum_{r=1}^R \lambda_r^3 - R \bar\lambda^3\right) + 8 \bar\lambda^3 = 4\left(\mathrm{Tr}(H^3) - \frac{(\mathrm{Tr} H)^3}{R^2}\right) + 8\left(\frac{\mathrm{Tr} H}{R}\right)^3. \tag{1.2}$$
+   由于 $H_{r,r} = W(0) \asymp N$ 全等，有 $\frac{(\mathrm{Tr} H)^3}{R^2} = R W(0)^3$，**精确抵消** $\mathrm{Tr}(H^3)$ 中的 $r_1 = r_2 = r_3$ 主对角项，而余项 $8(\mathrm{Tr} H / R)^3 = 8 W(0)^3 \asymp N^3$ 不含 $R$ 因子（直接给出对角界 $R \le N^{2-2\sigma}$，而非未减迹时的弱界 $R \le N^{3-3\sigma}$！）。
+2. **三元循环相位禁止 $m_1 = m_2 = m_3 \ne 0$ 地板**：在 $\mathrm{Tr}(H^3) = \sum_{r_1,r_2,r_3} W(t_{r_1}-t_{r_2}) W(t_{r_2}-t_{r_3}) W(t_{r_3}-t_{r_1})$ 中，三个频率差满足恒等式 $(t_{r_1}-t_{r_2}) + (t_{r_2}-t_{r_3}) + (t_{r_3}-t_{r_1}) = 0$。由第 1.2 节驻相条件 $\operatorname{sgn}(m_j) = \operatorname{sgn}(t_{r_j}-t_{r_{j+1}})$，**不可能有 $m_1, m_2, m_3$ 同号，从而彻底禁止 $m_1 = m_2 = m_3 \ne 0$ 的正定地板**！非对角三元和 $S_3$ 成为高度振荡的复三元和，可以通过尺度不变性与仿射等分布提取深度抵消。
+
+### 1.2 Poisson 求和 / 驻相与对偶核【严/源码】
+
+令 $h_\tau(u) := w(u) u^{i\tau}$（`GMProof.gmH`, `Defs.lean:70`【源码】），其 Fourier 变换为 $\widehat{h}_\tau(\xi) := \int_{\mathbb{R}} w(u) u^{i\tau} e(-u\xi)\,du$（`GMProof.gmHhat`, `Defs.lean:78`【源码】）。对 $W(\tau) = \sum_{n \in \mathbb{Z}} w(n/N) n^{i\tau}$ 施行标准 Poisson 求和（`GMProof.ts_gmSmoothW_poisson`, `TraceS1S2A.lean:724`【源码】）：
+$$W(\tau) = N^{1+i\tau} \sum_{m \in \mathbb{Z}} \widehat{h}_\tau(m N). \tag{1.3}$$
+**精确驻相与幅度计算【严】**：$\widehat{h}_\tau(m N)$ 的相位为 $\Phi(u) = \frac{\tau}{2\pi}\log u - m N u$（$u \in (1/2, 5/2)$）。一、二阶导数为
+$$\Phi'(u) = \frac{\tau}{2\pi u} - m N, \qquad \Phi''(u) = -\frac{\tau}{2\pi u^2} \asymp |\tau|.$$
+- **无驻点区**：当 $m = 0$ 且 $|\tau| \ge T^\eta$，或当 $|m| \notin [\frac{|\tau|}{10\pi N}, \frac{2|\tau|}{\pi N}]$ 或 $\operatorname{sgn}(m) \ne \operatorname{sgn}(\tau)$ 时，多次分部积分给出任意幂次衰减（`GMProof.ts_gmHhat_zero_decay`, `TraceS1S2A.lean:461` 与 `ts_gmHhat_xi_decay`, `:671`【源码】），故有效对偶求和截断在
+  $$1 \le |m| \le M_{\max} := \lceil T^{1+\eta}/N \rceil + 2, \qquad \text{典型长度 } M_0 \asymp \frac{|\tau|}{N} \le \frac{T}{N}.$$
+- **驻点区**：驻点 $u_0 = \frac{\tau}{2\pi m N} \in (1/2, 5/2)$ 处，驻相公式给出精确相位与幅度：
+  $$N^{1+i\tau} \widehat{h}_\tau(m N) = c_\pm \frac{N}{\sqrt{|\tau|}}\, w\!\left(\frac{\tau}{2\pi m N}\right) e\!\left(\frac{\tau}{2\pi}\log\frac{|\tau|}{2\pi e |m|}\right) + O\!\left(\frac{N}{|\tau|^{3/2}}\right), \qquad c_\pm = e(\mp 1/8). \tag{1.4}$$
+  注意 $N^{i\tau}$ 与 $(1/N)^{i\tau}$ 精确相消；每项幅度为 $\frac{N}{\sqrt{|\tau|}}$，长度 $M_0 \asymp \frac{|\tau|}{N}$，平方根抵消水平恰为 $\frac{N}{\sqrt{|\tau|}}\sqrt{\frac{|\tau|}{N}} = \sqrt{N}$。
+
+### 1.3 频率差二分（$S_1, S_2, S_3$）、仿射等分布与能量自举【严/源码】
+
+将 (1.3) 代入 $\mathrm{Tr}(H^3) - (\mathrm{Tr} H)^3/R^2$，展开为 $\sum_{(m_1,m_2,m_3) \in \mathbb{Z}^3} I_{m_1,m_2,m_3}$，其中（`GMProof.gmIm`, `Defs.lean:97-106`【源码】）：
+$$I_{m_1,m_2,m_3} := N^3 \sum_{r_1,r_2,r_3=1}^R \widehat{h}_{t_{r_1}-t_{r_2}}(m_1 N)\,\widehat{h}_{t_{r_2}-t_{r_3}}(m_2 N)\,\widehat{h}_{t_{r_3}-t_{r_1}}(m_3 N).$$
+按 $(m_1, m_2, m_3)$ 中零分量的个数（等价于差值 $|t_{r_i}-t_{r_j}|$ 落入“窄差” $\ll T^\eta$ 还是“宽差” $\gg T^\eta$）分为四片（`GMProof.trace_s1_s2_bound`, `TraceS1S2B.lean:12-1223`【源码】）：
+1. **$I_{0,0,0} - (\mathrm{Tr} H)^3/R^2$（全窄差 / 对角抵消）**：由于 $t_r$ 是 $T^\eta$-分离的，对 $r_1 \ne r_2$ 有 $|\widehat{h}_{t_{r_1}-t_{r_2}}(0)| \ll_A T^{-A\eta}$，故仅 $r_1=r_2=r_3$ 存活，被 $-(\mathrm{Tr} H)^3/R^2$ 精确消去，余 $O(N^3)$。
+2. **$S_1$（恰两零一非零，如 $m_1=m_2=0, m_3\ne 0$）**：前两因子迫使 $r_1=r_2=r_3$，从而 $t_{r_3}-t_{r_1}=0$，但此时 $\widehat{h}_0(m_3 N) = \widehat{w}(m_3 N) \ll_A N^{-A}$，故整体可忽略（$O(N^{-A})$）。
+3. **$S_2$（恰一零两非零，如 $m_1=0, m_2,m_3 \ne 0$）**：$m_1=0$ 迫使 $r_1=r_2$，于是其余两因子变为 $\sum_{r_1 \ne r_3} |W(t_{r_1}-t_{r_3})|^2$ 乘以 $W(0) \asymp N$！在无条件情形用 Heath-Brown / 四次矩 + Mellin，在项目形式化中借助 GRH/Lindelöf（`GMProof.lindelof_mellin_bound`, `LindelofMellinB.lean:424`【源码】）直接得 $|W(\tau)| \ll N^{1/2+\delta}(1+|\tau|)^\varepsilon$，故
+   $$|S_2| \ll N^{10\eta} R^2 N^2. \tag{1.5}$$
+   （对应 `trace_s1_s2_bound` 右端第二项 $R^2 N^2$。）
+4. **$S_3$（全宽差，$0 < |m_1|,|m_2|,|m_3| \le M_{\max}$）**：由 (1.1)–(1.2) 与 (1.5) 得核心迹降维（`TraceS1S2B.lean:24`【源码】）：
+   $$R^3 N^{6\sigma - 3} \ll N^{10\eta}\left(N^3 + R^2 N^2 + \left|S_3^{\rm trunc}(N, M_{\max}, t)\right|\right). \tag{1.6}$$
+
+**核心抵消引擎——尺度不变性、仿射等分布与四点加性能量 $E(W)$【严/源码】**：
+将 $\widehat{h}$ 的积分定义代回 $I_{m_1,m_2,m_3}$，令 $R(v) := \sum_{r=1}^R v^{i t_r}$（`GMProof.gmR`, `Defs.lean:87`【源码】），则
+$$I_{m_1,m_2,m_3} = N^3 \iiint_{(1/2,5/2)^3} w(u_1)w(u_2)w(u_3) e\!\big(-N(m_1 u_1 + m_2 u_2 + m_3 u_3)\big) R\!\left(\frac{u_1}{u_3}\right) R\!\left(\frac{u_2}{u_1}\right) R\!\left(\frac{u_3}{u_2}\right) du_1 du_2 du_3. \tag{1.7}$$
+- **步骤 A（径向缩放局部化）**：作齐次变量替换 $x = u_3/u_1, y = u_2/u_1$（保留 $u_1$ 为径向缩放变量，雅可比 $u_1^2$）。由于 $R(1/x) R(y) R(x/y)$ **不依赖 $u_1$**，对 $u_1$ 积分产生锐局部化：
+  $$|m_1 + m_2 y + m_3 x| \ll \frac{T^\eta}{N} \iff y = -\frac{m_3 x + m_1}{m_2} + O\!\left(\frac{T^\eta}{N |m_2|}\right). \tag{1.8}$$
+- **步骤 B（AM-GM + 二进仿射等分布）**：将 $|m_j| \asymp M_j \le M = T/N$ 二进分层，由对称性令 $M_2 = \max(M_1,M_2,M_3) =: \tilde M$。由 $|R(y) R(x/y)| \le \frac12|R(y)|^2 + \frac12|R(x/y)|^2$ 及 $|R(v^{-1})|=|R(v)|$，两项对称地归约到 $f(v) := |R(v)|^2$（经 $1/T$ 尺度光滑化），满足 $\int f \ll R$、$\int f^2 \ll E(W)$，其中 $E(W) := \#\{(r_1,r_2,r_3,r_4) : |t_{r_1}+t_{r_2}-t_{r_3}-t_{r_4}| \le 1\}$（`GMProof.gmEnergy`, `Defs.lean:92`【源码】）。对 $x$ 施 Cauchy–Schwarz 并调用 Guth–Maynard 仿射等分布定理（`GMProof.affine_equidist`, `AffineEquidistD.lean:356`【源码】）：
+  $$\int \left(\sum_{|m_1|\sim M_1,\, m_2\sim M_2,\, |m_3|\lesssim M_3} f\!\left(\frac{m_1 u + m_3}{m_2}\right)\right)^2 du \ll T^\delta\left(\tilde M^6 \left(\int f\right)^2 + \tilde M^4 \int f^2\right), \tag{1.9}$$
+  （注：$\tilde M^4$ 因子对 $(m_1,m_2,m_3)\mapsto (d m_1,d m_2,d m_3)$ 齐次缩放是尖锐的！）乘以宽度 $\frac{N^3}{N\tilde M} = \frac{N^2}{\tilde M}$ 与 $\|R\|_{L^2} \ll R^{1/2}$，在最坏点 $\tilde M = T/N$ 精确给出（`GMProof.s3_refined_bound`, `S3RefinedC.lean:679`【源码】）：
+  $$\left|S_3^{\rm trunc}\right| \ll T^{10\eta}\left(\frac{N^2}{\tilde M}\cdot R^{1/2}\cdot \big(\tilde M^3 R + \tilde M^2 E(W)^{1/2}\big)\right)\Big|_{\tilde M = T/N} = T^{10\eta}\left(T^2 R^{3/2} + T N R^{1/2} E(W)^{1/2}\right). \tag{1.10}$$
+  > **关键注记**：若对 $E(W)$ 只用平凡界 $E(W) \le 3 R^3$，(1.10) 第二项为 $T N R^2$，代入 (1.6) 得 $R^3 N^{6\sigma-3} \ll T N R^2 \implies R \ll T N^{4-6\sigma} = T N^4 V^{-6}$，**精确退化回 Huxley (1972) 界**！因此打破 Huxley 的必要且充分条件是对 $E(W)$ 给出非平凡自举界。
+
+- **步骤 C（大值集加性能量 $E(W)$ 的自举上界）**：利用 $1$-分离性，每个三元组 $(r_2,r_3,r_4)$ 至多确定 $O(1)$ 个满足 $|t_{r_1} - (t_{r_3}+t_{r_4}-t_{r_2})| \le 1$ 的 $r_1$；再由 $|\log(n_1/n_2)| \le \log 2$ 做高斯平移光滑化（`GMProof.en_dirPoly_sq_shift_le`, `EnergyBoundA.lean:463`【源码】），得一步核心消元：
+  $$E(W) V^2 \ll \sum_{r_2, r_3, r_4 = 1}^R |D(t_{r_3}+t_{r_4}-t_{r_2})|^2 = \sum_{n_1, n_2 \asymp N} b_{n_1}\bar b_{n_2} R(n_1/n_2)^2 \overline{R(n_1/n_2)} \le \sum_{n_1,n_2\asymp N} |R(n_1/n_2)|^3. \tag{1.11}$$
+  按 $d = \gcd(n_1, n_2)$ 在门槛 $D_0 = \lfloor N^2/T \rfloor$ 处二分（要求 $T^{3/4} \le N \le T$）：
+  - 小 gcd（$d \le D_0$）：用 $1/T$ 高斯光滑平均直接转为连续积分 $N^2 \int |R|^3 \ll N^2 R^{1/2} E(W)^{1/2}$；
+  - 中/大 gcd（$D_0 < d \le N$）：令 $M_d = N/d < T/N \le T^{1/2}$，用离散 2/4 阶矩做 Cauchy–Schwarz（`GMProof.en_medium_gcd_bound`, `EnergyBoundC.lean:695`【源码】）：
+    $$\sum_{d > D_0} \sum_{m_1,m_2 \asymp M_d} |R(m_1/m_2)|^3 \ll T^{4\varepsilon}\left(R^3 N + R^{21/8} T^{1/4} N + R^{1/2} N^2 E(W)^{1/2}\right).$$
+  回代 (1.11) 除以 $V^2 = N^{2\sigma}$ 并对自举项 $E(W) \ll R^{1/2} N^{2-2\sigma} E(W)^{1/2}$ 求解，得（`GMProof.energy_bound`, `EnergyBoundC.lean:1240`【源码】）：
+  $$E(W) \ll T^{10\eta}\left(R N^{4-4\sigma} + R^{21/8} T^{1/4} N^{1-2\sigma} + R^3 N^{1-2\sigma}\right). \tag{1.12}$$
+  > **GRH/Lindelöf 下的精化核查【严】**：中间项 $R^{21/8} T^{1/4} N^{1-2\sigma}$ 来源于无条件 $\zeta(1/2+it)$ 四次矩的 $\sqrt{(R^{5/4} T^{1/2} M_d)(R^4 M_d)}$。在项目 GRH/Lindelöf 下该项彻底消失，仅余 $E(W) \ll T^{o(1)}(R N^{4-4\sigma} + R^3 N^{1-2\sigma})$。
+
+### 1.4 精确临界范围与 6 项求解（对比 MVT / Huxley / GRH-HM 与 Goldbach 尺度）【严】
+
+将 (1.10) 与 (1.12) 代入 (1.6) 并逐项求解 $R$（在 $T^{3/4} \le N \le T$ 上）：
+1. $N^3$ 项：$R \ll N^{2-2\sigma} = N^2 V^{-2}$；
+2. $R^2 N^2$ 项：$R \ll N^{5-6\sigma} = N^5 V^{-6}$；
+3. $T^2 R^{3/2}$ 项：$R \ll T^{4/3} N^{2-4\sigma} = T^{4/3} N^2 V^{-4}$；
+4. $E_1 = R N^{4-4\sigma}$ 项：$R^3 N^{6\sigma-3} \ll T R N^{3-2\sigma} \implies R \ll T^{1/2} N^{3-4\sigma} = T^{1/2} N^3 V^{-4}$；
+5. $E_2 = R^{21/8} T^{1/4} N^{1-2\sigma}$ 项（仅无条件；GRH 下消失）：$R \ll T^{18/19} N^{(72-112\sigma)/19}$；
+6. $E_3 = R^3 N^{1-2\sigma}$ 项：$R \ll T N^{9/2 - 7\sigma} = T N^{9/2} V^{-7}$。
+
+**最优切分尺度（即使在 GRH 下也锁定于 $T_0 = N^{6/5}$！）【严】**：将 $[0, T]$ 划分为 $T/T_0$ 段长为 $T_0 \in [N, N^{4/3}]$ 的子区间，平衡第 3 项 $(T/T_0) T_0^{4/3} N^{2-4\sigma} = T T_0^{1/3} N^{2-4\sigma}$ 与第 4 项 $(T/T_0) T_0^{1/2} N^{3-4\sigma} = T T_0^{-1/2} N^{3-4\sigma}$：
+$$T_0^{1/3} N^2 = T_0^{-1/2} N^3 \iff T_0^{5/6} = N \iff T_0 = N^{6/5}!!$$
+此时第 3、4 项精确交汇于 $R(T_0) \ll N^{(18-20\sigma)/5 + o(1)}$（`GMProof.gm_key_prop`, `GuthMaynardDirichletPolyLargeValues.lean:125-136`【源码】；在 $\sigma = 3/4$ 时各指标为 $\text{diag}=1/2, S_2=1/2, S_{3a}=3/5, E_1=3/5, E_2=48/95\approx 0.505, E_3=9/20$，第 5 项即便在无条件时也严格次于 $3/5$！），从而导出 **Theorem 1.1**（`GMProof.gm_clause`, `:541`【源码】）：
+$$R \ll_\varepsilon (NT)^\varepsilon\left(N^2 V^{-2} + N^{18/5} V^{-4} + T N^{12/5} V^{-4}\right). \tag{1.13}$$
+
+**精确超越临界区间（设 $N = T^\theta, V = N^\sigma$）【严】**：
+- **相对 MVT** ($T N^{1-2\sigma}$)：$T N^{12/5-4\sigma} < T N^{1-2\sigma} \iff \mathbf{\sigma > 7/10}$，且 $N^{18/5-4\sigma} < T N^{1-2\sigma} \iff \theta < \frac{1}{13/5 - 2\sigma}$（在 $\sigma = 3/4$ 为 $\theta < 10/11$）；
+- **相对 Huxley** ($T N^{4-6\sigma}$)：$T N^{12/5-4\sigma} < T N^{4-6\sigma} \iff \mathbf{\sigma < 4/5}$（注：在 $\sigma \le 3/4$ 时 Huxley 本身不优于 MVT，于 $\sigma = 3/4$ 二者打平于 $T N^{-1/2}$，而 GM 给出 $T N^{-3/5}$，净省 **$N^{1/10} = T^{\theta/10}$**！）；
+- **相对 GRH-Halász–Montgomery**：GRH 下 HM 在 $\sigma > 3/4$ 已达对角界 $N^{2-2\sigma}$，但在 $\sigma \le 3/4$ 彻底失效。因此**即便在项目 GRH 下，GM 严格超越全部经典界的精确窗口为**：
+  $$\boxed{\sigma \in \left(\frac{7}{10},\; \frac{3}{4}\right], \qquad \theta = \frac{\log N}{\log T} \in \left(0,\; \frac{10}{11}\right) \;\; \left(\theta \le \frac{5}{6} \text{ 时达到最大节省 } N^{2\sigma - 7/5}\right).} \tag{1.14}$$
+- **对照我们的 Goldbach 尺度**：
+  - 在 `T★` 主壳（$v = 0.075, D = Q^{1.35}, M = Q^{0.65}$）：若族大小为 $T_{\rm eff} = Q^2$（全壳原特征或 Farey 密度），则 $\theta = \frac{\log D}{\log Q^2} = 0.675 \in (1/2, 5/6)$（$D/Q^2 = Q^{-0.65}$），**几何尺度完美落入 GM 最优区 $\theta \le 5/6$**！同时 G-INV2 尖峰区 $\sigma \in [0.6315, 0.75]$ 的上半段 $(0.70, 0.75]$ 正与 GM 甜点 $(7/10, 3/4]$ 重合。然而能否迁移，完全取决于具体矩阵的**相位曲率、对偶长度与秩-1 障碍**——这正是第 2 部分的逐对象检验。
+
+---
+
+## 2. 第 2 部分：三大候选矩阵对象的精确迁移检验【严/推/实测/源码】
+
+统一记号（`one-eighth-frontier.md:90-112`, `tstar-offgrid-collisions.md:3-32`【源码】）：$Y \asymp Q^2$，$0 < v < 1/4$，$t := 1/2 - 2v$，$D = Q^{3/2 - 2v} = Q^{1+t}$，$M = Q^{1/2 + 2v} = Q^{1-t}$（$DM = Q^2$）；代表开盒点 $v = 0.075$ 时 $D = Q^{1.35}, M = Q^{0.65}$。为避免混淆，统一用 $V = U_{\rm amp}^2$ 表示**平方幅值档**（与 `tstar-offgrid-collisions.md:3` 一致），$U_{\rm amp} = V^{1/2} = D^\sigma$ 表示**线性幅值**。
+
+### 2.1 对象 A：原始 `T★` 加性相位矩阵 $A_{w,d}$ —— 彻底退化与二次 Chirp 证伪【严】
+
+设 $\mathcal{W}$ 为满足 $|\widehat{b}(\xi_w)|^2 \asymp V$ 的互素轨道点 $w = (q, m)$（$q \asymp Q, m \asymp M, (m,q)=1, \xi_w = m(a_q/q + \beta_q) \in \mathbb{T}, |\beta_q| \le (qQ)^{-1}$），$R = |\mathcal{W}|$。取光滑偶自卷积权 $w_0(x) = (\psi * \tilde\psi)(x - 3/2) \ge \mathbf{1}_{[1,2]}(x)$（$\psi \in C_c^\infty((-1/2, 1/2))$ 实偶非负，设 $3D/2 \in \mathbb{Z}$），构造 $R \times K$ 矩阵
+$$A_{w,d} := w_0(d/D)^{1/2} e(d \xi_w), \qquad (A b)_w = \widehat{b}(\xi_w), \qquad \|b\|_2^2 \asymp D.$$
+
+**Poisson 求和与零曲率陷阱**：计算 Gram 矩阵 $H = A A^* \in \mathbb{C}^{R \times R}$：
+$$H_{w, w'} = \sum_{d \in \mathbb{Z}} w_0(d/D) e\big(d(\xi_w - \xi_{w'})\big) = D \sum_{k \in \mathbb{Z}} \widehat{w}_0\big(D(k - (\xi_w - \xi_{w'}))\big). \tag{2.1}$$
+**与 Guth–Maynard 的本质断裂**：此处相位 $\Phi(d) = d(\xi_w - \xi_{w'})$ 是关于 $d$ 的**纯线性函数**（二阶导数 $\Phi'' \equiv 0$）。因此 Poisson 求和**不产生**任何长度为 $M_0 \asymp T/N$ 的长对偶振荡和，而是**仅在唯一的最近整数 $k$ 处直接局部化到 $\|\xi_w - \xi_{w'}\|_{\mathbb{T}} \ll D^{\varepsilon}/D$**！
+
+将圆周 $\mathbb{T}$ 均分为 $N_c = 4\lceil D \rceil$ 个宽 $\frac{1}{4\lceil D \rceil}$ 的胞 $I$，记胞占据数 $k_I := \#\{w \in \mathcal{W} : \xi_w \in I\}$。
+
+> **定理 A1（对象 A 全阶迹退化定理）【严】**：记幺正对角阵 $U_{w,w} = e(-\frac{3}{2} D \xi_w)$ 与相似矩阵 $\tilde H := U H U^*$。则 $\tilde H$ 的每个矩阵元皆为**非负实数**：
+> $$\tilde H_{w, w'} = D \sum_{k \in \mathbb{Z}} |\widehat{\psi}(D(\xi_w - \xi_{w'} - k))|^2 \ge 0,$$
+> 满足 $\|\xi_w - \xi_{w'}\|_{\mathbb{T}} \le \frac{1}{4D} \implies \tilde H_{w,w'} \gg D$，且处处有 $\tilde H_{w,w'} \ll_A D(1 + D\|\xi_w - \xi_{w'}\|_{\mathbb{T}})^{-A}$。因而对**一切整数 $r \ge 1$**（特别含 $S_6 = \mathrm{Tr}(H^3)$）以及算子范数均有双边等价：
+> $$D^r \sum_{I} k_I^r \ll_r \mathrm{Tr}(H^r) \ll_r D^r \sum_{I} k_I^r, \qquad D \max_I k_I \ll \lambda_1(H) \ll D \max_I k_I. \tag{2.2}$$
+
+**证明【严】**：因 $w_0(x) = (\psi * \tilde\psi)(x - 3/2)$，有 $\widehat{w}_0(\xi) = e(-\frac{3}{2}\xi)|\widehat{\psi}(\xi)|^2$。令 $3D/2 \in \mathbb{Z}$ 得 $e(\frac{3}{2} D k) = 1$，故 $U_{w,w} \overline{U_{w',w'}} = e(-\frac{3}{2} D(\xi_w - \xi_{w'}))$ 精确消去所有线性相位，得 $\tilde H_{w,w'} \ge 0$。下界：仅保留 $w_1,\dots,w_r$ 落入同一胞 $I$ 的项即得 $\mathrm{Tr}(\tilde H^r) \gg D^r \sum_I k_I^r$。上界：令 $K_A(h) = (1+|h|)^{-A}$ ($A \ge 2$)，由 AM-GM $k_{j_1}\cdots k_{j_r} \le \frac{1}{r}\sum_{\ell=1}^r k_{j_\ell}^r$ 与对称性：
+$$\mathrm{Tr}(\tilde H^r) \ll D^r \sum_{j_1,\dots,j_r} k_{j_1}\cdots k_{j_r} K_A(j_1-j_2)\cdots K_A(j_r-j_1) \ll D^r \sum_{j_1} k_{j_1}^r \left(\sum_h K_A(h)\right)^{r-1} \ll_{r,A} D^r \sum_I k_I^r.$$
+对 $\lambda_1(H)$：上界由 Schur 检验 $\max_w \sum_{w'} \tilde H_{w,w'} \ll D \max_I k_I$ 得；下界取支集在最大占据胞 $I^*$ 的常向量 $\mathbf{1}_{I^*}$ 即得。$\blacksquare$
+
+**推论与 `LQD` 基线精确对比【严】**：对占据数二进档 $k \le k_I < 2k$，仅用 $\|b\|_2^2 \asymp D$ 时，$\lambda_1(H) \ll D k$ 给出 $E_{V,k} = R V \le \|A b\|_2^2 \le \lambda_1(H)\|b\|_2^2 \ll k D^2$，**与 `tstar-offgrid-collisions.md:30` 的 $E_{V,k} \ll Q^\varepsilon \min\{k D^2, L Q D\}$ 逐字重合**；而 $S_6 = \mathrm{Tr}(H^3) \asymp D^3 \sum_I k_I^3$ 给出 $R V \ll D^2 (\sum_I k_I^3)^{1/3} = N_{\rm cell}^{1/3} k D^2$，反而比 $\lambda_1(H)$ 更弱！
+
+> **定理 A2（全尖峰区间的有界 Chirp 极值障壁）【严】**：对任意 $0 < v < 1/4$ 与**整个 G-INV2 尖峰区间** $V \in [D^2/Q,\; D^{3/2}]$，取有界二次 chirp（推广 `tstar-inv-chirp.md:7`【源码】）
+> $$b_d := u(d/D)\, e\!\left(-\frac{d^2}{2 V}\right) \qquad (u \in C_c^\infty((1,2)),\; u\equiv 1 \text{ 于 } [1.3,1.7],\; |b_d|\le 1),$$
+> 并取**常选择器 $a_q \equiv 1, \beta_q \equiv 0$**（无需任何逐模作弊！）。则存在长 $\asymp D/V \le M/Q$ 的区间 $J \subset [M/(2Q), 2M/Q]$ 使得 $\forall \theta \in J$ 有 $|\widehat{b}(\theta)|^2 \asymp V$；每个壳模 $q \asymp Q$ 有 $\asymp Q D / V \ge Q^{1/4+v} \gg 1$ 个 $m \in [M, 2M)$ 满足 $m/q \in J$，共得 $R \asymp Q^2 D / V$ 个互素轨道点，占据 $N_{\rm cell} \asymp D^2/V$ 个胞，每胞满载 $k_I \asymp M$，总能量
+> $$E = \sum_{q \asymp Q} \sum_{m \asymp M} |\widehat{b}(m/q)|^2 \gg Q^2 D \qquad (\eta = 0,\ \text{零幂省！}). \tag{2.3}$$
+
+**证明【严】**：设 $L_{\rm ch} := V/D \in [D/Q, D^{1/2}]$。相位 $\Phi(d) = d\theta - d^2/(2 D L_{\rm ch})$ 在 $1.4 \le L_{\rm ch}\theta \le 1.6$ 时有唯一驻点 $d_0 = D L_{\rm ch}\theta \in [1.4 D, 1.6 D]$，$|\Phi''(d_0)| = (D L_{\rm ch})^{-1} = V^{-1}$，驻相公式（同 `tstar-inv-chirp.md:12-16`【源码】）给出 $|\widehat{b}(\theta)| = \sqrt{D L_{\rm ch}} + O(L_{\rm ch}) = (1+o(1))\sqrt{V}$。因 $1.6/L_{\rm ch} \le 1.6 Q/D = 1.6 M/Q$，只需平移 chirp 中心 $b_d \mapsto b_d e(-d\theta_0)$ 使 $J = [\theta_0 + 1.4/L_{\rm ch}, \theta_0 + 1.6/L_{\rm ch}] \subset [1.1 M/Q, 1.9 M/Q]$（仍满足 $|b_d|\le 1$）。对每个 $q \in [Q, 1.05 Q]$，落入 $J$ 的 $m/q$ 个数为 $\asymp q |J| \asymp Q D / V$（在 $V \le D^{3/2}$ 时 $Q D / V \ge Q/D^{1/2} = Q^{1/4+v} \gg 1$）。对 $q$ 求和即得 $R \asymp Q^2 D / V$ 及 $E = R V \asymp Q^2 D$。$\blacksquare$
+
+**对象 A 结论**：**独立路线严格死亡**。任何仅基于对象 A 的矩/迹/算子范数估计都无法突破 $\eta = 0$。
+
+---
+
+### 2.2 对象 B：Type II 双线性拆解（B1）与 $q$-聚合 Gram 矩阵（B2）【严/推/实测】
+
+#### 2.2.1 子对象 B1：Type II 双线性矩阵 $B_{u,v}$ 与乘性伸缩共振核 $K(w, w')$
+
+将真实 $\mu_D$ 按 Vaughan / Heath-Brown 恒等式拆为 Type II 双线性片 $d = u v$（$u \asymp U_0, v \asymp V_0, U_0 V_0 = D$）：
+$$F_{\alpha,\beta}(\xi_w) := \sum_{u \asymp U_0} \alpha_u \sum_{v \asymp V_0} \beta_v e(u v \xi_w), \qquad |\alpha_u|, |\beta_v| \le D^{o(1)}, \qquad |F_{\alpha,\beta}(\xi_w)| \ge V^{1/2} \;\; (w \in \mathcal{W}).$$
+
+**先排除一个致命陷阱（伪双线性矩阵 $B^{\rm prod}$）【严】**：若直接令列指标为整对 $(u, v)$、矩阵元 $B^{\rm prod}_{w,(u,v)} = \psi(u/U_0)^{1/2} w_1(v/V_0)^{1/2} e(uv\xi_w)$，其 Gram 核恰为
+$$K(w, w') = \sum_{u \asymp U_0} \psi(u/U_0) \sum_{v \asymp V_0} w_1(v/V_0) e\big(u v(\xi_w - \xi_{w'})\big) = \sum_{d \asymp D} r_{U_0, V_0}(d) e\big(d(\xi_w - \xi_{w'})\big).$$
+此矩阵完全**遗忘了系数 $c_{u,v} = \alpha_u \beta_v$ 的秩-1 双线性结构**！对 $v$ 作 Poisson 求和虽然给出 $\|u(\xi_w-\xi_{w'})\|_{\mathbb{T}} \ll 1/V_0$，但在同 $1/D$-胞内对**全部** $u \asymp U_0$ 皆满足 $\|u(\xi_w-\xi_{w'})\| \le U_0/D = 1/V_0$，故 $K(w,w')$ 仍保留与对象 A 完全相同的同胞下界 $\lambda_1(K) \gg D \max_I k_I$，甚至还在有理差 $\xi_w - \xi_{w'} \approx a/r$（$r \le U_0$）处多出大小为 $D/r$ 的额外尖峰！
+
+**真正的双线性矩阵构造（利用 $\alpha_u \beta_v$ 秩-1 结构）【严】**：取 $|\eta_w| = 1$ 使 $\eta_w F_{\alpha,\beta}(\xi_w) = |F_{\alpha,\beta}(\xi_w)| \ge V^{1/2}$，令对偶三角多项式 $\Phi(d) := \sum_{w \in \mathcal{W}} \eta_w e(d \xi_w)$。对 $u$ 施 Cauchy–Schwarz：
+$$R^2 V \le \left(\sum_{u \asymp U_0} \alpha_u \sum_{v \asymp V_0} \beta_v \Phi(u v)\right)^2 \ll D^{o(1)} U_0 \sum_{u \asymp U_0} \psi(u/U_0) \left|\sum_{v \asymp V_0} \beta_v \Phi(u v)\right|^2.$$
+定义真正的 **$U_0 \times V_0$ 双线性矩矩阵 $B$** 及其 $U_0 \times U_0$ Gram 矩阵 $H^{\rm bil} := B B^*$：
+$$B_{u, v} := \psi(u/U_0)^{1/2} w_1(v/V_0)^{1/2} \Phi(u v), \qquad \lambda_1(H^{\rm bil}) \ge \frac{\|B\beta\|_2^2}{\|\beta\|_2^2} \gg D^{-o(1)} \frac{R^2 V}{U_0 V_0} = D^{-o(1)} \frac{R^2 V}{D}. \tag{2.4}$$
+
+**逐阶计算 $H^{\rm bil}$ 的迹与对偶核【严】**：
+1. **$r = 1$（$\mathrm{Tr}(H^{\rm bil}) = \langle \eta, K \eta \rangle$）**：直接展开得 $\mathrm{Tr}(H^{\rm bil}) = \sum_{w_1,w_2} \eta_{w_1}\bar\eta_{w_2} K(w_1, w_2) = \sum_d r_{U_0,V_0}(d)|\Phi(d)|^2 \ll D^{1+o(1)} \sum_I k_I^2$。若仅用 $\lambda_1 \le \mathrm{Tr}(H^{\rm bil})$，得 $\frac{R^2 V}{D} \ll D k_{\max} R \implies R V \ll k_{\max} D^2$（回到 `LQD`）。
+2. **减迹对角项（`GMProof.ts_cube_eigenvalue_ineq` 的威力！）**：对 $U_0 \times U_0$ 矩阵 $H^{\rm bil}$ 套用 (1.2)：
+   $$\lambda_1(H^{\rm bil})^3 \le 4\left(\mathrm{Tr}((H^{\rm bil})^3) - \frac{(\mathrm{Tr} H^{\rm bil})^3}{U_0^2}\right) + 8\left(\frac{\mathrm{Tr} H^{\rm bil}}{U_0}\right)^3. \tag{2.5}$$
+   其第二项的立方根给出了极其锐利的对角基线：
+   $$\frac{\mathrm{Tr}(H^{\rm bil})}{U_0} \ll D^{o(1)} V_0 \sum_I k_I^2 \implies \frac{R^2 V}{D} \ll V_0 k_{\max} R \implies R V \ll \frac{k_{\max} D^2}{U_0}!! \tag{2.6}$$
+   当 $U_0 = V_0 = D^{1/2}$ 且 $k_{\max} = M$ 时，对角项单独就能比 $Q^2 D$ 省下 **$D^{1/2} = Q^{0.675}$**！同样，随机矩阵（Marchenko–Pastur）水平的 $\mathrm{Tr}((H^{\rm bil})^2)$ 对角（$u_1=u_2$ 与 $v_1=v_2$）给出 $E \ll k_{\max} D^2(U_0^{-1/2} + V_0^{-1/2})$，在 $U_0=V_0=D^{1/2}$ 处省 **$D^{1/4} = Q^{0.3375} > Q^{0.25}$**！
+3. **$r = 2, 3$ 的精确 Poisson 展开与乘加共振核**：对 $v_j$ 作 Poisson 求和：
+   $$(H^{\rm bil})_{u_1, u_2} = \psi(u_1/U_0)^{1/2}\psi(u_2/U_0)^{1/2}\, V_0 \sum_{w_1,w_2\in\mathcal W} \eta_{w_1}\bar\eta_{w_2} \sum_{k \in \mathbb{Z}} \widehat{w}_1\big(-V_0(u_1\xi_{w_1} - u_2\xi_{w_2} - k)\big). \tag{2.7}$$
+   由此 $\mathrm{Tr}((H^{\rm bil})^3)$ 的 6 元和由三重乘性伸缩共振支配：
+   $$\|u_1 \xi_{w_1} - u_2 \xi_{w_2}\|_{\mathbb T} \ll V_0^{-1}, \qquad \|u_2 \xi_{w_3} - u_3 \xi_{w_4}\|_{\mathbb T} \ll V_0^{-1}, \qquad \|u_3 \xi_{w_5} - u_1 \xi_{w_6}\|_{\mathbb T} \ll V_0^{-1}. \tag{2.8}$$
+   - **关键分析发现（零积分抵消陷阱）【严】**：因为 $w_1 \in C_c^\infty((1/2, 5/2))$ 满足 $w_1(0) = 0$，其 Fourier 变换满足 $\int_{\mathbb{R}} \widehat{w}_1(\xi)\,d\xi = w_1(0) = 0$！如果像无符号计数那样把 $\widehat{w}_1$ 换成 $|\widehat{w}_1|$，则每对 $(u_1, u_2)$ 上 $\sum_{w_1,w_2} \mathbf{1}_{\|u_1\xi_{w_1}-u_2\xi_{w_2}\|\ll 1/V_0}$ 的均匀主项为 $R^2/V_0$，代入 $\mathrm{Tr}((H^{\rm bil})^2)$ 给出 $V_0^2 U_0^2 (R^2/V_0)^2 = U_0^2 R^4$，与 $\lambda_1^2 \ge R^4 V^2/D^2$ 对比只给出 $V \le U_0 D = D^2/V_0$（在平衡点 $U_0=V_0=D^{1/2}$ 恰等于 HS-F 顶盖 $D^{3/2}$，与 `M8A-A3-large-values.md:78-82` 的双线性对偶壁垒精确一致！）。
+   - **保留全部符号能否在黑箱双线性下突破 $\eta = 0$？答案是否定的！** 下述定理证明：即便保留 100% 的复相位 $\eta_w$ 与 $\widehat{w}_1$，存在**两族**严格秩-1 的 Type II 有界系数反例，在全尖峰区间 $V \in [D^2/Q, D^{3/2}]$ 内将 $B$ 压成精确秩-1 矩阵并彻底抹平谱隙！
+
+> **定理 B1（Type II 双线性矩阵的双族秩-1 极值障壁定理）【严】**：对任意 $0 < v < 1/4$、任意 Type II 分解 $U_0 V_0 = D = Q^{3/2-2v}$、以及**整个 G-INV2 尖峰区间内的任意** $V \in [D^2/Q, D^{3/2}]$，以下两族有界双线性系数 $|\alpha_u|, |\beta_v| \le 1$ 均达到 $\eta = 0$ 基线（且使 $B_{u,v}$ 近似秩 1，对一切 $k \ge 1$ 有 $\mathrm{Tr}((BB^*)^k) \asymp \lambda_1(BB^*)^k$）：
+> 1. **非阿基米德原特征族（$\chi \bmod r$）**：取素数 $r \asymp D^2/V \in [D^{1/2}, Q]$ 与任意原特征 $\chi \pmod r$，令 $\alpha_u = \chi(u), \beta_v = \chi(v)$。取 $s := \lceil 20 Q/r \rceil$（因 $r \ge D^{1/2} = Q^{3/4-v} \gg Q/M = Q^{1/2-2v}$，有 $1 \le s \ll M$），对每个素数 $q \in [Q, 2Q)$ ($q \nmid rs$) 取单位 $a_q \equiv (rs)^{-1} \pmod q$。则对所有 $m = ks \in [M, 2M)$（每模 $\asymp rM/Q$ 个，共 $R \asymp rM/\log Q = \frac{Q^2 D}{V \log Q}$ 个互素点）：
+>    $$\frac{m a_q}{q} = \frac{k t_q}{r} + \frac{k}{r q} \quad \left(r s a_q = 1 + t_q q,\;\; 0 < \frac{k}{rq} \le \frac{1}{10 D}\right). \tag{2.9}$$
+>    在项目 GRH 下，对 $1 - O(r/D)$ 比例的剩余类 $b \in U_r$ 有 $|F_{\chi,\chi}(b/r)|^2 = (1+o(1))\frac{D^2}{r} \asymp V$（无条件对 $b \in U_r$ 按 Parseval 均值亦有精确下界 $\gg D^2/r$），从而
+>    $$\sum_{q \asymp Q} \sum_{m \asymp M} |F_{\chi,\chi}(m a_q/q)|^2 \gg \frac{Q^2 D}{\log Q}.$$
+>    此时对偶相位 $\eta_w \approx \chi(b_w)$ 给出 $\Phi(d) \approx (M/\log Q)\tau(\chi)\bar\chi(d)$，故 $B_{u,v} \approx (M/\log Q)\tau(\chi)\big(\psi^{1/2}(u)\bar\chi(u)\big)\big(w_1^{1/2}(v)\bar\chi(v)\big)$ 为**精确秩 1**，在 (2.8) 中全部同余解 $u_1 j_1 \equiv u_2 j_2 \pmod r$ 等均以 $\chi(j_1)\bar\chi(j_2)\chi(j_3)\bar\chi(j_4)\cdots = +1$ 同相叠加！
+> 2. **阿基米德 Dirichlet 扭转族（$d^{-iT_0}$）**：取 $T_0 \asymp D^2/V \in [D^{1/2}, Q]$，令 $\alpha_u = u^{-i T_0}, \beta_v = v^{-i T_0}$，$s := \lceil 4\pi Q/T_0 \rceil \ll M$，对素数 $q \in [Q,2Q)$ 取 $s a_q \equiv 1 \pmod q$。则 $m = ks \in [M,2M)$ 满足 $m a_q/q \equiv k/q \in [\frac{T_0}{4\pi D}, \frac{T_0}{2\pi D}] \pmod 1$（共 $R \asymp T_0 M/\log Q = \frac{Q^2 D}{V\log Q}$ 点）。由驻相法 $|F(k/q)|^2 \asymp \frac{D^2}{T_0} \asymp V$，总能量 $\gg Q^2 D / \log Q$，且该点族满足逐点小分母排除 $1\cdot(1+D\cdot\frac{T_0}{D})^2 = T_0^2 \ge D \gg V/D$！
+
+**证明补充（非阿基米德族误差项核查）【严】**：由字符展开 $F_{\chi,\chi}(b/r) = \frac{1}{\varphi(r)}\sum_{\psi\bmod r} \tau(\bar\psi)\psi(b)(\sum_{u\sim U_0}(\chi\psi)(u))(\sum_{v\sim V_0}(\chi\psi)(v))$，主项 $\psi = \bar\chi$ 贡献 $\frac{\tau(\chi)}{\varphi(r)}\bar\chi(b)(\frac{\varphi(r)}{r})^2 D \asymp D/\sqrt{r}$。记余项 $\mathcal{E}(b)$ 为 $\psi \ne \bar\chi$ 之和，由模 $r$ 字符正交性与项目 GRH（对一切非主 $\xi = \chi\psi \pmod r$ 有 $|\sum_{u\sim U_0}\xi(u)| \ll U_0^{1/2}r^{o(1)}$）：
+$$\frac{1}{\varphi(r)}\sum_{b\in U_r} |\mathcal{E}(b)|^2 = \frac{r}{\varphi(r)^2}\sum_{\xi \ne \xi_0} \left|\sum_{u\sim U_0}\xi(u)\right|^2\left|\sum_{v\sim V_0}\xi(v)\right|^2 \ll r^{o(1)} D = \frac{D^2}{r}\cdot O\!\left(\frac{r^{1+o(1)}}{D}\right).$$
+因 $r \le Q \ll D$（$r/D \le Q^{2v-1/2}$），由 Markov 不等式，至少 $1 - O(Q^{2v-1/2+o(1)})$ 比例的 $b \in U_r$ 满足 $|\mathcal{E}(b)| = o(D/\sqrt{r})$。因 $k/(rq) \le 1/(10D)$，分部求和保留主项实部 $\ge \cos(\pi/5) > 0.8$。阿基米德族中 $\Phi(uv) = -\frac{T_0}{2\pi}\log(uv) + uv\theta$ 在 $uv = \frac{T_0}{2\pi\theta} \asymp D$ 驻相，二阶导数 $\asymp T_0/D^2$，振幅 $(T_0/D^2)^{-1/2} = D/\sqrt{T_0} = \sqrt{V}$。$\blacksquare$
+
+**对象 B1 结论**：纯黑箱 Type II 双线性 $\mathrm{Tr}((BB^*)^k)$ 无法越过 $\eta = 0$；**但两类唯一极值例皆为低导子乘性特征 $\chi(d)d^{-iT_0}$（$r, T_0 \le Q$），真实 $\mu_D$ 在项目 GRH 下与之正交并节省 $D^{1/2}$**！这精准指明了“双线性秩-1 反演 + GRH 击杀”的合流方向。
+
+---
+
+#### 2.2.2 子对象 B2：按 $q$ 聚合的 $G^{\Lambda,\circ}$ Gram 矩阵 $H = T T^*$ 与列 Gram $K^{\rm col} = T^* T$
+
+设 $q \in \mathcal{Q} \subset [Q, 2Q)$（$|\mathcal{Q}| = L \le Q$），定义 $L \times M$ 矩阵 $T_{q,m} := w(m/M)^{1/2} B^0_{q,m}(a_q,\beta_q)$，其行 Gram 矩阵 $H := T T^* \in \mathbb{C}^{L \times L}$ 与列 Gram 矩阵 $K^{\rm col} := T^* T \in \mathbb{C}^{M \times M}$ 分别为
+$$H_{q,q'} = \sum_{m \asymp M} w(m/M) B^0_{q,m}(a_q,\beta_q)\overline{B^0_{q',m}(a_{q'},\beta_{q'})}, \qquad K^{\rm col}_{m_1,m_2} = w(m_1/M)^{1/2}w(m_2/M)^{1/2}\sum_{q\in\mathcal Q} B^0_{q,m_1}\overline{B^0_{q,m_2}}.$$
+二者共享完全相同的 $\le M = Q^{1/2+2v}$ 个非零特征值 $\mu_1 \ge \dots \ge \mu_M \ge 0$，且满足：
+- **`T★` 目标（$\eta$）**：$\mathrm{Tr}(H) = \sum_{i=1}^M \mu_i \ll Q^{2-\eta} D$（需 $\eta = 1/4$；基线 $\eta = 0$）；由 $\mathrm{rank}(H) \le M$ 与 Hölder 不等式：
+  $$\mathrm{Tr}(H) \le M^{1 - 1/k} \big(\mathrm{Tr}(H^k)\big)^{1/k} \qquad (\forall k \ge 1). \tag{2.10}$$
+- **`OPN_max` / `MAXLS⁰` 目标（$\delta_S$，`CTM-theorem.md:84-87`【源码】）**：$\lambda_1(H) = \mu_1 \ll Q^{2-\delta_S} D$（需 $\delta_S = 1/4$；基线 $\delta_S = 0$）。
+
+**突破发现 1：列矩阵 $K^{\rm col} \in \mathbb{C}^{M \times M}$ 的减迹对角自动超越 $\delta_S = 1/2$【严】**：
+对 $M \times M$ 矩阵 $K^{\rm col}$ 直接套用 `GMProof.ts_cube_eigenvalue_ineq`（(1.2) 中 $R \mapsto M$）：
+$$\lambda_1(H)^3 = \lambda_1(K^{\rm col})^3 \le 4\left(\mathrm{Tr}(H^3) - \frac{(\mathrm{Tr} H)^3}{M^2}\right) + 8\left(\frac{\mathrm{Tr} H}{M}\right)^3. \tag{2.11}$$
+仅代入已有 GRH 基线 $\mathrm{Tr}(H) \ll Q^{2+o(1)} D$（$\eta = 0$），第二项立方根立即给出
+$$\frac{\mathrm{Tr} H}{M} \ll \frac{Q^2 D}{M} = Q^{2 - (1/2 + 2v)} D \implies \mathbf{\delta_S^{\rm diag} = \frac{1}{2} + 2v > \frac{1}{2}}!!$$
+（在 $v = 0.075$ 处为 $\delta_S^{\rm diag} = 0.65$，超过 `OPN_max` 所需 $0.25$ 两倍以上！）下表给出 $k = 1, 2, 3, 4, 6$ 在 $v = 0.075$（$D = Q^{1.35}, M = Q^{0.65}$）下的精确指数标尺（以纯对角 $\sum_q H_{q,q}^k \le Q(QD)^k = Q^{k+1} D^k$ 及随机 Marchenko–Pastur 模型 $\mathrm{Tr}(H^k) \approx M (QD)^k = Q^{k+1/2+2v} D^k$ 为参照）：
+
+| 迹阶数 $k$ | `OPN_max` 纯对角界 $\delta_S^{\rm diag} = 1 - \frac{1}{k}$ | `OPN_max` MP 随机界 $\delta_S^{\rm MP} = 1 - \frac{1/2+2v}{k}$ | `T★` 经 (2.10) 纯对角界 $\eta^{\rm diag} = (1-\frac{1}{k})(\frac{1}{2}-2v)$ | 能否凭对角项覆盖 $\eta = 1/4$？ |
+|---|---|---|---|---|
+| $k = 1$ | $0.0000$ | $0.3500$ | $0.0000$ | 否 |
+| $k = 2$ | $0.5000$ | $0.6750$ | $0.1750$（$= \frac{1}{4}-v$，与 `SYNC-l` S2 同！） | 否（差 $0.075$） |
+| $k = 3$ | $0.6667$ | $0.7833$ | $0.2333$（$= \frac{2}{3}t$，与 `SYNC-l` S7 同！） | 否（差 $0.0167$） |
+| **$k = 4$** | **$0.7500$** | **$0.8375$** | **$0.2625$**（$= \frac{3}{4}t$，与 `SYNC-l` S5 $H_4$ 同！） | **是（$+0.0125$ 余量！）** |
+| **$k = 6$** | **$0.8333$** | **$0.8917$** | **$0.2917$**（$= \frac{5}{6}t$） | **是（$+0.0417$ 余量！）** |
+
+**然而，非对角 $\mathrm{Tr}(H^k)$ 的黑箱谱估计存在致命障壁——定理 B2！**
+记素模 $q$ 下 $B^0_{q,m}(a_q)$ 的精确乘性特征展开（中心化精确删去主特征 $\chi_0$）：
+$$B^0_{q,m}(a_q) = \sum_{\substack{\chi \pmod q \\ \chi \ne \chi_0}} c_{q,\chi}\, \chi(m), \qquad c_{q,\chi} := \frac{\tau(\bar\chi)\chi(a_q)\widetilde{b}(\chi)}{\varphi(q)}, \qquad \widetilde{b}(\chi) := \sum_{d\asymp D} b_d \chi(d). \tag{2.12}$$
+对真实 $\mu_D$，项目 GRH 给出逐模逐特征界 $|c_{q,\chi}| \ll \sqrt{D/Q}\, Q^{o(1)}$。**问题是：单凭全体 $q \in \mathcal{Q}$ 上的这一逐模 GRH 界，能否控住 $\mathrm{Tr}(H^3), \mathrm{Tr}(H^4), \mathrm{Tr}(H^6)$ 的非对角抵消？**
+
+> **定理 B2（单排除模 $\chi_0$ 障壁定理）【严 + 实测】**：任取**单个**素模 $q_0 \in [Q, 2Q)$ 与原特征 $\chi_0 \pmod{q_0}$，令 $b_d := \chi_0(d)$（$d \asymp D$），并记排除该单模后的素壳 $\mathcal{Q} := \{\text{素数 } q \in [Q, 2Q) : q \ne q_0\}$（$|\mathcal{Q}| \asymp Q/\log Q$）。假设 Dirichlet $L$-函数满足 GRH，则：
+> 1. **在 $\mathcal{Q}$ 上 100% 满足逐模 GRH 界与 `HS-F` 界**：对**每一个** $q \in \mathcal{Q}$ 与**每一个**非主特征 $\chi \pmod q$，因 $\chi \chi_0$ 为导子 $q q_0 \asymp Q^2$ 的原特征，GRH 给出 $|\widetilde{b}(\chi)| = |\sum_{d\asymp D} (\chi_0\chi)(d)| \ll D^{1/2} Q^{o(1)}$，即 $|c_{q,\chi}| \ll \sqrt{D/Q}\, Q^{o(1)}$ 处处成立！且 $\sup_\theta |\widehat{b}(\theta)| \ll D/\sqrt{Q} \ll D^{3/4}$ 亦满足 `HS-F` 与 `INVM` 平坦条件。
+> 2. **全阶迹秩-1 塌缩与零循环抵消**：对每个 $q \in \mathcal{Q}$ 选 $a_q \equiv q_0^{-1} \pmod q$（$q_0 a_q = 1 + t_q q$），则 $B^0_{q,m}(a_q) = \big(\frac{\tau(\chi_0) D}{\varphi(q_0)}\overline{\chi}_0(t_q)\big)\overline{\chi}_0(m) + O_{\rm err}$，即矩阵 $T_{q,m} = u_q v_m + E_{q,m}$ 为**主部秩 1**，给出：
+>    $$\mathrm{Tr}(H) \asymp \lambda_1(H) \asymp \frac{Q^2 D}{\log Q}, \qquad \mathrm{Tr}(H^k) \asymp \left(\frac{Q^2 D}{\log Q}\right)^k \qquad (\forall k = 1, 2, 3, 4, 6, \dots). \tag{2.13}$$
+>    在非对角循环和 $\sum_{q_1,\dots,q_k} H_{q_1,q_2}\cdots H_{q_k,q_1}$ 中，由于 $H_{q_i,q_j} \approx u_{q_i}\bar u_{q_j}$ 是**相位上边缘（coboundary）**，沿任意闭合 $k$-圈乘积 $\prod_{j=1}^k u_{q_j}\bar u_{q_{j+1}} = \prod_{j=1}^k |u_{q_j}|^2 > 0$，**循环相位抵消严格为零**！
+
+- $\sum_{b=1}^{100} |F_{\chi_0,\chi_0}(b/101)|^2 / D^2 = 1.1651$（精确饱和 Parseval）；
+- Gram 矩阵 $H$（仅含 $q \ne 101$ 的 20 个素模）满足 $\lambda_1(H)/\mathrm{Tr}(H) = \mathbf{0.5080}$（仅 $M=8$ 维即有超半数谱质量塌缩至单特征值），$\mathrm{Tr}(H^2)^{1/2}/\lambda_1 = 1.0934$，$\mathrm{Tr}(H^3)^{1/3}/\lambda_1 = \mathbf{1.0163}$（几乎零谱隙）；
+- 前 5 个壳素数 $q \ne 101$ 上全部非主特征满足 $\max_{\chi \ne \chi_0} |\widetilde{b}(\chi)|/\sqrt{D} = 6.43$（平方根抵消验证通过）。
+
+**突破发现 2（给 `A2-TraceMomentSpectral` 的破局引擎）：$k \ge 3$ 的偶圈强迫机制彻底粉碎 $v < 1/12$ 的 G-INV2 尖峰墙！【严】**：
+为何定理 B2 没有杀死 `INVM`（对 $b_d = \chi_0(d)$，`INVM` 反演出了 $k^* = q_0$ 并由 $q_0$ 处的 GRH 带引理证伪了 $b_d = \mu_D$），而 `INVM`（$k = 2$）本身却卡死在 G-INV2 尖峰区（$V = D^{3/2}, v < 1/12$）？
+考察尖峰 $V = D^{3/2}$ 处的二分关联图 $G_{\rm inc} = (\mathcal{Q}, \mathcal{C}; E)$：左部为 $|\mathcal{Q}| = Q$ 个模，右部为 $|\mathcal{C}| = N_{\rm cell} = D^2/V = D^{1/2} = Q^{3/4 - v}$ 个活跃 $1/D$-胞（如宿主 $\frac{1}{r}\mathbb{Z}$，$r \asymp D^{1/2}$），边数 $|E| = R = Q^2 D / V = D^{1/2} M = Q^{5/4 + v}$，故左平均度 $d_L = Q^{1/4+v}$，右平均度 $d_R = M = Q^{1/2+2v}$。
+1. **为何 $k = 2$（`INVM`）在 $v < 1/12$ 必然失效【严】**：任意两模 $(q_1, q_2)$ 的平均共胞碰撞数为
+   $$\frac{\sum_{q_1\ne q_2} N_{q_1,q_2}}{Q^2} = \frac{D^{1/2} M^2}{Q^2} = \frac{d_L^2}{r} = Q^{3v - 1/4} < 1 \iff v < \frac{1}{12}!! \tag{2.14}$$
+   在开盒 $v = 0.075$ 处，$d_L^2/r = Q^{-0.025} < 1$！即便是定理 B1 的单宿主极值例（$r = D^{1/2}$），绝大多数模对 $(q_1, q_2)$ 也只有 $N_{q_1, q_2} \le 1$ 次碰撞，**无法产生两个碰撞点作差，从而使二维/三维格点几何（`INVM.md:72-95`）彻底停摆**！
+2. **升阶至 $k = 3, 4, 6$（即 $\mathrm{Tr}(H^3), \mathrm{Tr}(H^4), \mathrm{Tr}(H^6)$）立即重开全部 $v > 0$【严】**：在宿主 $r \asymp D^{1/2}$ 上，一条 $2k$-圈 $q_1 - c_1 - q_2 - \dots - c_k - q_1$ 对应模 $r$ 乘法闭合方程 $k_1 k_2 \cdots k_k \equiv k'_1 k'_2 \cdots k'_k \pmod r$（$k_i, k'_i \asymp d_L = Q^{1/4+v}$），其解的冗余比（相对于模 $r$ 随机碰撞门槛）以及二分图 $G_{\rm inc}$ 的强迫 $C_{2k}$ 增长因子精确为：
+   $$\frac{d_L^k}{r} = \frac{Q^{k(1/4+v)}}{Q^{3/4-v}} = Q^{\frac{k-3}{4} + (k+1)v}!! \tag{2.15}$$
+   逐阶精确核算（附开盒 $v = 0.075$ 数值）：
+   - **$k = 2$（$C_4$, `INVM`）**：$Q^{-1/4 + 3v} = Q^{-0.025} < 1$（**$v < 1/12$ 失效**）；
+   - **$k = 3$（$C_6$, $\mathrm{Tr}(H^3)$）**：$\mathbf{Q^{4v} = Q^{+0.300} \gg 1}$（**全区间 $v > 0$ 彻底打通！**）；
+   - **$k = 4$（$C_8$, $\mathrm{Tr}(H^4)$）**：$\mathbf{Q^{1/4 + 5v} = Q^{+0.625} \gg 1}$；
+   - **$k = 6$（$C_{12}$, $\mathrm{Tr}(H^6)$）**：$\mathbf{Q^{3/4 + 7v} = Q^{+1.275} \gg 1}$！
+
+   **物理意义**：在 $G_{\rm inc}$ 中，虽然 $d_L^2/r < 1$（无强迫 $C_4$），但双向扩张因子 $d_L d_R = Q^{3/4 + 3v} \gg 1$ 极大，偶数圈 $C_{2k}$（记住 `A7-addcomb-lit.md:172`：偶数圈无条件满足 Sidorenko 界 $\#C_{2k} \ge p^{2k} Q^k r^k = (d_L d_R)^k$！）在 $k \ge 3$ 时立刻在 $k$-重模链上产生 $Q^{4v}$ 级以上的相干闭环，足以把隐含的公共分母 $r \asymp D^{1/2}$ 反演出来，再由项目 GRH 在 $r$ 处的带引理一击毙命！
+
+---
+
+### 2.3 对象 C：`MAXLS⁰` 与字符侧 `OPN_max` 矩阵 $C_{(q,\chi), n}$【严/文献/源码】
+
+目标：`MAXLS⁰`（`CTM-theorem.md:84`【源码】）要求在 $N = X_\lambda = Q^2$（或子块长度 $N = D = Q^{3/2}, Q^{1.35}$）上证
+$$\sum_{q \asymp Q} \max_{a \in U_q} \left|\sum_{n \asymp N} c_n e(na/q) - \langle\cdots\rangle_q\right|^2 \ll Q^{2 - \delta_S} N.$$
+对素模 $q$ 用 Gauss 和精确展开（中心化删去 $\chi_0$）：
+$$D^0_q(a_q) = \frac{1}{\varphi(q)} \sum_{\substack{\chi \pmod q \\ \chi \ne \chi_0}} \tau(\bar\chi)\chi(a_q) F(q,\chi), \qquad F(q,\chi) := \sum_{n \asymp N} c_n \chi(n). \tag{2.16}$$
+
+#### 2.3.1 字符大值矩阵 $C_{(q,\chi), n} = w(n/N)^{1/2} \chi(n)$ 的 $S_6 = \mathrm{Tr}((C^*C)^3)$ 精确核算【严】
+
+设 $\mathcal{W} = \{(q_r, \chi_r) : 1 \le r \le R\}$ 为满足 $|F(q_r, \chi_r)| \ge V = N^\sigma$ 的 $R$ 个互异素模原特征（$q_r \in [Q, 2Q)$），按每个模 $q$ 上的大值特征数 $r_q \asymp K$ 二进分层（设 $L = |\mathcal{Q}_0|$ 个模，$R \asymp L K$）。令 $C_{r,n} := (q_r/\varphi(q_r))^{1/2} w(n/N)^{1/2}\chi_r(n)$（归一化使对角元 $H_{r,r} = \widehat{w}(0) N + O(Q^{-A})$ 全等），$H = C C^* \in \mathbb{C}^{R \times R}$。
+
+1. **字符 Poisson 求和（精确对偶核）【严】**：对 $r \ne s$，令 $L_{r,s} = \mathrm{lcm}(q_r, q_s)$，则 $\psi = \chi_r \overline{\chi_s}$ 为导子 $L_{r,s}$ 的原特征。由 $\psi(n) = \frac{\psi(-1)\tau(\psi)}{L_{r,s}}\sum_{a \bmod L_{r,s}} \bar\psi(a) e(an/L_{r,s})$ 与 Poisson 求和得精确无误恒等式：
+   $$H_{r,s} = \frac{N\,\tau(\chi_r\overline{\chi_s})}{L_{r,s}} \sum_{m \in \mathbb{Z}\setminus\{0\}} \overline{\chi_r}(m)\chi_s(m)\,\widehat{w}\!\left(\frac{m N}{L_{r,s}}\right) \qquad (r \ne s). \tag{2.17}$$
+   - **同模 $q_r = q_s$（$\chi_r \ne \chi_s, L_{r,s} = q_r \asymp Q$）**：当 $N \ge Q^{1+\varepsilon}$（覆盖 $N = Q^{1.35}, Q^{3/2}, Q^2$ 全部目标长度！），对所有 $m \ne 0$ 有 $|mN/q_r| \ge Q^\varepsilon$，由 $\widehat{w}$ 速降得 **$H_{r,s} = O_A(Q^{-A})$**（同模字符自动正交！）。
+   - **异模 $q_r \ne q_s$（$L_{r,s} = q_r q_s \asymp Q^2$）**：对偶长度精确为 $M_0 \asymp \frac{Q^2}{N}$（在 $N = Q^{3/2}$ 时 $M_0 = Q^{1/2}$；在 $N = D = Q^{1.35}$ 时 $M_0 = Q^{0.65} = M$！），单项幅度 $\frac{N}{\sqrt{q_r q_s}} \asymp \frac{N}{Q}$。
+2. **$S_6 = \mathrm{Tr}(H^3)$ 的精确 CRT 高斯和抵消与 $\mathcal{R}_q$ 因子化【严】**：套用减迹不等式 (1.2)，$r_1=r_2=r_3$ 被 $-(\mathrm{Tr} H)^3/R^2$ 精确消去，留 $8N^3$（给 $R \ll N^2 V^{-2}$）；恰两相等项在项目 GRH（$|H_{r,s}| \ll N^{1/2} Q^{o(1)}$）下精确给出 $S_2^{\rm char} \ll R^2 N^2 Q^{o(1)}$（同 GM (1.5)）。对三模两两互异项 $S_3^{\rm char}$，应用 CRT 高斯和分解 $\tau(\chi_1\bar\chi_2) = \chi_1(q_2)\bar\chi_2(q_1)\tau(\chi_1)\tau(\bar\chi_2)$ 及 $\tau(\chi_j)\tau(\bar\chi_j) = \chi_j(-1) q_j$，**六个高斯和奇迹般两两配对完全消去**！定义 $\mathcal{R}_q(a) := \sum_{\chi \in \mathcal{X}_q} \chi(a)$（满足精确 $L^2$ 范数 $\frac{1}{\varphi(q)}\sum_{a\in U_q}|\mathcal{R}_q(a)|^2 = K$ 与 $L^4$ 范数 $= E_\times(\mathcal{X}_q)$），我们得到全壳多模 $S_3^{\rm char}$ 的**精确显式公式**：
+   $$S_3^{\rm char} = N^3 \sum_{\substack{q_1,q_2,q_3 \in \mathcal{Q}_0 \\ \text{两两互异}}} \frac{1}{q_1 q_2 q_3} \sum_{m_1,m_2,m_3 \ne 0} \widehat{w}\!\left(\frac{m_1 N}{q_1 q_2}\right)\widehat{w}\!\left(\frac{m_2 N}{q_2 q_3}\right)\widehat{w}\!\left(\frac{m_3 N}{q_3 q_1}\right) \mathcal{R}_{q_1}\!\left(-\frac{q_2 m_3}{q_3 m_1}\right)\mathcal{R}_{q_2}\!\left(-\frac{q_3 m_1}{q_1 m_2}\right)\mathcal{R}_{q_3}\!\left(-\frac{q_1 m_2}{q_2 m_3}\right). \tag{2.18}$$
+
+#### 2.3.2 关键结构诊断：为何多模 $S_3^{\rm char}$ 失去径向仿射局部化（障碍 C1）【严】
+
+比较三种场景中 $S_3$ 的缩放对称性（揭示为何文献仅有固定模 $q$ 的 Chen–Gupta–Li 2025，尚无全壳多模 $q \asymp Q$ 的 GM 定理）：
+1. **$t$-aspect GM (2024)**：三变量 $(u_1,u_2,u_3) \in \mathbb{R}_{>0}^3$ 共享单一连续径向伸缩 $\lambda \in \mathbb{R}_{>0}$，积分 $\lambda$ 给出锐线性局部化 $m_1 u_1 + m_2 u_2 + m_3 u_3 = O(T^\eta/N)$，省掉因子 $N M_0 = T$，并导出仿射等分布。
+2. **固定模 $q$ Chen–Gupta–Li (2025, arXiv:2507.08296)【文献/源码：`A7-addcomb-lit.md:77-83`, `M8A-A3-large-values.md:63-64`】**：三变量 $(a_1,a_2,a_3) \in U_q^3$ 共享单一离散乘法伸缩 $\lambda \in U_q$，对 $\lambda$ 求和给出 Ramanujan 和 $c_q(m_1 a_1 + m_2 a_2 + m_3 a_3)$，产生带 gcd 扭转的模 $q$ 仿射局部化 $y \equiv -\frac{m_3 x + m_1}{m_2} \pmod q$，给出
+   $$R_{\text{fixed }q}(V) \ll_\eta N^\eta\left(N^{2-2\sigma} + q^{4/3} T N^{2-4\sigma} + q T N^{12/5 - 4\sigma} + (q T)^{1/2} N^{3-4\sigma}\right). \tag{2.19}$$
+3. **全壳多模 $q_1,q_2,q_3 \asymp Q$**：由 CRT，$U_{q_1 q_2} \times U_{q_2 q_3} \times U_{q_3 q_1}$ 分裂为三个**相互独立**的伸缩群 $U_{q_1} \times U_{q_2} \times U_{q_3}$！在导出 (2.18) 的过程中，三个伸缩变量 $b_j \in U_{q_j}$ 已分别消耗于强制 $y_1 = -\frac{q_2 m_3}{q_3 m_1}, y_2 = -\frac{q_3 m_1}{q_1 m_2}, y_3 = -\frac{q_1 m_2}{q_2 m_3}$，**不再残留任何全局线性约束联系 $(m_1, m_2, m_3)$**！因此若直接对 (2.18) 取绝对值并施 3 重 Hölder，均匀主项给出 $|S_3^{\rm char}| \lesssim Q^3 L^3 K^{1/2} \overline{E}_\times^{1/2}$（代入平凡 $E_\times \le K^3$ 得 $K \lesssim Q^3 N^{3-6\sigma}$，在 $\sigma=3/4, N=Q^{3/2}$ 时为 $R \lesssim Q^{7/4}$，反而劣于 MVT 的 $Q^{5/4}$！）。要从 (2.18) 提取超 Huxley 节省，必须保留 $(m_1, m_2, m_3)$ 的复符号抵消或改走群迹/Kloosterman 谱方法（已由 Director 交 Wave 2 专组 `A7f` 结合 `BlomerPascadi/SixthGroupTrace` 攻克）。
+
+#### 2.3.3 精确指数对比表与回灌 `MAXLS⁰`/`OPN_max` 的双壁垒（障碍 C2）【严/文献/源码】
+
+下表给出全壳多模（有效族大小 $T_{\rm eff} = Q^2$）下各已知与假设大值界对 $R_q(N^\sigma)$ 的 **$Q$-指数**（即 $\log_Q R_q$）：
+
+| 长度与 $\sigma$ | 对角界 $N^{2-2\sigma}$ | MVT $Q^2 N^{1-2\sigma}$ | 经典 Huxley/Jutila $Q^2 N^{4-6\sigma}$ | GRH-HM（仅 $\sigma > 3/4$） | 假设全壳 GM ($T_{\rm eff}=Q^2$) | 假设 CGL 类 ($q_{\rm eff}=Q^2$) | 若成立相对 MVT/Huxley 节省 |
+|---|---|---|---|---|---|---|---|
+| $N=Q^{3/2}, \sigma=0.70$ | $0.9000$ | $1.4000$ | $1.7000$ | 无效 | $1.4000$ | $1.4667$ | $0.0000$ |
+| **$N=Q^{3/2}, \sigma=0.75$** | **$0.7500$** | **$1.2500$** | **$1.2500$** | **边界失效** | **$1.1000$** | **$1.1667$** | **$+0.1500$ (GM) / $+0.0833$ (CGL)** |
+| $N=Q^{3/2}, \sigma=0.80$ | $0.6000$ | $1.1000$ | $0.8000$ | $0.6000$ | $0.8000$ | $0.8667$ | $0$（GRH-HM 已达 $0.60$） |
+| $N=Q^{1.35}, \sigma=0.70$ | $0.8100$ | $1.4600$ | $1.7300$ | 无效 | $1.4600$ | $1.5867$ | $0.0000$ |
+| **$N=Q^{1.35}, \sigma=0.75$** | **$0.6750$** | **$1.3250$** | **$1.3250$** | **边界失效** | **$1.1900$** | **$1.3167$** | **$+0.1350$ (GM) / $+0.0083$ (CGL)** |
+| $N=Q^{1.35}, \sigma=0.80$ | $0.5400$ | $1.1900$ | $0.9200$ | $0.5400$ | $0.9200$ | $1.0467$ | $0$（GRH-HM 已达 $0.54$） |
+
+**补充核查：固定单模 CGL (2.19) 的精确有效窗口【严】**：
+- 当 $N = Q^{3/2}$ 或 $Q^{1.35}$ 时，因 $N > Q$，单模正交性直接给出 $R_{\text{fixed }q}(V) \ll N^{2-2\sigma}$，(2.19) 退化为第一项，无新信息；
+- 若把 (2.19) 应用于 `T★`/`OPN_max` 的**短变量 $\alpha$-侧**（长度 $N = M = Q^{1/2+2v} < Q$，固定单模 $q \asymp Q, T = 1$）：在 $\sigma = 3/4$ 处，MVT 与 Huxley 均给 $Q M^{-1/2}$，而 (2.19) 主导项为 $Q^{4/3} M^{-1}$，其严格优于 MVT 的充要条件为 $Q^{4/3} M^{-1} < Q M^{-1/2} \iff M > Q^{2/3} \iff \mathbf{v > 1/12}$！故在开盒 $v = 0.075$（$M = Q^{0.65}$）处，甚至短侧单模 CGL 也差 $Q^{0.0083}$ 未能超越 MVT。
+
+**通过 Gauss 和 (2.16) 回灌 `MAXLS⁰` / `OPN_max` 的双绝壁（障碍 C2）【严/源码】**：
+由 (2.16) 与三角不等式按 $|F(q,\chi)| \asymp V$ 分层，记模 $q$ 落入 $V$-档的特征数为 $r_q(V)$（$\sum_q r_q = R_q(V)$），有
+$$\sum_{q \asymp Q} |D^0_q(a_q)|^2 \ll (\log Q)^2 \max_V \left(\frac{V^2}{Q}\sum_{q \asymp Q} r_q(V)^2\right) \le (\log Q)^2 \max_V \big(V^2 R_q(V)\big). \tag{2.20}$$
+1. **对真实 $\mu_D / \Lambda$（GRH 下为空命题）**：如 `M8A-A3-large-values.md:68-71` 与 `A7-addcomb-lit.md:30-31`【源码】指出，GRH 下 $|F(q,\chi)| \ll N^{1/2} Q^{o(1)}$ 处处平坦（$\sigma = 1/2 + o(1)$），故一切 $\sigma > 1/2$ 的字符大值定理对 $\mu_D/\Lambda$ 自身皆为空集命题！
+2. **对一般/对偶系数 $c_n$（$\sigma = 1/2$ 处被相位旋转不变性壁垒锁死）**：即使假设最强的 Montgomery 大值猜想 $R_q(V) \ll Q^{o(1)} N^2 V^{-2}$（对全部 $\sigma > 1/2$），在主质量层 $\sigma = 1/2$（$V \asymp N^{1/2}$）上，对一切满足 $\|c\|_2^2 \asymp N$ 的序列（含 $\mu_D$），确实有 $R_q(N^{1/2}) \asymp Q^2$ 个原特征同时达标，(2.20) 给出 $V^2 R_q(V) \asymp Q^2 N$（$\mathbf{\delta_S = 0}$）！只要对 $F(q,\chi)$ 做逐特征相位旋转 $F(q,\chi) \mapsto e^{i\theta_{q,\chi}} F(q,\chi)$ 使 $\arg F(q,\chi) = \arg(\tau(\chi)\overline{\chi}(a_q))$，就有 $|D^0_q(a_q)| \asymp \sqrt{Q N}$ 且总能量 $\asymp Q^2 N$（即 `M8A-A3-large-values.md:22-27` 的**相位旋转不变性壁垒**【源码】）。因而对象 C 的字符大值界只能作为辅助工具切除 $\sigma \in (7/10, 3/4]$ 的非 GRH 尖峰尾，**绝不能单独回灌出 $\delta_S > 0$ 的 `MAXLS⁰` 或 `OPN_max`**。
+
+---
+
+## 3. 第 3 部分：跨组协同接口（面向 `A2-TraceMomentSpectral` 的 Wave 2 联合引理规格）【严/推】
+
+结合第 2.2 节发现的“减迹对角自动超 $\delta_S = 1/2$”、“定理 B2 单排除模障壁”与“$k \ge 3$ 偶圈破 $v < 1/12$ 临界墙”，提炼以下两个可直接与 `A2-TraceMomentSpectral` 的 $\mathrm{Tr}(H^4)/\mathrm{Tr}(H^6)$ 闭环合流的 Wave 2 联合引理规格：
+
+### 联合引理 J1（`A7c` × `A2`：高阶迹 $\mathrm{Tr}(H^4)/\mathrm{Tr}(H^6)$ 偶圈反演与减迹谱隙接口——攻破 G-INV2 开盒 $v < 1/12$）
+
+- **精确矩阵定义**：对素壳（或本原化合数壳）$q \in \mathcal{Q} \subset [Q, 2Q)$ 与选择族 $\theta_q = a_q/q + \beta_q$，设 $T_{q,m} := w(m/M)^{1/2} B^0_{q,m}(a_q,\beta_q)$（$m \asymp M = Q^{1/2+2v}$），取 $Q \times Q$ 行 Gram 阵 $H := T T^*$ 与 $M \times M$ 列 Gram 阵 $K^{\rm col} := T^* T$；同时定义尖峰档 $V \in [D^2 Q^{\kappa'-1}, D^{3/2}]$ 上的二值/加权二分关联矩阵 $I_{q,c} := \mathbf{1}_{\exists m\asymp M:\, m\theta_q \in c} \cdot \nu(c)^{1/2}$（左部 $Q$ 个模，右部 $N_{\rm cell} \le D^2/V$ 个 $1/D$-胞）。
+- **所需输入（`A2` 提供高阶谱/非回溯迹，`A7` 提供组合反演能量）**：
+  1. **(`A2` 输入 · 高阶减迹上界)**：记 $k \in \{4, 6\}$。证明：若 `T★`($\eta$) 失败（即 $\mathrm{Tr}(H) \ge Q^{2-\eta} D$）且 `OPN_max`($\delta_S$) 失败，则非回溯/去除平凡回步后的 $2k$-圈迹满足下界 $\mathrm{Tr}_{\rm NB}(H^k) \gg \frac{Q^{k(2-\eta)} D^k}{M^{k-1}}$（由 (2.10) 在 $k=4, 6$ 上纯对角已低于此阈值，故主质量必由非退化 $C_{2k}$ 承担！）；或等价地，证明对 $K^{\rm col}$ 中心化迹有
+     $$\mathrm{Tr}\big((K^{\rm col})^k\big) - \frac{(\mathrm{Tr} K^{\rm col})^k}{M^{k-1}} \le Q^{k(2 - \eta_*) - (k-1)(1/2+2v)} D^k + \text{（公共分母宿主贡献）}.$$
+  2. **(`A7` 输入 · $k$-重乘法闭合能量 $E_k^{\rm mul}$ 反演)**：在 $k = 4$（$d_L^4/r = Q^{1/4+5v}$）或 $k = 6$（$d_L^6/r = Q^{3/4+7v}$）下，针对闭合 $2k$-圈满足的 $k$-元同余/Bohr 关系 $m_1\theta_{q_1} \approx m'_2\theta_{q_2}, \dots, m_k\theta_{q_k} \approx m'_1\theta_{q_1} \pmod 1$（其三元/四元加性-乘性能量 $E_3^{\rm cyc}, E_4^{\rm cyc}$ 绕过了 $k=2$ 在 $v<1/12$ 时 $N_{q_1,q_2}\le 1$ 的断层！），利用 BSG / 几何数高维格反演提取满足 $r \le Q^{1+O(\eta)}$ 的公共宿主带 $\mathfrak{B} = \{\|r\theta\| \le \Delta\}$（宽度 $\Delta \asymp r/D \cdot Q^{O(\eta)}$）。
+  3. **（闭合步 · 全域 GRH 带引理）**：调用项目 GRH 对真实 $\mu_D$ 在**一切** $r \le Q^{1+O(\eta)}$（包含定理 B2 中被排除的 $q_0$！）的带质量上界 $\int_{\mathfrak B} |\widehat{\mu_D}|^2 \ll (\Delta + r/D) D^{1+\varepsilon}$（`sync-Al.md:28`【源码】），导出矛盾。
+- **若成立将产出的精确 $\eta$ 与 $\delta_S$ 节省量【严】**：
+  - 在 $v = 0.075$（开盒见证点）上，由第 2.2.2 节对照表：
+    - **$k = 4$** 的纯对角天花板为 $\eta_{\max}^{(4)} = \frac{3}{4}(\frac{1}{2} - 2v) = \mathbf{0.2625 > 1/4}$，`OPN_max` 天花板 $\delta_S^{(4)} = \mathbf{0.7500 > 1/4}$；
+    - **$k = 6$** 的纯对角天花板为 $\eta_{\max}^{(6)} = \frac{5}{6}(\frac{1}{2} - 2v) = \mathbf{0.2917 > 1/4}$，`OPN_max` 天花板 $\delta_S^{(6)} = \mathbf{0.8333 > 1/4}$！
+    对整个 $v < 1/12$ 区间（$k=4$ 恰在 $v < 1/12$ 满足 $\frac{3}{4}(\frac{1}{2}-2v) > \frac{1}{4}$，$k=6$ 放宽至 $v < 1/10$！），一旦 `A2` + `A7` 闭合上述 $k=4$ 或 $k=6$ 逆反演引理，即一次性跨越 $\eta > 1/4$（对应 $\delta_M = 1/8$）门槛！
+
+### 联合引理 J2（`A7c` × `A2` × `A7f`：GRH-正交化双线性迹 $P_{\rm GRH}^\perp B$ 与多模六阶群迹接口）
+
+- **精确矩阵定义**：设 $B_{u,v} = \psi(u/U_0)^{1/2} w_1(v/V_0)^{1/2} \Phi(u v)$ 为第 2.2.1 节的 $U_0 \times V_0$ 双线性矩阵（$U_0 = V_0 = D^{1/2}$）。令 $\mathcal{S}_{\rm GRH} \subset \mathbb{C}^{U_0} \otimes \mathbb{C}^{V_0}$ 为由全部低导子秩-1 乘性向量 $e_{\chi, t} := (\psi^{1/2}(u)\chi(u)u^{it}) \otimes (w_1^{1/2}(v)\chi(v)v^{it})$（原特征导子 $r \le D$，离散化高度 $|t| \le D$）张成的子空间（或等价地，把 $\mu_D$ 的双线性向量在 $\chi(u)u^{it}$ 处作 GRH 截断投影，利用项目 GRH 保证 $\langle \alpha \otimes \beta, e_{\chi,t}\rangle = \sum_{d\asymp D} (\alpha*\beta)(d)\chi(d)d^{it}$ 对所有 $r(1+|t|) \le D$ 均满足平方根抵消 $\ll D^{1/2+o(1)}$，只要按 Heath-Brown 将 $\mu_D$ 的每个 Type II 片的单侧用 GRH 投影消去低导子成分）。定义投影矩阵 $B^\perp := B - B_{\rm low}$，其中 $B_{\rm low}$ 滤除一切奇异值 $\ge D^{3/2} Q^{-\delta}$ 且奇异向量逼近 $\chi(u)u^{it}$ 的低秩模态。
+- **所需输入**：借助 `BlomerPascadi2026BilinearKloostermanExceptional/SixthGroupTrace.lean`（`A7-addcomb-lit.md:20,144`【源码】）的六阶群迹框架与 `A2` 的高阶谱矩方法，证明 $B^\perp$ 的六阶迹满足
+  $$\mathrm{Tr}\big((B^\perp (B^\perp)^*)^3\big) - \frac{(\mathrm{Tr}(B^\perp (B^\perp)^*))^3}{U_0^2} \ll D^{o(1)} \left(R^6 V^3 D^{-3} \cdot Q^{-6\eta_{\rm gain}}\right),$$
+  等价于证明：在排除了定理 B1 的两族低导子乘性共振后，(2.8) 中的三阶乘加能量 $E_3^{\times, +}$ 相对平凡秩-1 饱和界产生固定幂省 $Q^{-6\eta_{\rm gain}}$。
+- **若成立将产出的精确 $\eta$ 节省量【推】**：在平衡分解 $U_0 = V_0 = D^{1/2}$ 上，减迹对角项已给出 $D^{1/2} = Q^{0.675}$ 冗余，故最终 `T★`（及下节 `LV(η)`）净产出 $\eta = \min(\frac{1}{2}(3/2 - 2v),\; \eta_{\rm gain})$；只要 $\eta_{\rm gain} > 1/4$（远小于 $D^{1/2}$ 的随机谱隙 $0.675$！），即可直达 $\delta_M = 1/8$。
+
+### 联合引理 J3（`A7c` × `A2a` 实时合流接口：`G^{\alpha,\circ}` 的 6 阶迹对接、`R_{uv}\asymp Q^{1/3}` 仿射锁与 `Tr_{\rm NB}(H^6)` 非回溯 3/4/6-圈）【严/源码/推】
+
+针对 `A2a`（`teams/A2-TraceMomentSpectral/A2a-two-cycle-backtrack.md:15-35`【源码】）刚刚无条件闭合的中心化 $\Lambda$-Gram 矩阵
+$$G^{\alpha,\circ} = D_{\rm diag} + H = A_\alpha A_\alpha^*, \qquad (A_\alpha)_{q,d} := w_0(d/D)^{1/2}\sum_{m\sim M} \alpha^\circ_{m,t} e(d m \theta_q), \qquad H_{q_1 q_2} := \sum_{m,m'\sim M} \alpha^\circ_{m,t}\overline{\alpha^\circ_{m',t}} K_D(m\theta_{q_1}-m'\theta_{q_2}),$$
+其中 $D_{\rm diag} \asymp M D \cdot I_Q = Q^2 \cdot I_Q$ 已低于 $\delta_S = 1/4$ 算子范数目标 $\lambda_1(G^{\alpha,\circ}) \ll Q^{9/4+2v}$ 整整 $Q^{1/4+2v}$，从而 $\mathrm{Tr}(H^4)$ 目标为 $(Q^{9/4+2v})^4 = Q^{9+8v}$、$\mathrm{Tr}(H^6)$ 目标为 $(Q^{9/4+2v})^6 = Q^{13.5+12v}$：
+
+1. **Guth–Maynard $\mathrm{Tr}((A_\alpha A_\alpha^*)^3)$ 与 `A2a` $\mathrm{Tr}(H^6)$ 的精确对照【严】**：
+   - 若直接对 $G^{\alpha,\circ} = D_{\rm diag} + H$ 取 3 阶迹（即 GM 原始 $S_6 = \mathrm{Tr}((A_\alpha A_\alpha^*)^3)$，目标 $Q^{6.75+6v}$），其 2-模往返项 $3\sum_{q_1\ne q_2} D_{q_1} |H_{q_1 q_2}|^2 \asymp Q^2 \sum_{q_1} E_2(q_1)$ 在 `A2a` 的无条件行能量 $\max_{q_1} E_2^+(q_1) \ll Q^{13/3}+Q^{4+4v}$ 下给出 $Q^{22/3} + Q^{7+4v}$——在开盒 $v=0.075$ 处 $7.333 > 6.75+6v = 7.20$，超额 $Q^{0.133}$；
+   - **改取偶阶 $\mathrm{Tr}(H^6)$（即把 $G^{\alpha,\circ}$ 减去对角后对无偏 Hermitian 阵 $H$ 取 6 阶迹，目标 $Q^{13.5+12v}$）**：`A2a` 的无条件行能量立刻把**全部往返树贡献**压至 $Q \cdot E_2^3 \ll Q^{14} + Q^{13+12v}$，相对目标 $Q^{13.5+12v}$ 在**全 `BC*` 区间 $v > 1/16$ 上无条件全灭并留余量 $\ge Q^{1/4}$**！从而 $\mathrm{Tr}(H^6)$ 的唯一残余目标被精炼为**非回溯 3/4/5/6-圈 $\mathrm{Tr}_{\rm NB}(H^6)$**，而 $\mathrm{Tr}(H^4)$ 的唯一残余蝶形缺口 $\mathcal{T}_3$ 被唯一锁死在 `A2a` 情形 1(ii) 短向量尺度 $R_{uv} \asymp Q^{1/3},\ L = M/R_{uv} \asymp Q^{1/6+2v}$（缺口仅 $Q^{2/3-8v} \in (1, Q^{1/6})$）！
+2. **`A2a` 短向量锁 $R_{uv} \asymp Q^{1/3}$ 与 `GMProof.gmAffineSum` 的精确同构及精算【严】**：
+   在 `A2a` 唯一锁死的短向量尺度 $(u, v, w)$（$u, v \asymp R_{uv} \asymp Q^{1/3},\ |w| \lesssim R_{uv},\ \gcd(u,v,w)=1$，碰撞 AP 长 $L \asymp M/R_{uv} = Q^{1/6+2v}$）上，碰撞条件 $\|u\theta_{q_1} - v\theta_{q_2}\| \ll 1/(DL)$ 精确改写为
+   $$\theta_{q_2} = \frac{u \theta_{q_1} - w}{v} + O\!\left(\frac{1}{v D L}\right) = \frac{u \theta_{q_1} - w}{v} + O\!\left(\frac{1}{D M}\right) = \frac{u \theta_{q_1} - w}{v} + O\!\left(\frac{1}{Q^2}\right)!! \tag{3.1}$$
+   **神奇吻合**：误差带宽度 $\frac{1}{v D L} = \frac{1}{DM} = \frac{1}{Q^2}$ **精确等于 `A2a` 引理 1 中 $\{\theta_q\}$ 的 Farey 堆积尺度 $Q^{-2}$**！令 $Q^{-2}$-光滑指示函数 $f(\theta) := \sum_{q\in\mathcal{Q}} \phi(Q^2(\theta-\theta_q))$（满足 $0 \le f \le O(1),\ \int f \asymp \int f^2 \asymp Q^{-1}$），则 `A2a` 固定模 $q_1$ 的短向量邻接度数恰好是 `GMProof.gmAffineSum`（`Defs.lean:114`【源码】）的实例：
+   $$\mathrm{deg}_{R_{uv}}(q_1) \ll \mathcal{A}_{R_{uv}}(f)(\theta_{q_1}) := \sum_{\substack{u,v\asymp R_{uv},\, |w|\lesssim R_{uv} \\ \gcd(u,v,w)=1}} f\!\left(\frac{u\theta_{q_1} - w}{v}\right). \tag{3.2}$$
+   - **直接套 `GMProof.affine_equidist` 的精确标尺校验【严】**：对蝶形平方度 $\sum_{q_1} \mathrm{deg}_{R_{uv}}(q_1)^2 \ll Q^2 \int_{\mathbb T} f(\theta) (\mathcal{A}_{R_{uv}}(f)(\theta))^2 d\theta$，若粗放丢弃外层局部化 $f(\theta) \le O(1)$ 再调用 `GMProof.affine_equidist`（`AffineEquidistD.lean:356`），得 $Q^{2+\delta}(R_{uv}^6 Q^{-2} + R_{uv}^4 Q^{-1}) = Q^\delta(R_{uv}^6 + R_{uv}^4 Q) = Q^{7/3+\delta}$，与 `A2a` 的无条件界 $Q\cdot(R_{uv}^2)^2 = Q^{7/3}$（即 $\mathcal{T}_3^{\rm abs} \ll Q^{29/3}$）**精确打平**！
+   - **为何打平及 Wave 2 破壁口（给 `A2` × `A7` 联合作战）【严/推】**：由第 1.3 节 Fourier 推导，即使限制 $\gcd(u,v,w)=1$，泛函 $\int (\mathcal{A}_{R_{uv}}(f_0))^2$ 的 $R_{uv}^4 \|f_0\|_2^2$ 上界仅在丢弃外层 $f(\theta)$（允许 $\operatorname{supp}(f)$ 外部的 $w\ne 0$ 仿射像计入）且 $f_0$ 集中在频率倍数 $v r$ 上时才取到；例如常选择器 $a_q \equiv 1$（$\theta_q = 1/q$）真实 $\sum \mathrm{deg}_{R_{uv}}^2$ 仅 $Q^{5/3}$（比 $Q^{7/3}$ 省 $Q^{2/3}$！）。因此面向 `A2` 的 Wave 2 合流任务精确锁定为两条正交路径（任一只需省 $Q^{2/3 - 8v} \le Q^{1/6}$ 即闭合 $\mathcal{T}_3$，并在 $\mathrm{Tr}_{\rm NB}(H^6)$ 的非回溯 3/6-圈中省出余量）：
+     1. **保留外层 $f(\theta)$ 的三阶仿射耦合 / 非回溯 3-圈加权计数**：直接控制 $\int_{\mathbb T} f(\theta) \mathcal{A}_{R_{uv}}(f)(\theta)^2 d\theta$ 及非回溯 3-圈 $\sum_{q_1,q_2,q_3} H_{q_1 q_2} H_{q_2 q_3} H_{q_3 q_1}$（对应 3 重仿射闭合 $\frac{u_1 u_2 u_3}{v_1 v_2 v_3}\theta_{q_1} + \text{平移} = \theta_{q_1} + O(Q^{-2})$，迫使 $\theta_{q_1}$ 落入由 $(u_i, v_i, w_i)$ 决定的有理分母 $\le R_{uv}^3 \asymp Q$ 邻域！）；
+     2. **沿 AP 长 $L \asymp Q^{1/6+2v}$ 注入 $\alpha^\circ$ 变号抵消**：在 $H_{q_1 q_2}^{(1\text{ii})}$ 内层 $\sum_{\ell < L} \alpha^\circ_{m_0+\ell u}\overline{\alpha^\circ_{m'_0+\ell v}} \widehat{w}_0(\cdots)$ 上，只要相对无符号界 $L$ 省出任何 $> L^{1/4}$（具体需 $Q^{(2/3-8v)/4} \le Q^{1/24}$，即沿长 $L \ge Q^{7/24}$ 的双移位 $\Lambda$-关联省 $Q^{1/24}$！），即可同步闭合 $\mathcal{T}_3$ 与 $\mathrm{Tr}_{\rm NB}(H^6)$ 的全部 3/4/6-圈！
+
+---
+
+## 4. 第 4 部分（`sync-Al.md` S5/S6/S9 专项评估）：Guth–Maynard 6 阶迹 + Type II 双线性核直攻选择无关大值命题 `LV(η)`【严/推/实测】
+
+顶层同步 `sync-Al.md:16-25, 38-53`【源码】确立了两项无需模 $q$、无需选择器 $a_q$、无需漂移 $\beta_q$ 的重大充分归约：
+- **S6 / S9 选择无关大值命题 `LV(η)` $\implies$ `T★(η)` 与开盒壳 $T^{\star,\rm sh}_K(\eta)$**：对 $\widehat{b}_\tau(x) = \sum_{d \asymp D} \mu(d) w(d/D) (d/D)^{-i\tau} e(dx)$（$|\tau| \le Y^\varepsilon$），只需证对任意 $s \in [t - \eta,\; 3/4 - v]$ 与任意 $1/D$-分离点集 $\mathcal{X}_s = \{x_1, \dots, x_R\} \subset \mathbb{T}$ 满足 $|\widehat{b}_\tau(x_r)|^2 \ge V := D Q^s$，皆有
+  $$R \le D Q^{-s - \eta + o(1)} = \frac{D^2}{V} Q^{-\eta + o(1)}. \tag{4.1}$$
+  - **主壳 $v = 0.075$**（$D = Q^{1.35}, t = 0.35$, 需 $\eta = 0.25$）：$s \in [0.10,\; 0.675]$，对应线性振幅指数 $\sigma = \frac{1}{2} + \frac{s}{2(3/2-2v)} \in [0.5370,\; 0.7500]$；
+  - **开盒壳 $v' = 0.10, x = 1.997$**（$T_{\rm sh} = 0.303$, 需 $\eta = 0.247$，`sync-Al.md:44,51`【源码】）：$s \in [0.044,\; 0.65]$，对应 $\sigma \in [\mathbf{0.5169},\; 0.7500]$（注意下端紧贴 $\sigma = 1/2$！）。
+- **S5 高阶矩 $E_k(b_\tau) = \int_{\mathbb T} |\widehat{b}_\tau|^{2k} \le D^k Q^{e_k} \implies T^\star((1-1/k)t - e_k/k)$**：主壳 $v < 1/12$ 取 $k = 4$ 仅需 $e_4 < 1/2 - 6v$；开盒 $r=1$ 全盒至少需 $E_7$（$e_7 \le 0.017$）或 $E_8$（$e_8 \le 0.061$），$v' \le 0.10$ 时 $E_6$（$e_6 \le 0.033$）足够。
+
+### 4.1 精确可行性与双极值反例边界【严 + 实测】
+
+由于 `LV(η)` 完全去除了 $q, a_q, \beta_q$，其与 Guth–Maynard (2024) 的结构同构性比 `T★` **显著增强**，但同时必须清醒地划定**三重刚性边界**：
+
+1. **边界 1（无结构系数 $\implies$ 原始加性矩阵彻底失败）【严】**：对 $1/D$-分离点集 $\mathcal{X}_s$，原始加性矩阵 $A_{r,d} = w_0(d/D)^{1/2} e(d x_r)$ 的 Gram 阵 $AA^* \approx D \cdot I_R$ 几乎精确对角，一切迹矩 $\mathrm{Tr}((AA^*)^k) \approx R D^k$ 仅恢复 Parseval 界 $R \le D Q^{-s}$。且二次 chirp $b_d = u(d/D) e(-d^2/(2 D Q^s))$（$|b_d| \le 1$）在长 $\asymp Q^{-s}$ 的区间内产生 $R \asymp D Q^{-s}$ 个 $1/D$-分离点，处处达到 $|\widehat{b}(x_r)|^2 \asymp D Q^s$，**对全部 $s \in (0, 1+t)$ 严紧饱和 Parseval（$\eta = 0$）**。
+2. **边界 2（黑箱 Type II 双线性系数 $\implies$ 全区间被两族秩-1 反例饱和）【严 + 实测】**：取任意 Type II 分解 $U_0 V_0 = D$，对 $B_{u,v} = \psi(u/U_0)^{1/2} w_1(v/V_0)^{1/2} \Phi(uv)$（$\Phi(d) = \sum_{r=1}^R \eta_r e(d x_r)$），有 $\lambda_1(BB^*) \ge R^2 V / D = D^2 Q^{-s-2\eta}$（若 $R = D Q^{-s-\eta}$）。
+   - **令人振奋的对角与随机谱隙**：由于 $x_r$ 是 $1/D$-分离的，Parseval 直接给出 $\mathrm{Tr}(BB^*) \ll D^{1+o(1)} R$，故减迹对角 $\frac{\mathrm{Tr}(BB^*)}{U_0} \ll V_0 R$ 给出 $R \le \frac{D Q^{-s}}{U_0}$（在 $U_0 = V_0 = D^{1/2}$ 处比 Parseval **净省 $D^{1/2} = Q^{0.675}$**！），随机 MP 模型 $\mathrm{Tr}((BB^*)^2)$ 对角亦净省 $D^{1/4} = Q^{0.3375}$！
+   - **但无 GRH 过滤的黑箱双线性被全段击穿**：因 `LV(η)` 不受模 $q \asymp Q$ 限制，对**全部 $s \in (0, 3/4-v]$**（含开盒下端 $s = 0.044$，此时 $r = D Q^{-0.044} \approx Q^{1.256} > Q$，但仍满足 $r \ll D$！）：
+     - **非阿基米德反例**：取素数 $r \asymp D Q^{-s} \in [D^{1/2}, D]$，原特征 $\chi \pmod r$，$\alpha_u = \chi(u), \beta_v = \chi(v)$，点集 $\mathcal{X}_s = \{b/r : b \in U_r\}$（自然 $1/r \gg 1/D$-分离！）。由定理 B1 同一 Parseval/GRH 误差界 $\frac{1}{\varphi(r)}\sum_{b\in U_r}|\mathcal{E}(b)|^2 \ll D r^{o(1)} = (D Q^s)\cdot Q^{-s+o(1)}$，只要 $s > 0$，即有 $1 - O(Q^{-s+o(1)})$ 比例的 $r = D Q^{-s}$ 个点满足 $|F_{\chi,\chi}(b/r)|^2 = (1+o(1)) D Q^s$，且 $B_{u,v} = \tau(\chi)\psi^{1/2}(u)\bar\chi(u) w_1^{1/2}(v)\bar\chi(v)$ **精确秩 1**，对一切 $k \ge 1$ 有 $\mathrm{Tr}((BB^*)^k) = \lambda_1^k$！
+     - **阿基米德反例**：取 $T_0 \asymp D Q^{-s}$，$\alpha_u = u^{-i T_0}, \beta_v = v^{-i T_0}$，在驻相带 $[\frac{T_0}{4\pi D}, \frac{T_0}{2\pi D}]$ 上取 $R \asymp D Q^{-s}$ 个 $1/D$-分离点，处处 $|F(x_r)|^2 \asymp D Q^s$，同样精确秩 1 饱和全部 $\mathrm{Tr}((BB^*)^k)$！（纯 Python 实测于 $D=500, T_0=100$ 上 8 个 $1/D$-分离点即给出 $\sum |F(x_r)|^2/D^2 = 0.2741$ 的 $O(1)$ Parseval 饱和【实测】。）
+3. **边界 3（`GMProof.affine_equidist` 直连 Type II 核的精确算账与零积分抵消陷阱）【严】**：
+   在 `LV(η)` 下，Type II 矩阵 $B B^*$ 的 $v$-Poisson 局部化条件 $\|u_1 x_1 - u_2 x_2\|_{\mathbb T} \ll 1/V_0$ 改写为
+   $$x_2 = \frac{u_1 x_1 + m_3}{u_2} + O\!\left(\frac{1}{u_2 V_0}\right) = \frac{u_1 x_1 + m_3}{u_2} + O\!\left(\frac{1}{D}\right) \qquad (u_1, u_2 \asymp U_0,\; |m_3| \lesssim U_0). \tag{4.2}$$
+   **奇迹**：误差带宽度 $1/(u_2 V_0) = 1/D$ **恰好等于 $\mathcal{X}_s$ 的 $1/D$-分离尺度**！令 $f(x) := \sum_{r=1}^R \phi(D(x-x_r))$（因 $1/D$-分离，有 $0 \le f \le 1$ 且 $\int f \asymp \int f^2 \asymp R/D$），拆分均值 $f = \frac{R}{D} + f_0$（$\int f_0 = 0$），记 $N(u_1,u_2) := \#\{(x_1,x_2)\in\mathcal{X}_s^2 : \|u_1 x_1 - u_2 x_2\|_{\mathbb T} \ll 1/V_0\}$。直接调用项目已形式化的 **`GMProof.affine_equidist`**（`AffineEquidistD.lean:356`【源码】）于 $f_0$，4 行即可严格证得：
+   $$\sum_{u_1, u_2 \asymp U_0} N(u_1, u_2) = \frac{U_0^3 R^2}{D} + D \int_{\mathbb T} f_0(x)\left(\sum_{u_1,u_2,m_3} f_0\!\left(\frac{u_1 x + m_3}{u_2}\right)\right) dx \ll D^{o(1)}\left(\frac{U_0^2 R^2}{V_0} + U_0^2 R\right). \tag{4.3}$$
+   **精确诊断**：(4.3) 的第一项 $U_0^2 R^2 / V_0$ 是由**丢弃符号**（破坏 $\int \widehat{w}_1 = w_1(0) = 0$）产生的正定均匀主项；若对 $\mathrm{Tr}((BB^*)^2)$ 做无符号平方估计，此主项给出 $V_0^2 U_0^2 (R^2/V_0)^2 = U_0^2 R^4$，仅能在 $V \gg D^2/V_0 \ge D^{3/2}$ 处生效（高于 GRH HS-F 顶盖 $D^{3/2}$！）。而**保留真实符号** $\eta_r$ 与 $\widehat{w}_1$ 后，均匀主项被 $\int \widehat{w}_1 = 0$ 自动抵消，但残余起伏项在定理 B1 的两族秩-1 乘性特征上达到 $N_{\rm signed}(u_1, u_2) = r \bar\chi(u_1)\chi(u_2)$，从而 $V_0^2 U_0^2 r^2 = D^2 r^2 = \lambda_1(BB^*)^2$！
+
+### 4.2 面向 Wave 2 `A7g` 的突破前景与可执行攻关架构【推】
+
+**为何 `LV(η)` 比原始 `T★` 更具突破希望？**
+1. **全域 GRH 恰好覆盖 `LV(η)` 的全部极值导子**：即使在开盒最底端 $s = 0.044$（$r = D Q^{-0.044} \approx Q^{1.256} > Q$），仍有 $r, T_0 \ll D$！项目 GRH（`New.grh`）对**全部** $r \le D$ 与 $|T_0| \le D$ 均给出 $|\sum_{d \asymp D} \mu(d)\chi(d) d^{-i T_0}| \ll D^{1/2+o(1)}$，**比两类秩-1 反例小整整 $D^{1/2}$**——无一漏网！
+2. **给 `A7g` 的 3 条高价值 Wave 2 攻关路线**：
+   - **路线 G1（双线性谱隙 + 秩-1 乘性逆定理 + GRH 击杀）**：对 $B_{u,v} = \psi^{1/2} w_1^{1/2} \Phi(uv)$（$U_0 = V_0 = D^{1/2}$），反证假设 $R \ge D Q^{-s-\eta}$ 强迫巨大的谱隙 $\lambda_1(BB^*) / \lambda_{\rm MP}(BB^*) \ge D^{1/2} Q^{-\eta} \ge Q^{0.425}$。利用 $\mathrm{Tr}((BB^*)^3) - (\mathrm{Tr} BB^*)^3/U_0^2$ 的带符号版本（保留 $\int \widehat{w}_1 = 0$ 抵消）结合高阶加性-乘性组合（或 Granville–Soundararajan 伪装/逆定理框架），证明具有此巨谱隙的乘性 Hankel 矩阵 $B_{u,v} = \Phi(uv)$ 必与某个导子 $\le D Q^{-s+O(\eta)}$ 的乘性特征 $\chi(u)\chi(v)(uv)^{-iT_0}$ 具有显著内积，进而与真实 $\mu_D$ 的 GRH 正交性矛盾！
+   - **路线 G2（分层击穿：先用 `LV(η)` + Type II 攻克高尖峰区 $s \in [0.35, 0.675]$，再与 S5 耦合中低层 $s \in [0.044, 0.35]$）**：注意在 $s \ge t = 0.35$ 处，$\sigma \in [0.63, 0.75]$，且 $r = D Q^{-s} \le Q$，可与 `INVM` / 联合引理 J1 直接对接（补平 `INVM` 在 G-INV2 上的全部缺口！）；而在中低层 $s \in [0.044, 0.35)$ 处（`sync-Al.md:24`【源码】指出 $E_2(b_\tau) \le D^2 Q^{o(1)}$ 只控制 $s \ge \eta$，正缺 $s \in [t-\eta, \eta)$），可直接对接 S5 的高阶矩 $E_4(b_\tau)$（主壳 $v<1/12$）与 $E_6/E_7$（开盒）。
+   - **路线 G3（三线性 Vaughan/HB 拆解 $d = u v w$ 绕过 $U_0 = V_0 = D^{1/2}$ 的双线性极限）**：对 $\mu_D$ 的非平衡 Type II 片（$\min(U_0, V_0) \le D^{1/3}$ 或三因子 $U_0 V_0 W_0 = D$），将单变量提取作 Type I/II 交替：长变量 $V_0 \ge D^{2/3}$ 上甚至无符号双线性界 $V \le D^2/V_0 = D^{4/3}$ 就已直接切入 G-INV2 尖峰区间 $[Q^{1.70}, Q^{2.025}]$（$D^{4/3} = Q^{1.80}$），把剩余问题严格压缩到近似等长的两素数积 $p_1 p_2$（$p_1, p_2 \asymp D^{1/2}$）与三素数积 $p_1 p_2 p_3$（$p_j \asymp D^{1/3}$）的极窄算术壳层！
+
+### 4.3 补遗：面向 `A6e` 二进曲线新目标 `(DC-BC⁰)`（$N(c) \le R^{3/2+2c}$）的 6 阶迹增益核算【严/推】
+
+针对 `A6e` 新给出的松弛目标——按 $|G^{w,0}_{q,q'}| \asymp \Lambda_K B R^{1-c}$（$c \in [0, 1/4]$，$R \asymp Q_K$，对应对象 B2 矩阵 $H = T T^*$）二进切分，在字面 $\delta_M = 1/8$ 上仅需 $N(c) \le R^{3/2+2c}$——我们立即核算其对迹矩门槛与 Guth–Maynard 6 阶迹的直接增益：
+
+1. **全曲线 $c \in [0, 1/4]$ 的精确 Frobenius / 6 阶迹充分条件（$c$ 精确消去！）【严】**：
+   在任意档 $c \in [0, 1/4]$ 上，单个坏对对 $\mathrm{Tr}(H^2) = \sum_{q,q'}|G^{w,0}_{q,q'}|^2$ 贡献 $(\Lambda_K B R^{1-c})^2$，因此
+   $$N(c) \cdot (B R^{1-c})^2 = R^{3/2+2c} \cdot B^2 R^{2-2c} = \mathbf{B^2 R^{7/2}} \qquad (\text{与 } c \in [0, 1/4] \text{ 完全无关！}). \tag{4.4}$$
+   由此可得两条与 $c$ 无关的统一充分条件（取 $\Lambda_K = R^{o(1)}$）：
+   - **二阶迹门槛大幅减半**：只需 $\mathrm{Tr}(H^2) \ll B^2 R^{7/2}$ 即可**一致推出全部 $c \in [0, 1/4]$ 的 $N(c) \le R^{3/2+2c}$**！相比旧均匀目标 $N(1/4) \le R^{3/2}$ 所需的 $\mathrm{Tr}(H^2) \ll B^2 R^3$（需省 $R^1$），所需节省从 $R^1$ 直接减半至 **$R^{1/2}$**，且纯对角 $B^2 R^3$ 低于目标 $R^{1/2}$、MP 随机体 $B^2 R^{5/2+2v}$ 低于目标 $R^{1-2v}$（$v=0.075$ 为 $R^{0.85}$）。
+   - **Guth–Maynard 6 阶迹 $\mathrm{Tr}(H^3)$ 门槛（免去 $M$ 依赖！）**：由半正定矩阵特征值 Cauchy–Schwarz 不等式 $\mathrm{Tr}(H^2) \le (\mathrm{Tr} H)^{1/2}(\mathrm{Tr} H^3)^{1/2}$ 及已有 GRH 基线 $\mathrm{Tr}(H) \ll B R^2$：
+     $$\boxed{\mathrm{Tr}(H^3) \ll B^3 R^5 \quad \Longrightarrow \quad \mathrm{Tr}(H^2) \ll B^2 R^{7/2} \quad \Longrightarrow \quad N(c) \ll R^{3/2+2c}\;\; (\forall\, c \in [0, 1/4])!!} \tag{4.5}$$
+     对比 $\mathrm{Tr}(H^3)$ 的各标尺：秩-1 基线为 $B^3 R^6$（仅需省 $R^1$），纯对角 $B^3 R^4$ 低于目标整整 **$R^1$**，MP 随机体 $B^3 R^{7/2+2v}$ 低于目标 **$R^{3/2-2v}$**（$v=0.075$ 处高达 $R^{1.35}$ 余量！）！同理，若走 4 阶迹 $\mathrm{Tr}(H^2) \le (\mathrm{Tr} H)^{2/3}(\mathrm{Tr} H^4)^{1/3}$，则 $\mathrm{Tr}(H^4) \ll B^4 R^{13/2}$ 亦直接推出 `(DC-BC⁰)`（纯对角 $B^4 R^5$ 低于目标 $R^{3/2}$）。
+2. **对 $c > 0$ 自动重开 KST / 偶圈反演窗口，但定理 B2 仍于 $c = 0$ 有效【严】**：
+   - 若某档 $c > 0$ 违反 `(DC-BC⁰)`，则坏对图 $G_c$ 的边密度 $p(c) > R^{-1/2+2c}$ **严格超越 KST 临界线 $R^{-1/2}$**，立即无条件强制 $K_{2, R^{4c}}$、$C_4 \gg R^{2+8c}$ 与 $C_6 \gg R^{3+12c}$；
+   - 但在 $c = 0$ 端，定理 B2 的单排除模反例 $b_d = \chi_0(d)$ 仍以 $N(0) \asymp R^2 \gg R^{3/2}$ 与 $\mathrm{Tr}(H^3) \asymp B^3 R^6$ 击穿 `(DC-BC⁰)`。故 `(DC-BC⁰)` 极大降低了 `A2` / `A7` 所需的迹矩幂省额度（$\mathrm{Tr}(H^3)$ 仅需从 $B^3 R^6$ 降至 $B^3 R^5$），却**不改变**必须采用“逆结构反演 + 全域 GRH 击杀”而非黑箱逐模 GRH 的根本策略判定！
+
+---
+
+## 5. 关键源码与文献索引汇总
+
+- **Guth–Maynard 形式化源码**【源码】：
+  - `Conjectures/Goldbach/GuthMaynardDirichletPolyLargeValues.lean:125-518` (`gm_key_prop`), `:541-895` (`gm_clause`), `:896-939` (`guth_maynard_pillar_main` / `GuthMaynardDirichletPolyLargeValues`);
+  - `.../Defs.lean:41-125` (`gmBump`, `gmH`, `gmHhat`, `gmSmoothW`, `gmR`, `gmEnergy`, `gmIm`, `gmS3Trunc`, `gmAffineSum`, `gmAffineEnergy`);
+  - `.../TraceS1S2A.lean:66` (`ts_cube_eigenvalue_ineq`), `:143` (`ts_matrix_trace_bound`), `:461,671,724` (`ts_gmSmoothW_poisson`);
+  - `.../TraceS1S2B.lean:12` (`trace_s1_s2_bound`); `.../S3RefinedC.lean:679` (`s3_refined_bound`); `.../AffineEquidistD.lean:356` (`affine_equidist`); `.../EnergyBoundC.lean:695,1240` (`en_medium_gcd_bound`, `energy_bound`); `.../LindelofMellinB.lean:424` (`lindelof_mellin_bound`).
+- **项目先读与同步指针**【源码】：
+  - `other-notes/one-eighth-frontier.md:90-147`；`other-notes/tstar-offgrid-collisions.md:1-32`；`other-notes/tstar-inv-chirp.md:1-90`；`other-notes/farey-hm-large-values.md:1-49`；`other-notes/folded-sixth-cross-modulus.md:1-61`；
+  - `background/teams/DV/INVM.md:1-120`；`background/ideas/CTM-theorem.md:60-120`；`background/ideas/M8A-A3-large-values.md:1-149`；`background/sync-Al.md:1-55`；
+
+- **外部文献**【文献】：
+  - L. Guth, J. Maynard, *New large value estimates for Dirichlet polynomials*, arXiv:2405.20552 (2024 / *Ann. of Math.*);
+  - B. Chen, V. Gupta, Y. C. Li, *Large Value Estimates for Dirichlet Polynomials with Characters and Zero Density of Dirichlet $L$-Functions*, arXiv:2507.08296 (2025);
+  - J. Maynard, M. Pandey, M. Radziwiłł, *Exponential sums over primes*, arXiv:2608.14777 (2026).

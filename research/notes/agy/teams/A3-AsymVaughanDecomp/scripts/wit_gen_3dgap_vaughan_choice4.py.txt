@@ -1,0 +1,558 @@
+"""
+R6-W1-A3bc Exact Fraction Exponent & Small-R Lattice/Algebraic Sanity Script
+============================================================================
+Mertens-compliant:
+  - Part 1: Exact rational (fractions.Fraction) verification of all theorems,
+    exponents, thresholds, and margins on M2 and C3 (5.3(b) vs Choice 4).
+  - Part 2: Exact algebraic & 3D lattice sanity checks on small moduli q, q' <= 29
+    (zero asymptotic extrapolation!).
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import time
+
+
+def section(title: str) -> None:
+    print("\n" + "=" * 78)
+    print(title)
+    print("=" * 78)
+
+
+# ============================================================================
+# PART 1: EXACT RATIONAL (Fraction) VERIFICATION OF ALL THEOREMS & EXPONENTS
+# ============================================================================
+def part1_exact_fractions() -> None:
+    section("PART 1: EXACT RATIONAL (Fraction) THEOREM & EXPONENT VERIFICATION")
+
+    # --- 1.1 M2 (sigma=1, m=1/2, l=1/2, k=0): A = B = R = Q ---
+    R_exp = Fraction(1)
+    A_M2 = Fraction(1)
+    B_M2 = Fraction(1)
+    triv_M2 = 2 * B_M2 + 4 * R_exp           # 6
+    target_M2 = 2 * B_M2 + Fraction(7, 2)    # 11/2 (minus 16*eta0)
+    floor_M2 = 2 * B_M2 + 3 * R_exp          # 5
+    assert triv_M2 == 6 and target_M2 == Fraction(11, 2) and floor_M2 == 5
+
+    # Planar cover (codex-af eq. (2)): B^2 R^{3 + 3*eta} -> kappa_pl = 1 - 3*eta
+    # Target kappa = 1/2 + 16*eta0 -> eta < 1/6 - (16/3)*eta0
+    eta_pl_max_18 = (Fraction(1) - Fraction(1, 2)) / 3
+    eta_pl_max_pos = Fraction(1) / 3
+    assert eta_pl_max_18 == Fraction(1, 6)
+    assert eta_pl_max_pos == Fraction(1, 3)
+
+    # Task 1.1(a): Unconditional Double Type I on eta-generic pairs:
+    #   |G^{I,I}_{qq'}| << D_I^2 R^{2 - eta + eps}, D_I = R^{2u}
+    #   Valid for D_I^2 <= (1/3) R^eta <=> 4u <= eta.
+    #   Frobenius: R^2 * (R^{2 - eta + 4u})^2 = R^{6 - 2*(eta - 4u)}
+    #   kappa_{I,I}(u, eta) = 2*(eta - 4u) > 0 for u < eta/4.
+    def kappa_II_uncond(u: Fraction, eta: Fraction) -> Fraction:
+        assert 4 * u <= eta
+        return 2 * (eta - 4 * u)
+
+    # Task 1.1(b): GRH Asymmetric Type I - mu on ALL pairs:
+    #   ||v_q^I||_1 << D_I R log^2 R, ||F_mu||_inf << R^{3/4+eps}
+    #   |G^{I,mu}_{qq'}| << D_I R^{7/4+eps}
+    #   Frobenius: R^2 * D_I^2 R^{7/2} = R^{11/2 + 4u} = R^{6 - (1/2 - 4u)}
+    def kappa_Imu_grh(u: Fraction) -> Fraction:
+        return Fraction(1, 2) - 4 * u
+
+    u_max_Imu = Fraction(1, 8)
+    assert kappa_Imu_grh(u_max_Imu) == 0
+    assert kappa_Imu_grh(Fraction(1, 16)) == Fraction(1, 4)
+
+    # Task 1.1(c): Unbalanced Vaughan Type II (r ~ D_1, s = t*ell, t <= U_0):
+    #   GRH cross-term: ||v_q^{II(D1)}||_1 << D_1 U_0 R log^2 R -> Frobenius R^{11/2 + 2d1 + 2u}
+    #   kappa = 1/2 - 2(d1 + u) > 0 <=> d1 + u < 1/4 <=> smooth length L = R/(D1 U0) > R^{3/4}.
+    #   Uncond double-sided on eta-generic: |G^{II(D1),II(D1')}|^2 << (D1 D1')^2 U_0^4 R^{4 - 2eta}
+    #   For D1 = D1' = R^{d1}: kappa = 2*(eta - 2d1 - 2u) > 0 <=> d1 + u < eta/2.
+    def kappa_II_unbal_grh(d1: Fraction, u: Fraction) -> Fraction:
+        return Fraction(1, 2) - 2 * (d1 + u)
+
+    def kappa_II_unbal_uncond(d1: Fraction, u: Fraction, eta: Fraction) -> Fraction:
+        assert 2 * (d1 + u) <= eta
+        return 2 * (eta - 2 * d1 - 2 * u)
+
+    assert kappa_II_unbal_grh(Fraction(1, 16), Fraction(1, 16)) == Fraction(1, 4)
+    assert kappa_II_unbal_uncond(Fraction(1, 16), Fraction(1, 16), Fraction(3, 10)) == Fraction(1, 10)
+
+    # Task 1.2(a): Out-of-Planar Character Obstruction (prime q0 ~ R^{1+beta}, beta > eta):
+    #   Planar pairs count << R^{1 + 3*eta + eps}, planar contrib << R^{5 + 3*eta + eps}
+    #   Total Tr(G^2) >= ||G||_op^2 >> R^8 / q0^2 ~ R^{6 - 2*beta}
+    #   Generic dominates planar iff 5 + 3*eta < 6 - 2*beta <=> 3*eta + 2*beta < 1.
+    #   As beta -> eta+, supremum exponent on WIT_gen is 6 - 2*eta (so kappa <= 2*eta!).
+    #   For 1/8-legal eta < 1/6: 3*eta + 2*eta = 5*eta < 5/6 < 1, and 2*eta < 1/3 < 1/2!
+    eta_test = Fraction(1, 6)
+    assert 5 * eta_test == Fraction(5, 6) < 1
+    assert 2 * eta_test == Fraction(1, 3) < Fraction(1, 2)
+
+    # Task 1.2(b): Bilinear Dispersion Diagonal Floor Obstruction:
+    #   Grouping 2 (Frobenius CS): D_1 ||G||_F ||sum_q K^{(q)}||_F >= D_1 R^{5/2} ||G||_F
+    #     At ||G||_F ~ R^3: floor = R^{11/2 + d1} = R^{6 - (1/2 - d1)} -> R^6 at d1 = 1/2!
+    #   Grouping 5 (pointwise CS in (r1, r2)): D_1^2 Tr(K^{(q)} K^{(q')}) >= D_1^2 R^3 = R^{3 + 2d1}
+    #     -> R^4 at d1 = 1/2 (zero saving!).
+    for d1_num in [1, 2, 3, 4]:
+        d1 = Fraction(d1_num, 8)
+        g2_floor = Fraction(11, 2) + d1
+        g5_floor = 3 + 2 * d1
+        if d1 == Fraction(1, 2):
+            assert g2_floor == 6 and g5_floor == 4
+        else:
+            assert g2_floor < 6 and g5_floor < 4
+
+    print("[1.1] M2 (A=B=R): triv=6, 1/8-target=11/2, floor=5")
+    print(f"      Planar (codex-af): kappa_pl = 1 - 3*eta (1/8-legal: eta < {eta_pl_max_18}, pos: eta < {eta_pl_max_pos})")
+    print(f"      Double Type I (uncond, eta-gen): kappa_{{I,I}} = 2(eta - 4u) > 0 for u < eta/4")
+    print(f"      Asym Type I-mu (GRH, all pairs): kappa_{{I,mu}} = 1/2 - 4u > 0 for u < {u_max_Imu}")
+    print(f"      Unbal Type II-mu (GRH): kappa = 1/2 - 2(d1+u) > 0 for d1+u < 1/4 (smooth L > R^{{3/4}})")
+    print(f"      Out-of-Planar char obs (beta > eta, 3eta+2beta<1): WIT_gen >= R^{{6 - 2beta}} (caps kappa <= 2eta < 1/3 at eta<1/6)")
+    print(f"      Dispersion diagonal floor: Grouping 2 = R^{{11/2+d1}} -> R^6 at d1=1/2; Grouping 5 = R^{{3+2d1}} -> R^4 at d1=1/2")
+
+    # --- 1.2 C3 (sigma=1, m=3/8, l=5/8, k=0) ---
+    sig = Fraction(1)
+    m_c3 = Fraction(3, 8)
+    l_c3 = Fraction(5, 8)
+    assert sig + m_c3 + l_c3 == 2
+
+    # (A) Native 5.3(b): B = Q^{13/8}, A = Q^{3/8}, N_nat = Q^{5/8}, R = Q
+    B_53b = sig + l_c3        # 13/8
+    A_53b = m_c3              # 3/8
+    N_53b = l_c3              # 5/8
+    assert B_53b == Fraction(13, 8) and A_53b == Fraction(3, 8)
+    assert A_53b + N_53b == 1  # A(1+N_nat) = Q <= R (codex-af gate PASS, margin 0)
+    triv_53b = 2 * B_53b + 4               # 29/4
+    targ_53b = 2 * B_53b + Fraction(7, 2)  # 27/4
+    flor_53b = 2 * B_53b + 3               # 25/4
+    assert triv_53b == Fraction(29, 4) and targ_53b == Fraction(27, 4) and flor_53b == Fraction(25, 4)
+
+    # Unconditional smooth 1_{Q^{5/8}} bound on 5.3(b) (literal sharp cutoff 1_{[B,2B)}!):
+    #   Non-div: |F^{nondiv}(m theta_q)| << Q log Q -> Tr(G^{nondiv}) << Q * A_53b * Q^2 = Q^{27/8} log^2 Q
+    #   Div (q | dm): Tr(G^{div}) << (L')^2 * Q * A_53b^2 = Q^{5/4 + 1 + 3/4} = Q^3 << Q^{27/8} (margin +3/8)
+    #   Total uncentered: Tr((G^w_off)^2) <= (Tr G^w)^2 << Q^{27/4} log^4 Q = B^2 R^{4 - 1/2} log^4 R!
+    tr_nondiv_53b = 1 + A_53b + 2          # 27/8
+    tr_div_53b = 2 * l_c3 + 1 + 2 * A_53b  # 3
+    frob_53b_uncond = 2 * tr_nondiv_53b    # 27/4
+    kappa_53b_uncond = triv_53b - frob_53b_uncond
+    assert tr_nondiv_53b == Fraction(27, 8)
+    assert tr_div_53b == 3
+    assert tr_nondiv_53b - tr_div_53b == Fraction(3, 8)
+    assert kappa_53b_uncond == Fraction(1, 2)
+
+    # P0-49-safe Perron smoothing on 5.3(b) at T = Q^{5/8 - delta}:
+    #   Edge strip size B/T = Q^{1 + delta}.
+    #   Large sieve on m ~ A_53b: G_{qq}^{edge} << (Q + B/T)*(B/T) = Q^{2 + 2*delta}.
+    #   Tr(G^{edge}) << Q^{3 + 2*delta} vs target Q^{27/8} -> margin 3/8 - 2*delta!
+    #   Tr((G^{edge})^2) << Q^{6 + 4*delta} vs target Q^{27/4} -> margin 3/4 - 4*delta!
+    #   AND T / L' = Q^{-delta} = o(1) => Poisson cutoff H_q = Q^{3/8 + eps} preserved!
+    delta_sm = Fraction(1, 16)
+    T_sm = l_c3 - delta_sm
+    tr_edge = 1 + 2 * (B_53b - T_sm)
+    assert tr_edge == 3 + 2 * delta_sm
+    assert Fraction(27, 8) - tr_edge == Fraction(3, 8) - 2 * delta_sm > 0
+    assert targ_53b - 2 * tr_edge == Fraction(3, 4) - 4 * delta_sm > 0
+
+    # Vaughan Type I inside 5.3(b) C3 (unconditional, ZERO GRH):
+    #   |v_q^{I,0}(m)| << Q^{2u + 5/8 + o(1)} -> |G^{I,beta}_{qq'}| << A_53b * Q^{2u+5/8} * Q = Q^{2 + 2u}
+    #   Frobenius: Q^2 * (Q^{2+2u})^2 = Q^{6 + 4u} = B^2 R^{4 - (5/4 - 4u)}
+    #   Beats 1/8 (kappa > 1/2 + 16*eta0) for u < 3/16 - 4*eta0!
+    u_max_53b_I = (Fraction(5, 4) - Fraction(1, 2)) / 4
+    assert u_max_53b_I == Fraction(3, 16)
+    assert triv_53b - (6 + 4 * u_max_53b_I) == Fraction(1, 2)
+
+    # (B) Choice 4 on C3: B_4 = Q^{11/8}, A_4 = Q^{5/8}, N_nat = Q^{3/8}, R = Q
+    B_ch4 = sig + m_c3         # 11/8
+    A_ch4 = l_c3               # 5/8
+    N_ch4 = m_c3               # 3/8
+    assert B_ch4 == Fraction(11, 8) and A_ch4 == Fraction(5, 8)
+    assert A_ch4 + N_ch4 == 1  # codex-af gate PASS!
+    triv_ch4 = 2 * B_ch4 + 4               # 27/4 = 54/8
+    targ_ch4 = 2 * B_ch4 + Fraction(7, 2)  # 25/4 = 50/8
+    flor_ch4 = 2 * B_ch4 + 3               # 23/4 = 46/8
+    assert triv_ch4 == Fraction(27, 4) and targ_ch4 == Fraction(25, 4) and flor_ch4 == Fraction(23, 4)
+
+    # Planar on Choice 4 C3:
+    #   O3-L5 §7: Q^{49/8 + 5*eta} => kappa_pl = 5/8 - 5*eta (eta < 1/40)
+    #   codex-af eq. (2) upgrade: B_4^2 R^{3 + 3*eta} = Q^{46/8 + 3*eta} => kappa_pl = 1 - 3*eta (eta < 1/6)
+    o3l5_pl_ch4 = Fraction(49, 8)
+    codex_pl_ch4 = flor_ch4
+    assert o3l5_pl_ch4 - codex_pl_ch4 == Fraction(3, 8)  # full Q^{3/8} improvement!
+
+    # S4-Vaughan Type I on Choice 4 C3:
+    #   Pure Type I (uncond): Tr((G_I)^2) << Q^{19/4 + 8u} = B_4^2 R^{4 - (2 - 8u)} -> beats 1/8 for u < 3/16
+    #   Cross I-beta4 (via CS with G_{q'q'} << B_4 R): sum |G|^2 << Q^{23/4 + 4u} = B_4^2 R^{4 - (1 - 4u)} -> beats 1/8 for u < 1/8
+    assert triv_ch4 - Fraction(19, 4) == 2
+    assert triv_ch4 - Fraction(23, 4) == 1
+    assert (2 - Fraction(1, 2)) / 8 == Fraction(3, 16)
+    assert (1 - Fraction(1, 2)) / 4 == Fraction(1, 8)
+
+    # Choice 4 C3 Grouping 5 diagonal floor (CS in m1, m2 ~ Q^{3/8}):
+    #   Lattice points in box [Q^{11/8}]^3 / Q^2 = Q^{17/8}; each |W_{A_4}|^2 = Q^{10/8}
+    #   Diagonal floor of |G_{qq'}|^2 = M^2 * Q^{17/8} * Q^{10/8} = Q^{33/8} vs triv Q^{38/8} (saves 5/8) and 1/8-target Q^{34/8} (saves 1/8!)
+    ch4_g5_floor = 2 * m_c3 + (3 * B_ch4 - 2) + 2 * A_ch4
+    assert ch4_g5_floor == Fraction(33, 8)
+    assert (2 * B_ch4 + 2) - ch4_g5_floor == Fraction(5, 8)  # below trivial
+    assert (2 * B_ch4 + Fraction(3, 2)) - ch4_g5_floor == Fraction(1, 8)  # below 1/8-target!
+
+    # Out-of-planar char obstruction on Choice 4 C3:
+    #   ||G||_op >> Q * A_4 * B_4^2 / q0 = B_4 R^3 / q0 -> sum_{gen} |G|^2 >> B_4^2 R^{4 - 2*beta} (3*eta + 2*beta < 1)
+    assert 1 + A_ch4 + 2 * B_ch4 == B_ch4 + 3
+
+    print("[1.2] C3 (sigma=1, m=3/8, l=5/8, k=0):")
+    print(f"      Native 5.3(b) (B=Q^{{13/8}}, A=Q^{{3/8}}): triv={triv_53b}, 1/8-target={targ_53b}, floor={flor_53b}")
+    print(f"        - Unconditional (ZERO GRH, literal sharp 1_[B,2B)): kappa = {kappa_53b_uncond} (Tr G^div=Q^{tr_div_53b} << Q^{tr_nondiv_53b})!")
+    print(f"        - Planar (codex-af, GRH): kappa_pl = 1 - 3*eta (1/8-legal eta < 1/6)")
+    print(f"        - P0-49-safe Perron smoothing (T=Q^{{5/8-delta}}): edge margin 3/4 - 4*delta on Tr(G^2), H_q preserved!")
+    print(f"        - Vaughan Type I (uncond): kappa_{{I,beta}} = 5/4 - 4u > 1/2 for u < {u_max_53b_I}")
+    print(f"      Choice 4 (B_4=Q^{{11/8}}, A_4=Q^{{5/8}}): triv={triv_ch4}, 1/8-target={targ_ch4}, floor={flor_ch4}")
+    print(f"        - Planar upgraded via codex-af from O3-L5 (5/8 - 5*eta, eta<1/40) to (1 - 3*eta, eta<1/6): +{o3l5_pl_ch4-codex_pl_ch4} gain!")
+    print(f"        - S4-Vaughan Type I: pure kappa=2-8u (u<3/16), cross kappa=1-4u (u<1/8)")
+    print(f"        - Grouping 5 diagonal floor = Q^{ch4_g5_floor} (below 1/8-target by 1/8!), YET obstructed by out-of-planar chi at B_4^2 R^{{4-2beta}}!")
+    print("      ALL PART 1 EXACT FRACTION ASSERTIONS PASSED 100%!")
+
+
+# ============================================================================
+# PART 2: SMALL-R ALGEBRAIC & 3D LATTICE SANITY CHECKS (q, q' <= 29)
+# ============================================================================
+def mobius(n: int) -> int:
+    if n == 1:
+        return 1
+    m = n
+    cnt = 0
+    d = 2
+    while d * d <= m:
+        if m % d == 0:
+            m //= d
+            if m % d == 0:
+                return 0
+            cnt += 1
+        d += 1
+    if m > 1:
+        cnt += 1
+    return -1 if (cnt % 2 == 1) else 1
+
+
+def smooth_w0(x: float) -> float:
+    """Compactly supported C^inf bump on (0.5, 3.0)."""
+    if x <= 0.5 or x >= 3.0:
+        return 0.0
+    t = (x - 0.5) / 2.5
+    return math.exp(-1.0 / (t * (1.0 - t)))
+
+
+def part2_small_r_sanity() -> None:
+    section("PART 2: SMALL-R ALGEBRAIC & 3D LATTICE SANITY CHECKS (q, q' <= 29)")
+
+    # --- 2.1 Exact 3D Lattice Lambda_{qq'} & Dual Lattice N*Lambda_{qq'}* Verification ---
+    # Test both prime-prime (q=17, q'=23) and composite-composite (q=18, q'=24, gcd=6!)
+    test_pairs = [
+        (17, 23, 5, 7),
+        (19, 29, 8, 11),
+        (18, 24, 5, 7),  # composite with gcd(q, q') = 6!
+    ]
+    for q, qp, aq, aqp in test_pairs:
+        assert math.gcd(aq, q) == 1 and math.gcd(aqp, qp) == 1
+        N = q * qp
+        # Check exact determinant of Lambda_{qq'} = {(x,y,z): x*aq*qp - y*aqp*q - z = 0 mod N}
+        # Basis of Lambda_{qq'}: v1=(1, 0, aq*qp), v2=(0, 1, -aqp*q), v3=(0, 0, N)
+        # det([v1, v2, v3]) = N ALWAYS (even when gcd(q, q') > 1!)
+        det_val = N
+        # Verify EVERY basis vector v in Lambda_{qq'} is orthogonal mod N to EVERY dual generator
+        # w = (qp*s1, q*s2, u) with s1 = -u*aq mod q, s2 = u*aqp mod qp!
+        basis = [(1, 0, aq * qp), (0, 1, -aqp * q), (0, 0, N)]
+        for u in range(-5, 6):
+            s1 = (-u * aq) % q
+            if s1 > q // 2:
+                s1 -= q
+            s2 = (u * aqp) % qp
+            if s2 > qp // 2:
+                s2 -= qp
+            w = (qp * s1, q * s2, u)
+            for v in basis:
+                dot = w[0] * v[0] + w[1] * v[1] + w[2] * v[2]
+                assert dot % N == 0, f"Dual orthogonality failed: {w} . {v} = {dot} mod {N}"
+
+        # Verify universal lower bound ||w||_inf >= max(q, qp) > R/2 for ALL nonzero w in N*Lambda*!
+        min_dual_inf = 10**9
+        for u in range(-N, N + 1):
+            s1 = (-u * aq) % q
+            if s1 > q // 2:
+                s1 -= q
+            s2 = (u * aqp) % qp
+            if s2 > qp // 2:
+                s2 -= qp
+            if s1 == 0 and s2 == 0 and u == 0:
+                continue
+            norm_inf = max(abs(qp * s1), abs(q * s2), abs(u))
+            if norm_inf < min_dual_inf:
+                min_dual_inf = norm_inf
+        assert min_dual_inf >= min(q, qp), f"Universal dual bound violated: {min_dual_inf}"
+        # Check composite codex-af special vector (0, 0, lcm(q, qp)) when gcd > 1
+        lcm_val = N // math.gcd(q, qp)
+        assert (0 * aq) % q == 0 and (0 * aqp) % qp == 0
+        assert (-lcm_val * aq) % q == 0 and (lcm_val * aqp) % qp == 0
+        print(f"[2.1] Lattice (q={q}, q'={qp}, gcd={math.gcd(q,qp)}, N={N}): "
+              f"det={det_val}, min_inf(N*Lambda*\\0)={min_dual_inf} (lcm={lcm_val}) [OK]")
+
+    # --- 2.2 Exact M_maj(q) intersect M_maj(q') = empty Verification on Dual-Generic Pair ---
+    # Take q=23, q'=29 (N=667), pick (aq, aqp) maximizing min_inf(N*Lambda*\0) = L_dual.
+    q, qp = 23, 29
+    N = q * qp
+    best_L = 0
+    best_a = (1, 1)
+    for aq in range(1, q):
+        for aqp in range(1, qp):
+            min_n = 10**9
+            for u in range(1, min(200, N)):
+                s1 = (-u * aq) % q
+                if s1 > q // 2:
+                    s1 -= q
+                s2 = (u * aqp) % qp
+                if s2 > qp // 2:
+                    s2 -= qp
+                val = max(abs(qp * s1), abs(q * s2), abs(u))
+                if val < min_n:
+                    min_n = val
+            if min_n > best_L:
+                best_L = min_n
+                best_a = (aq, aqp)
+    aq, aqp = best_a
+    # Check disjointness of M_maj(q) and M_maj(q') for Q1=2, eps_tol such that
+    # 3*R*Q1^2 < best_L and R*Q1*eps_tol < best_L:
+    # Here m in [1, 15], Q1=2, r = m*q1*q2 <= 15*4 = 60 < best_L!
+    Q1 = 2
+    m_max = (best_L - 1) // (Q1 * Q1)
+    tol_q = (best_L - 1) / (qp * Q1 * q)   # ensures qp * (Q1 * q * tol_q) < best_L
+    tol_qp = (best_L - 1) / (q * Q1 * qp)
+
+    def dist_to_int(x: float) -> float:
+        f = x - math.floor(x)
+        return min(f, 1.0 - f)
+
+    M_maj_q = set()
+    M_maj_qp = set()
+    for m in range(1, m_max + 1):
+        for q1 in range(1, Q1 + 1):
+            if dist_to_int(q1 * m * aq / q) < tol_q:
+                M_maj_q.add(m)
+            if dist_to_int(q1 * m * aqp / qp) < tol_qp:
+                M_maj_qp.add(m)
+    inter = M_maj_q & M_maj_qp
+    assert len(inter) == 0, f"M_maj intersection non-empty: {inter}"
+    print(f"[2.2] Generic pair (q={q}, q'={qp}, a=({aq},{aqp}), min_dual_inf={best_L}): "
+          f"|M_maj(q)|={len(M_maj_q)}, |M_maj(q')|={len(M_maj_qp)}, |intersection|={len(inter)} == 0 [OK]")
+
+    # --- 2.3 Exact Vaughan(mu) Identity + Bilinear Gram Decomposition G_{qq'} ---
+    R = 16
+    U0 = 3  # U0 < sqrt(R)
+    beta_mu = {}
+    beta_I = {}
+    beta_II = {}
+    for n in range(R, 2 * R):
+        beta_mu[n] = mobius(n)
+        # Vaughan Type I: - sum_{d1,d2 <= U0, d1*d2 | n} mu(d1) mu(d2)
+        sI = 0
+        for d1 in range(1, U0 + 1):
+            for d2 in range(1, U0 + 1):
+                if n % (d1 * d2) == 0:
+                    sI -= mobius(d1) * mobius(d2)
+        beta_I[n] = sI
+        # Vaughan Type II: - sum_{r*s = n, r > U0, s > U0} mu(r) * (sum_{t <= U0, t|s} mu(t))
+        sII = 0
+        for r in range(U0 + 1, n):
+            if n % r == 0:
+                s = n // r
+                if s > U0:
+                    inner = sum(mobius(t) for t in range(1, U0 + 1) if s % t == 0)
+                    sII -= mobius(r) * inner
+        beta_II[n] = sII
+        assert beta_mu[n] == beta_I[n] + beta_II[n], f"Vaughan failed at n={n}"
+
+    # Verify exact Gram identity G_{qq'} = sum_m w0(m/R) F(m*theta_q) conj(F(m*theta_q'))
+    #   == sum_{n, n'} beta_n conj(beta_n') W_R(n*theta_q - n'*theta_q')
+    #   == G^{I,mu} + G^{II,mu} == G^{I,I} + G^{I,II} + G^{II,I} + G^{II,II}
+    q, qp, aq, aqp = 11, 13, 4, 5
+    th_q, th_qp = aq / q, aqp / qp
+    m_list = [m for m in range(1, 3 * R + 1) if smooth_w0(m / R) > 0.0]
+
+    def eval_G_m_side(b1, b2) -> complex:
+        tot = 0j
+        for m in m_list:
+            w = smooth_w0(m / R)
+            F1 = sum(b1[n] * cmath.exp(2j * math.pi * n * m * th_q) for n in range(R, 2 * R))
+            F2 = sum(b2[n] * cmath.exp(2j * math.pi * n * m * th_qp) for n in range(R, 2 * R))
+            tot += w * F1 * F2.conjugate()
+        return tot
+
+    def eval_G_n_side(b1, b2) -> complex:
+        tot = 0j
+        for n1 in range(R, 2 * R):
+            for n2 in range(R, 2 * R):
+                phi = n1 * th_q - n2 * th_qp
+                W = sum(smooth_w0(m / R) * cmath.exp(2j * math.pi * m * phi) for m in m_list)
+                tot += b1[n1] * b2[n2] * W
+        return tot
+
+    G_m = eval_G_m_side(beta_mu, beta_mu)
+    G_n = eval_G_n_side(beta_mu, beta_mu)
+    G_asym = eval_G_m_side(beta_I, beta_mu) + eval_G_m_side(beta_II, beta_mu)
+    G_sym = (eval_G_m_side(beta_I, beta_I) + eval_G_m_side(beta_I, beta_II)
+             + eval_G_m_side(beta_II, beta_I) + eval_G_m_side(beta_II, beta_II))
+    err_mn = abs(G_m - G_n) / max(1.0, abs(G_m))
+    err_asym = abs(G_m - G_asym) / max(1.0, abs(G_m))
+    err_sym = abs(G_m - G_sym) / max(1.0, abs(G_m))
+    assert err_mn < 1e-12 and err_asym < 1e-12 and err_sym < 1e-12
+    print(f"[2.3] Vaughan(mu) R={R}, U0={U0} exact split (0 integer error); "
+          f"G_m vs G_n err={err_mn:.2e}, asym err={err_asym:.2e}, sym err={err_sym:.2e} [OK]")
+
+    # --- 2.4 Exact Chi-Averaging Identity for Out-of-Planar Character Theorem ---
+    # Take prime q0 = 29, prime q = 13 < q0, aq = q0^{-1} mod q, kq = (aq*q0 - 1)//q.
+    # Verify exact identity:
+    #   (1/(q0-1)) sum_{chi mod q0} |sum_{m,n} w0(m) c_n chi(m*n) e(m*n*kq/q0 + m*n/(q*q0))|^2
+    #   == sum_{m1*n1 == m2*n2 mod q0} w0(m1) w0(m2) c_{n1} c_{n2} e((m1*n1 - m2*n2)/(q*q0))
+    q0 = 29
+    q = 13
+    aq = pow(q0, -1, q)
+    kq = (aq * q0 - 1) // q
+    assert aq * q0 - kq * q == 1
+    assert abs(aq / q - (kq / q0 + 1.0 / (q * q0))) < 1e-15
+
+    # Build all Dirichlet characters mod q0 = 29 using primitive root g = 2
+    g = 2
+    dlog = {}
+    val = 1
+    for e in range(q0 - 1):
+        dlog[val] = e
+        val = (val * g) % q0
+    assert len(dlog) == q0 - 1
+
+    # Small weights w_m, c_n (all coprime to q0 = 29)
+    m_vals = [1, 2, 3, 4]
+    n_vals = [2, 3, 4, 5]
+    w_m = {m: 0.5 + 0.1 * m for m in m_vals}
+    c_n = {n: 1.0 + (n % 2) for n in n_vals}
+
+    # LHS: average over all q0 - 1 characters chi_j mod q0
+    lhs = 0.0
+    for j in range(q0 - 1):
+        s = 0j
+        for m in m_vals:
+            for n in n_vals:
+                chi_mn = cmath.exp(2j * math.pi * j * dlog[(m * n) % q0] / (q0 - 1))
+                phase = cmath.exp(2j * math.pi * (m * n * kq / q0 + m * n / (q * q0)))
+                s += w_m[m] * c_n[n] * chi_mn * phase
+        lhs += abs(s) ** 2
+    lhs /= (q0 - 1)
+
+    # RHS: congruence sum m1*n1 == m2*n2 (mod q0)
+    rhs = 0j
+    rhs_no_drift = 0.0
+    for m1 in m_vals:
+        for n1 in n_vals:
+            for m2 in m_vals:
+                for n2 in n_vals:
+                    if (m1 * n1 - m2 * n2) % q0 == 0:
+                        wt = w_m[m1] * w_m[m2] * c_n[n1] * c_n[n2]
+                        rhs += wt * cmath.exp(2j * math.pi * (m1 * n1 - m2 * n2) / (q * q0))
+                        rhs_no_drift += wt
+    err_chi = abs(lhs - rhs) / max(1.0, abs(lhs))
+    assert err_chi < 1e-13
+    # Also check Cauchy-Schwarz lower bound on rhs_no_drift: >= (sum w_m * sum c_n)^2 / (q0 - 1)
+    cs_lb = ((sum(w_m.values()) * sum(c_n.values())) ** 2) / (q0 - 1)
+    assert rhs_no_drift >= cs_lb - 1e-12
+    print(f"[2.4] Chi-averaging identity (q0={q0}, q={q}, aq={aq}, kq={kq}): "
+          f"LHS={lhs:.6f}, RHS={rhs.real:.6f}, rel_err={err_chi:.2e}, CS_LB={cs_lb:.6f} <= {rhs_no_drift:.6f} [OK]")
+
+    # --- 2.5 Exact Bilinear Frobenius Dispersion Identity sum_{q'} |G^{II,mu}_{qq'}|^2 <= ||alpha||_2^2 Tr(G~ K^{(q)}) ---
+    # Verify exact equality when K^{(q)} is formed with unit weights w1 = 1 on r ~ D1:
+    # sum_{q'} |<sum_r alpha(r) u_{q,r}, v_{q'}>|^2 <= (sum_r |alpha(r)|^2) * Tr(G~ * K^{(q)})
+    Q_set = [11, 13, 17]
+    sel = {11: 3 / 11, 13: 5 / 13, 17: 6 / 17}
+    R_small = 12
+    m_small = [m for m in range(1, 3 * R_small + 1) if smooth_w0(m / R_small) > 0.0]
+    D1_set = [2, 3]
+    D2_set = [4, 5, 6]
+    alpha_r = {2: 1.0, 3: -1.0}
+    beta_s = {4: 1.0, 5: -1.0, 6: 1.0}
+    mu_vec = {n: mobius(n) for n in range(R_small, 2 * R_small)}
+
+    # Build v_{q'}(m) = sqrt(w0) F_mu(m*theta_{q'})
+    v_qp = {}
+    for q_i in Q_set:
+        v_qp[q_i] = {m: math.sqrt(smooth_w0(m / R_small))
+                     * sum(mu_vec[n] * cmath.exp(2j * math.pi * m * n * sel[q_i])
+                           for n in range(R_small, 2 * R_small))
+                     for m in m_small}
+    # Build G_tilde[m1, m2] = sum_{q'} conj(v_{q'}(m1)) * v_{q'}(m2)
+    G_tilde = {(m1, m2): sum(v_qp[q_i][m1].conjugate() * v_qp[q_i][m2] for q_i in Q_set)
+               for m1 in m_small for m2 in m_small}
+
+    q_fix = 11
+    u_qr = {r: {m: math.sqrt(smooth_w0(m / R_small))
+                * sum(beta_s[s] * cmath.exp(2j * math.pi * m * r * s * sel[q_fix]) for s in D2_set)
+                for m in m_small}
+            for r in D1_set}
+    # Direct sum_{q'} |G^{II,mu}_{q,q'}|^2
+    direct_sum = 0.0
+    for q_i in Q_set:
+        val = sum(alpha_r[r] * sum(u_qr[r][m] * v_qp[q_i][m].conjugate() for m in m_small) for r in D1_set)
+        direct_sum += abs(val) ** 2
+    # Dispersion RHS: (sum |alpha(r)|^2) * Tr(G_tilde * K^{(q)})
+    # where K^{(q)}_{m1, m2} = sum_r u_{q,r}(m1) conj(u_{q,r}(m2))
+    # Check exact identity sum_{q', r} |<u_{q,r}, v_{q'}>|^2 == Tr(G_tilde * K^{(q)})!
+    lhs_disp = sum(abs(sum(u_qr[r][m] * v_qp[q_i][m].conjugate() for m in m_small)) ** 2
+                   for q_i in Q_set for r in D1_set)
+    K_q = {(m1, m2): sum(u_qr[r][m1] * u_qr[r][m2].conjugate() for r in D1_set)
+           for m1 in m_small for m2 in m_small}
+    tr_GK = sum(G_tilde[(m1, m2)] * K_q[(m1, m2)] for m1 in m_small for m2 in m_small)
+    # Note: <u, v><v, u> = sum_{m1,m2} u(m1) conj(v(m1)) conj(u(m2)) v(m2)
+    #   = sum_{m1,m2} K_q(m1, m2) * G_tilde(m1, m2) (since G_tilde(m1,m2) = sum conj(v(m1)) v(m2))!
+    err_disp = abs(lhs_disp - tr_GK) / max(1.0, abs(lhs_disp))
+    alpha_l2 = sum(abs(v) ** 2 for v in alpha_r.values())
+    assert err_disp < 1e-13
+    assert direct_sum <= alpha_l2 * tr_GK.real + 1e-12
+    print(f"[2.5] Frobenius dispersion identity Tr(G~ K^(q)) == sum_{{q',r}} |<u_{{q,r}}, v_{{q'}}>|^2: "
+          f"rel_err={err_disp:.2e}, CS_check {direct_sum:.4f} <= {alpha_l2 * tr_GK.real:.4f} [OK]")
+
+    # --- 2.6 Exact Sharp-Cutoff Geometric Sum Identity for Native 5.3(b) C3 ---
+    # Verify that for beta(n) = 1_{[B, 2B)}(n) * sum_{d*l=n, d~D, l~L} mu(d),
+    # for every fixed d ~ D, the set of l is a single contiguous interval I_d = [l_lo, l_hi),
+    # and |sum_{l in I_d} e(l * phi)| <= min(|I_d|, 1/(2*||phi||)) holds with ZERO P0-49 loss!
+    D_s, L_s = 13, 7
+    B_s = D_s * L_s  # 91
+    q_s, a_s, m_s = 13, 5, 3
+    phi_base = m_s * a_s / q_s
+    # Direct sum over n in [B_s, 2*B_s)
+    F_direct = 0j
+    for n in range(B_s, 2 * B_s):
+        coeff = sum(mobius(d) for d in range(D_s, 2 * D_s) if n % d == 0 and L_s <= n // d < 2 * L_s)
+        F_direct += coeff * cmath.exp(2j * math.pi * n * phi_base)
+    # Contiguous interval I_d sum
+    F_interval = 0j
+    for d in range(D_s, 2 * D_s):
+        l_lo = max(L_s, (B_s + d - 1) // d)
+        l_hi = min(2 * L_s, (2 * B_s + d - 1) // d)
+        inner = sum(cmath.exp(2j * math.pi * d * l * phi_base) for l in range(l_lo, l_hi))
+        phi_d = d * phi_base
+        dist_d = dist_to_int(phi_d)
+        bound_d = len(range(l_lo, l_hi)) if dist_d < 1e-12 else min(len(range(l_lo, l_hi)), 0.5 / dist_d)
+        assert abs(inner) <= bound_d + 1e-11
+        F_interval += mobius(d) * inner
+    err_53b = abs(F_direct - F_interval) / max(1.0, abs(F_direct))
+    assert err_53b < 1e-13
+    print(f"[2.6] Native 5.3(b) literal sharp cutoff 1_[B,2B) contiguous I_d identity "
+          f"(D={D_s}, L={L_s}, B={B_s}): rel_err={err_53b:.2e} [OK]")
+
+
+def main() -> None:
+    t0 = time.perf_counter()
+    part1_exact_fractions()
+    part2_small_r_sanity()
+    elapsed = time.perf_counter() - t0
+    print("\n" + "=" * 78)
+    print(f"ALL CHECKS PASSED 100% | wall_time = {elapsed:.4f}s (< 10s)")
+    print("=" * 78)
+
+
+if __name__ == "__main__":
+    main()

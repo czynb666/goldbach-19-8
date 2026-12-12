@@ -1,0 +1,129 @@
+"""Exact checks of the proof's local inequalities, not an asymptotic test."""
+
+from collections import Counter, defaultdict
+from fractions import Fraction as F
+from itertools import product
+from math import gcd
+
+
+def torus(x):
+    z = x % 1
+    return min(z, 1 - z)
+
+
+def primitive(points):
+    if len(points) < 2:
+        return None
+    first = points[0]
+    delta = tuple(x - y for x, y in zip(points[1], first))
+    divisor = gcd(*delta)
+    v = tuple(z // divisor for z in delta)
+    if v[0] < 0:
+        v = tuple(-t for t in v)
+    assert v[0] != 0 and v[1] != 0
+    for p in points[1:]:
+        d = tuple(x - y for x, y in zip(p, first))
+        if any(d[j] * v[0] != v[j] * d[0] for j in (1, 2)):
+            return None
+    return v
+
+
+def probe(R, M, D, scale, selector, cap):
+    assert 2 * M < R and 4 * R * (scale + 2) < D
+    qs = range(R, 2 * R)
+    a = {q: selector(q) for q in qs}
+    assert all(gcd(a[q], q) == 1 for q in qs)
+    angle = {q: F(a[q], q) + F(cap(q) * scale, M * D) for q in qs}
+    # Use a common integer scale for all label pairs of each modulus pair.
+    theta = {q: angle[q].as_integer_ratio() for q in qs}
+    rows = defaultdict(set)
+    degrees = Counter()
+    out = Counter()
+    for q, p in product(qs, repeat=2):
+        if q == p:
+            continue
+        n, den = theta[q]
+        r, s = theta[p]
+        common = den * s
+        pts = []
+        for i, j in product(range(M, 2 * M), repeat=2):
+            diff = i * n * s - j * r * den
+            quot = (2 * diff + common) // (2 * common)
+            if abs(diff - quot * common) * D <= common:
+                pts.append((i, j, quot))
+        v = primitive(pts)
+        if v is None:
+            continue
+        u, w, z = v
+        N = 2 ** (len(pts).bit_length() - 1)
+        assert max(abs(u), abs(w)) * N <= 2 * M
+        assert abs(u * angle[q] - w * angle[p] - z) * D * N <= 4
+        h, g = gcd(u, q), gcd(w, p)
+        f = F(u * a[q], q) % 1
+        b = F(w * a[p], p) % 1
+        assert f.denominator == q // h and b.denominator == p // g
+        if f == b:
+            assert (p * h == q * g and len(pts) * R <= 4 * M * f.denominator)
+            out['equal'] += 1
+            continue
+        out['unequal'] += 1
+        if h * g > 1:
+            out['unequal_nontrivial_product'] += 1
+        if min(h, g) > 1:
+            out['unequal_both_nontrivial'] += 1
+        if abs(f - b) > F(1, 2):
+            out['across_zero'] += 1
+        assert torus(f - b) >= F(h * g, q * p)
+        assert h * g * D * N <= 32 * R * R * scale
+        assert torus(b - u * angle[q]) * D * N <= 6 * scale
+        H, G = 1 << (h.bit_length() - 1), 1 << (g.bit_length() - 1)
+        if H >= G:
+            assert G * G * D * N <= 32 * R * R * scale
+        rows[q, u, N, g].add((p, b))
+        for cutoff in (2, 4, 8):
+            if len(pts) >= cutoff:
+                degrees['row', q, H, G, cutoff] += len(pts)
+                degrees['col', p, H, G, cutoff] += len(pts)
+    for (q, u, N, g), nodes in rows.items():
+        assert len({p for p, _ in nodes}) == len(nodes)
+        assert len({f for _, f in nodes}) == len(nodes)
+        assert len(nodes) <= 1 + F(48 * R * R * scale, D * N * g * g)
+    for (side, vertex, H, G, cutoff), value in degrees.items():
+        tau = sum(vertex % k == 0 for k in range(1, vertex + 1))
+        pin = H if side == 'row' else G
+        L = F(M * R * R * scale, D * cutoff)
+        assert value * pin * min(H, G) <= 1024 * tau * L
+    assert out['across_zero'] == 0   # nonzero residues are >=1/(2R) from zero
+    out['dyadic_degree_checks'] = len(degrees)
+    return out
+
+
+def thresholds():
+    out = []
+    for v, ell, m in product(map(F, ('.074', '.076')), map(F, ('.04', '.06')),
+                             map(F, ('.640', '.645'))):
+        x = F(3, 2) - 2 * v + m
+        sigma = F(3, 2) - 2 * v - ell
+        demand = x - F(7, 4)   # r=1, lambda=1, eta0=xi=0; closure only
+        wall = 1 + (x - sigma) - sigma
+        out.append(2 * demand - wall)
+    assert (min(out), max(out)) == (F('.064'), F('.121'))
+    return min(out), max(out)
+
+
+def run():
+    opts = [lambda q: 1, lambda q: q - 1, lambda q: 1 if q % 2 else q - 1,
+            lambda q: pow(5, -1, q) if q % 5 else 1,
+            lambda q: next(a for a in range(q // 2, q) if gcd(a, q) == 1)]
+    total = Counter()
+    for R, M, D, scale in ((30, 11, 400, 1), (45, 19, 925, 3)):
+        for selector in opts:
+            for cap in (lambda q: 0, lambda q: (-1) ** q):
+                total.update(probe(R, M, D, scale, selector, cap))
+    assert min(total['equal'], total['unequal'], total['unequal_both_nontrivial']) > 0
+    print(dict(sorted(total.items())))
+    print('top original box direction-product exponents:', *thresholds())
+
+
+if __name__ == '__main__':
+    run()

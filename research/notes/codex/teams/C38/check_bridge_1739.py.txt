@@ -1,0 +1,175 @@
+"""Small checks of the C38 hand derivations. No Lean or TeX invocation."""
+from fractions import Fraction as F
+from math import cos, sin, tau, gcd, exp, log, isqrt, pi, ceil
+from functools import cache
+
+@cache
+def mu(n):
+    if n == 0: return 0
+    a=1
+    for d in range(2,isqrt(n)+1):
+        if n%d==0:
+            if n%(d*d)==0: return 0
+            n//=d
+            a=-a
+    return a if n==1 else -a
+
+@cache
+def phi(n):
+    return sum(1 for a in range(n) if gcd(a,n)==1)
+
+@cache
+def alpha(q):
+    return F(mu(q),phi(q)) if q else F(0)
+
+def vm(n):
+    if n<2: return 0.
+    for p in range(2,isqrt(n)+1):
+        if n%p==0:
+            while n%p==0: n//=p
+            return log(p) if n==1 else 0.
+    return log(n)
+
+def psi(x):
+    if x<=0.5: return 1.
+    if x>=1: return 0.
+    a,b=exp(-1/(1-x)),exp(-1/(x-0.5))
+    return a/(a+b)
+
+def phase(t):
+    x=float(t)*tau
+    return complex(cos(x),sin(x))
+
+def poly(v,t):
+    z,w=phase(t),0j
+    for c in reversed(v): w=w*z+c
+    return w
+
+def centers(Q):
+    return [(q,a,F(a,q)) for q in range(1,Q+1) for a in range(q) if gcd(a,q)==1]
+
+def reduce_test():
+    signs=checks=shifts=0
+    for Q in range(2,55):
+        for h in range(1,Q+1):
+            for b in range(2*h+1):
+                center=F(b,h)%1
+                q=center.denominator
+                k=h//q
+                if mu(h):
+                    assert gcd(q,k)==1 and alpha(h)==alpha(k)*alpha(q)
+                    assert (k==1 or (k==2 and q%2==1 and alpha(k)==-1)
+                           or (k>2 and abs(alpha(k))<=F(1,2)))
+                if alpha(h)==-alpha(q)!=0:
+                    assert k==2 and (center+F(1,2)).denominator==2*q
+                    signs+=1
+                checks+=1
+        for q,a,x in centers(Q//2):
+            if q%2==0: continue
+            z=(x+F(1,2))%1
+            assert z.denominator==2*q<=Q and alpha(2*q)==-alpha(q)
+            for scale in (F(-9,10),F(0),F(2,3)):
+                t=(x+scale/(4*q*Q))%1
+                s=(t+F(1,2))%1
+                lift=(s-z+F(1,2))%1-F(1,2)
+                assert lift==scale/(4*q*Q) and abs(lift)<F(1,4*q*Q)
+                shifts+=1
+    print('Exact reduction cases',checks,'nonzero sign flips',signs,'inner half-shifts',shifts)
+
+def residue_test():
+    pairs=noncoprime=endpoint=0
+    for Y in range(64,541,4):
+        N=2*Y
+        for h in range(1,min(Y//8,35)+1):
+            for J in sorted({h,Y//8}):
+                from_points=set()
+                for j in range(N):
+                    k=(h*j+N//2)//N
+                    r=h*j-N*k
+                    if abs(r)>2*J: continue
+                    b=k%h
+                    assert (r+N*b)%h==0 and (b,r) not in from_points
+                    from_points.add((b,r))
+                    pairs+=1
+                    noncoprime+=gcd(h,N)>1
+                    endpoint+=abs(r)==2*J
+                from_residues={(b,r) for b in range(h) for r in range(-2*J,2*J+1) if not (r+N*b)%h}
+                assert from_points==from_residues
+    print('Exact folded-grid pairs',pairs,'noncoprime modulus/period',noncoprime,'closed endpoints',endpoint)
+
+def gram(Y):
+    Q=isqrt(Y)
+    K=max(k for k in range(Q+1) if k**3<=Y)
+    assert 2*K*Q<Y
+    w=[0.]+[psi(j/Y) for j in range(1,Y)]
+    v=[vm(j)*x for j,x in enumerate(w)]
+    u=[0.]*(2*Y-1)
+    r=[0.]*(2*Y-1)
+    for j in range(1,Y):
+        for k in range(1,Y):
+            u[j+k]+=w[j]*w[k]
+            r[j+k]+=v[j]*v[k]
+    def ram(q,d):
+        return sum(b*mu(q//b) for b in range(1,q+1) if q%b==0 and d%b==0)
+    def trunc(d):
+        return float(sum((alpha(q)**2)*ram(q,d) for q in range(1,Q+1)))
+    L=len(r)
+    J=sum((r[d]-u[d]*trunc(d))**2 for d in range(2,L))
+    def win(q,d):
+        if d==0: return 2*K/(q*Y)
+        return sin(tau*K*d/(q*Y))/(pi*d)
+    integral=0.
+    for d in range(L):
+        kernel=int(d==0)-sum(ram(q,d)*win(q,d) for q in range(1,K+1))
+        integral+=(1 if d==0 else 2)*kernel*sum(r[j+d]*r[j] for j in range(L-d))
+    C=[(float(alpha(q)**2),float(x)) for q,a,x in centers(Q) if mu(q)!=0]
+    via_values=0.
+    count=ties=0
+    weighted=raw=0.
+    exact=centers(K)
+    for j in range(2*Y):
+        t=j/(2*Y)
+        distances=[min((j*q)%(2*Y),(-j*q)%(2*Y)) for q in range(1,K+1)]
+        use=min(distances)>2*K
+        ties+=min(distances)==2*K
+        assert use==all(abs((F(j,2*Y)-center+F(1,2))%1-F(1,2))>F(K,q*Y) for q,a,center in exact)
+        S=poly(v,t)
+        assert abs(S+poly(v,t+.5))<=2*log(Y)+1e-7
+        G=sum(c*poly(w,t-x)**2 for c,x in C)
+        via_values+=abs(S**2-G)**2/(2*Y)
+        if use:
+            count+=1
+            V=Y**(11/16)
+            if abs(S)>=V: raw+=abs(S)**4
+            while abs(S)>=V:
+                weighted+=V**4
+                V*=2
+    assert raw/16<=weighted<=16*raw/15
+    print(f'Y={Y} exact minor grid points {count} of {2*Y}, excluded ties {ties}')
+    pairs=sorted((x,F(K,q*Y)) for q,a,x in centers(K))
+    pairs.append((F(1),F(K,Y)))
+    # Direct integration on each complementary gap by composite Gauss-Legendre.
+    # Standard positive abscissas and weights of the eight-node quadrature.
+    rule=[(.1834346424956498,.3626837833783620),(.5255324099163290,.3137066458778873),
+          (.7966664774136267,.2223810344533745),(.9602898564975363,.1012285362903763)]
+    quad=0.
+    for (a,h),(b,k) in zip(pairs,pairs[1:]):
+        left,right=a+h,b-k
+        assert left<right
+        n=ceil((right-left)*4*Y)
+        half=float((right-left)/(2*n))
+        for j in range(n):
+            mid=float(left)+(2*j+1)*half
+            quad+=half*sum(wt*(abs(poly(v,mid-half*x))**4+abs(poly(v,mid+half*x))**4) for x,wt in rule)
+    assert integral>0 and J>0
+    err1=abs(integral-quad)/integral
+    err2=abs(J-via_values)/J
+    assert max(err1,err2)<1e-9
+    print(f'Y={Y} K={K} Q={Q} minor integral {integral:.8g} relative difference to direct quadrature {err1:.3g}, '
+          f'full spectrum {J:.8g} relative difference to sampling {err2:.3g}')
+
+if __name__=='__main__':
+    reduce_test()
+    residue_test()
+    for scale in (68,124,128,216,256):
+        gram(scale)

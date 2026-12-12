@@ -1,0 +1,78 @@
+"""Exact C14-Juniper prime-kernel and physical triple-zero checks; stdlib only."""
+from fractions import Fraction as F
+from itertools import product
+from math import isqrt
+
+
+def prime(n):
+    return n >= 2 and all(n % p for p in range(2, isqrt(n) + 1))
+
+
+def kernel(q, t):
+    if any(x % q == 0 for x in t):
+        return F(0)
+    g, N = q - 1, sum(t)
+    A = sum((N - x) % q == 0 for x in t)
+    B = sum((t[i] + t[j]) % q == 0 for i in range(4) for j in range(i))
+    return F(q * (g**3 * (N % q == 0) + g*g*A + g*B - q*q-q-1), g**4)
+
+
+def direct(q, t):
+    # Multiply polynomials modulo X^q-1 for each unit a, then evaluate at zeta_q.
+    # g times a centered slot is g*X^(a*t_i) - c_q(t_i); the unit mean costs g.
+    g, total = q - 1, [0] * q
+    for a in range(1, q):
+        v = [1] + [0] * g
+        for x in t:
+            r, c = a*x % q, (g if x % q == 0 else -1)
+            v = [g*v[(i-r) % q] - c*v[i] for i in range(q)]
+        total = [u+w for u, w in zip(total, v)]
+    assert len(set(total[1:])) == 1
+    return F(total[0]-total[1], g**5)  # 1+zeta+...+zeta^(q-1)=0
+
+
+for q in (2, 3, 5, 7):
+    for t in product(range(q), repeat=4):
+        assert kernel(q, t) == direct(q, t)
+    print('exhaustive exact:', q, q**4)
+
+Q, q, L = 2**16, 65521, 128
+assert prime(q) and Q//2 < q < Q
+k = (133, 222, 167, 121)  # h=89, j=46, with plus slot 3 equal to ell+j
+m = (71, 113, 79, 89)
+assert all(map(prime, m))
+D = range(Q//2, Q)
+coef = [x*y for x, y in zip(k, m)]
+a, b, c, _ = coef
+# Enumerate the true same-dyad triples a*d1+c*d3=b*d2; no floating-point tests.
+for lower in (2**21, 2**22):
+    bins = [tuple(d for d in D if lower <= d*p < 2*lower and d != q and prime(d)) for p in m]
+    d2set, d3set = set(bins[1]), set(bins[2])
+    for d1 in bins[0]:
+        r = -a*d1*pow(c, -1, b) % b
+        for d3 in range(D.start+(r-D.start) % b, D.stop, b):
+            d2 = (a*d1+c*d3)//b
+            if d3 not in d3set or d2 not in d2set:
+                continue
+            for d4 in bins[3]:
+                d = (d1, d2, d3, d4)
+                if len(set(d)) != 4:
+                    continue
+                n = tuple(v*w for v,w in zip(coef, d))
+                t = (n[0], -n[1], n[2], -n[3]); N = sum(t)
+                A = sum((N-x) % q == 0 for x in t)
+                B = sum((t[i]+t[j]) % q == 0 for i in range(4) for j in range(i))
+                if not all(x % q for x in t) or (A,B) != (1,0):
+                    continue
+                assert N == -n[3] and sum(t[:3]) == 0
+                assert kernel(q,t) == F(-3*q*q, (q-1)**4)
+                assert abs(F(N, q*Q)) < F(1,4)
+                assert min(d)*L > Q**(27/20) and max(v*w for v,w in zip(d,m))*(2*L-1) < Q*Q//2
+                assert (D.start*L)**20 > Q**27  # integer verification for entire cell
+                assert (D.stop-1)*127*(2*L-1) < Q*Q//2
+                assert max(abs(u-v) for u in k for v in (L,2*L-1)) < 3*L//2
+                print('physical prime q, (h,j), dm bin:', q, (k[1]-k[0],k[2]-k[3]), (lower,2*lower))
+                print('k, d, m, n:', k, d, m, n)
+                print('N, delta*N, exact kernel:', N, F(N,q*Q), kernel(q,t))
+                raise SystemExit(0)
+raise AssertionError('no physical witness')

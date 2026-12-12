@@ -1,0 +1,475 @@
+"""
+R6-W2-A3bh Exact Fraction & Finite-Scale Verification Script
+============================================================
+Mertens-compliant:
+  - Part 1: Exact rational (fractions.Fraction) verification of:
+      * Hostile Audit of A3bc (P0-A3bc-1 Perron-T broadening, P1-A3bc-1..5 repairs,
+        P2 remark bug, VRL5 S4 eta in {1/8, 31/192, 41/256} calibrations).
+      * Task 2 C3 (sigma=1, m=3/8, l=5/8, k=0, Regime II 5.3(b)):
+        unconditional sharp-cutoff E2 -> C3 closure bridge, concentrated-alpha
+        immunity, all 4 classical adversaries crushed, single-q/single-(q,m)
+        sharp obstructions, CS-in-d wall, and Grouping 2/5 dispersion floors.
+  - Part 2: Finite-scale exact algebraic / integral sanity checks
+      (ZERO asymptotic extrapolation!).
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import time
+
+
+def section(title: str) -> None:
+    print("\n" + "=" * 78)
+    print(title)
+    print("=" * 78)
+
+
+def part1_exact_fractions() -> None:
+    section("PART 1: EXACT RATIONAL (Fraction) AUDIT & C3 PUSH VERIFICATION")
+
+    # ------------------------------------------------------------------
+    # 1.1 VRL5 S4 Official WIT_gen Threshold Calibrations
+    # ------------------------------------------------------------------
+    vrl5_etas = [
+        ("VRL5_official_1/8", Fraction(1, 8)),
+        ("codex_af_31/192", Fraction(31, 192)),
+        ("VRL5_upper_41/256", Fraction(41, 256)),
+    ]
+    print("[1.1] VRL5 S4 WIT_gen Threshold Calibrations (codex-af & A3bc Thm 1.4A):")
+    for label, eta in vrl5_etas:
+        kappa_pl = 1 - 3 * eta
+        margin_pl_18 = kappa_pl - Fraction(1, 2)
+        dom_5eta = 5 * eta
+        beta_max = (1 - 3 * eta) / 2
+        cap_14A = 2 * eta
+        u_max_11 = eta / 4
+        assert margin_pl_18 > 0, f"Planar fails 1/8 at {label}"
+        assert dom_5eta < 1, f"Thm 1.4A planar subtraction fails at {label}"
+        assert beta_max > eta
+        assert cap_14A < Fraction(1, 3) < Fraction(1, 2)
+        print(f"      {label:18s}: eta={str(eta):6s} | kappa_pl={str(kappa_pl):7s} (+{margin_pl_18}) "
+              f"| 5*eta={str(dom_5eta):7s}<1 | beta in ({eta}, {beta_max}) | Thm1.4A cap 2*eta={cap_14A} | Thm1.1 u<{u_max_11}")
+
+    # ------------------------------------------------------------------
+    # 1.2 Hostile Audit of A3bc: P0-A3bc-1, P1-A3bc-4, P1-A3bc-5, P2
+    # ------------------------------------------------------------------
+    B_53b = Fraction(13, 8)
+    A_53b = Fraction(3, 8)
+    L_53b = Fraction(5, 8)
+    D_53b = Fraction(1)
+    triv_53b = 2 * B_53b + 4               # 29/4
+    targ_53b = 2 * B_53b + Fraction(7, 2)  # 27/4
+    flor_53b = 2 * B_53b + 3               # 25/4
+    assert (triv_53b, targ_53b, flor_53b) == (Fraction(29, 4), Fraction(27, 4), Fraction(25, 4))
+
+    # P0-A3bc-1: Perron/Mellin smoothing at T = Q^{tau_T} on 5.3(b) C3
+    # Stationary phase: t/(2*pi*u) + L'*c/q = 0 => H_q(T) = (1 + T) * q / L' = Q^{tau_T + 3/8}!
+    delta = Fraction(1, 16)
+    tau_T_a3bc = L_53b - delta             # 5/8 - delta
+    Hq_base = 1 - L_53b                    # 3/8
+    Hq_broadened = tau_T_a3bc + Hq_base    # 1 - delta
+    assert Hq_broadened == 1 - delta
+    assert Hq_broadened > Hq_base          # STRICTLY BROADENED by full T = Q^{5/8-delta}!
+
+    # Minimum tau_T needed so edge strip B/T = Q^{13/8 - tau_T} beats 1/8 target:
+    # (a) Per-q additive large sieve: G_{qq}^{edge} << (Q + B/T)*(B/T) = Q^{13/4 - 2*tau_T} (for tau_T <= 5/8)
+    #     Tr(G^{edge}) << Q^{17/4 - 2*tau_T}, Tr((G^{edge})^2) << Q^{17/2 - 4*tau_T} < Q^{27/4} <=> tau_T > 7/16
+    tau_T_min_perq = (Fraction(17, 2) - targ_53b) / 4
+    assert tau_T_min_perq == Fraction(7, 16)
+    assert tau_T_min_perq + Hq_base == Fraction(13, 16) > Hq_base
+    # (b) Global prime-q large sieve: Tr(G^{edge}) << (Q^2 + B/T)*(B/T) = Q^{29/8 - tau_T} < Q^{27/8} <=> tau_T > 1/4
+    tau_T_min_glob = Fraction(29, 8) - Fraction(27, 8)
+    assert tau_T_min_glob == Fraction(1, 4)
+    assert tau_T_min_glob + Hq_base == Fraction(5, 8) > Hq_base
+
+    # P1-A3bc-4: Repaired uncentered Type I trace on 5.3(b) C3 via CS:
+    # Tr(G_I^w) << Q^{21/8 + 4u} + Q^3, Tr(G^w) << Q^{27/8}
+    # => sum_{q,q'} |G^{I,beta}|^2 <= Tr(G_I^w) Tr(G^w) << Q^{6 + 4u} + Q^{51/8}
+    tr_I_main_base = 1 + A_53b + 2 * L_53b   # 21/8 (plus 4u)
+    assert tr_I_main_base == Fraction(21, 8)
+    cross_I_main_base = tr_I_main_base + Fraction(27, 8)  # 6 (plus 4u)
+    cross_I_div = 3 + Fraction(27, 8)                     # 51/8
+    assert cross_I_main_base == 6 and cross_I_div == Fraction(51, 8) < targ_53b
+    assert (targ_53b - cross_I_main_base) / 4 == Fraction(3, 16)
+    # Also check pointwise failure at u < 3/32: L_0 = 1 - 2u > D_eff = 5/8 + 2u <=> u < 3/32
+    u_pt_fail = (1 - L_53b) / 4
+    assert u_pt_fail == Fraction(3, 32)
+
+    # P1-A3bc-5: Choice 4 C3 out-of-planar chi mod q0 repair (B_4 = 11/8 > q0 = 1+beta for beta < 3/8):
+    B_ch4 = Fraction(11, 8)
+    A_ch4 = Fraction(5, 8)
+    M_ch4 = Fraction(3, 8)
+    # Naive LS gives G_{qq} << B_4^2 => planar sum Q^{1+3eta} B_4^4 = B_4^2 Q^{15/4 + 3eta} < B_4^2 Q^{4 - 2beta}
+    #   <=> 3eta + 2beta < 1/4 (fails for eta >= 1/20!).
+    naive_ch4_pl = 1 + 2 * B_ch4  # exponent of Q above B_4^2 (plus 3*eta)
+    assert naive_ch4_pl == Fraction(15, 4)
+    # Repair: deterministic Polya-Vinogradov on d_2 ~ Q gives |F_chi| << M * q0^{1/2} = Q^{7/8 + beta/2}
+    #   => G_{qq} << A_4 * Q^{7/4 + beta} = Q^{19/8 + beta} = B_4 * Q^{1 + beta}.
+    #   Chi-average E[G_{q'q'}] << A_4 * B_4^2 / q0 = B_4 * Q^{1 - beta} (for beta <= 3/8).
+    #   Product E[|G_{qq'}|^2] <= (max G_{qq}) * E[G_{q'q'}] << B_4^2 * Q^2 (beta cancels!).
+    #   Planar sum << B_4^2 * Q^{3 + 3eta} < B_4^2 * Q^{4 - 2beta} <=> 3eta + 2beta < 1!
+    pv_diag_above_B4 = A_ch4 + 2 * M_ch4 + 1 - B_ch4  # (plus beta)
+    avg_diag_above_B4 = A_ch4 + B_ch4 - 1              # (minus beta, for beta <= 3/8)
+    assert pv_diag_above_B4 == 1 and avg_diag_above_B4 == 1
+    assert pv_diag_above_B4 + avg_diag_above_B4 == 2  # B_4^2 * Q^2!
+
+    # P2 remark A3bc:61 counterexample check: d1 = d2 = R^{3*eta/2} coprime, L12 = R^{3*eta}
+    eta_ex = Fraction(1, 4)
+    d1_ex = Fraction(3, 2) * eta_ex
+    L12_ex = 2 * d1_ex
+    a3bc_claim_61 = 2 - eta_ex + d1_ex         # 2 + eta/2 = 17/8
+    true_case4_61 = 2 - 3 * eta_ex + 2 * L12_ex  # 2 + 3*eta = 11/4
+    assert a3bc_claim_61 == Fraction(17, 8) and true_case4_61 == Fraction(11, 4)
+    assert true_case4_61 > a3bc_claim_61
+
+    print("[1.2] A3bc Hostile Audit Checks:")
+    print(f"      P0-A3bc-1 (Perron T=Q^{{5/8-d}}): H_q expands from Q^{Hq_base} to Q^{{1-d}} (at d={delta}: Q^{Hq_broadened})!")
+    print(f"      P0-A3bc-1 min T for edge < Q^{{27/4}}: per-q LS tau_T>{tau_T_min_perq} (H_q>Q^{tau_T_min_perq+Hq_base}); global prime LS tau_T>{tau_T_min_glob} (H_q>Q^{tau_T_min_glob+Hq_base})")
+    print(f"      P1-A3bc-4 (5.3(b) Type I): pointwise bound fails for u<{u_pt_fail}; CS repair gives Q^{{6+4u}}+Q^{cross_I_div} (closes u<3/16)")
+    print(f"      P1-A3bc-5 (Ch4 C3 Thm 2.2(3)): naive LS planar=B_4^2 Q^{{{naive_ch4_pl}+3eta}}; PV x E_chi repair=B_4^2 Q^{{3+3eta}} (restores 3eta+2beta<1)")
+    print(f"      P2 (A3bc:61 remark at eta=1/4, d1=d2=R^{{3/8}}): claimed R^{a3bc_claim_61} < true Case 4 R^{true_case4_61}")
+
+    # ------------------------------------------------------------------
+    # 1.3 Task 2: C3 (5.3(b)) E2 Bridge, Adversaries, & Dispersion Floors
+    # ------------------------------------------------------------------
+    # Unconditional sharp-cutoff E2 -> C3 closure bridge on AB = Q^2 (A = Q^m, B = Q^{2-m}):
+    #   Small-denom cancellation: r(t, q) <= q/(3A) ~ Q^{1-m} vanishes IDENTICALLY!
+    #   Large sieve on dyadic R0 in [Q^{1-m}, Q]: (R0 + B/R0) <= Q + Q^{2-m}/Q^{1-m} = 2*Q!
+    #   Tr(G^w) << Q^{3+eps} + A * sqrt(H_m) * sqrt(Q) * sqrt(Q * E2) = Q^{3+eps} + Q^{(3+m)/2+eps} E2^{1/2}
+    #   Tr((G^w_off)^2) << Q^{6+2eps} + Q^{3+m+2eps} E2(beta)
+    #   1/8 target: B^2 Q^{7/2} = Q^{15/2 - 2m} => need E2 << Q^{9/2 - 3m} = B^2 Q^{1/2 - m}!
+    print("[1.3] Unconditional Sharp-Cutoff E2 -> DC-BC* Bridge on AB = Q^2 (A=Q^m, B=Q^{2-m}):")
+    for name, m_val in [
+        ("C3_53b", Fraction(3, 8)),
+        ("G-slope_53b", Fraction(1, 2)),
+        ("C3_Choice4", Fraction(5, 8)),
+        ("M2_53a", Fraction(1)),
+    ]:
+        B_val = 2 - m_val
+        r_cut = 1 - m_val
+        assert B_val - r_cut == 1  # B / Q^{1-m} == Q IDENTICALLY!
+        frob_pref = 3 + m_val
+        targ_val = 2 * B_val + Fraction(7, 2)
+        E2_need = targ_val - frob_pref
+        headroom_above_B2 = E2_need - 2 * B_val
+        assert headroom_above_B2 == Fraction(1, 2) - m_val
+        status = "FEASIBLE (+headroom above B^2!)" if headroom_above_B2 > 0 else "BLOCKED (<= B^2)"
+        print(f"      {name:12s} (m={str(m_val):3s}, B={str(B_val):4s}): Tr(G_off^2)<=Q^{frob_pref}*E2 "
+              f"=> need E2<<Q^{E2_need} (B^2*Q^{headroom_above_B2}) -> {status}")
+
+    # On C3 5.3(b): E2_need = 27/8, Parseval B^2 = 26/8, triv Q^2*B = 29/8
+    E2_need_c3 = Fraction(27, 8)
+    E2_pars_c3 = 2 * B_53b             # 26/8 = 13/4
+    E2_triv_c3 = 2 + B_53b             # 29/8
+    assert E2_need_c3 == Fraction(27, 8) and E2_pars_c3 == Fraction(13, 4) and E2_triv_c3 == Fraction(29, 8)
+
+    # E2(mu_Q * 1_{Q^{5/8}}) partial closures:
+    # (i) Low shells s0 + kappa0 <= 3/8: max at s0=3/8, kappa0=0 => 13/8 + 4*(3/8) = 25/8 < 27/8 (+1/4)
+    E2_low_max = B_53b + 4 * Fraction(3, 8)
+    assert E2_low_max == Fraction(25, 8) and E2_need_c3 - E2_low_max == Fraction(1, 4)
+    # (ii) Divisible / principal character on all shells (RH): 9/2 - 13/8 = 23/8 < 27/8 (+1/2)
+    E2_div_rh = Fraction(9, 2) - B_53b
+    assert E2_div_rh == Fraction(23, 8) and E2_need_c3 - E2_div_rh == Fraction(1, 2)
+    # (iii) Top shell r ~ Q^{13/16} Vaughan Type I: |F_I| << Q^{13/16} for u <= 3/32, < Q^{7/8} for u < 1/8
+    top_I_exp = max(B_53b - Fraction(13, 16), Fraction(13, 16), 2 * Fraction(3, 32) + L_53b)
+    assert top_I_exp == Fraction(13, 16)
+    assert 2 * top_I_exp + B_53b == Fraction(13, 4) < E2_need_c3  # Q^{26/8} < Q^{27/8}!
+
+    # Concentrated-alpha immunity on C3 5.3(b) (ZERO GRH!):
+    #   <alpha, G^w alpha> << Q^3 * ||alpha||_1^2 * log^2 Q
+    #   Single-column alpha=delta_{m0}: lambda_max^{conc} << Q^3 => lambda_max^{conc} * Tr(G^w) << Q^{51/8} << Q^{54/8} (+3/8!)
+    conc_lmax = Fraction(3)
+    conc_frob = conc_lmax + Fraction(27, 8)
+    assert conc_frob == Fraction(51, 8) and targ_53b - conc_frob == Fraction(3, 8)
+
+    # All 4 classical adversaries on C3 5.3(b) (compare with target Q^{27/4} = Q^{54/8}):
+    adv_chi_frob = Fraction(6)          # Q^{6 - 2*beta}, margin 3/4 + 2*beta
+    adv_lin_frob = Fraction(6)          # Q^6, margin 3/4
+    adv_chirp_frob = Fraction(25, 4)    # |F| << Q^{7/8} => Tr(G) << Q^{25/8} => Tr(G^2) << Q^{25/4}, margin 1/2
+    adv_arch_frob = Fraction(53, 8)     # M_0 << Q^{1/2 + 5/16 + 1/2} = Q^{21/16} => R^4 M_0^2 = Q^{53/8}, margin 1/8
+    assert targ_53b - adv_chi_frob == Fraction(3, 4)
+    assert targ_53b - adv_lin_frob == Fraction(3, 4)
+    assert targ_53b - adv_chirp_frob == Fraction(1, 2)
+    assert targ_53b - adv_arch_frob == Fraction(1, 8)
+
+    # Single-q Thm C1 & single-(q,m) Thm C2 on C3 5.3(b) + CS-in-d wall:
+    #   Thm C1: ||V||_2^2 = Q^2, ||V||_4^4 = Q^{13/4} => ||V||_1 >= Q^{11/8} => S_q >= Q^{11/4}/Q^{3/8} = Q^{19/8} (exact!)
+    c1_v1 = Fraction(3) - Fraction(13, 8)
+    c1_Sq = 2 * c1_v1 - A_53b
+    assert c1_v1 == Fraction(11, 8) and c1_Sq == Fraction(19, 8)
+    #   Thm C2: |E_1| = Q^{3/8}, avg deg = Q^{-1/8}, matching K = Q^{3/8} => |v_q| >= L' * K = Q^1 (exact!)
+    assert L_53b + Fraction(3, 8) == 1
+    #   CS-in-d wall: ||G(sqrt(Q) delta_{d0})||_op = Q * Q * A * (L')^2 = Q^{29/8} > Q^{27/8} (+1/4!)
+    cs_d_wall = 1 + 1 + A_53b + 2 * L_53b
+    assert cs_d_wall == Fraction(29, 8) and cs_d_wall - Fraction(27, 8) == Fraction(1, 4)
+
+    # Bilinear Dispersion Floors on C3 5.3(b) Type II (d1 in [3/8, 1/2]):
+    #   Lattice points in [B]^3 / Q^2 = Q^{39/8 - 16/8} = Q^{23/8}
+    #   Tr(K^{(q1)} K^{(q2)})_diag = Q^{23/8} * A^2 = Q^{29/8}
+    #   Grouping 5 floor (summed over Q^2 pairs): Q^2 * D1^2 * Q^{29/8} = Q^{45/8 + 2*d1}
+    #     At d1 = 1/2: Q^{53/8} < Q^{54/8} = Q^{27/4} (+1/8 BELOW target!)
+    #   Grouping 2 floor (at ||G||_F = Q^{27/8}): D1 * Q^{27/8} * sqrt(Q^2 * Q^{29/8}) = Q^{99/16 + d1}
+    #     At d1 = 1/2: Q^{107/16} < Q^{108/16} = Q^{27/4} (+1/16 BELOW target!)
+    #   Crude off-diag Tr(K^{(q1)} K^{(q2)}) <= (Tr K)^2 = Q^4 => Grouping 2 = Q^{51/8 + d1}
+    #     At d1 = 3/8: Q^{54/8} (exact tie); at d1 = 1/2: Q^{55/8} (needs Q^{1/4 + 32*eta0} saving in Tr(K1 K2)!)
+    lat_pts_53b = 3 * B_53b - 2            # 23/8
+    tr_K1K2_diag = lat_pts_53b + 2 * A_53b  # 29/8
+    assert lat_pts_53b == Fraction(23, 8) and tr_K1K2_diag == Fraction(29, 8)
+    d1_bal = Fraction(1, 2)
+    g5_floor_bal = 2 + 2 * d1_bal + tr_K1K2_diag          # 53/8
+    g2_floor_bal = d1_bal + Fraction(27, 8) + (2 + tr_K1K2_diag) / 2  # 107/16
+    g2_crude_bal = d1_bal + Fraction(27, 8) + Fraction(2 + 4, 2)  # 55/8
+    g2_crude_38 = Fraction(3, 8) + Fraction(27, 8) + 3     # 54/8
+    assert g5_floor_bal == Fraction(53, 8) and targ_53b - g5_floor_bal == Fraction(1, 8)
+    assert g2_floor_bal == Fraction(107, 16) and targ_53b - g2_floor_bal == Fraction(1, 16)
+    assert g2_crude_bal == Fraction(55, 8) and g2_crude_38 == targ_53b
+
+    print("[1.4] C3 (5.3(b)) Adversaries, Concentrated-alpha Immunity & Dispersion Floors:")
+    print(f"      Concentrated-alpha: lambda_max^conc * Tr(G^w) << Q^{conc_frob} << Q^{targ_53b} (+{targ_53b - conc_frob} ZERO GRH!)")
+    print(f"      Classical adversaries: chi={adv_chi_frob} (+3/4), lin={adv_lin_frob} (+3/4), chirp={adv_chirp_frob} (+1/2), arch={adv_arch_frob} (+1/8)")
+    print(f"      Single-q C1={c1_Sq} (sharp!), Single-(q,m) C2=Q^1 (sharp!), CS-in-d wall=Q^{cs_d_wall} (+1/4 above Q^{{27/8}})")
+    print(f"      Dispersion floors @ d1=1/2: G5=Q^{g5_floor_bal} (+1/8 below target!), G2=Q^{g2_floor_bal} (+1/16 below target!)")
+    print(f"      Crude G2 (Tr K1 K2 <= Q^4): @d1=3/8 exact tie Q^{g2_crude_38}; @d1=1/2 Q^{g2_crude_bal} (needs Q^{{1/4}} saving in Tr(K1 K2))")
+    print("      ALL PART 1 EXACT FRACTION ASSERTIONS PASSED 100%!")
+
+
+def smooth_w(x: float) -> float:
+    """Compactly supported C^inf bump on (0.5, 3.0)."""
+    if x <= 0.5 or x >= 3.0:
+        return 0.0
+    t = (x - 0.5) / 2.5
+    return math.exp(-1.0 / (t * (1.0 - t)))
+
+
+def mobius(n: int) -> int:
+    if n == 1:
+        return 1
+    m, cnt, d = n, 0, 2
+    while d * d <= m:
+        if m % d == 0:
+            m //= d
+            if m % d == 0:
+                return 0
+            cnt += 1
+        d += 1
+    if m > 1:
+        cnt += 1
+    return -1 if (cnt % 2 == 1) else 1
+
+
+def part2_finite_scale_checks() -> None:
+    section("PART 2: FINITE-SCALE ALGEBRAIC & INTEGRAL VERIFICATION (MERTENS-SAFE)")
+
+    # ------------------------------------------------------------------
+    # 2.1 Direct Numerical Falsification of P0-A3bc-1 (H_q broadening at T << L')
+    # ------------------------------------------------------------------
+    # Compute I(t, xi) = int_{0.5}^{3.0} w(u) u^{i*t} e(-xi * u) du via midpoint rule.
+    # Take t = 40, L' = 100, q = 300 => t / L' = 0.4 < 1 (A3bc's condition!),
+    # yet stationary phase occurs at xi = t / (2*pi*u) in [40/(6*pi), 40/pi] = [2.12, 12.73],
+    # i.e. |c| = (q/L') * xi in [6.4, 38.2], BROADENED by factor ~ t over H_q(0) = q/L' = 3!
+    t_val = 80.0
+    N_grid = 4000
+    a_lo, a_hi = 0.5, 3.0
+    du = (a_hi - a_lo) / N_grid
+    us = [a_lo + (j + 0.5) * du for j in range(N_grid)]
+    ws = [smooth_w(u) for u in us]
+    w_l1 = sum(ws) * du
+
+    def eval_I(t: float, xi: float) -> float:
+        s = 0j
+        for u, w in zip(us, ws):
+            phase = t * math.log(u) - 2.0 * math.pi * xi * u
+            s += w * cmath.exp(1j * phase)
+        return abs(s) * du / w_l1
+
+    # Stationary point at bump center u0 = 1.75 => xi* = t / (2*pi*1.75) = 7.276
+    xi_star = t_val / (2.0 * math.pi * 1.75)
+    val_t0_xi0 = eval_I(0.0, 0.0)
+    val_t0_star = eval_I(0.0, xi_star)
+    val_t80_xi0 = eval_I(t_val, 0.0)
+    val_t80_xi1 = eval_I(t_val, 1.0)
+    val_t80_star = eval_I(t_val, xi_star)
+    assert val_t0_xi0 > 0.999
+    assert val_t0_star < 1e-4           # Without Mellin twist, xi = xi* is negligible!
+    assert val_t80_xi0 < 1e-4           # With t=80, |xi| <= 1 is TINY (NOT where the mass is!)
+    assert val_t80_xi1 < 1e-3
+    assert val_t80_star > 0.10          # Stationary peak at xi* = t/(2*pi*u0) >> 1!
+    ratio_peak = val_t80_star / max(val_t80_xi1, 1e-12)
+    assert ratio_peak > 500.0
+    print(f"[2.1] P0-A3bc-1 falsified directly (t={t_val}, u0=1.75, xi*={xi_star:.3f}):")
+    print(f"      t=0 : |I(0,0)|={val_t0_xi0:.4f}, |I(0,xi*)|={val_t0_star:.2e} (localized near xi=0)")
+    print(f"      t=80: |I(80,0)|={val_t80_xi0:.2e}, |I(80,1.0)|={val_t80_xi1:.2e}, "
+          f"|I(80,xi*={xi_star:.2f})|={val_t80_star:.4f} ({ratio_peak:.1f}x larger!) -> H_q BROADENS BY FULL T! [CONFIRMED]")
+
+    # ------------------------------------------------------------------
+    # 2.2 Exact Small-Denominator Cancellation & Filtered Poisson Identity
+    #     for Composite q in {12, 18, 24, 30} on Literal Sharp Cutoff 1_{[B,2B)}!
+    # ------------------------------------------------------------------
+    D_s, L_s = 13, 7
+    B_s = D_s * L_s  # 91
+    beta_sharp = {}
+    for n in range(B_s, 2 * B_s):
+        beta_sharp[n] = sum(
+            mobius(d) for d in range(D_s, 2 * D_s)
+            if n % d == 0 and L_s <= n // d < 2 * L_s
+        )
+
+    A_s = 3.0  # support of w0(m/A_s) is m in (1.5, 9.0) => m in {2,3,4,5,6,7,8}, max m < 3*A_s = 9
+    m_vals = [m for m in range(1, int(3 * A_s) + 1) if smooth_w(m / A_s) > 0.0]
+
+    max_err_cancel = 0.0
+    max_err_poisson = 0.0
+    for q in [12, 18, 24, 30]:
+        # Pick an adversarial coprime a_q
+        a_q = next(a for a in range(5, q) if math.gcd(a, q) == 1)
+        a_inv = pow(a_q, -1, q)
+
+        # Precompute |F(t/q)|^2 for all t mod q
+        F2 = []
+        for t in range(q):
+            Ft = sum(beta_sharp[n] * cmath.exp(2j * math.pi * n * t / q) for n in range(B_s, 2 * B_s))
+            F2.append(abs(Ft) ** 2)
+
+        # Direct G_{qq}^w
+        G_direct = sum(
+            smooth_w(m / A_s) * F2[(m * a_q) % q]
+            for m in m_vals
+        )
+
+        # Check EXACT ZERO contribution of ALL t with r(t, q) = q / gcd(t, q) <= q / (3 * A_s)!
+        # Wait: exact threshold is m < 3*A_s, so (t, q) < 3*A_s => r(t, q) > q / (3*A_s).
+        T_small = [t for t in range(q) if (q // math.gcd(t, q)) <= q / (3.0 * A_s)]
+        T_large = [t for t in range(q) if (q // math.gcd(t, q)) > q / (3.0 * A_s)]
+        assert len(T_small) >= 1 and len(T_small) + len(T_large) == q
+
+        # Verify every t in T_small has sum_{m} w0(m/A) 1_{m*a_q == t mod q} == 0 IDENTICALLY!
+        for t in T_small:
+            wt_t = sum(smooth_w(m / A_s) for m in m_vals if (m * a_q) % q == t)
+            max_err_cancel = max(max_err_cancel, abs(wt_t))
+        assert max_err_cancel == 0.0
+
+        # Filtered autocorrelation r_q^>=(s) = (1/q) sum_{t in T_large} |F(t/q)|^2 e(-s*t/q)
+        r_ge = []
+        for s in range(q):
+            val = sum(F2[t] * cmath.exp(-2j * math.pi * s * t / q) for t in T_large) / q
+            r_ge.append(val)
+
+        # Compute A * sum_{|h| <= H_cut} w_hat(A*h/q) * r_q^>=(-h * a_q^{-1} mod q)
+        # where w_hat(xi) = int w(u) e(-xi*u) du via high-accuracy quadrature
+        H_cut = 12 * q
+        # Use exact discrete Poisson identity:
+        #   sum_{h in Z} w_hat(A*h/q) e(h*x/q) = (q/A) sum_{k in Z} w((k*q + x)/A)
+        # We verify with explicit quadrature for w_hat(A*h/q) up to |h| <= 40*q/A
+        N_q = 2000
+        du_q = (3.0 - 0.5) / N_q
+        u_q = [0.5 + (j + 0.5) * du_q for j in range(N_q)]
+        w_q = [smooth_w(u) for u in u_q]
+        H_eff = int(35 * q / A_s) + 10
+        G_poisson = 0j
+        for h in range(-H_eff, H_eff + 1):
+            xi = A_s * h / q
+            wh = sum(w * cmath.exp(-2j * math.pi * xi * u) for u, w in zip(u_q, w_q)) * du_q
+            s_idx = (-h * a_inv) % q
+            G_poisson += A_s * wh * r_ge[s_idx]
+
+        rel_err = abs(G_direct - G_poisson) / max(1.0, abs(G_direct))
+        max_err_poisson = max(max_err_poisson, rel_err)
+        assert rel_err < 1e-12, f"Poisson mismatch at q={q}: {rel_err}"
+    print(f"[2.2] Composite q in {{12,18,24,30}} literal sharp cutoff 1_[B,2B) filtered Poisson:")
+    print(f"      small-denom r<=q/(3A) cancel err={max_err_cancel:.2e} (EXACT 0!), "
+          f"G_direct vs filtered Poisson max_rel_err={max_err_poisson:.2e} [OK]")
+
+    # ------------------------------------------------------------------
+    # 2.3 P1-A3bc-5: Exact Chi-Average Identity for Choice 4 C3 when B_4 > q_0!
+    # ------------------------------------------------------------------
+    # Take prime q0 = 17, q = 13, B_4 = 24 > q0 = 17 (literal B_4 > q0 regime!),
+    # verify E_chi[G_{qq}^{Ch4}] == sum_m w0(m) sum_{n1==n2 mod q0, (n1n2,q0)=1} c_{n1} c_{n2} e(m(n1-n2)/(q*q0))
+    q0 = 17
+    q = 13
+    aq = pow(q0, -1, q)
+    kq = (aq * q0 - 1) // q
+    assert aq * q0 - kq * q == 1
+    # Primitive root mod 17 is g = 3
+    g = 3
+    dlog = {}
+    v = 1
+    for e in range(q0 - 1):
+        dlog[v] = e
+        v = (v * g) % q0
+    assert len(dlog) == q0 - 1
+
+    # n in [12, 24) (so B_4 = 12..23 > q0 = 17!)
+    n_range = list(range(12, 24))
+    c_n = {n: 1.0 + (n % 3) for n in n_range}
+    m_ch4 = [2, 3, 4]
+    w_ch4 = {m: 0.4 + 0.2 * m for m in m_ch4}
+
+    lhs_avg = 0.0
+    for j in range(q0 - 1):
+        G_qq_j = 0.0
+        for m in m_ch4:
+            F_m = 0j
+            for n in n_range:
+                if n % q0 == 0:
+                    continue
+                chi_n = cmath.exp(2j * math.pi * j * dlog[n % q0] / (q0 - 1))
+                F_m += c_n[n] * chi_n * cmath.exp(2j * math.pi * m * n * aq / q)
+            G_qq_j += w_ch4[m] * (abs(F_m) ** 2)
+        lhs_avg += G_qq_j
+    lhs_avg /= (q0 - 1)
+
+    rhs_avg = 0j
+    for m in m_ch4:
+        for n1 in n_range:
+            if n1 % q0 == 0:
+                continue
+            for n2 in n_range:
+                if n2 % q0 == 0:
+                    continue
+                if (n1 - n2) % q0 == 0:
+                    rhs_avg += w_ch4[m] * c_n[n1] * c_n[n2] * cmath.exp(2j * math.pi * m * (n1 - n2) / (q * q0))
+    err_ch4_avg = abs(lhs_avg - rhs_avg) / max(1.0, abs(lhs_avg))
+    assert err_ch4_avg < 1e-13
+    print(f"[2.3] P1-A3bc-5 Choice 4 chi-avg identity with n in [12,24) > q0={q0} (q={q}): "
+          f"LHS={lhs_avg:.4f}, RHS={rhs_avg.real:.4f}, rel_err={err_ch4_avg:.2e} [OK]")
+
+    # ------------------------------------------------------------------
+    # 2.4 Exact M_0 M_0* Congruence Identity for Single-q Operator M_0 on C3
+    # ------------------------------------------------------------------
+    q_m = 23
+    a_m = 7
+    L_m = 5
+    m_set = [2, 3, 4]
+    wL = {l: 0.5 + 0.1 * l for l in range(L_m, 2 * L_m)}
+    # Entry (m1, m2) of M M^* via r-sum vs q * congruence sum l1*m1 == l2*m2 mod q
+    max_err_MM = 0.0
+    for m1 in m_set:
+        for m2 in m_set:
+            s_r = 0j
+            for r in range(q_m):
+                g1 = sum(wL[l] * cmath.exp(2j * math.pi * ((r * m1 * l * a_m) % q_m) / q_m) for l in wL)
+                g2 = sum(wL[l] * cmath.exp(2j * math.pi * ((r * m2 * l * a_m) % q_m) / q_m) for l in wL)
+                s_r += g1 * g2.conjugate()
+            s_cong = q_m * sum(
+                wL[l1] * wL[l2]
+                for l1 in wL for l2 in wL
+                if (l1 * m1 - l2 * m2) % q_m == 0
+            )
+            max_err_MM = max(max_err_MM, abs(s_r - s_cong) / max(1.0, abs(s_cong)))
+    assert max_err_MM < 1e-12, f"MM* err={max_err_MM}"
+    print(f"[2.4] Single-q operator M M^* exact congruence identity (q={q_m}): max_rel_err={max_err_MM:.2e} [OK]")
+
+
+def main() -> None:
+    t0 = time.perf_counter()
+    part1_exact_fractions()
+    part2_finite_scale_checks()
+    elapsed = time.perf_counter() - t0
+    print("\n" + "=" * 78)
+    print(f"ALL CHECKS PASSED 100% | wall_time = {elapsed:.4f}s (< 10s)")
+    print("=" * 78)
+
+
+if __name__ == "__main__":
+    main()

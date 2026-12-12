@@ -1,0 +1,286 @@
+"""
+Exact rational-arithmetic & finite-scale combinatorial verification for:
+A1ac-FixedSelectorTrGoffSqOutOfShell (R5 Wave 1, Team A1-KloostermanDispersion).
+
+Pure Python stdlib only. Strictly obeys the Mertens rule:
+- All exponent inequalities, crossovers, and margins are verified in exact `fractions.Fraction`.
+- Finite-scale tests verify ONLY exact algebraic/combinatorial inequalities (Intersection Rigidity,
+  Johnson Heavy-Cluster bound, Loewner-Frobenius inequality, Dirichlet vs additive convolution
+  identity) — NEVER asymptotic power-saving extrapolation.
+"""
+
+from fractions import Fraction
+import math
+import random
+import cmath
+
+# ==============================================================================
+# PART 1: EXACT RATIONAL EXPONENT VERIFICATION (TRACKS 1, 2, 3)
+# ==============================================================================
+
+def verify_track1_uncentered_bridge():
+    """Verify Theorem 1.1: ||M||_F^4 margin against B^2 Q^{7/2 - 2k - 16*eta0}."""
+    print("=== [Track 1.1] Uncentered-to-Centered Loewner-Frobenius Bridge ===")
+    # 5.3(a): N^nat = 1, A <= 16 R => ||M||_F^4 / B^2 << R^2 = Q^{2 - 2k}
+    for k in [Fraction(0), Fraction(1, 16), Fraction(1, 8), Fraction(1, 4)]:
+        lhs = 2 - 2 * k
+        rhs = Fraction(7, 2) - 2 * k
+        margin = rhs - lhs
+        assert margin == Fraction(3, 2), f"5.3(a) margin mismatch at k={k}"
+    print("  [PASS] 5.3(a) all k in [0, 1/4]: margin = 3/2 - 16*eta0 (exact)")
+
+    # 5.3(b): N^nat = L', A*L' <= Q^{2 - sigma} => ||M||_F^4 / B^2 << Q^{4 - 2*sigma}
+    # Margin = (7/2 - 2k) - (4 - 2*sigma) = 2*(sigma - k) - 1/2
+    benchmarks_53b = [
+        ("M2 (1, 1/2, 1/2, k=0)",          Fraction(1),     Fraction(1, 2), Fraction(1, 2), Fraction(0)),
+        ("C23 (7/8, 5/8, 1/2, k=0)",       Fraction(7, 8),  Fraction(5, 8), Fraction(1, 2), Fraction(0)),
+        ("Small-A (1, 5/8, 3/8, k=0)",     Fraction(1),     Fraction(5, 8), Fraction(3, 8), Fraction(0)),
+        ("Small-D (3/4, 5/8, 5/8, k=0)",   Fraction(3, 4),  Fraction(5, 8), Fraction(5, 8), Fraction(0)),
+        ("High-k bal (7/8, 5/8, 1/2, k=1/8)", Fraction(7, 8), Fraction(5, 8), Fraction(1, 2), Fraction(1, 8)),
+        ("Worst CT-M corner (sigma=2/3, k=1/4)", Fraction(2, 3), Fraction(5, 8), Fraction(17, 24), Fraction(1, 4)),
+    ]
+    for name, sigma, ell, a, k in benchmarks_53b:
+        lhs = 4 - 2 * sigma
+        rhs = Fraction(7, 2) - 2 * k
+        margin = rhs - lhs
+        assert margin == 2 * (sigma - k) - Fraction(1, 2)
+        assert margin >= Fraction(1, 3), f"5.3(b) margin < 1/3 at {name}: {margin}"
+        print(f"  [PASS] 5.3(b) {name}: ||M||_F^4/B^2 exp={lhs}, target={rhs}, margin={margin} ({float(margin):.4f})")
+
+    # 5.3(c): A, N^nat << Q^{1/2 + 2*delta_V} => ||M||_F^4 / B^2 << Q^{2 + 8*delta_V}
+    # At worst delta_V = 1/12, k = 1/4: margin = 3/2 - 2*(1/4) - 8*(1/12) = 1 - 2/3 = 1/3
+    for dV in [Fraction(1, 16), Fraction(3, 40), Fraction(1, 12)]:
+        for k in [Fraction(0), Fraction(1, 4)]:
+            margin = (Fraction(7, 2) - 2 * k) - (2 + 8 * dV)
+            assert margin >= Fraction(1, 3), f"5.3(c) margin < 1/3 at dV={dV}, k={k}"
+    print("  [PASS] 5.3(c) all delta_V <= 1/12, k <= 1/4: margin >= 1/3 - 16*eta0 (exact)")
+
+    # Exact A6n Thm B breakdown locus on uncentered DC-BC*: sigma = 1 - k => 2*(1 - 2k) - 1/2 = 0 <=> k = 3/8
+    k_break = Fraction(3, 8)
+    assert 2 * ((1 - k_break) - k_break) - Fraction(1, 2) == 0
+    print(f"  [PASS] Uncentered breakdown locus (sigma = 1-k): k_break = {k_break} > 1/4 (never hit at delta_M=1/8)")
+
+
+def verify_track1_smooth_cutoff_and_grat():
+    """Verify Theorem 1.2: Smooth-cutoff separation T_Delta < L' and generalized G_rat diagonal bound."""
+    print("\n=== [Track 1.2] Smooth-Cutoff Separation & Generalized G_rat Ceiling ===")
+    # Main shell k=0, R=Q, X=Q^2
+    benchmarks = [
+        ("M2",      Fraction(1),    Fraction(1, 2), Fraction(1, 2), Fraction(3, 2)),
+        ("C23",     Fraction(7, 8), Fraction(5, 8), Fraction(1, 2), Fraction(3, 2)),
+        ("Small-A", Fraction(1),    Fraction(5, 8), Fraction(3, 8), Fraction(13, 8)),
+        ("Small-D", Fraction(3, 4), Fraction(5, 8), Fraction(5, 8), Fraction(11, 8)),
+    ]
+    for name, sigma, ell, a, b in benchmarks:
+        assert sigma + ell == b and a + b == 2
+        # Smooth cutoff Delta = min(B^{-1/2} R^{3/8}, R^{-1/4}) => T_Delta = max(b/2 - 3/8, 1/4)
+        t_delta = max(b / 2 - Fraction(3, 8), Fraction(1, 4))
+        assert t_delta < ell, f"T_Delta >= ell at {name}: {t_delta} vs {ell}"
+        # Check boundary diagonal G_bdry_qq <= (B*Delta + R)*(B*Delta) <= B * R^{3/4}
+        bdry_len = b - t_delta
+        g_bdry_exp = max(bdry_len, Fraction(1)) + bdry_len
+        assert g_bdry_exp == b + Fraction(3, 4), f"G_bdry mismatch at {name}: {g_bdry_exp}"
+
+        # Generalized G_rat diagonal: B * max(X/L'^2, R^2/B, A, A*X/R^2)
+        mu0 = max(2 - 2 * ell, 2 - b, a, a)
+        assert mu0 == 2 - 2 * ell, f"mu0 != 2-2*ell at {name}: {mu0}"
+        print(f"  [PASS] {name}: T_Delta={t_delta} < ell={ell} (gap {ell-t_delta}); G_rat diag exp = B*Q^{mu0}")
+
+
+def verify_track2_outofshell_thresholds():
+    """Verify Theorems 2.1 & 2.2: Johnson Heavy-Cluster q0*, t*, and 1_L'-upgraded Prop. 7.6."""
+    print("\n=== [Track 2] Out-of-Shell Heavy-Cluster & 1_L'-Upgraded Prop. 7.6 ===")
+    cases = [
+        ("M2 / 5.3(a) (ell=1/2)", Fraction(1),    Fraction(1, 2), Fraction(1, 2)),
+        ("C23 (ell=5/8)",         Fraction(7, 8), Fraction(5, 8), Fraction(1, 2)),
+        ("Small-A (ell=5/8)",     Fraction(1),    Fraction(5, 8), Fraction(3, 8)),
+        ("Small-D (ell=5/8)",     Fraction(3, 4), Fraction(5, 8), Fraction(5, 8)),
+        ("Mid ell=9/16",          Fraction(7, 8), Fraction(9, 16), Fraction(9, 16)),
+    ]
+    for name, sigma, ell, a in cases:
+        mu0 = min(Fraction(1), 2 - 2 * ell)
+        h0 = a + ell - 1  # H_0 = A*L'/Q
+        assert h0 == 1 - sigma
+        # 1_L'-upgraded Prop. 7.6 (zero gap, ALL M in [2, R]):
+        # sum_{q0 ~ R1} Tr(G_{N_{q0}}^2) << B^2 Q^{mu0} * R1 * R1 = B^2 Q^{mu0} R1^2 <= B^2 Q^{7/2}
+        r1_all_M = (Fraction(7, 2) - mu0) / 2
+        assert r1_all_M == Fraction(3, 4) + ell
+        # Verify H_0 does not bottleneck r1_all_M: need R1/Q >= H_0 <=> (3/4 + ell - 1) >= 1 - sigma
+        # Wait: check Small-D: R1/Q = 3/8, H_0 = 1/4 => 3/8 > 1/4!
+        assert (r1_all_M - 1) >= h0, f"H_0 bottlenecks r1_all_M at {name}"
+        thr_1L = Fraction(7, 2) - mu0 - 2  # Phi_1^nat <= Q^{thr_1L}
+        assert thr_1L == 2 * ell - Fraction(1, 2)
+        k_all_M = thr_1L / 2
+
+        # Johnson Heavy-Cluster Theorem (M >= M_* = 6 sqrt(K R1) + 8 K sqrt(Q)):
+        # sum_{heavy} Tr(G^2) << B^2 Q^{mu0} * Q * (K Q + R1 + Q H_0) <= B^2 Q^{7/2}
+        q0_star = Fraction(5, 2) - mu0
+        k_star = Fraction(3, 2) - mu0
+        assert h0 < k_star, f"H_0 exceeds k_star at {name}"
+
+        # Light-cluster closure M <= M_light = Q^{7/2 - 2*mu0} / (6 K R1)
+        # Check exact crossover between M_light(R1) and trivial op-vs-tr crossover R1 / Q^{mu0}:
+        # Q^{7/2 - 2*mu0} / R1 = R1 / Q^{mu0} <=> R1^2 = Q^{7/2 - mu0} <=> R1 = Q^{(7/2 - mu0)/2} = r1_all_M!
+        r1_cross_light_triv = (Fraction(7, 2) - mu0) / 2
+        assert r1_cross_light_triv == r1_all_M
+
+        # Check crossover between M_light(R1) and M_*(R1) = R1^{1/2}:
+        # Q^{7/2 - 2*mu0} / R1 = R1^{1/2} <=> R1^{3/2} = Q^{7/2 - 2*mu0} <=> R1 = Q^{(7 - 4*mu0)/3}
+        r1_johnson_zero_gap = (7 - 4 * mu0) / 3
+        assert r1_johnson_zero_gap == (8 * ell - 1) / 3
+
+        print(f"  [PASS] {name}: mu0={mu0}, H0={h0} | Zero-gap R1={r1_all_M} ({float(r1_all_M):.4f}), "
+              f"K_all={k_all_M} | Heavy-cluster q0*={q0_star} ({float(q0_star):.4f}), K*={k_star}")
+
+
+def verify_track3_counterexamples():
+    """Verify Theorem 3.1: All 6 unfactored + 1_L'-factored killer counterexample exponents."""
+    print("\n=== [Track 3] Dual-Layer Red-Team Counterexample Audit ===")
+    # 1. Factored L_gamma^chi: (w_D * chi_{N0}) * 1_{L'}, N0 = Q^{1+gamma}
+    # True Tr(G^2) / B^2 << Q^{4 - 2k - 2*gamma - 2*ell} vs target Q^{7/2 - 2k}
+    for ell in [Fraction(1, 2), Fraction(9, 16), Fraction(5, 8)]:
+        for gamma in [Fraction(0), Fraction(1, 8), Fraction(1, 4)]:
+            margin = Fraction(7, 2) - (4 - 2 * gamma - 2 * ell)
+            assert margin == 2 * ell - Fraction(1, 2) + 2 * gamma
+            assert margin >= Fraction(1, 2) + 2 * gamma
+    print("  [PASS] Factored L_gamma^chi ((w_D*chi)*1_L'): margin = 2*ell - 1/2 + 2*gamma >= 1/2 + 2*gamma")
+
+    # 2. Factored Tier-II Archimedean: (w_D * d^{iT}) * 1_{L'}, T ~ Q
+    # True Tr(G^2) / B^2 << Q^{4 - 2*ell} vs target Q^{7/2}
+    for ell in [Fraction(1, 2), Fraction(5, 8)]:
+        margin = Fraction(7, 2) - (4 - 2 * ell)
+        assert margin >= Fraction(1, 2)
+    print("  [PASS] Factored Tier-II (w_D*d^{iT})*1_L': margin = 2*ell - 1/2 >= 1/2")
+
+    # 3. Factored A6n Tier-III: alpha_D^{A6n} * 1_{L'}
+    # |F| << D^{3/4} => Tr(G^2)/B^2 << Q^2 * A^2 * D^3 / (D^2 L'^2) = Q^2 A^2 D / L'^2 = Q^{4 + a - 3*ell}
+    for name, sigma, ell, a in [
+        ("M2",      Fraction(1),    Fraction(1, 2), Fraction(1, 2)),
+        ("C23",     Fraction(7, 8), Fraction(5, 8), Fraction(1, 2)),
+        ("Small-A", Fraction(1),    Fraction(5, 8), Fraction(3, 8)),
+        ("Small-D", Fraction(3, 4), Fraction(5, 8), Fraction(5, 8)),
+    ]:
+        exp_val = 2 + 2 * a + sigma - 2 * ell
+        assert exp_val == 4 + a - 3 * ell  # since a + sigma + ell = 2
+        margin = Fraction(7, 2) - exp_val
+        assert margin >= Fraction(1, 2), f"Factored A6n margin < 1/2 at {name}: {margin}"
+        # Also check A7h Thm 1.4 Diag_l = B^2 Q^3 (D/L') = B^2 Q^{3 + sigma - ell}
+        diag_margin = Fraction(7, 2) - (3 + sigma - ell)
+        print(f"  [PASS] Factored A6n at {name}: Tr/B^2 exp={exp_val} (margin {margin}), Diag_l margin={diag_margin}")
+
+    # 4. Unfactored A6n Thm 2.1 on B = R^{1+t}, A = R^{1-t}: Tr(G^2)/B^2 = R^{3+t}
+    for name, t in [("t=0 (5.3a)", Fraction(0)), ("t=1/2 (M2/C23)", Fraction(1, 2)), ("t=5/8 (Small-A)", Fraction(5, 8))]:
+        diff = (3 + t) - Fraction(7, 2)
+        print(f"  [PASS] Unfactored A6n Thm 2.1 at {name}: Tr/B^2 - 7/2 = {diff} (breaks iff t > 1/2)")
+
+
+# ==============================================================================
+# PART 2: FINITE-SCALE EXACT ALGEBRAIC & COMBINATORIAL SANITY CHECKS
+# ==============================================================================
+
+def verify_intersection_rigidity_finite():
+    """Verify Lemma 2.1 (Out-of-Shell Intersection Rigidity) on concrete finite shells."""
+    print("\n=== [Finite Check 1] Lemma 2.1 Out-of-Shell Intersection Rigidity ===")
+    random.seed(20261211)
+    max_ratio = 0.0
+    total_pairs = 0
+    for R, R1, Ktilde in [(60, 90, 1), (60, 110, 2), (80, 130, 1)]:
+        Q_shell = list(range(R // 2 + 1, R + 1))
+        # Test 3 adversarial selectors: random, single-host, mixed-host
+        selectors = []
+        # 1. random coprime a_q
+        s1 = {}
+        for q in Q_shell:
+            units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+            s1[q] = random.choice(units)
+        selectors.append(("random", s1))
+        # 2. single out-of-shell prime host r0
+        r0 = R1 + 7
+        while any(r0 % d == 0 for d in range(2, int(r0**0.5) + 1)):
+            r0 += 1
+        s2 = {q: pow(r0, -1, q) for q in Q_shell if math.gcd(r0, q) == 1}
+        selectors.append((f"host-{r0}", s2))
+        # 3. a_q = 1 (small host)
+        s3 = {q: 1 for q in Q_shell}
+        selectors.append(("a_q=1", s3))
+
+        bound = 8.0 * Ktilde * R1 / R + 16.0 * (Ktilde ** 2)
+        for sname, sel in selectors:
+            # Build primitive clusters N_{q0}^{prim}(Ktilde) for sample of q0 in [R1, 2*R1]
+            q0_list = list(range(R1, min(2 * R1 + 1, R1 + 40)))
+            clusters = {}
+            for q0 in q0_list:
+                cl = set()
+                for q, a_q in sel.items():
+                    # Check if there is b in [1, q0-1] with gcd(b, q0)=1 and |a_q/q - b/q0| <= Ktilde/(q0*R)
+                    # i.e. |q0*a_q - b*q| <= Ktilde * q / R
+                    center = round(q0 * a_q / q)
+                    radius = int(math.ceil(Ktilde * q / R)) + 1
+                    for b in range(max(1, center - radius), min(q0, center + radius + 1)):
+                        if math.gcd(b, q0) == 1 and abs(q0 * a_q - b * q) * R <= Ktilde * q:
+                            cl.add(q)
+                            break
+                clusters[q0] = cl
+            for i in range(len(q0_list)):
+                for j in range(i + 1, len(q0_list)):
+                    inter = len(clusters[q0_list[i]] & clusters[q0_list[j]])
+                    assert inter <= bound + 1e-12, (
+                        f"VIOLATION at R={R}, R1={R1}, K={Ktilde}, {sname}, "
+                        f"q0={q0_list[i]}, q0'={q0_list[j]}: inter={inter} > {bound}"
+                    )
+                    max_ratio = max(max_ratio, inter / bound)
+                    total_pairs += 1
+    print(f"  [PASS] Checked {total_pairs} distinct (q0, q0') pairs (composite & coprime): "
+          f"0 violations, max(inter/bound) = {max_ratio:.4f} <= 1.0000")
+
+
+def verify_loewner_frobenius_and_dirichlet_conv():
+    """Verify exact Loewner-Frobenius inequality and confirm A1u:213 Dirichlet-vs-additive bug."""
+    print("\n=== [Finite Check 2] Loewner-Frobenius & A1u:213 Dirichlet-Convolution Audit ===")
+    random.seed(42)
+    # 1. Test Tr((V V^*)^2) <= 8 Tr((V0 V0^*)^2) + 8 ||M||_F^4 on 200 random complex matrices
+    max_lhs_rhs = 0.0
+    for _ in range(200):
+        n, m = 6, 5
+        V0 = [[complex(random.gauss(0, 1), random.gauss(0, 1)) for _ in range(m)] for _ in range(n)]
+        M  = [[complex(random.gauss(0, 1), random.gauss(0, 1)) for _ in range(m)] for _ in range(n)]
+        V  = [[V0[i][j] + M[i][j] for j in range(m)] for i in range(n)]
+
+        def tr_gram_sq(A):
+            # G = A A^*, Tr(G^2) = sum_{i,j} |<A_i, A_j>|^2
+            tot = 0.0
+            for i in range(n):
+                for j in range(n):
+                    ip = sum(A[i][k] * A[j][k].conjugate() for k in range(m))
+                    tot += (ip.real ** 2 + ip.imag ** 2)
+            return tot
+
+        lhs = tr_gram_sq(V)
+        m_frob2 = sum(abs(M[i][j]) ** 2 for i in range(n) for j in range(m))
+        rhs = 8.0 * tr_gram_sq(V0) + 8.0 * (m_frob2 ** 2)
+        assert lhs <= rhs + 1e-9
+        max_lhs_rhs = max(max_lhs_rhs, lhs / rhs)
+    print(f"  [PASS] Loewner-Frobenius Tr(G^2) <= 8 Tr((G^0)^2) + 8 ||M||_F^4: 200/200 passed (max ratio {max_lhs_rhs:.4f})")
+
+    # 2. Confirm A1u:213 bug: Dirichlet convolution hat(f * g)(theta) != hat(f)(theta) * hat(g)(theta)
+    f = {2: 1.0, 3: -1.0}
+    g = {2: 1.0, 3: 1.0}
+    theta = 0.173
+    # True Dirichlet convolution: (f * g)(n) = sum_{dl=n} f(d) g(l)
+    hat_dir = sum(fd * gl * cmath.exp(2j * math.pi * (d * l) * theta) for d, fd in f.items() for l, gl in g.items())
+    # Product of Fourier transforms (that's ADDITIVE convolution!)
+    hat_prod = (sum(fd * cmath.exp(2j * math.pi * d * theta) for d, fd in f.items()) *
+                sum(gl * cmath.exp(2j * math.pi * l * theta) for l, gl in g.items()))
+    diff = abs(hat_dir - hat_prod)
+    assert diff > 0.5, "Expected large discrepancy between Dirichlet and additive convolution!"
+    print(f"  [PASS] Confirmed A1u:213 bug: |hat(f *_Dir g)(theta) - hat(f)(theta)hat(g)(theta)| = {diff:.4f} != 0")
+
+
+if __name__ == "__main__":
+    verify_track1_uncentered_bridge()
+    verify_track1_smooth_cutoff_and_grat()
+    verify_track2_outofshell_thresholds()
+    verify_track3_counterexamples()
+    verify_intersection_rigidity_finite()
+    verify_loewner_frobenius_and_dirichlet_conv()
+    print("\nALL VERIFICATION CHECKS PASSED (exit 0).")

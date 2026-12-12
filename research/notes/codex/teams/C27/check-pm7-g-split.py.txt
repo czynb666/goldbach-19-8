@@ -1,0 +1,212 @@
+"""Exact finite index checks for PM (7); no GRH or growth test."""
+
+from collections import Counter
+from fractions import Fraction
+from itertools import permutations, product
+from math import gcd, isqrt
+
+
+def ceil_div(x, y):
+    return -(-x // y)
+
+
+def divisors(n):
+    return sorted({k for d in range(1, isqrt(n) + 1) if n % d == 0
+                   for k in (d, n // d)})
+
+
+def near(x, m, radius):
+    return any(max(1, ceil_div(r*x - radius, m)) <= min(radius, (r*x + radius) // m)
+               for r in range(1, radius + 1))
+
+
+def local_check():
+    cases = 0
+    for p, beta, theta in product((2, 3, 5), range(4), range(5)):
+        N = beta + theta
+        b, B = p**beta, p**N
+        for a, v in product(range(N + 3), repeat=2):
+            d, ell = p**a, p**v
+            g = gcd(d*ell, B)
+            expected = [(g, gcd(d, g))] if gcd(d*ell, b) == 1 else []
+            got = []
+            for G in range(theta + 1):
+                if beta and G:
+                    continue
+                for i in range(G + 1):
+                    j = G - i
+                    if (a >= i and v >= j and min(a-i, j) == 0
+                            and min(a-i+v-j, N-G) == 0):
+                        got.append((p**G, p**i))
+            assert got == expected, (p, beta, theta, a, v, got, expected)
+            cases += 1
+    return cases
+
+
+def class_check(b, t):
+    B = b*t
+    lifts = Counter(g*x for g in divisors(t) if gcd(g, b) == 1
+                    for x in range(B // g) if gcd(x, B // g) == 1)
+    direct = Counter(c for c in range(B) if gcd(c, b) == 1)
+    assert lifts == direct and len(lifts) == t*sum(gcd(x, b) == 1 for x in range(b))
+    return len(lifts)
+
+
+def compare_atoms(m, p, b, t, di, li, out, y):
+    B = b*t
+    direct = Counter()
+    for d, ell in product(range(*di), range(*li)):
+        k = d*ell
+        if (gcd(k, b) == 1 and ell % p and not near(ell, m, 1)
+                and out[0] <= m*k < out[1] and k <= y):
+            direct[k, k % B, d, ell] += 1
+
+    split = Counter()
+    for g in divisors(t):
+        if gcd(g, b) != 1:
+            continue
+        r = B // g
+        lo = ceil_div(out[0], m*g)
+        hi = min(ceil_div(out[1], m*g), y // g + 1)
+        for g1 in divisors(g):
+            g2 = g // g1
+            if g2 % p == 0:
+                continue
+            for n in range(ceil_div(di[0], g1), ceil_div(di[1], g1)):
+                if gcd(n, g2) != 1 or gcd(n, r) != 1:
+                    continue
+                for l in range(ceil_div(li[0], g2), ceil_div(li[1], g2)):
+                    if gcd(l, r) != 1 or (r % p != 0 and l % p == 0):
+                        continue
+                    s = n*l
+                    if lo <= s < hi and not near(g2*l, m, 1):
+                        split[g*s, g*(s % r), g1*n, g2*l] += 1
+    assert direct == split, (m, b, t, out, y, direct - split, split - direct)
+    return direct
+
+
+def small_boxes():
+    # Real Lambda-supported labels in [8,16); integer short-ratio radius is 1.
+    labels = {8: 2, 9: 3, 11: 11, 13: 13}
+    ts = (1, 2, 6, 12, 25, 702)
+    classes = sum(class_check(b, t) for b, t in product(labels, ts))
+    boxes = atoms = 0
+    for (m, b), t in product(permutations(labels, 2), ts):
+        cuts = [((64, 128), (8, 16), (m*512, m*2048), 2048),
+                ((64, 128), (8, 16), (m*990, m*991), 990),
+                ((64, 128), (8, 16), (m*790 + 1, m*990), 1800),
+                ((65, 124), (9, 16), (m*740 + 1, m*1160 - 1), Fraction(1979, 2)),
+                ((66, 121), (10, 16), (m*792, m*1210), 990),
+                ((64, 128), (8, 16), (m*990 + 1, m*991), 3000)]
+        for di, li, out, y in cuts:
+            terms = compare_atoms(m, labels[m], b, t, di, li, out, y)
+            boxes += 1
+            atoms += sum(terms.values())
+            if (m, b, t, out, y) == (8, 13, 702, (8*990, 8*991), 990):
+                assert terms == Counter({(990, 990, 66, 15): 1, (990, 990, 90, 11): 1})
+    return classes, boxes, atoms
+
+
+def imprimitive_check():
+    # Character of conductor 3, extended by zero off the units modulo r.
+    def chi(n, r):
+        assert r % 3 == 0
+        return (1 if n % 3 == 1 else -1) if gcd(n, r) == 1 else 0
+
+    m, p, B = 8, 2, 13*702
+    results = []
+    for d, ell in ((67, 12), (67, 11), (66, 15)):
+        g = gcd(d*ell, B)
+        r, g2 = B // g, g // gcd(d, g)
+        J = range(ceil_div(8, g2), ceil_div(16, g2))
+        all_terms = sum(chi(l, r) for l in J)
+        if g2 % p == 0:
+            removed = all_terms
+        else:
+            removed = chi(p, r)*sum(chi(z, r) for z in
+                                   range(ceil_div(8, g2*p), ceil_div(16, g2*p)))
+        exceptions = sum(chi(l, r) for l in J if (g2*l) % p and near(g2*l, m, 1))
+        retained = sum(chi(l, r) for l in J if (g2*l) % p and not near(g2*l, m, 1))
+        assert all_terms - removed - exceptions == retained
+        results.append((all_terms, removed, retained))
+    assert results == [(-1, -1, 0), (-1, 0, -1), (0, 1, -1)], results
+    return results
+
+
+def character_energy_check():
+    # U(16)=<-1> x <3>, and U(48) has the extra U(3) sign. All values lie in Z[i].
+    coords = {(-1)**i*3**j % 16: (i, j) for i, j in product(range(2), range(4))}
+    roots = ((1, 0), (0, 1), (-1, 0), (0, -1))
+    assert len(coords) == 8
+    checked = mixed = 0
+    for y in (Fraction(1979, 2), 990, 1300):
+        terms = compare_atoms(11, 11, 8, 6, (64, 128), (8, 16), (11*512, 11*2048), y)
+        for g in (1, 3):
+            r = 48 // g
+            rows = []
+            z = Counter()
+            for (k, c, d, ell), mult in terms.items():
+                if gcd(c, 48) != g:
+                    continue
+                g1 = gcd(d, g)
+                wt = mult * (1 + d % 7) * (1 if d % 3 else -1)
+                z[c] += wt
+                rows.append((g1, d // g1, ell // (g // g1), wt))
+            chars = list(product(range(2), range(4), range(2 if r == 48 else 1)))
+            assert len(chars) == sum(gcd(c, r) == 1 for c in range(r))
+            norm = isolated = 0
+            for a, b, h in chars:
+                def phase(n):
+                    assert gcd(n, r) == 1
+                    i, j = coords[n % 16]
+                    return 2*a*i + b*j + 2*h*(n % 3 == 2)
+
+                real, imag = Counter(), Counter()
+                for g1, n, l, wt in rows:
+                    x, y0 = roots[(phase(n) + phase(l)) % 4]
+                    real[g1] += wt*x
+                    imag[g1] += wt*y0
+                norm += sum(real.values())**2 + sum(imag.values())**2
+                isolated += sum(x*x for x in real.values()) + sum(x*x for x in imag.values())
+            assert norm == len(chars)*sum(x*x for x in z.values())
+            checked += 1
+            mixed += norm != isolated
+    assert mixed > 0
+    return checked, mixed
+
+
+def in_range_witnesses():
+    M = m = 2**144
+    Q, b, t, R = M*M, 3**91, 750, 512
+    assert M <= b < 2*M and R**32 == Q and not near(m, b, R)
+    assert (32*t**3)**8 <= Q  # PM (11) with P=t, J0=1.
+    hits = []
+    for dr, lr, want in [(10, 5, (50, 10, 5)), (5, 10, (50, 5, 10)),
+                         (5, 5, (25, 5, 5)), (10, 10, (50, 10, 5))]:
+        d = Q + (dr - Q) % 150
+        start = isqrt(2*M*M)
+        ell = start + (lr - start) % 150
+        k = d*ell
+        assert Q <= d < 2*Q and M <= ell < 2*M and Q**2 <= m*k < 2*Q**2
+        assert gcd(k, b) == 1 and not near(ell, m, R)
+        g = gcd(k, b*t)
+        g1, r = gcd(d, g), b*t // g
+        g2 = g // g1
+        n, l = d // g1, ell // g2
+        assert (g, g1, g2) == want and gcd(g, r) == gcd(g1, g2) == 5
+        assert gcd(n, g2) == gcd(n*l, r) == 1 and k % (b*t) == g*((n*l) % r)
+        hits.append((bool(ell % 2), bool(g2 % 2), bool(r % 2)))
+    assert hits == [(True, True, True), (False, False, True),
+                    (True, True, False), (False, True, True)]
+    return len(hits)
+
+
+if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit('Run without -O: exact comparisons use assert.')
+    print('local valuation cases:', local_check())
+    classes, boxes, atoms = small_boxes()
+    print(f'composite class labels: {classes}; sharp boxes: {boxes}; tagged atoms: {atoms}')
+    print('imprimitive (raw, removed multiples, retained):', imprimitive_check())
+    print('Gaussian-integer Parseval (strata, nonzero mixed-split energy):', character_energy_check())
+    print('PM (11) in-range single-factorization witnesses:', in_range_witnesses())

@@ -1,0 +1,96 @@
+"""Verify the simultaneous arithmetic-mask identity by independent lattice inversion."""
+from check_director import Fr, mu, gcd, e, exp, pi, log, product
+from functools import cache
+from collections import defaultdict
+from math import lcm
+
+@cache
+def divs(a):
+    return [s for s in range(1,a+1) if a%s==0]
+
+def large(a,b,c,d,H):
+    return int(max(gcd(a,c*d),gcd(b,c*d))*max(gcd(c,a*b),gcd(d,a*b))>=H*H)
+
+def make_mat(M,N,H):
+    # Invert on the actual four integer arguments directly.
+    C={}
+    for a,b,c,d in product(range(1,M+1),range(1,N+1),range(1,M+1),range(1,N+1)):
+        C[a,b,c,d]=large(a,b,c,d,H)
+    for t in range(4):
+        for v in C:
+            s=v[t]
+            if s==1:
+                continue
+            C[v]-=sum(C[v[:t]+(u,)+v[t+1:]] for u in divs(s) if u<s)
+    A={idx:y for idx,y in C.items() if y}
+    rows=defaultdict(int)
+    for (a,b,c,d),y in A.items():
+        assert max(a,b)*max(c,d)>=H*H
+        assert A[c,d,a,b]==y
+        rows[a,b]+=abs(y)
+        # Existence of one joint d-tuple in the proof's multiplier support.
+        assert any(max(d1,d2)*max(d3,d4)>=H*H
+                   for d1,d2,d3,d4 in product(divs(gcd(a,c*d)),divs(gcd(b,c*d)),
+                                               divs(gcd(c,a*b)),divs(gcd(d,a*b))))
+    # Forward transform back, avoiding any floating point arithmetic.
+    for t in reversed(range(4)):
+        for v in reversed(C):
+            s=v[t]
+            C[v]+=sum(C[v[:t]+(u,)+v[t+1:]] for u in divs(s) if u<s)
+    assert all(value==large(*key,H) for key,value in C.items())
+    print("tuples",len(C),"nnz",len(A),"max row l1",max(rows.values()))
+    return A
+
+def product_sieve(M):
+    count=0
+    for m,n,d in product(range(1,M+1),repeat=3):
+        rhs=sum(mu(s) for v in divs(d) for s in divs(d//v) if m%(v*s)==0 and n%(d//v)==0)
+        assert rhs==int((m*n)%d==0)
+        count+=1
+    print("product sieve",count)
+
+def check_joint(R,M,H,A):
+    J=2*R+1
+    tiny=[]
+    for j in (0,1):
+        t=2*pi*j/(log(4)+2)
+        b={n:mu(n)*exp(1j*t*log(n/R)) for n in range(R,2*R) if mu(n)}
+        for q in range(R//2+1,R+1):
+            x=Fr(next(a for a in range(q//2,q) if gcd(q,a)==1),q)
+            center=q%5-2
+            D=2
+            for m,k in [(3,7),(5,8),(4,7),(2,5)]:
+                coeff={(n,l):v*w.conjugate()*e((m*n-k*l)*x)
+                         for n,v in b.items() for l,w in b.items()
+                         if gcd(m,n)<H and gcd(k,l)<H}
+                rhs=sum(v for (n,l),v in coeff.items() if not large(m,n,k,l,H)
+                        and abs(n-l-center)>D)
+                lhs=0
+                # Independently build each factor from its divisor-labelled row.
+                C=defaultdict(int)
+                C[1,1]=1
+                for (a,s,c,r),z in A.items():
+                    if m%a==0 and k%c==0:
+                        C[s,r]-=z
+                for f in range(J):
+                    th=Fr(f,J)
+                    def row(m):
+                        row=defaultdict(complex)
+                        for n,v in b.items():
+                            if gcd(m,n)<H:
+                                u=v*e(n*(m*x+th))
+                                for d in divs(n):
+                                    row[d]+=u
+                        return row
+                    P,Q=row(m),row(k)
+                    ker=(f==0)-sum(e(-u*th) for u in range(center-D,center+D+1))/J
+                    lhs+=sum(P[s]*Q[r].conjugate()*z for (s,r),z in C.items() if z)*ker
+                tiny.append(abs(lhs-rhs)/max(1,abs(rhs)))
+    print("joint arithmetic and shifted long window",len(tiny),max(tiny))
+    assert max(tiny)<1e-10
+
+if __name__=="__main__":
+    product_sieve(36)
+    for H in (3,5):
+        A=make_mat(8,31,H)
+        check_joint(16,8,H,A)

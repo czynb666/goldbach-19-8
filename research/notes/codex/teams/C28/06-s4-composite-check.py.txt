@@ -1,0 +1,118 @@
+"""Finite checks of physical CRT projections; no GRH or exponent testing."""
+
+from cmath import exp
+from math import gcd, isqrt, log, pi
+
+
+def phase(x):
+    return exp(2j * pi * x)
+
+
+def factors(n):
+    p = 2
+    while p * p <= n:
+        if n % p == 0:
+            power = 1
+            while n % p == 0:
+                power *= p
+                n //= p
+            yield p, power
+        p += 1
+    if n > 1:
+        yield n, n
+
+
+def mu(n):
+    sign = 1
+    for p, power in factors(n):
+        if power != p:
+            return 0
+        sign = -sign
+    return sign
+
+
+def expect(x, modulus):
+    sums, counts = {}, {}
+    for a, val in x.items():
+        b = a % modulus
+        sums[b] = sums.get(b, 0j) + val
+        counts[b] = counts.get(b, 0) + 1
+    return {a: sums[a % modulus] / counts[a % modulus] for a in x}
+
+
+def project(x, f):
+    result = dict.fromkeys(x, 0j)
+    for t in range(1, f + 1):
+        if f % t == 0 and (m := mu(f // t)):
+            for a, value in expect(x, t).items():
+                result[a] += m * value
+    return result
+
+
+def check(q, pairs, farey_order):
+    units = [a for a in range(q) if gcd(a, q) == 1]
+    widths = {}
+    for a in units:
+        right = -pow(a, -1, q) % q
+        right += q * ((farey_order - right) // q)
+        widths[a] = 1 / (q * (q + right))
+    gamma = (min(widths.values()) + max(widths.values())) / 2
+    visible = [a for a in units if gamma < widths[a]]
+    bins, triple = [0j] * q, [0j] * q
+    for d, ell, weight in pairs:
+        n = d * ell
+        t = n % q
+        value = weight * phase(n * gamma)
+        bins[t] += value
+        if q == 135 and gcd(d, q) == 3 and gcd(ell, q // 3) == 3:
+            triple[t] += value
+
+    def additive(values):
+        return {a: sum(w * phase((a * t % q) / q) for t, w in enumerate(values))
+                for a in units}
+
+    raw = additive(bins)
+    mean = expect(raw, 1)
+    centered = {a: raw[a] - mean[a] for a in units}
+    high = project(centered, q)
+    low = {a: centered[a] - high[a] for a in units}
+    local = [(p, power, pow(q // power, -1, power)) for p, power in factors(q)]
+
+    def local_kernel(a, t):
+        ans = 1
+        for p, power, inv in local:
+            if t % p == 0:
+                return 0
+            z = phase((a * t * inv % power) / power)
+            ans *= z + (1 / (p - 1) if power == p else 0)
+        return ans
+
+    err = max(abs(high[a] - sum(w * local_kernel(a, t) for t, w in enumerate(bins)))
+              for a in units)
+    assert err < 1e-8 and 0 < len(visible) < len(units)
+
+    def cross_fraction(domain):
+        cross = 2 * sum((high[a] * low[a].conjugate()).real for a in domain)
+        return cross / sum(abs(centered[a]) ** 2 for a in domain)
+
+    assert abs(cross_fraction(units)) < 1e-12
+    print(f'q={q} visible={len(visible)}/{len(units)} CRT_err={err:.3g} '
+          f'physical_cross={cross_fraction(visible):.8f}')
+    if q == 135:
+        physical = project(additive(triple), 5)
+        error = max(abs(physical[a] - sum(
+            -w / 2 * (phase((a * pow(3, -1, 5) * (t // 9) % 5) / 5) + 1/4)
+            for t, w in enumerate(triple) if w)) for a in units)
+        magnitude = max(abs(physical[a]) for a in visible)
+        assert error < 1e-8 and magnitude > 0.1
+        print(f'b=h=e=3, f=5: max_visible={magnitude:.8f} CRT_err={error:.3g}')
+
+
+if __name__ == '__main__':
+    Q, L, tau, tau_long = 3136, 56, 0.239, -0.377
+    long = [(d, val * exp(-1j * tau_long * log(d))) for d in range(Q, 2 * Q)
+            if (val := mu(d))]
+    short = [(ell, exp(-1j * tau * log(ell))) for ell in range(L, 2 * L)]
+    pairs = [(d, ell, v * w) for d, v in long for ell, w in short]
+    for q in (121, 135, 143):
+        check(q, pairs, isqrt(Q * L))

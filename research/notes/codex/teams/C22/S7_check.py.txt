@@ -1,0 +1,585 @@
+"""Integer checks in the Q=1024 flat cell; the log, bump and drift factors are symbolic."""
+
+from bisect import bisect_left
+from collections import Counter, defaultdict
+from fractions import Fraction
+from itertools import product
+from math import factorial, gcd, isqrt, prod
+
+
+def prime(n):
+    return n > 1 and all(n % p for p in range(2, isqrt(n) + 1))
+
+
+def mu(n):
+    sign = 1
+    for p in range(2, isqrt(n) + 1):
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            sign = -sign
+    return -sign if n > 1 else sign
+
+
+def direct(ts, q):
+    # G times each centered slot as an integer polynomial in a q-th root.
+    g = q - 1
+    coeff = {0: 1}
+    for t in ts:
+        rq = q * int(t % q == 0) - 1
+        nxt = Counter()
+        for r, v in coeff.items():
+            nxt[(r + t) % q] += g * v
+            nxt[r] -= rq * v
+        coeff = nxt
+    return q * coeff[0] - sum(coeff.values())
+
+
+def switched(ts, q):
+    if any(t % q == 0 for t in ts):
+        return 0
+    g = q - 1
+    total = 0
+    for mask in range(1, 8):
+        a = sum(t for i, t in enumerate(ts[:3]) if mask & (1 << i))
+        if a % q:
+            total += q * g**mask.bit_count() * (g * int((a + ts[3]) % q == 0) - 1)
+    return total
+
+
+def full_bin(first, second, third, fourth, qs):
+    """Compare the integrated hit-minus-mean with dyadic H paired against P F4."""
+    ks = sorted({k for k, _, _ in fourth})
+    expected, blocks, observed, punctures, stats = Counter(), defaultdict(list), Counter(), Counter(), Counter()
+
+    def key(q, xs):
+        n = prod(xs[0]) - prod(xs[1]) + prod(xs[2]) - prod(xs[3])
+        return q, n, tuple(sorted(x[0] for x in xs)), tuple(sorted(x[2] for x in xs))
+
+    for xyz in product(first, second, third):
+        ns = tuple(map(prod, xyz))
+        a = ns[0] - ns[1] + ns[2]
+        c = xyz[0][0] - xyz[1][0] + xyz[2][0]
+        for q in qs:
+            g = q - 1
+            good = all(n % q for n in ns)
+            for x in fourth:
+                if xyz[1][0]-xyz[0][0] >= xyz[2][0]-x[0]:
+                    continue
+                m = prod(x)
+                if not good:
+                    stats['punctured'] += 1
+                elif m % q and a % q == 0:
+                    stats['active_q_div_A'] += 1
+                elif m % q and a == m:
+                    stats['exact'] += 1
+                if good and m % q and a % q:
+                    xs = (*xyz, x)
+                    sign = prod(mu(t[1]) for t in xs)
+                    expected[key(q, xs)] += Fraction(sign*(g*int((a-m)%q == 0)-1), g*1024)
+        hi = bisect_left(ks, c)
+        while hi:
+            lo = hi - (hi & -hi)
+            blocks[lo, hi].append((a, xyz))
+            hi = lo
+
+    for q, ((lo, hi), triples) in product(qs, blocks.items()):
+        g = q - 1
+        for x in fourth:
+            if x[0] not in ks[lo:hi]:
+                continue
+            m = prod(x)
+            for a, xyz in triples:
+                # Pair e(a*theta) with the fourth slot centered at the same beta.
+                # G times its rational unit sum, including nonunit fourth outputs.
+                raw = g*(q*int((a-m)%q == 0)-1) - (q*int(m%q == 0)-1)*(q*int(a%q == 0)-1)
+                xs = (*xyz, x)
+                sign = prod(mu(t[1]) for t in xs)
+                term = Fraction(sign*raw, g*q*1024)
+                observed[key(q, xs)] += term
+                if any(prod(t) % q == 0 for t in xyz):
+                    punctures[key(q, xs)] += term
+    assert observed != expected
+    observed.subtract(punctures)  # No q-unit test on A on the inner-product side.
+    assert expected == observed  # Each key has its own common 2*sinc(2*pi*N/(q*Q1)).
+    assert all(stats[k] > 0 for k in ('punctured', 'active_q_div_A', 'exact'))
+    print('full-bin physical coefficients:', sum(v != 0 for v in expected.values()),
+          'nonzero puncture coefficients:', sum(v != 0 for v in punctures.values()),
+          'dyadic blocks:', sorted(blocks), dict(sorted(stats.items())))
+
+
+def dense_interval():
+    # Count only primes below 2^20; bound distinct products by integer Bonferroni.
+    q, d, m = 1 << 40, 1 << 39, 1 << 19
+    h, low = d*m, 3*m//2
+    sieve = bytearray([1]) * (2*m)
+    sieve[:2] = bytes(2)
+    for p in range(2, isqrt(len(sieve)-1)+1):
+        if sieve[p]:
+            sieve[p*p::p] = bytes((len(sieve)-1-p*p)//p+1)
+    count = sum(sieve[low:])
+    one = h//(6*m) - isqrt(2*d) - 2
+    two = h//(low*low) + 1
+    outputs = count*one - count*(count-1)//2*two
+    assert h**20 == q**29 and outputs**12 > q**15 and (q**2*h**5)**4 == q**37
+    lo = Fraction(49, 20)/(Fraction(2061, 2048)*Fraction(1281, 1024))
+    hi = Fraction(49, 20)/(Fraction(2060, 2048)*Fraction(1280, 1024))
+    assert Fraction(64, 33) < lo < hi < Fraction(128, 65) and 2*2060-2061 > 2057
+    print('dense I=[2DM,3DM): primes, distinct-output lower bound, old cube threshold root:',
+          count, outputs, 1 << 50)
+
+
+def carrier_gcd():
+    q, e = 571, 2
+    assert prime(q)
+    marks = (1, 2, 4, 6, 12, 19, 25, 27, 75, 361, 571, 1142, 6859)
+    atoms = [(d, m, k) for d, m, k in product((541, 571, 655, 786, 862, 863, 893, 991),
+             (17, 19, 23, 25, 27, 29, 31), (-25, -20, -19, -18, -9, 9, 18, 19, 20, 25))
+             if mu(d) and 2**14 <= d*m < 2**15]
+    stats = Counter()
+    for mark, fourth in product(marks, (False, True)):
+        splits = [(u, v, mark//(u*v)) for u in range(1, mark+1) if mark % u == 0
+                  for v in range(1, 2 if fourth else mark//u+1) if (mark//u) % v == 0]
+        for d, m, k in atoms:
+            if fourth and not prime(m):
+                continue
+            seen = [(u, v, t) for u, v, t in splits if d%u == m%v == k%t == 0 and
+                    gcd(d//u, mark//u) == 1 and (fourth or gcd(m//v, t) == 1)]
+            assert len(seen) == int((k*d*(1 if fourth else m)) % mark == 0)
+            stats['compared'] += 1
+            for u, v, t in seen:
+                x, j, y = d//u, k//t, m//v
+                assert k*d*m == mark*x*(j*y)
+                assert (k*d*m % q == 0) == (mark % q == 0 or x % q == 0)
+                stats['marked'] += 1
+                stats['inactive'] += int(k*d*m % q == 0)
+    assert mu(893) and 893 == 19*47 and (19*893*19) % 19**3 == 0 and 19*893 % 19**3
+    # The actual grouped dm cutoff is not one separable d-by-m function.
+    assert [[int(2**14 <= d*m < 2**15) for m in (19, 29)] for d in (862, 863)] == [[0, 1], [1, 1]]
+    lo, hi = Fraction(1, 28)-Fraction(1, 10000), Fraction(1, 28)+Fraction(1, 10000)
+    assert Fraction(1, 32) < lo < hi < Fraction(1, 24)
+    assert 0 < 13*lo/2 < 13*hi/2 < Fraction(1, 4) and 1 < 63*lo/2 < 63*hi/2 < Fraction(5, 4)
+    ls = (9*29, -10*31)
+    assert ls[0]-ls[1] == q and all(d*m in range(2**14, 2**15) for d, m in product((571, 655), (29, 31)))
+    def trace(modes):
+        coeff = Counter((7*e*x*(u-v)) % q for x in range(q) for u, v in product(modes, repeat=2))
+        assert all(coeff[r] == coeff[1] for r in range(1, q))
+        return coeff[0]-coeff[1]
+    assert trace(ls) == 4*q and trace(ls[:1]) + trace(ls[1:]) == 2*q
+    turns = Fraction(e*655*(ls[0]-ls[1]), q*1024)
+    assert turns == Fraction(655, 512) and turns.denominator != 1
+    print('carrier-gcd allocations:', dict(sorted(stats.items())), 'signed short products:', ls,
+          'folded/diagonal energies:', trace(ls), 2*q, 'endpoint difference (turns):', turns)
+
+
+def composite_periods():
+    q, mark = 548, 2
+    r = q//gcd(mark, q)
+    xs, ls = (721, 995), (9*23, -11*31)
+    assert prime(137) and q == 4*137 and r == 274
+    assert all(mu(x) == 1 and gcd(x, r) == 1 for x in xs)
+    assert all(2**14 <= x*p < 2**15 for x, p in product(xs, (23, 31)))
+    assert xs[1]-xs[0] == r and ls[0]-ls[1] == 2*r
+    residues = {mark*x*l % q for x, l in product(xs, ls)}
+    assert len(residues) == 1 and residues != {0}
+    long = [x for x in range(512, 1024) if x % 2 and mu(x)]
+    short = {j*p for j in range(-16, 17) if j for p in (17, 19, 23, 29, 31)}
+    rx = max(Counter(x % r for x in long).values())
+    rl = max(Counter(l % r for l in short).values())
+    assert (len(long), len(short), rx, rl, r*rx*rl) == (206, 160, 2, 2, 1096)
+    assert r*rx*rl <= 4*1024  # Q^(1+eta), K=L Q^eta=32 here.
+    n = mark*xs[0]*ls[0]
+    assert gcd(5, q) == 1 and (5-1)*n % q and 4**64 < 1024**23 < 137**64
+    assert mu(685) and 2**14 <= 685*29 < 2**15
+    assert mark*685*(5*29) % q == q//2  # -1 on units, not +1 on the whole period.
+    assert mark*685*(6*29) % q == 0 and 685 % r and (6*29) % r
+    assert (4*685) % q == 0  # mark=q, r=1, even with an ordinary fourth prime.
+
+    # Exact Galois average of the unnormalized complete x energy, on the original q.
+    # Each primitive conjugate has the same complete x sum (a unit permutes x mod r).
+    cs = {ls[0]: 1, ls[1]: 2, 145: -1}
+    checks = []
+    for q, mark in ((548, 2), (548, 6), (548, 274), (548, 548), (675, 45), (600, 24)):
+        r = q//gcd(q, mark)
+        divs = [(d, mu(q//d)) for d in range(1, q+1) if q % d == 0]
+        rq = [sum(d*v for d, v in divs if h%d == 0) for h in range(q)]
+        total = sum(b*c*rq[(7*mark*x*(l-h)) % q] for x in range(r)
+                    for l, b in cs.items() for h, c in cs.items())
+        bins = Counter()
+        for l, c in cs.items():
+            bins[l % r] += c
+        energy = r*sum(v*v for v in bins.values())
+        assert gcd(7, q) == 1 and Fraction(total, rq[0]) == energy
+        checks.append((q, mark, r, energy))
+    print('composite repeats X/short labels:', xs, ls, 'r*RX*Rl:', 274*rx*rl, 'original residue:', sorted(residues),
+          'complete-period checks (q,e,r,energy):', checks)
+
+
+def positive_components():
+    q, Q = 1009, 1024
+    g = q-1
+    rows = (((13, 530, 31), (10, 689, 31)), ((10, 751, 29), (10, 670, 31)),
+            ((10, 929, 29), (13, 661, 31)))
+    assert prime(q) and all(prime(m) and 2**14 <= d*m < 2**15 and 512 <= d < 1024
+                            for row in rows for k, d, m in row)
+    assert [b[0]-a[0] for a, b in rows] == [-3, 0, 3]
+    assert [(prod(a)-prod(b), prod(a)%q, prod(b)%q) for a, b in rows] == [(0, 691, 691), (10*q, 855, 855), (3*q, 7, 7)]
+    assert [mu(a[1])*mu(b[1]) for a, b in rows] == [-1, 1, 1]
+    deleted = {s*pow(t, -1, q) % q for s in (-1, 1) for t in range(1, 146)}
+    assert 145**32 <= Q**23 < 146**32 and g-len(deleted) == 718
+    # Count all representations of positive integer outputs in the diagnostic band.
+    bases = {16: 2, 17: 17, 19: 19, 23: 23, 25: 5, 27: 3, 29: 29, 31: 31}
+    signatures = defaultdict(Counter)
+    labels = defaultdict(list)
+    for d, (m, p) in product(range(512, 1024), bases.items()):
+        s = d*m
+        if not mu(d) or not 2**14 <= s < 2**15:
+            continue
+        for k in range(1, 1+255374//s):
+            n = k*s
+            if 200000 <= n < 220000:
+                signatures[n][min(k, 23-k), p] += mu(d)
+            if n in (213590, 255374):
+                labels[n].append((k, d, m))
+    zeros = sorted(n for n, sig in signatures.items() if not any(sig.values()))
+    assert len(signatures) == 1221 and zeros == [213590, 214110, 217750, 218270]
+    assert sorted(labels[213590]) == [(10, 689, 31), (13, 530, 31)] and labels[255374] == [(14, 629, 29)]
+
+    # Exponents: numerator root modulo q, drift in units of q, and log(29)/log(31).
+    atom = []
+    for a, b in rows:
+        r, w = prod(a)%q, mu(a[1])*mu(b[1])
+        drift, logpow = (prod(a)-prod(b))//q, int(a[2] == 29)
+        atom.append(Counter({(0, drift, logpow): w*(g*g+1), (r, drift, logpow): w*g,
+                             (-r%q, drift, logpow): w*g}))
+
+    def gram(left, right):
+        terms = Counter()
+        for (a, j, t), u in left.items():
+            for (b, k, s), v in right.items():
+                terms[(a-b)%q, j-k, t+s] += u*v
+        return terms
+
+    linear, star, omitted = Counter(), Counter(), Counter()
+    for field in atom:
+        linear.update(field)
+    for i, j in product(range(3), repeat=2):
+        a, b = rows[min(i, j)]
+        target = star if i == j or prod(a) == prod(b) else omitted
+        target.update(gram(atom[i], atom[j]))
+    assert star != gram(linear, linear)
+    star.update(omitted)
+    assert star == gram(linear, linear)
+    u = Fraction(1, g)
+    cosine_lower = 1 - (Fraction(44, 7)*10/Q)**2/2
+    assert 29**10 > 31**9 and 3*(1+u)**4 - 4*Fraction(9, 10)*(1-u)**4*cosine_lower < -Fraction(1, 2)
+    assert 2*Fraction(9, 10)*(1-u)**2*cosine_lower-(1+u)**2 > Fraction(3, 4)
+    print('positive components: robust zeros:', zeros, 'nonhost units:', g-len(deleted),
+          'star + exact diagonals < -1/2, reconstructed square > 9/16 (normalized)')
+
+
+def near_reflection():
+    Q, R, L = 1 << 40, 1 << 10, 1 << 18
+    u, w, t, p, g = 1033, 631, 590558011, 597689, 343
+    v, c = 2*w, 3*L-1
+    assert all(map(prime, (u, w, t, p))) and len({2, u, w, t, p}) == 5
+    assert 100*R <= 100*u <= 101*R and 61*R <= 100*w <= 62*R and g < w
+    assert 55*Q <= 100*t*R <= 56*Q and 569*isqrt(Q) <= 1000*p <= 571*isqrt(Q)
+    k1, k2 = g*u, g*v
+    assert all(Q//2 <= d < Q and Q*isqrt(Q)//4 <= d*p < Q*isqrt(Q)//2 for d in (v*t, u*t))
+    n = k1*v*t*p
+    assert n == k2*u*t*p and 512 <= k1+k2-c == 754 <= 1024
+    # Positive Dirichlet factor and strict cosine ordering throughout the real bump.
+    assert 0 < Fraction(c, 2)-k1 < k2-Fraction(c, 2) < L/2
+    print('near reflection:', (k1, k2), 'sum-minus-C:', k1+k2-c, 'shared original output:', n)
+    raw_g = 310
+    b1, b2 = raw_g*u, raw_g*v
+    assert L <= b1 < b2 < 2*L and b1*v*t == b2*u*t and abs(b1+b2-c) > 1024
+    print('exact ungated pair outside near strip: physical b:', (b1, b2), 'sum-minus-C:', b1+b2-c)
+
+
+def composite_host_relabel():
+    Q, q, p = 1024, 1018, 509
+    G = p-1
+    labels = [[(10, 13*t, 31), (13, 10*t, 31)] for t in (53, 61)]
+    ns = []
+    for pair in labels:
+        assert [mu(d) for _, d, _ in pair] == [1, -1]
+        assert all(512 <= d < 1024 and 2**14 <= d*m < 2**15 for _, d, m in pair)
+        n = prod(pair[0])
+        assert n == prod(pair[1]) and gcd(n, q) == 2
+        ns.append(n)
+    assert prime(p) and 2**64 < Q**23 < p**64
+    s, t = [n//2 % p for n in ns]
+    units = {a for a in range(1, q) if gcd(a, q) == 1}
+    kept = {a for a in units if all(min(a*d % q, -a*d % q) > 1 for d in range(1, 146))}
+    J = {a % p for a in kept}
+    lam = t*pow(s, -1, p) % p
+    assert (s, t, lam) == (414, 246, 126) and len(kept) == 362
+    assert len(J ^ {lam*a % p for a in J}) == 212
+    assert 7 in kept and 635*7 % q == 373 and 373 not in kept
+    odds = set(range(1, 146, 2))
+    inv = {sgn*pow(d, -1, p) % p for d in odds for sgn in (-1, 1)}
+    assert J == set(range(1, p)) - inv
+    h = len(odds)
+    assert sum(2*d*d for d in odds) == 2*h*(4*h*h-1)//3 and (2*h*(4*h*h-1))%p
+
+    def delta(mask, left=s, right=t):
+        coeff = Counter()
+        for residue, sign in ((left, 1), (right, -1)):
+            for a in mask:
+                for k in (-2, -1, 1, 2):
+                    weight = G**2 if abs(k) == 2 else 2*G*(G*G+1)
+                    coeff[a*residue*k % p] += sign*weight
+        return coeff
+
+    assert not any(delta(range(1, p)).values())
+    d = delta(J)
+    assert d[0] == 0 and d[1] == -523871952 and sum(v != 0 for v in d.values()) == 330
+    assert all(d[k] == d[-k % p] for k in range(p))
+    approx = Fraction(0)
+    for b, v in d.items():
+        r = (b+p//2) % p - p//2
+        x = Fraction(44*r, 7*p)
+        approx += v*sum((-1)**i*x**(2*i)/factorial(2*i) for i in range(9))
+    approx /= G**4
+    # 3.14 < pi < 22/7; even Taylor polynomial through degree 16 on [-22/7,22/7].
+    err = (Fraction(1, 350) + Fraction(22, 7)**18/factorial(18))*sum(map(abs, d.values()))/G**4
+    assert Fraction(-36, 100) < approx-err < approx+err < Fraction(-34, 100)
+    singles = []
+    for d0 in (541, 547):
+        n = 10*d0*31
+        reps = [(k, n//(k*m), m) for m in (16, 17, 19, 23, 25, 27, 29, 31)
+                for k in range(1, n//2**14+1) if n%(k*m) == 0 and 512 <= n//(k*m) < 1024
+                and 2**14 <= n//k < 2**15 and mu(n//(k*m))]
+        assert reps == [(10, d0, 31)] and prime(d0) and gcd(n, q) == 2
+        singles.append(n//2 % p)
+    assert not any(delta(range(1, p), *singles).values()) and any(delta(J, *singles).values())
+    print('composite host relabel: q, nonunit outputs, multiplier mod p, changed units:', q, ns, lam, 212,
+          'full discrepancy 0, host discrepancy certified in (-0.36,-0.34)')
+
+
+def composite_mixed_fourth():
+    q, p = 548, 137
+    exact = ((10, 689, 31), (13, 530, 31))
+    near = ((10, 671, 31), (11, 610, 31))
+    rest = ((13, 541, 31), (13, 685, 31))
+    units = {a for a in range(1, q) if gcd(a, q) == 1}
+    J = {a for a in units if all(min(a*d % q, -a*d % q) > 1 for d in range(1, 146))}
+    assert len(J) == 128 and prime(p) and 4**64 < 1024**23 < p**64
+    assert prod(exact[0]) == prod(exact[1]) and prod(near[0]) == prod(near[1])
+    assert gcd(prod(near[0]), q) == 2 and prod(rest[1])%p == 0 and prod(rest[1])%4 in (1, 3)
+    for k, d, m in (*exact, *near, *rest):
+        n = k*d*m
+        assert mu(d) and 512 <= d < 1024 and 2**14 <= d*m < 2**15
+        for a4 in (1, 3):
+            phases = Counter(n*a%q for a in units if a%4 == a4)
+            if n%p:
+                assert phases == Counter(i for i in range(q) if i%4 == a4*n%4 and i%p)
+            else:
+                assert phases == Counter({a4*n%q: p-1})
+
+    # Coordinates are the numerator root, integral drift, and p11/p10. Scale P by p-1.
+    def field(labels):
+        f = Counter()
+        for k, d, m in labels:
+            n = k*d*m
+            if n%p:
+                f[n%q, n, int(k==11)] += mu(d)*(p-1)
+                f[p*n%q, n, int(k==11)] += mu(d)
+        return f
+
+    def mult(f, g, conjugate=False):
+        z, sign = Counter(), -1 if conjugate else 1
+        for (a, n, h), b in f.items():
+            for (c, m, j), d in g.items():
+                z[(a+sign*c)%q, n+sign*m, h+j] += b*d
+        return z
+
+    F, G, E = field((*exact, *near, *rest)), field(rest), field(near)
+    assert not any(field(exact).values()) and any(E.values()) and field((rest[1],)) == Counter()
+    assembled = G.copy()
+    assembled.update(E)
+    assert F == assembled
+    direct = mult(F, F, True)
+    quadratics = [mult(G, G, True), mult(G, E, True), mult(E, G, True), mult(E, E, True)]
+    mixed = Counter()
+    for a, b in product(quadratics, repeat=2):
+        mixed.update(mult(a, b))
+    fourth = mult(direct, direct)
+    assert mixed == fourth and fourth != mult(quadratics[0], quadratics[0])
+    print('q=548 mixed fourth: nonhost units, nonzero formal coefficients:', len(J), sum(v != 0 for v in fourth.values()))
+
+
+def selector_band():
+    R, D, L, A = 65536, 16384, 512, 64
+    B, H, q, v, a, b = 2*D*L, R, 59009, 59011, 22561, 48778
+    assert prime(q) and prime(v) and R/2 < q < v <= R and 2*L < D
+    records = [(d*l, d, l) for d in range(3*D//2, 8*D//5+1) if prime(d)
+               for l in range(3*L//2, 8*L//5+1)]
+    real = {n for n, _, _ in records}
+    assert len(real) == len(records) and all(B <= n < 2*B for n in real)
+    for n, d, l in records:
+        assert [(n//i, i) for i in range(L, 2*L) if n%i == 0 and D <= n//i < 2*D] == [(d, l)]
+
+    def centered(x, m):
+        return (x + m//2) % m - m//2
+
+    # Exclude every possible r with Ktilde<=R^(1/4), r<=R^(5/4); stronger than (i).
+    inv, jmax = pow(a, -1, q), 16*q//R
+    assert all(R*abs(centered(r*b, v)) > 16*v for j in range(-jmax, jmax+1)
+               for r in range(j*inv%q or q, 16*R+1, q))
+    # No nonzero lattice vector in the entire sqrt(R) box, primitive or not.
+    yinv = pow(b*q, -1, v)
+    assert all(abs(j) > 256 or abs(centered(-j*yinv, v)) > 256 for x in range(1, 257)
+               for j in (centered(x*a*v, q),))
+    cells = defaultdict(list)
+    for k in real:
+        cells[(k-B)//H, 64*A*(k*b%v)//v].append(k)
+    hits = [(n, k) for n in real for k in cells[(n-B)//H, 64*A*(n*a%q)//q]]
+    assert hits and all(abs(k-n) < H and 64*A*abs(centered(n*a*v-k*b*q, q*v)) <= q*v for n, k in hits)
+    hist = Counter(k-n for n, k in hits if n != k)
+    assert len(hist) > 1 and sum(hist.values()) <= len(real)*(1+v//(64*A))*(1+H//v)
+    # For a fixed left unit the exact denominator need only be a multiple of q/gcd(q,v)
+    # under a freely varying (possibly nonunit) right numerator.
+    for q0, v0 in product(range(17, 33), repeat=2):
+        for c in range(v0):
+            den = (Fraction(1, q0)-Fraction(c, v0)).denominator
+            assert den % (q0//gcd(q0, v0)) == 0
+            if gcd(c, v0) == 1:
+                assert den % (q0*v0//gcd(q0, v0)**2) == 0
+    print('selector band: genuine unique outputs, eligible edge, nonzero hits, distinct shifts:',
+          len(real), (q, a, v, b), sum(hist.values()), len(hist))
+
+
+def canonical_output_signs():
+    R, D, L, A, H, q, v, a, b = 256, 128, 16, 4, 256, 239, 241, 1, 240
+    B = 2*D*L
+    beta = Counter()
+    for d, l in product(range(D, 2*D), range(L, 2*L)):
+        if B <= d*l < 2*B:
+            beta[d*l] += mu(d)
+    sn = {n for n in beta if beta[n]}
+    witness = {d*l for d in range(192, 205) if prime(d) for l in (24, 25)}
+    assert (sum(beta[n]<0 for n in sn), sum(beta[n]>0 for n in sn)) == (323, 323)
+    assert len(witness) == 6 and all(beta[n] == -1 for n in witness)
+
+    def feature(n, num, den):
+        return (n-B)//H, beta[n]>0, 64*A*(n*num % den)//den
+
+    right = defaultdict(list)
+    for n in sn:
+        right[feature(n, b, v)].append(n)
+    complete = Counter((n, k) for n in sn for k in right[feature(n, a, q)])
+    assert all(count == 1 for count in complete.values())
+    band = [(n, k) for n, k in complete if n != k]
+    assert len(band) == 115 and sum(n in witness and k in witness for n, k in band) == 1
+    assert all(abs(k-n) < H and beta[n]*beta[k] > 0 and
+               64*A*min((n*a*v-k*b*q)%(q*v), (k*b*q-n*a*v)%(q*v)) <= q*v for n,k in band)
+    assert sum(beta[n]*beta[k] for n,k in band) == 125
+    print('canonical all-beta sign classes: nonzero-shift pairs, witnesses, positive coefficient mass:',
+          len(band), 1, 125)
+
+
+def compact_selector_kernel():
+    # Exact cyclic Fourier arithmetic in a finite field; positivity is proved over R in S7.md.
+    D, L, A, B = 128, 16, 4, 4096
+    q, v, a, b, grid, modulus = 240, 224, 11, 9, 3360, 3361
+    assert prime(modulus) and modulus == grid+1 and grid%q == grid%v == 0
+    root = next(g for g in range(2, modulus) if all(pow(g, grid//p, modulus) != 1 for p in (2, 3, 5, 7)))
+    roots = [pow(root, i, modulus) for i in range(grid)]
+    beta = Counter()
+    for d, l in product(range(D, 2*D), range(L, 2*L)):
+        if B <= l*d < 2*B:
+            beta[d*l] += mu(d)
+    weights = {3: 1, 4: 2, 5: 2, 6: 2, 7: 2, 8: 2, 9: 1}  # twice an admissible window sampled at m/A
+    bump = {-2: 1, -1: 2, 0: 3, 1: 2, 2: 1}
+    autocorr = Counter()
+    for i, j in product(bump, repeat=2):
+        autocorr[(i-j)%grid] += bump[i]*bump[j]
+    norm = autocorr[0]
+    assert norm == 19 and set(autocorr) == {0, 1, 2, 3, 4, grid-1, grid-2, grid-3, grid-4}
+    hats = [sum(c*roots[(j*s)%grid] for j, c in bump.items()) % modulus for s in range(grid)]
+    inv = pow(grid*norm, -1, modulus)
+    wide = [inv*sum(w*hats[(s-m)%grid]*hats[(m-s)%grid] for m,w in weights.items()) % modulus for s in range(grid)]
+    assert wide[0] != 0 and sum(wide)%modulus == sum(weights.values())%modulus
+
+    # Cross-sum directly on the original phase grid, before taking the Fourier transform.
+    def row_hist(q0, a0):
+        hist = Counter()
+        for n, coeff in beta.items():
+            hist[(n*a0)%q0] += coeff
+        return hist
+
+    U, V = row_hist(q, a), row_hist(v, b)
+    direct = 0
+    for i, x in U.items():
+        for j, y in V.items():
+            gap = (i*(grid//q)-j*(grid//v))%grid
+            if gap in autocorr:
+                direct += x*y*autocorr[gap]*sum(w*roots[(m*gap)%grid] for m,w in weights.items())
+    direct = direct*pow(norm, -1, modulus) % modulus
+    def fourier(hist, period, sign):
+        return [sum(c*roots[(sign*i*s*(grid//period))%grid] for i,c in hist.items())%modulus for s in range(period)]
+    fq, fv = fourier(U, q, 1), fourier(V, v, -1)
+    full = sum(w*fq[s%q]*fv[s%v] for s,w in enumerate(wide))%modulus
+    zero = wide[0]*sum(beta.values())**2 % modulus
+    assert direct == full and sum(beta.values()) == 10 and zero != 0
+    assert beta[4776] == -1 and ((a*grid//q-b*grid//v)*4776)%grid == 24
+    assert 24 not in autocorr and 4*3*A*24 < grid  # Unlocalized window has strictly positive real part.
+    print('compact selector kernel: direct and widened residues, zero column mod 3361:', direct, full, zero)
+
+
+def main():
+    u, v, w = (10, 1002, 31), (12, 655, 29), (10, 786, 29)
+    first = (u, v, (10, 977, 23))
+    second = ((12, 951, 19), u)
+    third = ((13, 541, 31), v, w)
+    primes = (17, 19, 23, 29, 31)
+    fourth = [(k, d, p) for k, d, p in product((10, 12, 13), (541, 655, 786, 991), primes)
+              if 2**14 <= d*p < 2**15]
+    qs = (883, 977, 991)
+    assert all(map(prime, (*primes, *qs)))
+    assert all(mu(d) and prime(p) and 2**14 <= d*p < 2**15
+               for _, d, p in (*first, *second, *third, *fourth))
+    assert prod(v) == prod(w) == 227940 and mu(v[1]) == -mu(w[1]) == 1
+    assert (u[0]-u[0] < v[0]-w[0]) and not (u[0]-u[0] < w[0]-w[0])
+
+    stats = Counter()
+    for a, b, c, d in product(first, second, third, fourth):
+        h, j = b[0] - a[0], c[0] - d[0]
+        assert (h < j) == (d[0] < a[0] - b[0] + c[0])
+        if h >= j:
+            continue
+        ts = tuple(sign * prod(x) for sign, x in zip((1, -1, 1, -1), (a, b, c, d)))
+        for q in qs:
+            raw = direct(ts, q)
+            assert raw == switched(ts, q)
+            stats['tested'] += 1
+            if any(t % q == 0 for t in ts):
+                stats['inactive'] += 1
+            elif sum(ts) == 0:
+                stats['literal'] += 1
+            elif sum(ts) % q == 0:
+                stats['divisible_nonzero'] += 1
+            if (a, b, c, d) == (u, u, v, w):
+                assert raw > 0 and prod(mu(x[1]) for x in (a, b, c, d)) == -1
+    assert min(stats[k] for k in ('inactive', 'literal', 'divisible_nonzero')) > 0
+    print('fourth labels:', len(fourth), 'ordered quartet/prime cases:', dict(sorted(stats.items())))
+    print('same A=227940, prefix thresholds 12 and 10; root k4=10 has negative coefficient')
+    full_bin(first, second, (*third, (13, 862, 31)), fourth, qs)
+    dense_interval()
+    carrier_gcd()
+    composite_periods()
+    positive_components()
+    near_reflection()
+    composite_host_relabel()
+    composite_mixed_fourth()
+    selector_band()
+    canonical_output_signs()
+    compact_selector_kernel()
+
+
+if __name__ == '__main__':
+    main()

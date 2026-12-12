@@ -1,0 +1,80 @@
+"""Finite-field algebra checks for SLICE-RANK.md; no analytic assumptions."""
+from itertools import combinations, product
+from math import comb
+from random import Random
+
+MOD = 1000003
+rng = Random(341216)
+
+
+def rank(vectors):
+    basis = {}
+    for vector in vectors:
+        v = list(vector)
+        for i in range(len(v)):
+            x = v[i]
+            if not x:
+                continue
+            if i not in basis:
+                u = pow(x, -1, MOD)
+                basis[i] = [z*u % MOD for z in v]
+                break
+            v = [(z - x*y) % MOD for z, y in zip(v, basis[i])]
+    return len(basis)
+
+
+def linear_product(values):
+    poly = [1]
+    for x in values:
+        poly = [(a*x+b) % MOD for a, b in zip(poly+[0], [0]+poly)]
+    return poly
+
+
+def section(alpha, beta, subset):
+    X = linear_product(b for i, b in enumerate(beta) if i not in subset)
+    Y = linear_product(alpha[i] for i in subset)
+    return [a*b % MOD for a in X for b in Y]
+
+
+slices = 0
+for k in range(4, 13):
+    for repeat in range(3):
+        A = rng.sample(range(1, MOD), k)
+        B = rng.sample(range(1, MOD), k)
+        for t in range(k+1):
+            n = rank(section(A, B, S) for S in combinations(range(k), t))
+            assert n == 1+t*(k-t), (k, t, n)
+            slices += 1
+        assert sum(1+t*(k-t) for t in range(k+1)) >= comb(k, 3)
+
+
+def sum_ranks(obs, caps):
+    mats = [[] for _ in range(sum(caps)+1)]
+    for exp in product(*(range(c+1) for c in caps)):
+        col = []
+        for row in obs:
+            x = 1
+            for a, e in zip(row, exp):
+                x = x * pow(a, e, MOD) % MOD
+            col.append(x)
+        mats[sum(exp)].append(col)
+    return sum(map(rank, mats))
+
+
+concavity = 0
+for k in range(2, 6):
+    for repeat in range(40):
+        pts = [[rng.randrange(1, MOD) for _ in range(k)] for _ in range(20)]
+        if repeat % 2:
+            for row in pts:
+                row[0] = sum(row[1:]) % MOD
+        caps = [rng.randint(0, 2) for _ in range(k-1)]
+        r = [sum_ranks(pts, [j]+caps) for j in range(5)]
+        for j in range(1, 4):
+            assert 2*r[j] >= r[j-1]+r[j+1]
+            concavity += 1
+
+for d in range(3, 13):
+    assert (2117*d)**d > 1000**d*(d+1)**(d+1)
+assert 222**2 * 46 * 4 > 9*100**3
+print('Generic quadric slices', slices, 'concavity comparisons', concavity)

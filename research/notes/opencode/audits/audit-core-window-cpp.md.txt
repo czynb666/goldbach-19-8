@@ -1,0 +1,106 @@
+# `core-window-scan.cpp` 与 `mobius-peak-phase.cpp` 源码及配套实验只读审计报告
+
+**审计对象（只读）**：
+- C++ 源码：`other-notes/core-window-coefficients.hpp` (`:1-40`)、`other-notes/core-window-scan.cpp` (`:1-119`)、`other-notes/mobius-peak-phase.cpp` (`:1-107`)
+- 配套文档：`other-notes/main-shell-core.md` (`:1-93`)、`other-notes/physical-shell-scan.md` (`:1-59`)、`other-notes/critical-shift-window.md` (`:1-93`)、`other-notes/README.md` (`:31-34`)
+- 关联交叉对照：`other-notes/main-shell-max-scan.cpp` (`:1-130`)、`other-notes/physical-shell-scan.cpp` (`:1-193`)、`other-notes/folded-residue-maxls.md` (`:137`)、`other-notes/balanced-gamma-clipped.md` (`:5-7`)、`other-notes/balanced-multiplicative-input.md` (`:5-15`)
+
+---
+
+## 0. 总评与结论总表
+
+| 对象 | 代码正确性（越界/均值/溢出/FFT） | 口径与配套文档一致性 | 核心判定 |
+|---|---|---|---|
+| `core-window-coefficients.hpp` (`:1-40`) | **无 bug**【源码】。含全部素数幂 `p^k < 2M`、重数叠加与 `B <= dp < 2B` 锐截；无越界或 `int` 溢出（隐含前提 `M <= D` 在所有调用处成立） | 与 `main-shell-core.md:3` 及 `physical-shell-scan.md:3` 真实 (b) 块完全一致 | **通过** |
+| `core-window-scan.cpp` (`:1-119`) | **无 bug**【源码】【实测】。**不使用 FFT**（直接模 `q` 折叠）；单位均值严格仅取 `U_q`（`φ(q)` 个单位）；窗界 `2H < q/2` 排除了 `v=0` 越界与绕回；`far` 移位与传递性自检均严格 | 与 `main-shell-core.md:5-39` 完全一致；`Q=256, 1024, 4096` 实测全部逐位复现（表 1）；注：`diag+signed_pairs` 为**未中心化**值，`peak_mean` 为中心化值（差值 `-9.06` 已在 `:30` 明示） | **通过** |
+| `mobius-peak-phase.cpp` (`:1-107`) | **无 bug**【源码】【实测】。按 `gcd(q,k)` 轨道对 `ℓ`-核精确中心化（含合数模）；`(d,p)` 重构与 `main-shell-max-scan --rows` 在 `1e-8` 内一致；`null_fourth_sites` 恒等式代数严格 | **存在两项口径与文档断层**：① `other-notes/` 全文（含 `README.md:31-34`、`main-shell-core.md`、`physical-shell-scan.md`）**完全未引用或汇报该程序及其 4 项输出**；② 其 `mean_null_sq` 与 `null_fourth_sites` **固定在已由 μ 选出的极大单位 `a_q*`**（存在 `max_a` 极值选择偏置，使 `peak_fourth/null_fourth ≈ 10.1–23.1`），不等同于 `balanced-multiplicative-input.md` 的先随机后取 `max_a` 基线 | **源码通过，口径需加显著警示** |
+| `physical-shell-scan.md` / `README.md:33` | 求积上界公式（`:23`）经独立核算至 `Q=4096` 完全准确【严】 | **轻微陈旧**：`physical-shell-scan.md:50-59` 已补充 `Q=4096`（`I_4=10946516103263.781`）与 Farey 父分母占比，`README.md:33` 仍只写 `Q=256, 1024` | **通过（附同步注）** |
+| `critical-shift-window.md` (`:1-93`) | 式 (1)–(6) 与全部指数（`2.928, 1.928, .940, .392, .404`）严格无误【严】 | 属 **Type (a) 单 Möbius 短窗**（$A\asymp B=Q, c=.024, d=.048$）纯纸面证明，无 C++ 源码或数值数据，对应 `README.md:79` 而非 `:31-34`；其资格 (i) 依赖 $h=.096<1$，在 $\delta_M=1/8$（$h\ge 1$）下不直接生效 | **通过（独立块别标注）** |
+
+---
+
+## 1. `core-window-coefficients.hpp` (`:1-40`) 逐行核查
+
+1. **原子权筛法 `atom_weights(M, D)`（`:14-29`）【源码】**：
+   - `lambda`（长 `2*M`，初值 `0.0`）：内层 `for (long long n = p; n < 2*M; n *= p) lambda[n] = std::log(p);`，保留 `[M, 2*M)` 内**全部素数幂** $p^k$ 的 $\Lambda(p^k)=\log p$，使用 `long long n` 避免 `n *= p` 在 `int` 下溢出。
+   - **隐含前提**：因外层只枚举 `p < 2*D`，要求 `M <= D`（所有素数幂的素底 $p < 2M$ 均落入 `< 2D`）。当前四份调用源码均取 $M=\sqrt{Q}, D=Q/2$（$Q \ge 16$ 时 $2M \le Q = 2D$），前提严格满足。
+2. **卷积与锐截口 `coefficients(M, D)`（`:31-39`）【源码】**：
+   - `B = D * M`。对 `p in [M, 2*M)` 与 `d in [D, 2*D)` 累加 `b[d*p - B] += mu[d]*lambda[p]`，循环条件 `d*p < 2*B` 精确实施 `B <= s < 2*B` 锐输出截口并保留重叠表示。
+   - 越界与溢出：因 $d \ge D, p \ge M \implies dp \ge B$，且 $dp < 2B$，下标 $dp-B \in [0, B-1]$ 严格在 `b(B)` 范围内。在 `Q <= 65536` 下 $2B \le 2^{24} \approx 1.67 \times 10^7 \ll \mathrm{INT\_MAX}$，`d*p` 最大 $< 2^{25}$，无 `int` 溢出。
+
+---
+
+## 2. `core-window-scan.cpp` (`:1-119`) 逐行核查
+
+1. **整体构架与无 FFT 事实（`:81-118`）【源码】**：
+   - 本程序**不调用 FFTW 或任何 FFT**，而是在每个模 $q \in (Q/2, Q]$ 上直接做模 `q` 折叠（$O(B)$ 步/模）。参数限制 $Q = 4^j \in [256, 65536]$，$M = \sqrt{Q} \in [16, 256]$，$D = Q/2$，$B = DM$。
+   - 第 97–100 行构造 $b_n = \beta_{B+n}(1 + n/B)^{it} = \beta_s (s/B)^{it}$，其中 `twist = 2*pi*grid/(log(4.0)+2)`（精确对齐 `CTM-theorem.md:74` §0.3(e) 与 `main-shell-core.md:17`）。
+   - **绝对包络口径（`:99`）**：`magnitude[n] = std::abs(magnitude[n])` 在**合并重叠乘积 $s=dp$ 之后**再取绝对值，故对应 `main-shell-core.md:17` 定义的 $|b_s b_{s'}|$，而非展开到 $(d,p)$ 对再取 $|\mu(d)\Lambda(p)|$。
+2. **折叠与单位群中心化（`:20-35`）【源码】**：
+   - `u = B % q`，循环 `n = 0 .. B-1` 时 `u` 恰好追踪 `(B+n) % q = s % q`，分别累加复折叠 `fold[u]`、绝对质量 `mass[u]` 与频域对角平方和 `diag[u]`。
+   - 第 30–34 行仅对 `std::gcd(v, q) == 1` 的单位集 $U_q$（大小 $\varphi(q)$）求平均 `mean`，令 `square[v] = |fold[v] - mean|^2`，非单位位置 `square` 保持 `0.0`。第 35 行 `for (int v = 1; v < q; ++v) symmetric[v] = square[v] + square[q-v];` 对 $v \in [1, q-1]$ 读写安全（未触及 `square[q]`），对合数模同样自动清零非单位贡献。
+3. **主壳核窗求和、对称折半与越界检查（`:36-50`）【源码】**：
+   - 窗为 `H <= |au|_q < 2*H`（$H = \sqrt{Q}$）。对所有 $Q \ge 256$，$q > Q/2 \ge 128$，而 $2H = 2\sqrt{Q} < Q/4 < q/2$（最小处 $Q=256 \implies 2H=32 < 64.5 \le q/2$）。因此：
+     1. 不存在绕回或 $\pm h$ 重叠碰撞；
+     2. 对任意 `inv` $\in U_q$ 与 $h \in [H, 2H)$，因 $0 < h < q$ 且 $\gcd(\mathrm{inv}, q) = 1$，必有 $v \equiv h\cdot\mathrm{inv} \not\equiv 0 \pmod q$，循环中 `symmetric[v]` 永不访问 `symmetric[0]`；
+     3. `q > 2` 且 $\gcd(\mathrm{inv}, q) = 1 \implies 2\cdot\mathrm{inv} \ne q$，故 `if (2*inv > q) break;` 精确将 $U_q$ 配对成 $\varphi(q)/2$ 对共轭对称窗口能量，无漏无重。
+     4. 整数乘法 `H*inv` $\le 256 \cdot 32768 = 2^{23} \ll \mathrm{INT\_MAX}$，无溢出。
+4. **单位均值传递性自检（`:48, 72-78`）【源码】**：
+   - `r.unit_mean += 2 * energy / units.size()` 累计 $\frac{1}{\varphi(q)}\sum_{a\in U_q} C_q^{\text{win}}(a)$。
+   - 第 73–77 行利用 $U_q$ 乘法传递性（对每个 $(h,q)=1$，$\pm h\cdot\mathrm{inv}\bmod q$ 各自跑遍 $U_q$ 一次），独立计算 $\frac{2\#\{H\le h<2H:(h,q)=1\}}{\varphi(q)} \sum_{v\in U_q} |E_q^0(v)|^2$ 并以相对容差 `1e-9` 断言，数学上精确无误。
+5. **交叉项、绝对包络与远项位移（`:51-71`）【源码】**：
+   - `far = (B + 2*q - 1) / (2*q) = \lceil B/(2q) \rceil`，因而对 $s \equiv s' \pmod q$，$|s - s'| \ge \mathrm{far}\cdot q \iff |s - s'| \ge B/2$（精确匹配 `main-shell-core.md:17`）。`B + 2*q - 1 <= 2^{23}+2^{17}` 无溢出。
+   - `first = (j - B%q + q) % q` $\in [0, q-1]$ 满足 $(B+\mathrm{first})\equiv j\pmod q$；循环 `n = first + far*q; n < B; n += q` 下 `n - far*q >= first >= 0` 且 `< B`，绝不越界；因子 `2*std::real(b[n]*std::conj(prefix))` 与 `2*magnitude[n]*abs_prefix` 精确统计所有有序对 $(s, s')$（$s \ne s'$）。
+   - **中心化 vs 未中心化口径（`:58-60` vs `:49`）**：`r.peak` 极大化并记录的是**中心化**能量 $\sum |E_q^0|^2$，而 `r.diagonal + r.signed_pairs = sum |fold[j]|^2` 与 `r.absolute_pairs` 记录的是**同一选定 `best` 上的未中心化分解**（已在 `main-shell-core.md:17,30` 明确说明，`Q=16384, j=0` 相差 `-9.06`，见 `folded-residue-maxls.md:137`）。
+
+   - `Q=256, j=0`: `peak_mean = 322.3874` (`322.39`)、`peak/unit = 1.7245` (`1.724`)、`diag = 247.3519` (`247.35`)、`signed = 79.3995` (`79.40`)、`signed/abs = 34.9077%` (`34.91%`)、`far_signed/far_abs = 28.7225%` (`28.72%`)。
+   - `Q=256, j=1`: `316.2586` (`316.26`)、`1.6841` (`1.684`)、`249.9846` (`249.98`)、`69.9963` (`70.00`)、`30.5225%` (`30.52%`)、`14.7027%` (`14.70%`)。
+   - `Q=1024, j=0`: `1274.5563` (`1,274.56`)、`1.7809` (`1.781`)、`964.1496` (`964.15`)、`309.4990` (`309.50`)、`28.5075%` (`28.51%`)、`25.1451%` (`25.15%`)。
+   - `Q=1024, j=1`: `1257.1795` (`1,257.18`)、`1.7545` (`1.755`)、`969.8547` (`969.85`)、`286.7751` (`286.78`)、`26.2723%` (`26.27%`)、`16.3019%` (`16.30%`)。
+   - `Q=4096, j=0`: `6968.1575` (`6,968.16`)、`1.6018` (`1.602`)、`5002.4587` (`5,002.46`)、`1968.7127` (`1,968.71`)、`15.5850%` (`15.58%`)、`15.0018%` (`15.00%`)。
+   - `Q=4096, j=1`: `6826.5104` (`6,826.51`)、`1.5684` (`1.568`)、`5043.5616` (`5,043.56`)、`1784.7783` (`1,784.78`)、`13.9568%` (`13.96%`)、`8.6061%` (`8.61%`)。
+
+---
+
+## 3. `mobius-peak-phase.cpp` (`:1-107`) 逐行核查
+
+1. **输入校验与维度约定（`:68-96`）【源码】**：
+   - 读取由 `main-shell-max-scan.cpp --rows` 生成的 CSV，校验严格表头 `"Q,j,q,a,peak_sq,unit_mean_sq"`（读入前 5 列，忽略第 6 列 `unit_mean_sq`）。
+   - 要求 $M=\sqrt{Q}$ 为偶数、$Q\in[256, 65536]$（注：未限制 $Q$ 必须为 $4^j$，比 `main-shell-max-scan.cpp` 略宽）、全壳行数 `rows.size() == Q/2`、无重复 `q in (Q/2, Q]` 及 `(row.a, row.q) == 1`。
+2. **`ℓ`-核直接 DFT 与按 `gcd(q,k)` 轨道精确中心化（`:25-42`）【源码】**：
+   - `root[k] = exp(+2π i k / q)` 与 `main-shell-max-scan.cpp:41` 的 FFTW `+1`（backward DFT）符号一致。
+   - $L = M/2 = \sqrt{Q}/2$，$2L = \sqrt{Q} < Q/2 < q$，故 `0 < l < q`，第 33–34 行 `k += l; if (k >= q) k -= q;` 无环绕错误。
+   - 第 37–42 行以 `orbit[k] = std::gcd(q, k)` 分组减去群均值。因 $u \in U_q$ 乘法在商映射 $(\mathbb{Z}/q\mathbb{Z})^\times \twoheadrightarrow (\mathbb{Z}/(q/g)\mathbb{Z})^\times$ 下等纤维遍历所有 $\gcd(q,k)=g$ 的剩余类，该操作对素模与合数模精确实现 $W_t(k/q) - \mathbb{E}_{u\in U_q}W_t(uk/q)$；且 `sums`/`counts` 长度为 `q+1`，保证了 `k=0`（`orbit[0]=q`）合法索引并置零 `W[0]=0`。
+3. **重分组 `R^0_{q,d}(a)` 构造与四项输出统计（`:43-66, 101-105`）【源码】【严】**：
+   - 第 45–56 行利用 $(dp/B)^{it} = (d/D)^{it}(p/M)^{it}$，以 `long long` 计算 `(row.a * p) % q` 与 `(D * increment) % q` 防 `int` 溢出（`32768 * 65535` 逼近 `INT_MAX`），保留 `d*p < 2*B` 输出截口，令 `coefficient[d-D]` 精确等于 `balanced-gamma-clipped.md:5-7` 的 $R^0_{q,d}(a)$，乘以 $(d/D)^{it}$ 得 $z_d$。
+   - 第 63–64 行交叉断言 `|value - row.square| <= 1e-8 * (1 + row.square)` 检验与 `main-shell-max-scan` 的 FFTW 结果一致。
+   - 仅在 `atoms.mu[d] != 0`（无平方因子 $d \in [D, 2D)$）上定义四项输出：
+     - `mean_peak_sq`：$N^{-1}\sum_q |D_q^0(a_q^*)|^2$；
+     - `mean_null_sq`：$N^{-1}\sum_q \sum_{\mu^2(d)=1} |z_d|^2$（固定 $a_q^*$ 下独立 Rademacher 符号 $\epsilon_d\in\{\pm 1\}$ 的二阶矩）；
+     - `mean_abs_sq`：$N^{-1}\sum_q (\sum_{\mu^2(d)=1}|z_d|)^2$（无符号抵消绝对上包络平方）；
+     - `peak_fourth_over_independent_sites_null`（`:65, 105`）：分母 `null_fourth_sites` 为 `2*diagonal^2 + |complex_second|^2 - 2*fourth_single`。展开复数 $S(\epsilon)=\sum_{\mu^2(d)=1}\epsilon_d z_d$ 对独立 $\epsilon_d\in\{\pm 1\}$ 的四阶矩：
+       $$\mathbb{E}_\epsilon[|S(\epsilon)|^4] = \sum_d |z_d|^4 + 2\sum_{d_1\ne d_2}|z_{d_1}|^2|z_{d_2}|^2 + \sum_{d_1\ne d_2}z_{d_1}^2\overline{z_{d_2}}^2 = 2\Big(\sum|z_d|^2\Big)^2 + \Big|\sum z_d^2\Big|^2 - 2\sum|z_d|^4,$$
+       **常数与符号完全精确**【严】。累计量使用 `long double`，无溢出风险。
+4. **`Q=256, 1024` 实测数据（搭配 `main-shell-max-scan --rows`）【实测】**：
+   - `Q=256, j=0` (`128` 模): `mean_peak_sq = 49,255.60`, `mean_null_sq = 11,472.04`, `mean_abs_sq = 500,041.18`, `peak_fourth / null_fourth = 10.1016`（所有 128 模通过 `1e-8` 断言）。
+   - `Q=256, j=1` (`128` 模): `mean_peak_sq = 58,907.89`, `mean_null_sq = 12,301.08`, `mean_abs_sq = 538,706.40`, `peak_fourth / null_fourth = 12.4618`。
+   - `Q=1024, j=0` (`512` 模): `mean_peak_sq = 1,021,994.36`, `mean_null_sq = 170,945.97`, `mean_abs_sq = 19,512,856.69`, `peak_fourth / null_fourth = 18.8373`。
+   - `Q=1024, j=1` (`512` 模): `mean_peak_sq = 1,160,346.60`, `mean_null_sq = 174,793.07`, `mean_abs_sq = 19,819,010.30`, `peak_fourth / null_fourth = 23.0827`。
+
+---
+
+## 4. 与 `README.md:31-34`、`main-shell-core.md`、`physical-shell-scan.md`、`critical-shift-window.md` 的一致性核对
+
+1. **【关键差异 1】`mobius-peak-phase.cpp` 实验完全未被任何 Markdown 文档汇报**【源码】【实测】：
+   - 全库 grep 确认，`other-notes/` 与 `../runs/` 中**没有任何一篇 `.md` 文件**（包括 `README.md:31-34`、`main-shell-core.md`、`physical-shell-scan.md`、`balanced-gamma-clipped.md`、`balanced-column-flat-spectrum.md`）引用过 `mobius-peak-phase.cpp` 或汇报其 4 个输出指标（`mean_peak_sq`, `mean_null_sq`, `mean_abs_sq`, `peak_fourth_over_independent_sites_null`）。
+2. **【关键差异 2】`mobius-peak-phase.cpp` 的“峰相位统计口径”含事后选择偏置（Post-Selection Bias），与 `main-shell-core.md` / `balanced-multiplicative-input.md` 不可混用**【严】【推】：
+   - `main-shell-core.md:53-62`（`main-shell-max-scan.cpp`）以真实 $\mu$ 下全单位平均 `mean_unit_sq` 为分母；`balanced-multiplicative-input.md:5-15` 的理论零假设是**先抽独立随机相位 $Z_p$，再允许逐模取 $\max_{a\in U_q}$**。
+   - 而 `mobius-peak-phase.cpp` 读入的 `row.a` $= a_q^*$ 是**已经针对真实 $\mu(d)$ 在 $\varphi(q)$ 个单位上极大化后的选定分子**，随即**冻结 `a_q*`** 计算随机符号 $\epsilon_d$ 下的二阶/四阶期望（`mean_null_sq` 与 `null_fourth_sites`）。
+   - **定量后果**：即使 $\mu(d)$ 完全表现得像独立随机符号，因 $a_q^*$ 经过约 $\varphi(q)$ 次（$j=0$ 时因共轭对称约 $\varphi(q)/2$ 次）抽样取极值，极值放大因子 $\sim \log \varphi(q)$ 使 `mean_peak_sq / mean_null_sq` 达 `4.29–5.98`，并使 `peak_fourth / null_fourth` 机械性地按 $\sim \frac{1}{2}(\text{peak}/\text{unit\_mean})^2$ 增长至 `10.10–23.08`（且 $j=1$ 无共轭折半，因而显著高于 $j=0$）。故 **`peak_fourth_over_independent_sites_null > 1` 不可当作 $\mu$ 存在超随机相位共谋的证据**。
+   - **该程序的真正有效诊断**：① `mean_null_sq`（`11,472` / `170,946`）紧贴 `mean_unit_sq`（`10,998` / `175,822`），表明极大化分子 $a_q^*$ 并非靠列 $\ell^2$ 能量暴涨取胜（排除 `balanced-gamma-signed-obstruction.md` 式单列尖峰主导）；② `mean_abs_sq`（`500,041` / `19,512,857`）仍远大于 `mean_peak_sq`，证实即使在峰分子 $a_q^*$ 上 $\mu(d)$ 仍保留大幅正负抵消。
+3. **【差异 3】`README.md:33` 对 `physical-shell-scan.md` 的尺度汇总滞后，且需区分“逐模平均”与“整壳求和”归一化**【源码】：
+   - `README.md:33` 称“主壳物理四阶已对明确的光滑权在 $Q=256,1024$ 直接积分”，而 `physical-shell-scan.md:50-59` 已包含 **$Q=4096$** 的 64/72 阶结果（$I_4 = 10946516103263.781$，$I_4/Q^{19/4}=0.0000759567$，72 阶数学求积误差上界 `2.07e-12` 经独立复算准确）及 $R \in \{64, 181, 512\}$ 的 Farey 父分母占比；`README.md:33` 漏列 `4096`。
+   - `core-window-scan.cpp`、`main-shell-max-scan.cpp` 与 `mobius-peak-phase.cpp` 均取**半壳算术平均** $(2/Q)\sum_{Q/2<q\le Q}$（与 `main-shell-core.md:9,51` 一致），而 `physical-shell-scan.cpp` / `physical-shell-scan.md:9` 计算**不除 $Q/2$ 的整壳总和** $I_4$ 并以 $Q^{19/4}$ 归一。
+4. **【差异 4】`critical-shift-window.md` (`:1-93`) 的定位与 1/8 兼容性核验**【严】：
+   - 该页讨论的是 **Type (a) 平衡单 Möbius 块**（$A\asymp B=Q$，锐短窗 $I\subset[Q,2Q)$ 宽 $W\asymp Q^{1-c/2}$，小参数 $c=.024, d=3\delta=.048$），属于 `README.md:79` 的理论线，**与 `main-shell-core.md` / `core-window-scan.cpp` / `mobius-peak-phase.cpp` 的三原子 (b) 块无关，无配套 C++ 源码或数值表**。
+   - 其纸面推导全部严密：式 (1)–(5) 通过长 $S=\lfloor W/(8J)\rfloor$ 与角窗 $\Delta=a_0/(AJ)$ 避开锐窗端点求导并强迫常数比例长移位 $l_i,l_0\asymp W$；式 (6) 给出 $b_*\ge Q^{2-d} \implies \sum D_q(l_0)\gg_C Q^{3-c-d}=Q^{2.928}$、$\gg_C Q^{1.928}$ 个桶各含 $\gg_C Q^{.940}$ 个源；GRH 投影与谐波表预算阈值分别为 $k\le Q^{.392-\kappa}$、$K\le Q^{.404-\kappa}$（`:80-82`）；合数模互素见证仅损 $O((\log\log Q)^2)$（`:91-93`）。但其 (2) 与 (:91) 均显式依赖原资格 (i) 与 $h = .096 < 1$（`:18` 需 $c + O(e) < 1 - h$），无法直接移植到 $h \ge 1$ 的 $\delta_M = 1/8$ 目标。

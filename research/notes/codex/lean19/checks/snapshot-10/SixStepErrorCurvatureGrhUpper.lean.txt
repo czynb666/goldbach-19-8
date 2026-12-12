@@ -1,0 +1,2183 @@
+import Mathlib
+import Conjectures.Goldbach.GrhGoldbachExceptionDensity
+import Conjectures.Goldbach.KcDeviationGridMeanSquare.Lemma5Grid
+
+namespace SixStepCurvatureBP
+
+/-- prime log weight, as in the frozen statement -/
+noncomputable def w : ℕ → ℝ := fun p => if p.Prime then Real.log (p : ℝ) else 0
+
+/-- weighted Goldbach count -/
+noncomputable def R : ℕ → ℝ := fun n =>
+  ∑ p ∈ Finset.range (n + 1), w p * w (n - p)
+
+/-- truncated singular series -/
+noncomputable def S : ℕ → ℕ → ℝ := fun X n =>
+  2 * ∏ q ∈ (Finset.Icc 3 (2 * X + 6)).filter Nat.Prime,
+    if q ∣ n then (q : ℝ) / ((q : ℝ) - 1)
+    else 1 - 1 / ((q : ℝ) - 1) ^ 2
+
+/-- Goldbach error -/
+noncomputable def E : ℕ → ℕ → ℝ := fun X n => R n - (n : ℝ) * S X n
+
+/-- GRH hypothesis, verbatim from the frozen statement -/
+def GRH : Prop :=
+  ∀ (q : ℕ) [NeZero q] (χ : DirichletCharacter ℂ q) (z : ℂ),
+    0 < z.re → z.re < 1 → χ.LFunction z = 0 → z.re = 1 / 2
+
+open GoldbachDensity GoldbachDensityCircle GoldbachDensityTransfer
+
+/-- major arc denominator cutoff at scale Y, about sqrt Y / 2 -/
+def cutQ (Y : ℕ) : ℕ := Nat.sqrt Y / 2
+
+-- S2a and S2c, from M8D-2 (W/S2ac/draft.lean)
+
+/-! ## S2a helpers -/
+
+/-- non-prime part of the von Mangoldt function -/
+noncomputable def s2ac_np (k : ℕ) : ℝ := if k.Prime then 0 else ArithmeticFunction.vonMangoldt k
+
+theorem s2ac_np_nonneg (k : ℕ) : 0 ≤ s2ac_np k := by
+  simp only [s2ac_np]
+  split_ifs
+  · exact le_rfl
+  · exact ArithmeticFunction.vonMangoldt_nonneg
+
+theorem s2ac_w_nonneg (k : ℕ) : 0 ≤ w k := by
+  simp only [w]
+  split_ifs with h
+  · exact Real.log_nonneg (by exact_mod_cast h.one_lt.le)
+  · exact le_rfl
+
+theorem s2ac_vm_split (k : ℕ) : ArithmeticFunction.vonMangoldt k = w k + s2ac_np k := by
+  simp only [w, s2ac_np]
+  split_ifs with h
+  · rw [ArithmeticFunction.vonMangoldt_apply_prime h, add_zero]
+  · rw [zero_add]
+
+theorem s2ac_w_le_log {k n : ℕ} (hn : 1 ≤ n) (hk : k ≤ n) : w k ≤ Real.log (n : ℝ) := by
+  simp only [w]
+  split_ifs with h
+  · exact Real.log_le_log (by exact_mod_cast h.pos) (by exact_mod_cast hk)
+  · exact Real.log_nonneg (by exact_mod_cast hn)
+
+theorem s2ac_vm_le_log {k n : ℕ} (hn : 1 ≤ n) (hk : k ≤ n) :
+    ArithmeticFunction.vonMangoldt k ≤ Real.log (n : ℝ) := by
+  rcases eq_or_ne k 0 with rfl | hk0
+  · simpa using Real.log_nonneg (by exact_mod_cast hn : (1 : ℝ) ≤ n)
+  exact ArithmeticFunction.vonMangoldt_le_log.trans
+    (Real.log_le_log (by exact_mod_cast Nat.pos_of_ne_zero hk0) (by exact_mod_cast hk))
+
+theorem s2ac_point {n k : ℕ} (hn : 1 ≤ n) (hk : k ≤ n) :
+    0 ≤ ArithmeticFunction.vonMangoldt k * ArithmeticFunction.vonMangoldt (n - k) - w k * w (n - k) ∧
+    ArithmeticFunction.vonMangoldt k * ArithmeticFunction.vonMangoldt (n - k) - w k * w (n - k) ≤
+      s2ac_np k * Real.log (n : ℝ) + s2ac_np (n - k) * Real.log (n : ℝ) := by
+  have e : ArithmeticFunction.vonMangoldt k * ArithmeticFunction.vonMangoldt (n - k) - w k * w (n - k)
+      = s2ac_np k * ArithmeticFunction.vonMangoldt (n - k) + w k * s2ac_np (n - k) := by
+    rw [s2ac_vm_split k, s2ac_vm_split (n - k)]
+    ring
+  rw [e]
+  have h1 := s2ac_np_nonneg k
+  have h2 := s2ac_np_nonneg (n - k)
+  have h3 : 0 ≤ ArithmeticFunction.vonMangoldt (n - k) := ArithmeticFunction.vonMangoldt_nonneg
+  have h4 := s2ac_w_nonneg k
+  have h5 := s2ac_vm_le_log (k := n - k) hn (Nat.sub_le n k)
+  have h6 := s2ac_w_le_log hn hk
+  refine ⟨add_nonneg (mul_nonneg h1 h3) (mul_nonneg h4 h2), ?_⟩
+  have h7 := mul_le_mul_of_nonneg_left h5 h1
+  have h8 := mul_le_mul_of_nonneg_right h6 h2
+  linarith
+
+theorem s2ac_np_sum (n : ℕ) :
+    ∑ k ∈ Finset.range (n + 1), s2ac_np k = Chebyshev.psi n - Chebyshev.theta n := by
+  rw [Chebyshev.psi_sub_theta_eq_sum_not_prime, Nat.floor_natCast, Finset.sum_filter]
+  have hset : Finset.range (n + 1) = insert 0 (Finset.Ioc 0 n) := by
+    ext k
+    simp
+  rw [hset, Finset.sum_insert (by simp)]
+  simp only [s2ac_np, Nat.not_prime_zero, ite_false, ArithmeticFunction.map_zero, zero_add]
+  apply Finset.sum_congr rfl
+  intro k _
+  by_cases h : k.Prime <;> simp [h]
+
+/-- S2a: prime log weights versus von Mangoldt weights -/
+theorem R_sub_mangoldt : ∃ K : ℝ, 0 < K ∧ ∀ n : ℕ, 1 ≤ n →
+    |R n - mangoldtConvolution n| ≤ K * Real.sqrt (n : ℝ) * Real.log (n : ℝ) := by
+  obtain ⟨K₀, hK₀⟩ := Chebyshev.psi_sub_theta_le_mul_sqrt
+  refine ⟨2 * max K₀ 1, mul_pos two_pos (lt_of_lt_of_le one_pos (le_max_right _ _)), ?_⟩
+  intro n hn
+  have hlog : 0 ≤ Real.log (n : ℝ) := Real.log_nonneg (by exact_mod_cast hn)
+  have hdiff : mangoldtConvolution n - R n = ∑ k ∈ Finset.range (n + 1),
+      (ArithmeticFunction.vonMangoldt k * ArithmeticFunction.vonMangoldt (n - k) - w k * w (n - k)) := by
+    simp only [mangoldtConvolution, R]
+    rw [Finset.sum_sub_distrib]
+  have href : (∑ k ∈ Finset.range (n + 1), s2ac_np (n - k)) = ∑ k ∈ Finset.range (n + 1), s2ac_np k := by
+    simpa using Finset.sum_range_reflect s2ac_np (n + 1)
+  have hlo : 0 ≤ mangoldtConvolution n - R n := by
+    rw [hdiff]
+    apply Finset.sum_nonneg
+    intro k hk
+    exact (s2ac_point hn (Nat.le_of_lt_succ (Finset.mem_range.mp hk))).1
+  have hhi : mangoldtConvolution n - R n ≤
+      2 * (Chebyshev.psi n - Chebyshev.theta n) * Real.log (n : ℝ) := by
+    rw [hdiff]
+    calc _ ≤ ∑ k ∈ Finset.range (n + 1),
+          (s2ac_np k * Real.log (n : ℝ) + s2ac_np (n - k) * Real.log (n : ℝ)) :=
+          Finset.sum_le_sum (fun k hk => (s2ac_point hn (Nat.le_of_lt_succ (Finset.mem_range.mp hk))).2)
+      _ = _ := by
+          rw [Finset.sum_add_distrib, ← Finset.sum_mul, ← Finset.sum_mul, href, s2ac_np_sum]
+          ring
+  have hps : Chebyshev.psi n - Chebyshev.theta n ≤ max K₀ 1 * Real.sqrt (n : ℝ) :=
+    (hK₀ n).trans (mul_le_mul_of_nonneg_right (le_max_left _ _) (Real.sqrt_nonneg _))
+  rw [abs_sub_comm, abs_of_nonneg hlo]
+  calc _ ≤ 2 * (Chebyshev.psi n - Chebyshev.theta n) * Real.log (n : ℝ) := hhi
+    _ ≤ 2 * (max K₀ 1 * Real.sqrt (n : ℝ)) * Real.log (n : ℝ) :=
+        mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left hps (by norm_num)) hlog
+    _ = _ := by ring
+
+/-! ## S2c-v -/
+
+theorem s2ac_primesThrough_eq (N : ℕ) (hN : 2 ≤ N) :
+    primesThrough N = insert 2 ((Finset.Icc 3 N).filter Nat.Prime) := by
+  ext p
+  simp only [primesThrough, Finset.mem_filter, Finset.mem_range, Finset.mem_insert, Finset.mem_Icc]
+  constructor
+  · rintro ⟨h1, h2⟩
+    rcases eq_or_ne p 2 with h | h
+    · exact Or.inl h
+    · have h3 := h2.two_le
+      exact Or.inr ⟨⟨by omega, by omega⟩, h2⟩
+  · rintro (h | ⟨⟨h1, h2⟩, h3⟩)
+    · subst h
+      exact ⟨by omega, Nat.prime_two⟩
+    · exact ⟨by omega, h3⟩
+
+/-- S2c-v: the frozen truncated singular series is the full Euler product up to 2X+6 -/
+theorem S_eq_euler (X m : ℕ) (hm : Even m) :
+    S X m = ∏ p ∈ primesThrough (2 * X + 6), (1 + localTerm m p) := by
+  have h2 : 1 + localTerm m 2 = 2 := by
+    rw [localTerm, ite_eq_left (even_iff_two_dvd.mp hm)]
+    norm_num
+  have hnot : (2 : ℕ) ∉ (Finset.Icc 3 (2 * X + 6)).filter Nat.Prime := by
+    simp
+  rw [s2ac_primesThrough_eq (2 * X + 6) (by omega), Finset.prod_insert hnot, h2]
+  simp only [S]
+  congr 1
+  apply Finset.prod_congr rfl
+  intro q hq
+  have hq3 : 3 ≤ q := (Finset.mem_Icc.mp (Finset.mem_filter.mp hq).1).1
+  have hq1 : (q : ℝ) - 1 ≠ 0 := by
+    have : (3 : ℝ) ≤ q := by exact_mod_cast hq3
+    linarith
+  by_cases h : q ∣ m
+  · rw [ite_eq_left h, localTerm, ite_eq_left h]
+    field_simp
+    ring
+  · rw [ite_eq_right h, localTerm, ite_eq_right h]
+    ring
+
+/-! ## S2c-iv -/
+
+section S2d
+-- S2d, from M8D-1 (W/S2d/draft.lean)
+
+open MeasureTheory AddCircle
+
+instance : Fact (0 < (1:ℝ)) := ⟨zero_lt_one⟩
+
+/-- S2d-i: the cutoff is of size sqrt Y -/
+theorem cutQ_lower (Y : ℕ) (hY : 256 ≤ Y) :
+    0 < cutQ Y ∧ Real.sqrt (Y : ℝ) ≤ 4 * (cutQ Y : ℝ) := by
+  have hM : 16 ≤ Nat.sqrt Y := Nat.le_sqrt.mpr (by omega)
+  have hQ : Nat.sqrt Y + 1 ≤ 4 * cutQ Y := by unfold cutQ; omega
+  refine ⟨by unfold cutQ; omega, ?_⟩
+  have h1 : Real.sqrt (Y : ℝ) ≤ (Nat.sqrt Y : ℝ) + 1 := Real.real_sqrt_le_nat_sqrt_succ
+  have h2 : ((Nat.sqrt Y + 1 : ℕ) : ℝ) ≤ ((4 * cutQ Y : ℕ) : ℝ) := Nat.cast_le.mpr hQ
+  push_cast at h2
+  linarith
+
+/-- the arc cutoffs M = Nat.sqrt Y and Q = cutQ Y satisfy the circle method side conditions -/
+theorem s2d_cut (Y : ℕ) (hY : 256 ≤ Y) :
+    0 < cutQ Y ∧ cutQ Y ≤ Nat.sqrt Y ∧ ((Nat.sqrt Y : ℕ) : ℝ) ≤ Real.sqrt (Y : ℝ) ∧
+    2 * (cutQ Y : ℝ) * (cutQ Y : ℝ) < (Y : ℝ) ∧
+    1 / ((Nat.sqrt Y : ℝ) + 1) ≤ 2 / Real.sqrt (Y : ℝ) ∧
+    (cutQ Y : ℝ) / (Y : ℝ) ≤ 2 / Real.sqrt (Y : ℝ) ∧
+    (Y : ℝ) / (cutQ Y : ℝ) ≤ (Y : ℝ) ^ (3/4:ℝ) := by
+  obtain ⟨hQ0, hQs⟩ := cutQ_lower Y hY
+  have hQM : cutQ Y ≤ Nat.sqrt Y := Nat.div_le_self _ _
+  have hMs : ((Nat.sqrt Y : ℕ) : ℝ) ≤ Real.sqrt (Y : ℝ) := Real.nat_sqrt_le_real_sqrt
+  have hYr : (256:ℝ) ≤ Y := by exact_mod_cast hY
+  have hYp : (0:ℝ) < Y := by linarith
+  have hsM : Real.sqrt (Y : ℝ) < (Nat.sqrt Y : ℝ) + 1 := Real.real_sqrt_lt_nat_sqrt_succ
+  have hQ2 : 2 * (cutQ Y : ℝ) ≤ Real.sqrt (Y : ℝ) := by
+    have h : 2 * cutQ Y ≤ Nat.sqrt Y := by unfold cutQ; omega
+    have h' : ((2 * cutQ Y : ℕ) : ℝ) ≤ (Nat.sqrt Y : ℝ) := Nat.cast_le.mpr h
+    push_cast at h'
+    linarith
+  have hQle : (cutQ Y : ℝ) ≤ Real.sqrt (Y : ℝ) := (Nat.cast_le.mpr hQM).trans hMs
+  have hQpos : (0:ℝ) < cutQ Y := by exact_mod_cast hQ0
+  obtain ⟨s, hs⟩ : ∃ s, s = Real.sqrt (Y : ℝ) := ⟨_, rfl⟩
+  rw [← hs] at hMs hsM hQ2 hQle hQs ⊢
+  have hs2 : s ^ 2 = Y := by rw [hs]; exact Real.sq_sqrt hYp.le
+  have hs0 : 0 < s := by rw [hs]; exact Real.sqrt_pos.mpr hYp
+  have hs16 : 16 ≤ s := by nlinarith
+  refine ⟨hQ0, hQM, hMs, ?_, ?_, ?_, ?_⟩
+  · nlinarith [mul_le_mul_of_nonneg_left hQ2 hs0.le, mul_le_mul_of_nonneg_right hQ2 hQpos.le]
+  · rw [div_le_div_iff₀ (by positivity) hs0]
+    linarith
+  · rw [div_le_div_iff₀ hYp hs0]
+    nlinarith [mul_le_mul_of_nonneg_right hQle hs0.le]
+  · have hxPow : (Y : ℝ) / Real.sqrt s = (Y : ℝ) ^ (3/4:ℝ) := by
+      have htPow : Real.sqrt s = (Y : ℝ) ^ (1/4:ℝ) := by
+        rw [hs, Real.sqrt_eq_rpow, Real.sqrt_eq_rpow, ← Real.rpow_mul hYp.le]
+        norm_num
+      rw [htPow, show (3/4:ℝ) = 1 - 1/4 by norm_num, Real.rpow_sub hYp, Real.rpow_one]
+    rw [← hxPow]
+    have ht0 : 0 < Real.sqrt s := Real.sqrt_pos.mpr hs0
+    have ht2 : Real.sqrt s ^ 2 = s := Real.sq_sqrt hs0.le
+    have ht4 : 4 ≤ Real.sqrt s := by nlinarith
+    apply div_le_div_of_nonneg_left hYp.le ht0
+    nlinarith [mul_le_mul_of_nonneg_right ht4 ht0.le]
+
+end S2d
+
+/-- S2e: pointwise splitting of the error at scale Y = 2X+6 -/
+theorem E_pointwise (X m : ℕ) (hm : m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter
+      (fun m => Even m ∧ ¬ 3 ∣ m)) (hX : 12 ≤ X) :
+    |E X m| ≤ Real.exp 1 * (|R m - mangoldtConvolution m| +
+      ‖((Real.exp (-(m : ℝ) / ((2 * X + 6 : ℕ) : ℝ)) * mangoldtConvolution m : ℝ) : ℂ) -
+          majorArcCoefficient ((2 * X + 6 : ℕ) : ℝ) (cutQ (2 * X + 6)) m‖ +
+      ‖majorArcCoefficient ((2 * X + 6 : ℕ) : ℝ) (cutQ (2 * X + 6)) m -
+          ((truncatedSingular m (cutQ (2 * X + 6)) *
+            (m * Real.exp (-(m : ℝ) / ((2 * X + 6 : ℕ) : ℝ))) : ℝ) : ℂ)‖ +
+      (m : ℝ) * |(∏ p ∈ primesThrough (cutQ (2 * X + 6)), (1 + localTerm m p)) -
+          truncatedSingular m (cutQ (2 * X + 6))| +
+      (m : ℝ) * |(∏ p ∈ primesThrough (cutQ (2 * X + 6)), (1 + localTerm m p)) -
+          ∏ p ∈ primesThrough (2 * X + 6), (1 + localTerm m p)|) := by
+  have hmem := Finset.mem_filter.mp hm
+  have hmIcc := Finset.mem_Icc.mp hmem.1
+  have hS : S X m = ∏ p ∈ primesThrough (2 * X + 6), (1 + localTerm m p) :=
+    S_eq_euler X m hmem.2.1
+  set y : ℝ := ((2 * X + 6 : ℕ) : ℝ) with hy
+  set Q := cutQ (2 * X + 6) with hQ
+  set g := Real.exp (-(m : ℝ) / y) with hg
+  set L := mangoldtConvolution m with hL
+  set mAC := majorArcCoefficient y Q m with hmAC
+  set tS := truncatedSingular m Q with htS
+  set PQ := ∏ p ∈ primesThrough Q, (1 + localTerm m p) with hPQ
+  set PY := ∏ p ∈ primesThrough (2 * X + 6), (1 + localTerm m p) with hPY
+  have hE : E X m = R m - (m : ℝ) * PY := by rw [← hS]; rfl
+  have hypos : 0 < y := by rw [hy]; positivity
+  have hmy : (m : ℝ) ≤ y := by rw [hy]; exact_mod_cast hmIcc.2
+  have hgpos : 0 < g := Real.exp_pos _
+  have hg1 : g ≤ 1 := by
+    rw [hg, Real.exp_le_one_iff, neg_div]
+    exact neg_nonpos.mpr (div_nonneg (Nat.cast_nonneg _) hypos.le)
+  have hginv : 1 ≤ Real.exp 1 * g := by
+    have hmy1 : (m : ℝ) / y ≤ 1 := (div_le_one hypos).mpr hmy
+    rw [hg, ← Real.exp_add]
+    apply Real.one_le_exp
+    rw [neg_div]
+    linarith
+  have hid : g * E X m = g * (R m - L) + (g * L - tS * (m * g)) + (m * g) * (tS - PQ) +
+      (m * g) * (PQ - PY) := by
+    rw [hE]; ring
+  have hc : |g * L - tS * (m * g)| ≤ ‖((g * L : ℝ) : ℂ) - mAC‖ +
+      ‖mAC - ((tS * (m * g) : ℝ) : ℂ)‖ := by
+    have h := norm_sub_le_norm_sub_add_norm_sub ((g * L : ℝ) : ℂ) mAC ((tS * (m * g) : ℝ) : ℂ)
+    rwa [← Complex.ofReal_sub, Complex.norm_real, Real.norm_eq_abs] at h
+  have hmg : 0 ≤ (m : ℝ) * g := mul_nonneg (Nat.cast_nonneg _) hgpos.le
+  have hmg1 : (m : ℝ) * g ≤ m := mul_le_of_le_one_right (Nat.cast_nonneg _) hg1
+  have h1 : |g * (R m - L)| ≤ |R m - L| := by
+    rw [abs_mul, abs_of_pos hgpos]
+    exact mul_le_of_le_one_left (abs_nonneg _) hg1
+  have h3 : |(m * g) * (tS - PQ)| ≤ (m : ℝ) * |PQ - tS| := by
+    rw [abs_mul, abs_of_nonneg hmg, abs_sub_comm]
+    exact mul_le_mul_of_nonneg_right hmg1 (abs_nonneg _)
+  have h4 : |(m * g) * (PQ - PY)| ≤ (m : ℝ) * |PQ - PY| := by
+    rw [abs_mul, abs_of_nonneg hmg]
+    exact mul_le_mul_of_nonneg_right hmg1 (abs_nonneg _)
+  have key : |g * E X m| ≤ |R m - L| + ‖((g * L : ℝ) : ℂ) - mAC‖ +
+      ‖mAC - ((tS * (m * g) : ℝ) : ℂ)‖ + (m : ℝ) * |PQ - tS| + (m : ℝ) * |PQ - PY| := by
+    obtain ⟨a1, b1⟩ := abs_le.mp h1
+    obtain ⟨a2, b2⟩ := abs_le.mp hc
+    obtain ⟨a3, b3⟩ := abs_le.mp h3
+    obtain ⟨a4, b4⟩ := abs_le.mp h4
+    rw [hid, abs_le]
+    constructor <;> linarith
+  have habs : |g * E X m| = g * |E X m| := by rw [abs_mul, abs_of_pos hgpos]
+  calc |E X m| ≤ (Real.exp 1 * g) * |E X m| := le_mul_of_one_le_left (abs_nonneg _) hginv
+    _ = Real.exp 1 * |g * E X m| := by rw [habs]; ring
+    _ ≤ _ := mul_le_mul_of_nonneg_left key (Real.exp_pos 1).le
+
+/-- elementary square bound -/
+theorem sq_add_le_two (e a c u : ℝ) :
+    (e * (a + c * u)) * (e * (a + c * u)) ≤ 2 * e ^ 2 * (a ^ 2 + c ^ 2 * u ^ 2) := by
+  nlinarith [mul_nonneg (sq_nonneg e) (sq_nonneg (a - c * u))]
+
+/-! ## W2: conditional reduction of CORE to a circle method sup hypothesis -/
+
+/-- local divisor weight: product over prime divisors of (2p-1)/(p-1) -/
+noncomputable def gw (n : ℕ) : ℝ := ∏ p ∈ n.primeFactors, ((2 * (p : ℝ) - 1) / ((p : ℝ) - 1))
+
+/-! ## R1, R2, R3 helpers (M8D-3) -/
+
+/-- telescoping step for the zeta finite sum -/
+theorem r123_step {σ : ℝ} (hσ : 0 < σ) {a : ℝ} (ha : 1 ≤ a) :
+    σ * (a + 1) ^ (-(1 + σ)) ≤ a ^ (-σ) - (a + 1) ^ (-σ) := by
+  have ha0 : 0 < a := by linarith
+  have hb0 : 0 < a + 1 := by linarith
+  have hu : 0 < (a + 1) ^ (-σ) := Real.rpow_pos_of_pos hb0 _
+  have hq : 0 < a / (a + 1) := div_pos ha0 hb0
+  have h1 : (a + 1) ^ (-(1 + σ)) = (a + 1) ^ (-σ) * (a + 1)⁻¹ := by
+    rw [show -(1 + σ) = -σ + (-1) by ring, Real.rpow_add hb0, Real.rpow_neg_one]
+  have h2 : a ^ (-σ) = (a + 1) ^ (-σ) * (a / (a + 1)) ^ (-σ) := by
+    rw [← Real.mul_rpow hb0.le hq.le, mul_div_cancel₀ a hb0.ne']
+  have hlog : Real.log (a / (a + 1)) ≤ a / (a + 1) - 1 := Real.log_le_sub_one_of_pos hq
+  have hfrac : a / (a + 1) - 1 = -(a + 1)⁻¹ := by
+    rw [div_eq_mul_inv]
+    linear_combination mul_inv_cancel₀ hb0.ne'
+  have h3 : 1 + σ * (a + 1)⁻¹ ≤ (a / (a + 1)) ^ (-σ) := by
+    rw [Real.rpow_def_of_pos hq]
+    have he := Real.add_one_le_exp (Real.log (a / (a + 1)) * -σ)
+    have hm : 0 ≤ σ * (-(a + 1)⁻¹ - Real.log (a / (a + 1))) :=
+      mul_nonneg hσ.le (by linarith)
+    nlinarith
+  rw [h1, h2]
+  have h4 := mul_le_mul_of_nonneg_left h3 hu.le
+  nlinarith
+
+/-- finite sums of the shifted zeta series -/
+theorem r123_psum {σ : ℝ} (hσ : 0 < σ) (N : ℕ) :
+    ∑ k ∈ Finset.range (N + 1), ((k : ℝ) + 1) ^ (-(1 + σ)) ≤
+      1 + (1 - ((N : ℝ) + 1) ^ (-σ)) / σ := by
+  induction N with
+  | zero =>
+    rw [Finset.sum_range_one]
+    norm_num
+  | succ N ih =>
+    rw [Finset.sum_range_succ]
+    have hN : (1 : ℝ) ≤ (N : ℝ) + 1 := by
+      have : (0 : ℝ) ≤ N := N.cast_nonneg
+      linarith
+    have hs := r123_step hσ hN
+    push_cast
+    have hB : ((N : ℝ) + 1 + 1) ^ (-(1 + σ)) ≤
+        (((N : ℝ) + 1) ^ (-σ) - ((N : ℝ) + 1 + 1) ^ (-σ)) / σ := by
+      rw [le_div_iff₀ hσ]
+      linarith
+    have he : (1 - ((N : ℝ) + 1) ^ (-σ)) / σ +
+        (((N : ℝ) + 1) ^ (-σ) - ((N : ℝ) + 1 + 1) ^ (-σ)) / σ =
+        (1 - ((N : ℝ) + 1 + 1) ^ (-σ)) / σ := by
+      ring
+    linarith
+
+/-- the zeta finite sums are bounded by 1 + 1 / σ -/
+theorem r123_psum_le {σ : ℝ} (hσ : 0 < σ) (N : ℕ) :
+    ∑ k ∈ Finset.range N, ((k : ℝ) + 1) ^ (-(1 + σ)) ≤ 1 + 1 / σ := by
+  cases N with
+  | zero =>
+    rw [Finset.sum_range_zero]
+    have := one_div_pos.mpr hσ
+    linarith
+  | succ N =>
+    have h := r123_psum hσ N
+    have hA : 0 ≤ ((N : ℝ) + 1) ^ (-σ) / σ :=
+      div_nonneg (Real.rpow_nonneg (by positivity) _) hσ.le
+    have he : (1 - ((N : ℝ) + 1) ^ (-σ)) / σ = 1 / σ - ((N : ℝ) + 1) ^ (-σ) / σ := sub_div _ _ _
+    linarith
+
+/-- R1: Rankin zeta bound for a product over a finite set of primes -/
+theorem rz_prod {σ : ℝ} (hσ : 0 < σ) (T : Finset ℕ) (hT : ∀ p ∈ T, p.Prime) :
+    ∏ p ∈ T, (1 + (p : ℝ) ^ (-(1 + σ))) ≤ 1 + 1 / σ := by
+  have hT0 : ∀ s ∈ T.powerset, ∀ p ∈ s, p.Prime :=
+    fun s hs p hp => hT p (Finset.mem_powerset.mp hs hp)
+  have hcast : ∀ s : Finset ℕ, (∏ p ∈ s, (p : ℝ) ^ (-(1 + σ))) =
+      ((∏ p ∈ s, p : ℕ) : ℝ) ^ (-(1 + σ)) := by
+    intro s
+    induction s using Finset.induction_on with
+    | empty => simp
+    | insert a s ha ih =>
+      rw [Finset.prod_insert ha, Finset.prod_insert ha, ih, Nat.cast_mul,
+        Real.mul_rpow (Nat.cast_nonneg _) (Nat.cast_nonneg _)]
+  set M := ∏ p ∈ T, p with hM
+  have hMpos : 0 < M := Finset.prod_pos (fun p hp => (hT p hp).pos)
+  have hsub : T.powerset.image (fun s => ∏ p ∈ s, p) ⊆ Finset.range (M + 1) := by
+    intro n hn
+    obtain ⟨s, hs, rfl⟩ := Finset.mem_image.mp hn
+    have hd : (∏ p ∈ s, p) ∣ M :=
+      Finset.prod_dvd_prod_of_subset s T (fun q => q) (Finset.mem_powerset.mp hs)
+    have := Nat.le_of_dvd hMpos hd
+    rw [Finset.mem_range]
+    omega
+  have hne : -(1 + σ) ≠ 0 := ne_of_lt (by linarith)
+  rw [Finset.prod_one_add]
+  calc ∑ s ∈ T.powerset, ∏ p ∈ s, (p : ℝ) ^ (-(1 + σ))
+      = ∑ s ∈ T.powerset, ((∏ p ∈ s, p : ℕ) : ℝ) ^ (-(1 + σ)) :=
+        Finset.sum_congr rfl (fun s _ => hcast s)
+    _ = ∑ n ∈ T.powerset.image (fun s => ∏ p ∈ s, p), (n : ℝ) ^ (-(1 + σ)) := by
+        rw [Finset.sum_image]
+        intro x hx y hy h
+        calc x = (∏ p ∈ x, p).primeFactors := (Nat.primeFactors_prod (hT0 x hx)).symm
+          _ = (∏ p ∈ y, p).primeFactors := congrArg Nat.primeFactors h
+          _ = y := Nat.primeFactors_prod (hT0 y hy)
+    _ ≤ ∑ n ∈ Finset.range (M + 1), (n : ℝ) ^ (-(1 + σ)) :=
+        Finset.sum_le_sum_of_subset_of_nonneg hsub
+          (fun n _ _ => Real.rpow_nonneg (Nat.cast_nonneg n) _)
+    _ = ∑ k ∈ Finset.range M, ((k : ℝ) + 1) ^ (-(1 + σ)) := by
+        rw [Finset.sum_range_succ', Nat.cast_zero, Real.zero_rpow hne, add_zero]
+        exact Finset.sum_congr rfl (fun k _ => by simp)
+    _ ≤ 1 + 1 / σ := r123_psum_le hσ M
+
+/-- each factor of gw is at least one -/
+theorem r123_factor_ge_one {p : ℕ} (hp : p.Prime) : 1 ≤ (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) := by
+  have h2 : (2 : ℝ) ≤ p := by exact_mod_cast hp.two_le
+  rw [le_div_iff₀ (by linarith)]
+  linarith
+
+theorem r123_gw_nonneg (n : ℕ) : 0 ≤ gw n :=
+  Finset.prod_nonneg (fun p hp =>
+    zero_le_one.trans (r123_factor_ge_one (Nat.prime_of_mem_primeFactors hp)))
+
+/-- the divisor part of a prime product is at most gw -/
+theorem r123_prod_dvd_le_gw {n : ℕ} (hn : 0 < n) (S : Finset ℕ) (hS : ∀ p ∈ S, p.Prime) :
+    (∏ p ∈ S, if p ∣ n then (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) else 1) ≤ gw n := by
+  rw [← Finset.prod_filter]
+  unfold gw
+  apply Finset.prod_le_prod_of_subset_of_one_le₀
+  · intro p hp
+    rw [Finset.mem_filter] at hp
+    exact Nat.mem_primeFactors.mpr ⟨hS p hp.1, hp.2, hn.ne'⟩
+  · intro p hp
+    rw [Finset.mem_filter] at hp
+    exact zero_le_one.trans (r123_factor_ge_one (hS p hp.1))
+  · intro p hp _
+    exact r123_factor_ge_one (Nat.prime_of_mem_primeFactors hp)
+
+/-- Bernoulli with a natural exponent -/
+theorem r123_bern (k : ℕ) {y : ℝ} (hy : 0 ≤ y) : 1 + (k : ℝ) * y ≤ (1 + y) ^ k :=
+  one_add_mul_le_pow (by linarith) k
+
+/-- local inequality at a prime not dividing n -/
+theorem r123_nd_bound {q x y : ℝ} (hq : 2 ≤ q) (hx0 : 0 ≤ x) (hx1 : x * q ≤ 1) (hy0 : 0 ≤ y)
+    (hy : y * q ^ 2 = 1) :
+    1 + q ^ 2 * x * (1 / (q - 1) ^ 2) ≤ (1 + x) * (1 + 6 * y) := by
+  have hd0 : 0 < q - 1 := by linarith
+  have hd : 0 < (q - 1) ^ 2 := pow_pos hd0 2
+  have hq2 : 0 < q ^ 2 := by positivity
+  have h1 : (2 * q - 1) * q ≤ 6 * (q - 1) ^ 2 := by
+    nlinarith [mul_nonneg (by linarith : (0 : ℝ) ≤ 4 * q - 3) (by linarith : (0 : ℝ) ≤ q - 2)]
+  have h0 : 0 ≤ (2 * q - 1) * q := mul_nonneg (by linarith) (by linarith)
+  have h2 : (2 * q - 1) * x * q ^ 2 ≤ 6 * (q - 1) ^ 2 * y * q ^ 2 := by
+    have e1 : (2 * q - 1) * x * q ^ 2 = ((2 * q - 1) * q) * (x * q) := by ring
+    have e2 : 6 * (q - 1) ^ 2 * y * q ^ 2 = 6 * (q - 1) ^ 2 := by
+      rw [mul_assoc, hy, mul_one]
+    rw [e1, e2]
+    calc ((2 * q - 1) * q) * (x * q) ≤ ((2 * q - 1) * q) * 1 := mul_le_mul_of_nonneg_left hx1 h0
+      _ ≤ 6 * (q - 1) ^ 2 := by linarith
+  have h3 : (2 * q - 1) * x ≤ 6 * (q - 1) ^ 2 * y := le_of_mul_le_mul_right h2 hq2
+  have h4 : 0 ≤ 6 * x * y * (q - 1) ^ 2 := by positivity
+  have h5 : q ^ 2 * x ≤ ((1 + x) * (1 + 6 * y) - 1) * (q - 1) ^ 2 := by
+    nlinarith
+  have h6 : q ^ 2 * x * (1 / (q - 1) ^ 2) ≤ (1 + x) * (1 + 6 * y) - 1 := by
+    rw [mul_one_div, div_le_iff₀ hd]
+    exact h5
+  linarith
+
+/-- R2: sharp Euler weight with exponent 1 - σ -/
+theorem euler_weight_sharp : ∃ C : ℝ, 0 < C ∧ ∀ (n P : ℕ) (σ : ℝ), 0 < n → 0 < σ → σ ≤ 1 / 2 →
+    ∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (1 - σ) * |localTerm n p|) ≤
+      C * gw n * (1 + 1 / σ) := by
+  refine ⟨64, by norm_num, ?_⟩
+  intro n P σ hn hσ _
+  have hS : ∀ p ∈ primesThrough P, p.Prime := fun p hp => (Finset.mem_filter.mp hp).2
+  have hpt : ∀ p ∈ primesThrough P, 1 + (p : ℝ) ^ (1 - σ) * |localTerm n p| ≤
+      (if p ∣ n then (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) else 1) *
+        (1 + (p : ℝ) ^ (-(1 + σ))) * (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6 := by
+    intro p hp
+    have hpp := hS p hp
+    have hq : (2 : ℝ) ≤ p := by exact_mod_cast hpp.two_le
+    have hq0 : (0 : ℝ) < p := by linarith
+    have hd0 : (0 : ℝ) < p - 1 := by linarith
+    have hx0 : 0 ≤ (p : ℝ) ^ (-(1 + σ)) := Real.rpow_nonneg hq0.le _
+    have hy0 : 0 ≤ (p : ℝ) ^ (-(1 + (1 : ℝ))) := Real.rpow_nonneg hq0.le _
+    have hb1 : 1 ≤ 1 + (p : ℝ) ^ (-(1 + σ)) := by linarith
+    have hc1 : 1 ≤ (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6 := one_le_pow₀ (by linarith)
+    by_cases hd : p ∣ n
+    · rw [if_pos hd]
+      have hL : |localTerm n p| = 1 / ((p : ℝ) - 1) := by
+        rw [localTerm, if_pos hd, abs_of_nonneg (one_div_pos.mpr hd0).le]
+      rw [hL]
+      have hle : (p : ℝ) ^ (1 - σ) ≤ p := by
+        have h := Real.rpow_le_rpow_of_exponent_le (by linarith : (1 : ℝ) ≤ p)
+          (by linarith : 1 - σ ≤ 1)
+        rwa [Real.rpow_one] at h
+      have h1 : (p : ℝ) ^ (1 - σ) * (1 / ((p : ℝ) - 1)) ≤ p * (1 / ((p : ℝ) - 1)) :=
+        mul_le_mul_of_nonneg_right hle (one_div_pos.mpr hd0).le
+      have h2 : (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) = 1 + p * (1 / ((p : ℝ) - 1)) := by
+        rw [mul_one_div, one_add_div hd0.ne']
+        congr 1
+        ring
+      have hA : 0 ≤ (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) := div_nonneg (by linarith) hd0.le
+      calc 1 + (p : ℝ) ^ (1 - σ) * (1 / ((p : ℝ) - 1))
+          ≤ (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) := by linarith
+        _ = (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) * 1 * 1 := by ring
+        _ ≤ (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) * (1 + (p : ℝ) ^ (-(1 + σ))) *
+              (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6 :=
+          mul_le_mul (mul_le_mul_of_nonneg_left hb1 hA) hc1 zero_le_one
+            (mul_nonneg hA (by linarith))
+    · rw [if_neg hd, one_mul]
+      have hL : |localTerm n p| = 1 / ((p : ℝ) - 1) ^ 2 := by
+        rw [localTerm, if_neg hd, neg_div, abs_neg, abs_of_nonneg (by positivity)]
+      rw [hL]
+      have hpow : (p : ℝ) ^ (1 - σ) = (p : ℝ) ^ 2 * (p : ℝ) ^ (-(1 + σ)) := by
+        rw [← Real.rpow_natCast, ← Real.rpow_add hq0]
+        congr 1
+        push_cast
+        ring
+      have hx1 : (p : ℝ) ^ (-(1 + σ)) * p ≤ 1 := by
+        have h := Real.rpow_le_rpow_of_exponent_le (by linarith : (1 : ℝ) ≤ p)
+          (by linarith : -(1 + σ) ≤ -1)
+        rw [Real.rpow_neg_one] at h
+        calc (p : ℝ) ^ (-(1 + σ)) * p ≤ (p : ℝ)⁻¹ * p := mul_le_mul_of_nonneg_right h hq0.le
+          _ = 1 := inv_mul_cancel₀ hq0.ne'
+      have hy : (p : ℝ) ^ (-(1 + (1 : ℝ))) * (p : ℝ) ^ 2 = 1 := by
+        rw [← Real.rpow_natCast, ← Real.rpow_add hq0]
+        norm_num
+      have hbern : 1 + 6 * (p : ℝ) ^ (-(1 + (1 : ℝ))) ≤ (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6 := by
+        exact_mod_cast r123_bern 6 hy0
+      rw [hpow]
+      calc 1 + (p : ℝ) ^ 2 * (p : ℝ) ^ (-(1 + σ)) * (1 / ((p : ℝ) - 1) ^ 2)
+          ≤ (1 + (p : ℝ) ^ (-(1 + σ))) * (1 + 6 * (p : ℝ) ^ (-(1 + (1 : ℝ)))) :=
+            r123_nd_bound hq hx0 hx1 hy0 hy
+        _ ≤ (1 + (p : ℝ) ^ (-(1 + σ))) * (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6 :=
+            mul_le_mul_of_nonneg_left hbern (by linarith)
+  have hB := rz_prod hσ (primesThrough P) hS
+  have hC0 := rz_prod (σ := (1 : ℝ)) one_pos (primesThrough P) hS
+  have hC : ∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6 ≤ 2 ^ 6 := by
+    rw [Finset.prod_pow]
+    apply pow_le_pow_left₀ (Finset.prod_nonneg (fun p _ => by positivity))
+    exact hC0.trans (by norm_num)
+  have hA := r123_prod_dvd_le_gw hn (primesThrough P) hS
+  have hA0 : 0 ≤ ∏ p ∈ primesThrough P,
+      (if p ∣ n then (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) else 1) := by
+    apply Finset.prod_nonneg
+    intro p hp
+    split_ifs
+    · exact zero_le_one.trans (r123_factor_ge_one (hS p hp))
+    · exact zero_le_one
+  have hB0 : 0 ≤ ∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (-(1 + σ))) :=
+    Finset.prod_nonneg (fun p _ => by positivity)
+  have hC1 : 0 ≤ ∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6 :=
+    Finset.prod_nonneg (fun p _ => by positivity)
+  calc ∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (1 - σ) * |localTerm n p|)
+      ≤ ∏ p ∈ primesThrough P, ((if p ∣ n then (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) else 1) *
+          (1 + (p : ℝ) ^ (-(1 + σ))) * (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6) :=
+        Finset.prod_le_prod₀ (fun p _ => by positivity) hpt
+    _ = (∏ p ∈ primesThrough P, (if p ∣ n then (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) else 1)) *
+          (∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (-(1 + σ)))) *
+          ∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 6 := by
+        rw [Finset.prod_mul_distrib, Finset.prod_mul_distrib]
+    _ ≤ gw n * (1 + 1 / σ) * 2 ^ 6 :=
+        mul_le_mul (mul_le_mul hA hB hB0 (r123_gw_nonneg n)) hC hC1
+          (mul_nonneg (r123_gw_nonneg n) (by have := one_div_pos.mpr hσ; linarith))
+    _ = 64 * gw n * (1 + 1 / σ) := by ring
+
+/-- local weight in the square of gw: the factor squared minus one -/
+noncomputable def r123_H (p : ℕ) : ℝ := ((2 * (p : ℝ) - 1) / ((p : ℝ) - 1)) ^ 2 - 1
+
+theorem r123_H_nonneg {p : ℕ} (hp : p.Prime) : 0 ≤ r123_H p := by
+  unfold r123_H
+  have h1 := r123_factor_ge_one hp
+  nlinarith
+
+theorem r123_gw_zero : gw 0 = 1 := by
+  simp only [gw, Nat.primeFactors_zero, Finset.prod_empty]
+
+/-- gw squared as a divisor sum over squarefree prime products -/
+theorem r123_gw_sq {n : ℕ} (hn : n ≠ 0) {T : Finset ℕ} (hT : ∀ p ∈ T, p.Prime)
+    (hsub : n.primeFactors ⊆ T) :
+    gw n ^ 2 = ∑ s ∈ T.powerset, if (∏ p ∈ s, p) ∣ n then ∏ p ∈ s, r123_H p else 0 := by
+  have h1 : gw n ^ 2 = ∏ p ∈ n.primeFactors, (1 + r123_H p) := by
+    unfold gw
+    rw [← Finset.prod_pow]
+    apply Finset.prod_congr rfl
+    intro p _
+    unfold r123_H
+    ring
+  rw [h1, Finset.prod_one_add, ← Finset.sum_filter]
+  apply Finset.sum_congr ?_ (fun _ _ => rfl)
+  ext s
+  simp only [Finset.mem_filter, Finset.mem_powerset]
+  constructor
+  · intro hs
+    exact ⟨hs.trans hsub, (Finset.prod_dvd_prod_of_subset s n.primeFactors (fun q => q) hs).trans
+      (Nat.prod_primeFactors_dvd n)⟩
+  · rintro ⟨hsT, hdvd⟩ p hp
+    exact Nat.mem_primeFactors.mpr ⟨hT p (hsT hp),
+      (Finset.dvd_prod_of_mem (fun q => q) hp).trans hdvd, hn⟩
+
+/-- counting step: mean square of gw is at most Y times an Euler product -/
+theorem r123_count (Y : ℕ) :
+    ∑ n ∈ Finset.range (Y + 1), (gw n) ^ 2 ≤
+      1 + (Y : ℝ) * ∏ p ∈ primesThrough Y, (1 + r123_H p / p) := by
+  have hT : ∀ p ∈ primesThrough Y, p.Prime := fun p hp => (Finset.mem_filter.mp hp).2
+  have hHs : ∀ s ∈ (primesThrough Y).powerset, 0 ≤ ∏ p ∈ s, r123_H p := fun s hs =>
+    Finset.prod_nonneg (fun p hp => r123_H_nonneg (hT p (Finset.mem_powerset.mp hs hp)))
+  have hsq : ∀ k ∈ Finset.range Y, gw (k + 1) ^ 2 =
+      ∑ s ∈ (primesThrough Y).powerset,
+        if (∏ p ∈ s, p) ∣ k + 1 then ∏ p ∈ s, r123_H p else 0 := by
+    intro k hk
+    apply r123_gw_sq (Nat.succ_ne_zero k) hT
+    intro p hp
+    have hpp := Nat.prime_of_mem_primeFactors hp
+    have hpd := Nat.dvd_of_mem_primeFactors hp
+    have h1 := Nat.le_of_dvd (Nat.succ_pos k) hpd
+    have h2 := Finset.mem_range.mp hk
+    rw [primesThrough, Finset.mem_filter, Finset.mem_range]
+    exact ⟨by omega, hpp⟩
+  have hin : ∀ s ∈ (primesThrough Y).powerset,
+      (∑ k ∈ Finset.range Y, if (∏ p ∈ s, p) ∣ k + 1 then ∏ p ∈ s, r123_H p else 0) ≤
+        (Y : ℝ) * ∏ p ∈ s, (r123_H p / p) := by
+    intro s hs
+    rw [← Finset.sum_filter, Finset.sum_const, nsmul_eq_mul, Nat.card_multiples]
+    calc ((Y / ∏ p ∈ s, p : ℕ) : ℝ) * ∏ p ∈ s, r123_H p
+        ≤ ((Y : ℝ) / ((∏ p ∈ s, p : ℕ) : ℝ)) * ∏ p ∈ s, r123_H p :=
+          mul_le_mul_of_nonneg_right Nat.cast_div_le (hHs s hs)
+      _ = (Y : ℝ) * ∏ p ∈ s, (r123_H p / p) := by
+          rw [Finset.prod_div_distrib, Nat.cast_prod]
+          ring
+  have hmain : ∑ k ∈ Finset.range Y, gw (k + 1) ^ 2 ≤
+      (Y : ℝ) * ∏ p ∈ primesThrough Y, (1 + r123_H p / p) := by
+    rw [Finset.sum_congr rfl hsq, Finset.sum_comm]
+    calc _ ≤ ∑ s ∈ (primesThrough Y).powerset, (Y : ℝ) * ∏ p ∈ s, (r123_H p / p) :=
+          Finset.sum_le_sum hin
+      _ = (Y : ℝ) * ∏ p ∈ primesThrough Y, (1 + r123_H p / p) := by
+          rw [← Finset.mul_sum, Finset.prod_one_add]
+  rw [Finset.sum_range_succ', r123_gw_zero, one_pow]
+  linarith
+
+/-- the local bound H p times p is at most 3 p + 10 -/
+theorem r123_H_mul_le {p : ℕ} (hp : p.Prime) : r123_H p * p ≤ 3 * p + 10 := by
+  have hq : (2 : ℝ) ≤ p := by exact_mod_cast hp.two_le
+  have hd0 : (0 : ℝ) < p - 1 := by linarith
+  have hd : 0 < ((p : ℝ) - 1) ^ 2 := pow_pos hd0 2
+  unfold r123_H
+  set a := (2 * (p : ℝ) - 1) / ((p : ℝ) - 1) with ha_def
+  have ha : a * ((p : ℝ) - 1) = 2 * p - 1 := div_mul_cancel₀ _ hd0.ne'
+  have key : (a ^ 2 * p) * ((p : ℝ) - 1) ^ 2 ≤ (4 * p + 10) * ((p : ℝ) - 1) ^ 2 := by
+    have e : (a ^ 2 * p) * ((p : ℝ) - 1) ^ 2 = (2 * (p : ℝ) - 1) ^ 2 * p := by
+      rw [← ha]
+      ring
+    rw [e]
+    nlinarith [mul_nonneg (by linarith : (0 : ℝ) ≤ 6 * p - 5) (by linarith : (0 : ℝ) ≤ p - 2)]
+  have k2 := le_of_mul_le_mul_right key hd
+  linarith
+
+/-- exp (1 / 2) is at most 5 / 3 -/
+theorem r123_exp_half : Real.exp (1 / 2) ≤ 5 / 3 := by
+  have he : Real.exp (1 / 2) * Real.exp (1 / 2) = Real.exp 1 := by
+    rw [← Real.exp_add]
+    norm_num
+  have h1 := Real.exp_one_lt_d9
+  have h0 := Real.exp_pos (1 / 2)
+  nlinarith
+
+/-- local Rankin bound for the H weight -/
+theorem r123_local_H {p : ℕ} (hp : p.Prime) {σ : ℝ} (hps : (p : ℝ) ^ σ ≤ 5 / 3) :
+    1 + r123_H p / p ≤
+      (1 + (p : ℝ) ^ (-(1 + σ))) ^ 5 * (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 10 := by
+  have hq : (2 : ℝ) ≤ p := by exact_mod_cast hp.two_le
+  have hq0 : (0 : ℝ) < p := by linarith
+  have hz0 : 0 < (p : ℝ) ^ σ := Real.rpow_pos_of_pos hq0 σ
+  have hx : (p : ℝ) ^ (-(1 + σ)) * ((p : ℝ) * (p : ℝ) ^ σ) = 1 := by
+    have e1 : (p : ℝ) * (p : ℝ) ^ σ = (p : ℝ) ^ (1 + σ) := by
+      rw [Real.rpow_add hq0, Real.rpow_one]
+    rw [e1, ← Real.rpow_add hq0]
+    norm_num
+  have hy : (p : ℝ) ^ (-(1 + (1 : ℝ))) * (p : ℝ) ^ 2 = 1 := by
+    rw [← Real.rpow_natCast, ← Real.rpow_add hq0]
+    norm_num
+  have hx0 : 0 ≤ (p : ℝ) ^ (-(1 + σ)) := Real.rpow_nonneg hq0.le _
+  have hy0 : 0 ≤ (p : ℝ) ^ (-(1 + (1 : ℝ))) := Real.rpow_nonneg hq0.le _
+  set x := (p : ℝ) ^ (-(1 + σ)) with hx_def
+  set y := (p : ℝ) ^ (-(1 + (1 : ℝ))) with hy_def
+  set z := (p : ℝ) ^ σ with hz_def
+  have h3 : 3 ≤ 5 * (p : ℝ) * x := by
+    have e : (5 * (p : ℝ) * x) * z = 5 := by linear_combination 5 * hx
+    have h : 3 * z ≤ (5 * (p : ℝ) * x) * z := by
+      rw [e]
+      linarith
+    exact le_of_mul_le_mul_right h hz0
+  have hH := r123_H_mul_le hp
+  have hHp : r123_H p / p ≤ 5 * x + 10 * y := by
+    rw [div_le_iff₀ hq0]
+    have h1 : r123_H p * p ≤ (3 + 10 * y * p) * p := by
+      have e : (3 + 10 * y * p) * p = 3 * p + 10 * (y * (p : ℝ) ^ 2) := by ring
+      rw [e, hy]
+      linarith
+    have h2 := le_of_mul_le_mul_right h1 hq0
+    nlinarith
+  have hb5 : 1 + 5 * x ≤ (1 + x) ^ 5 := by exact_mod_cast r123_bern 5 hx0
+  have hb10 : 1 + 10 * y ≤ (1 + y) ^ 10 := by exact_mod_cast r123_bern 10 hy0
+  have hxy : 0 ≤ x * y := mul_nonneg hx0 hy0
+  calc 1 + r123_H p / p ≤ (1 + 5 * x) * (1 + 10 * y) := by nlinarith
+    _ ≤ (1 + x) ^ 5 * (1 + y) ^ 10 :=
+        mul_le_mul hb5 hb10 (by linarith) (pow_nonneg (by linarith) 5)
+
+/-- Rankin bound for the Euler product of the H weight -/
+theorem r123_euler_H (Y : ℕ) (hY : 1 ≤ Y) :
+    ∏ p ∈ primesThrough Y, (1 + r123_H p / p) ≤
+      1024 * (1 + 2 * Real.log ((Y : ℝ) + 1)) ^ 5 := by
+  have hT : ∀ p ∈ primesThrough Y, p.Prime := fun p hp => (Finset.mem_filter.mp hp).2
+  have hTle : ∀ p ∈ primesThrough Y, p ≤ Y := fun p hp =>
+    Nat.lt_succ_iff.mp (Finset.mem_range.mp (Finset.mem_filter.mp hp).1)
+  have hY1 : (1 : ℝ) ≤ Y := by exact_mod_cast hY
+  have hL : 0 < Real.log ((Y : ℝ) + 1) := Real.log_pos (by linarith)
+  have hL2 : 0 < 2 * Real.log ((Y : ℝ) + 1) := by linarith
+  have hσ : 0 < 1 / (2 * Real.log ((Y : ℝ) + 1)) := one_div_pos.mpr hL2
+  have hloc : ∀ p ∈ primesThrough Y, 1 + r123_H p / p ≤
+      (1 + (p : ℝ) ^ (-(1 + 1 / (2 * Real.log ((Y : ℝ) + 1))))) ^ 5 *
+        (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 10 := by
+    intro p hp
+    apply r123_local_H (hT p hp)
+    have hq0 : (0 : ℝ) < p := by exact_mod_cast (hT p hp).pos
+    rw [Real.rpow_def_of_pos hq0]
+    have hpY : (p : ℝ) ≤ Y := by exact_mod_cast hTle p hp
+    have hlp : Real.log p ≤ Real.log ((Y : ℝ) + 1) := Real.log_le_log hq0 (by linarith)
+    have hm : Real.log p * (1 / (2 * Real.log ((Y : ℝ) + 1))) ≤ 1 / 2 := by
+      rw [mul_one_div, div_le_iff₀ hL2]
+      linarith
+    exact (Real.exp_le_exp.mpr hm).trans r123_exp_half
+  have hB := rz_prod hσ (primesThrough Y) hT
+  have hC := rz_prod (σ := (1 : ℝ)) one_pos (primesThrough Y) hT
+  have hB0 : 0 ≤ ∏ p ∈ primesThrough Y, (1 + (p : ℝ) ^ (-(1 + 1 / (2 * Real.log ((Y : ℝ) + 1))))) :=
+    Finset.prod_nonneg (fun p _ => by positivity)
+  have hC0 : 0 ≤ ∏ p ∈ primesThrough Y, (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) :=
+    Finset.prod_nonneg (fun p _ => by positivity)
+  calc ∏ p ∈ primesThrough Y, (1 + r123_H p / p)
+      ≤ ∏ p ∈ primesThrough Y,
+          ((1 + (p : ℝ) ^ (-(1 + 1 / (2 * Real.log ((Y : ℝ) + 1))))) ^ 5 *
+            (1 + (p : ℝ) ^ (-(1 + (1 : ℝ)))) ^ 10) :=
+        Finset.prod_le_prod₀
+          (fun p hp => add_nonneg zero_le_one (div_nonneg (r123_H_nonneg (hT p hp)) (Nat.cast_nonneg p)))
+          hloc
+    _ = (∏ p ∈ primesThrough Y, (1 + (p : ℝ) ^ (-(1 + 1 / (2 * Real.log ((Y : ℝ) + 1)))))) ^ 5 *
+          (∏ p ∈ primesThrough Y, (1 + (p : ℝ) ^ (-(1 + (1 : ℝ))))) ^ 10 := by
+        rw [Finset.prod_mul_distrib, Finset.prod_pow, Finset.prod_pow]
+    _ ≤ (1 + 1 / (1 / (2 * Real.log ((Y : ℝ) + 1)))) ^ 5 * (1 + 1 / 1) ^ 10 :=
+        mul_le_mul (pow_le_pow_left₀ hB0 hB 5) (pow_le_pow_left₀ hC0 hC 10)
+          (by positivity) (pow_nonneg (by have := one_div_pos.mpr hσ; linarith) 5)
+    _ = 1024 * (1 + 2 * Real.log ((Y : ℝ) + 1)) ^ 5 := by
+        rw [one_div_one_div]
+        ring
+
+/-- R3: mean square of the divisor weight -/
+theorem gw_mean_square : ∃ C : ℝ, 0 < C ∧ ∀ Y : ℕ, 1 ≤ Y →
+    ∑ n ∈ Finset.range (Y + 1), (gw n) ^ 2 ≤ C * (Y : ℝ) * (1 + Real.log (Y : ℝ)) ^ (5 : ℕ) := by
+  refine ⟨248833, by norm_num, ?_⟩
+  intro Y hY
+  have hY1 : (1 : ℝ) ≤ Y := by exact_mod_cast hY
+  have hc := r123_count Y
+  have he := r123_euler_H Y hY
+  have hlogY : 0 ≤ Real.log (Y : ℝ) := Real.log_nonneg hY1
+  have hlog1 : Real.log ((Y : ℝ) + 1) ≤ 1 + Real.log (Y : ℝ) := by
+    have h2 : Real.log ((Y : ℝ) + 1) ≤ Real.log (2 * (Y : ℝ)) :=
+      Real.log_le_log (by linarith) (by linarith)
+    rw [Real.log_mul (by norm_num) (ne_of_gt (by linarith))] at h2
+    have := Real.log_two_lt_d9
+    linarith
+  have hlogp : 0 ≤ Real.log ((Y : ℝ) + 1) := Real.log_nonneg (by linarith)
+  have hQ : (1 + 2 * Real.log ((Y : ℝ) + 1)) ^ 5 ≤ 243 * (1 + Real.log (Y : ℝ)) ^ 5 := by
+    calc (1 + 2 * Real.log ((Y : ℝ) + 1)) ^ 5 ≤ (3 * (1 + Real.log (Y : ℝ))) ^ 5 :=
+          pow_le_pow_left₀ (by linarith) (by linarith) 5
+      _ = 243 * (1 + Real.log (Y : ℝ)) ^ 5 := by ring
+  have hQ1 : 1 ≤ (1 + Real.log (Y : ℝ)) ^ 5 := one_le_pow₀ (by linarith)
+  have hprod : ∏ p ∈ primesThrough Y, (1 + r123_H p / p) ≤
+      248832 * (1 + Real.log (Y : ℝ)) ^ 5 := by
+    linarith
+  have h1 : (Y : ℝ) * ∏ p ∈ primesThrough Y, (1 + r123_H p / p) ≤
+      (Y : ℝ) * (248832 * (1 + Real.log (Y : ℝ)) ^ 5) :=
+    mul_le_mul_of_nonneg_left hprod (by linarith)
+  have h2 : 1 * 1 ≤ (Y : ℝ) * (1 + Real.log (Y : ℝ)) ^ 5 :=
+    mul_le_mul hY1 hQ1 zero_le_one (by linarith)
+  linarith
+
+/-! ## R4 and R5 helpers (M8D-4) -/
+
+theorem r45_term (n : ℕ) (σ : ℝ) (s : Finset ℕ) :
+    ((modulusOf s : ℕ) : ℝ) ^ (1 - σ) * |localProduct n s| =
+      ∏ p ∈ s, ((p : ℝ) ^ (1 - σ) * |localTerm n p|) := by
+  induction s using Finset.induction_on with
+  | empty => simp [modulusOf, localProduct]
+  | insert a s ha ih =>
+    rw [Finset.prod_insert ha, ← ih]
+    simp only [modulusOf, localProduct, Finset.prod_insert ha, Nat.cast_mul, abs_mul]
+    rw [Real.mul_rpow (Nat.cast_nonneg a) (Nat.cast_nonneg _)]
+    ring
+
+theorem r45_weighted (n P : ℕ) (σ : ℝ) :
+    (∑ s ∈ (primesThrough P).powerset,
+        ((modulusOf s : ℕ) : ℝ) ^ (1 - σ) * |localProduct n s|) =
+      ∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (1 - σ) * |localTerm n p|) := by
+  rw [Finset.prod_one_add]
+  exact Finset.sum_congr rfl (fun s _ => r45_term n σ s)
+
+theorem r45_mod_gt {Q P' : ℕ} {s : Finset ℕ} (hs : s ⊆ primesThrough P')
+    (hn : ¬ s ⊆ primesThrough Q) : Q < modulusOf s := by
+  obtain ⟨p, hp, hpA⟩ := Finset.not_subset.mp hn
+  have hpB := hs hp
+  simp only [primesThrough, Finset.mem_filter, Finset.mem_range] at hpB hpA
+  have hpP : Q < p := by
+    by_contra hc
+    exact hpA ⟨by omega, hpB.2⟩
+  have hpos : 0 < modulusOf s := by
+    unfold modulusOf
+    apply Finset.prod_pos
+    intro q hq
+    have hq' := hs hq
+    simp only [primesThrough, Finset.mem_filter] at hq'
+    exact hq'.2.pos
+  have hdvd : p ∣ modulusOf s := by
+    unfold modulusOf
+    exact Finset.dvd_prod_of_mem (fun q : ℕ => q) hp
+  have hle := Nat.le_of_dvd hpos hdvd
+  omega
+
+theorem r45_factor {Q q : ℝ} (hQ : 0 < Q) (hqQ : Q ≤ q) (σ : ℝ) (hσ1 : σ ≤ 1) :
+    1 ≤ Q ^ (σ - 1) * q ^ (1 - σ) := by
+  have h1 : Q ^ (σ - 1) * Q ^ (1 - σ) = 1 := by
+    rw [← Real.rpow_add hQ, show σ - 1 + (1 - σ) = 0 by ring, Real.rpow_zero]
+  have h2 : Q ^ (1 - σ) ≤ q ^ (1 - σ) := Real.rpow_le_rpow hQ.le hqQ (by linarith)
+  have h3 : 0 ≤ Q ^ (σ - 1) := Real.rpow_nonneg hQ.le _
+  calc (1 : ℝ) = Q ^ (σ - 1) * Q ^ (1 - σ) := h1.symm
+    _ ≤ Q ^ (σ - 1) * q ^ (1 - σ) := mul_le_mul_of_nonneg_left h2 h3
+
+theorem r45_trunc_eq (n P' Q : ℕ) (hQP : Q ≤ P') :
+    truncatedSingular n Q = ∑ s ∈ (primesThrough P').powerset,
+      (if modulusOf s ≤ Q then localProduct n s else 0) := by
+  have hAB : primesThrough Q ⊆ primesThrough P' := by
+    intro p hp
+    simp only [primesThrough, Finset.mem_filter, Finset.mem_range] at hp ⊢
+    exact ⟨by omega, hp.2⟩
+  unfold truncatedSingular
+  apply Finset.sum_subset (Finset.powerset_mono.mpr hAB)
+  intro s hs hsn
+  have h := r45_mod_gt (Finset.mem_powerset.mp hs) (fun h => hsn (Finset.mem_powerset.mpr h))
+  rw [if_neg (not_le.mpr h)]
+
+theorem r45_bound {P : ℝ} {q : ℝ} (σ : ℝ) {X : ℝ} (hX : 0 < X) (hP : 0 < P) (hq : 0 < q)
+    (hqP : q ≤ P) (hσ0 : 0 ≤ σ) :
+    2 * q * X / P ≤ 2 * X * P ^ (σ - 1) * q ^ (1 - σ) := by
+  have hq1 : q ^ (1 - σ) * q ^ σ = q := by
+    rw [← Real.rpow_add hq, show 1 - σ + σ = 1 by ring, Real.rpow_one]
+  have hP1 : P ^ (σ - 1) * P = P ^ σ := by
+    rw [Real.rpow_sub_one hP.ne', div_mul_cancel₀ _ hP.ne']
+  have hqP' : q ^ σ ≤ P ^ σ := Real.rpow_le_rpow hq.le hqP hσ0
+  have hc : 0 ≤ 2 * X * q ^ (1 - σ) := by positivity
+  rw [div_le_iff₀ hP]
+  calc 2 * q * X = 2 * X * q ^ (1 - σ) * q ^ σ := by rw [mul_assoc (2 * X), hq1]; ring
+    _ ≤ 2 * X * q ^ (1 - σ) * P ^ σ := mul_le_mul_of_nonneg_left hqP' hc
+    _ = 2 * X * P ^ (σ - 1) * q ^ (1 - σ) * P := by rw [← hP1]; ring
+
+theorem r45_pos_modulus {P : ℕ} {s : Finset ℕ} (hs : s ∈ (primesThrough P).powerset) :
+    0 < modulusOf s := Finset.prod_pos fun _ hp =>
+  (Finset.mem_filter.mp ((Finset.mem_powerset.mp hs) hp)).2.pos
+
+/-- R4: sharp singular series tail, Rankin with exponent 1 - σ -/
+theorem singular_tail_sharp (n P' Q : ℕ) (σ : ℝ) (hQ : 0 < Q) (hQP : Q ≤ P')
+    (hσ0 : 0 ≤ σ) (hσ1 : σ ≤ 1) :
+    |(∏ p ∈ primesThrough P', (1 + localTerm n p)) - truncatedSingular n Q| ≤
+      (Q : ℝ) ^ (σ - 1) * ∏ p ∈ primesThrough P', (1 + (p : ℝ) ^ (1 - σ) * |localTerm n p|) := by
+  have hQr : (0 : ℝ) < Q := by exact_mod_cast hQ
+  have hQs : 0 ≤ (Q : ℝ) ^ (σ - 1) := Real.rpow_nonneg hQr.le _
+  rw [r45_trunc_eq n P' Q hQP, ← r45_weighted n P' σ, Finset.prod_one_add,
+    ← Finset.sum_sub_distrib, Finset.mul_sum]
+  apply le_trans (Finset.abs_sum_le_sum_abs _ _)
+  apply Finset.sum_le_sum
+  intro s hs
+  change |localProduct n s - (if modulusOf s ≤ Q then localProduct n s else 0)| ≤ _
+  split_ifs with h
+  · simp only [sub_self, abs_zero]
+    positivity
+  · rw [sub_zero]
+    have hge : (Q : ℝ) ≤ ((modulusOf s : ℕ) : ℝ) := by exact_mod_cast (not_le.mp h).le
+    have hf := r45_factor hQr hge σ hσ1
+    calc |localProduct n s| = 1 * |localProduct n s| := (one_mul _).symm
+      _ ≤ ((Q : ℝ) ^ (σ - 1) * ((modulusOf s : ℕ) : ℝ) ^ (1 - σ)) * |localProduct n s| :=
+          mul_le_mul_of_nonneg_right hf (abs_nonneg _)
+      _ = _ := by ring
+
+/-- R5: sharp archimedean truncation of the major arc coefficient -/
+theorem mac_sharp {X : ℝ} {P n : ℕ} (σ : ℝ) (hX : 0 < X) (hP : 0 < P) (hn : 0 < n)
+    (hσ0 : 0 ≤ σ) (hσ1 : σ ≤ 1) :
+    ‖majorArcCoefficient X P n -
+        ((truncatedSingular n P * (n * Real.exp (-(n : ℝ) / X)) : ℝ) : ℂ)‖ ≤
+      2 * X * (P : ℝ) ^ (σ - 1) *
+        ∏ p ∈ primesThrough P, (1 + (p : ℝ) ^ (1 - σ) * |localTerm n p|) := by
+  have hPr : 0 < (P : ℝ) := Nat.cast_pos.mpr hP
+  let T := (primesThrough P).powerset
+  let v : ℂ := ((n * Real.exp (-(n : ℝ) / X) : ℝ) : ℂ)
+  let d (s : Finset ℕ) : ℂ := if modulusOf s ≤ P then
+    (localProduct n s : ℂ) * (dampedArcIntegral X P (modulusOf s) n - v) else 0
+  have heq : majorArcCoefficient X P n -
+      ((truncatedSingular n P * (n * Real.exp (-(n : ℝ) / X)) : ℝ) : ℂ) = ∑ s ∈ T, d s := by
+    unfold majorArcCoefficient truncatedSingular
+    push_cast
+    rw [Finset.sum_mul, ← Finset.sum_sub_distrib]
+    apply Finset.sum_congr rfl
+    intro s _
+    by_cases h : modulusOf s ≤ P <;> simp [d, v, h, mul_sub]
+  have herr (s : Finset ℕ) (hs : s ∈ T) : ‖d s‖ ≤ (2 * X * (P : ℝ) ^ (σ - 1)) *
+      (((modulusOf s : ℕ) : ℝ) ^ (1 - σ) * |localProduct n s|) := by
+    have hq := r45_pos_modulus hs
+    have hqr : 0 < (modulusOf s : ℝ) := Nat.cast_pos.mpr hq
+    dsimp only [d]
+    split_ifs with h
+    · have hcut := truncated_archimedean_error (inv_pos.mpr hX) (Nat.cast_pos.mpr hn)
+        (div_pos hPr (mul_pos hqr hX))
+      have hv : (n : ℂ) * Complex.exp ((-(X⁻¹ : ℝ) : ℂ) * n) = v := by
+        unfold v
+        push_cast
+        congr 2
+        ring
+      simp only [Complex.ofReal_natCast] at hcut
+      rw [hv] at hcut
+      have hcut' : ‖dampedArcIntegral X P (modulusOf s) n - v‖ ≤ 2 * (modulusOf s : ℝ) * X / P :=
+        hcut.trans_eq (by field_simp)
+      have hbound := r45_bound σ hX hPr hqr (by exact_mod_cast h : (modulusOf s : ℝ) ≤ P) hσ0
+      rw [norm_mul, Complex.norm_real, Real.norm_eq_abs]
+      apply (mul_le_mul_of_nonneg_left (hcut'.trans hbound) (abs_nonneg _)).trans_eq
+      ring
+    · rw [norm_zero]
+      positivity
+  rw [heq]
+  apply (norm_sum_le _ _).trans ((Finset.sum_le_sum herr).trans _)
+  rw [← Finset.mul_sum]
+  exact (congrArg (fun t => 2 * X * (P : ℝ) ^ (σ - 1) * t) (r45_weighted n P σ)).le
+
+section R67
+
+open MeasureTheory AddCircle
+
+/-- r67: q is at most d(q) times phi(q) -/
+theorem r67_le_card_mul_totient (q : ℕ) (hq : 0 < q) :
+    q ≤ q.divisors.card * q.totient := by
+  have hT := Nat.totient_mul_prod_primeFactors q
+  have hP : 0 < ∏ p ∈ q.primeFactors, p :=
+    Finset.prod_pos (fun p hp => (Nat.prime_of_mem_primeFactors hp).pos)
+  have h2 : ∏ p ∈ q.primeFactors, p ≤
+      (∏ p ∈ q.primeFactors, 2) * ∏ p ∈ q.primeFactors, (p - 1) := by
+    rw [← Finset.prod_mul_distrib]
+    gcongr with p hp
+    have := (Nat.prime_of_mem_primeFactors hp).two_le
+    omega
+  have hD : (∏ p ∈ q.primeFactors, 2) ≤ q.divisors.card := by
+    rw [Nat.card_divisors hq.ne']
+    gcongr with p hp
+    have hne : q.factorization p ≠ 0 :=
+      Finsupp.mem_support_iff.mp (by rw [Nat.support_factorization]; exact hp)
+    omega
+  apply le_of_mul_le_mul_right _ hP
+  calc q * ∏ p ∈ q.primeFactors, p
+      ≤ q * ((∏ p ∈ q.primeFactors, 2) * ∏ p ∈ q.primeFactors, (p - 1)) :=
+        Nat.mul_le_mul_left _ h2
+    _ ≤ q * (q.divisors.card * ∏ p ∈ q.primeFactors, (p - 1)) :=
+        Nat.mul_le_mul_left _ (Nat.mul_le_mul_right _ hD)
+    _ = q.divisors.card * (q * ∏ p ∈ q.primeFactors, (p - 1)) := by ring
+    _ = q.divisors.card * (q.totient * ∏ p ∈ q.primeFactors, p) := by rw [hT]
+    _ = q.divisors.card * q.totient * ∏ p ∈ q.primeFactors, p := by ring
+
+end R67
+
+/-- gw is at least one -/
+theorem one_le_gw (n : ℕ) : 1 ≤ gw n := by
+  unfold gw
+  apply Finset.prod_induction _ (fun x : ℝ => 1 ≤ x)
+  · intro a b ha hb
+    exact one_le_mul_of_one_le_of_one_le ha hb
+  · exact le_refl 1
+  · intro p hp
+    have hp2 : (2 : ℝ) ≤ p := by exact_mod_cast (Nat.prime_of_mem_primeFactors hp).two_le
+    rw [le_div_iff₀ (by linarith)]
+    linarith
+
+/-- R8a: sharp pointwise bound, all deterministic errors of size sqrt Y log Y gw -/
+theorem E_bound_sharp : ∃ c : ℝ, 0 < c ∧ ∃ X₁ : ℕ, ∀ X : ℕ, X₁ ≤ X →
+    ∀ m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m),
+    |E X m| ≤ Real.exp 1 *
+      (‖((Real.exp (-(m : ℝ) / ((2 * X + 6 : ℕ) : ℝ)) * mangoldtConvolution m : ℝ) : ℂ) -
+          majorArcCoefficient ((2 * X + 6 : ℕ) : ℝ) (cutQ (2 * X + 6)) m‖ +
+        (c * (Real.sqrt ((2 * X + 6 : ℕ) : ℝ) * (1 + Real.log ((2 * X + 6 : ℕ) : ℝ)))) *
+          gw m) := by
+  obtain ⟨K, hK, hKb⟩ := R_sub_mangoldt
+  obtain ⟨C, hC, hCb⟩ := euler_weight_sharp
+  have hc0 : 0 < K + 20 * Real.exp 1 * C := by
+    exact add_pos hK (mul_pos (mul_pos (by norm_num) (Real.exp_pos 1)) hC)
+  refine ⟨K + 20 * Real.exp 1 * C, hc0, 128, fun X hX m hm => ?_⟩
+  have hmem := Finset.mem_filter.mp hm
+  have hmIcc := Finset.mem_Icc.mp hmem.1
+  have hX12 : 12 ≤ X := by omega
+  have hm1 : 1 ≤ m := by omega
+  have hm0 : 0 < m := by omega
+  have hY : 256 ≤ 2 * X + 6 := by omega
+  obtain ⟨hQ0, hQs⟩ := cutQ_lower (2 * X + 6) hY
+  have hQY : cutQ (2 * X + 6) ≤ 2 * X + 6 := by
+    unfold cutQ
+    exact (Nat.div_le_self _ _).trans (Nat.sqrt_le_self _)
+  have hpt := E_pointwise X m hm hX12
+  set y : ℝ := ((2 * X + 6 : ℕ) : ℝ) with hy
+  set Q := cutQ (2 * X + 6) with hQdef
+  have hy256 : (256 : ℝ) ≤ y := by rw [hy]; exact_mod_cast hY
+  have hypos : 0 < y := by linarith
+  have hmy : (m : ℝ) ≤ y := by rw [hy]; exact_mod_cast hmIcc.2
+  have hm1r : (1 : ℝ) ≤ m := by exact_mod_cast hm1
+  have hmpos : (0 : ℝ) < m := by linarith
+  have hQpos : (0 : ℝ) < Q := by exact_mod_cast hQ0
+  have hQy : (Q : ℝ) ≤ y := by rw [hy]; exact_mod_cast hQY
+  have hexp2 : Real.exp 2 ≤ 256 := by
+    have h := Real.exp_one_lt_d9
+    have h2 : Real.exp 2 = Real.exp 1 * Real.exp 1 := by rw [← Real.exp_add]; norm_num
+    have h0 := Real.exp_pos 1
+    have h3 : Real.exp 1 ≤ 3 := by linarith
+    rw [h2]
+    calc Real.exp 1 * Real.exp 1 ≤ 3 * 3 := mul_le_mul h3 h3 h0.le (by norm_num)
+      _ ≤ 256 := by norm_num
+  obtain ⟨L, hL⟩ : ∃ L : ℝ, L = Real.log y := ⟨_, rfl⟩
+  have hL2 : 2 ≤ L := by
+    rw [hL]
+    calc (2 : ℝ) = Real.log (Real.exp 2) := (Real.log_exp 2).symm
+      _ ≤ Real.log y := Real.log_le_log (Real.exp_pos 2) (by linarith)
+  have hLpos : 0 < L := by linarith
+  obtain ⟨σ, hσ⟩ : ∃ σ : ℝ, σ = 1 / L := ⟨_, rfl⟩
+  have hσpos : 0 < σ := by rw [hσ]; positivity
+  have hσhalf : σ ≤ 1 / 2 := by rw [hσ]; exact one_div_le_one_div_of_le two_pos hL2
+  have hσ1 : σ ≤ 1 := by linarith
+  have hσL : 1 + 1 / σ = 1 + L := by rw [hσ, one_div_one_div]
+  have hyσ : y ^ σ = Real.exp 1 := by
+    rw [Real.rpow_def_of_pos hypos, ← hL, hσ]
+    congr 1
+    field_simp
+  have hQσ : (Q : ℝ) ^ σ ≤ Real.exp 1 := by
+    rw [← hyσ]
+    exact Real.rpow_le_rpow hQpos.le hQy hσpos.le
+  have hQσ1 : (Q : ℝ) ^ (σ - 1) ≤ Real.exp 1 / Q := by
+    rw [Real.rpow_sub_one hQpos.ne']
+    exact div_le_div_of_nonneg_right hQσ hQpos.le
+  have hsq := Real.sqrt_nonneg y
+  have hyQ : y / Q ≤ 4 * Real.sqrt y := by
+    rw [div_le_iff₀ hQpos]
+    have h := mul_le_mul_of_nonneg_left hQs hsq
+    calc y = Real.sqrt y * Real.sqrt y := (Real.mul_self_sqrt hypos.le).symm
+      _ ≤ Real.sqrt y * (4 * (Q : ℝ)) := h
+      _ = 4 * Real.sqrt y * Q := by ring
+  have hQσ0 : 0 ≤ (Q : ℝ) ^ (σ - 1) := Real.rpow_nonneg hQpos.le _
+  have hyQσ : y * (Q : ℝ) ^ (σ - 1) ≤ 4 * Real.exp 1 * Real.sqrt y := by
+    calc y * (Q : ℝ) ^ (σ - 1) ≤ y * (Real.exp 1 / Q) :=
+          mul_le_mul_of_nonneg_left hQσ1 hypos.le
+      _ = Real.exp 1 * (y / Q) := by ring
+      _ ≤ Real.exp 1 * (4 * Real.sqrt y) :=
+          mul_le_mul_of_nonneg_left hyQ (Real.exp_pos 1).le
+      _ = 4 * Real.exp 1 * Real.sqrt y := by ring
+  have hmQσ : (m : ℝ) * (Q : ℝ) ^ (σ - 1) ≤ 4 * Real.exp 1 * Real.sqrt y :=
+    (mul_le_mul_of_nonneg_right hmy hQσ0).trans hyQσ
+  obtain ⟨G, hG⟩ : ∃ G : ℝ, G = gw m := ⟨_, rfl⟩
+  have hG1 : 1 ≤ G := by rw [hG]; exact one_le_gw m
+  obtain ⟨Z, hZ⟩ : ∃ Z : ℝ, Z = Real.sqrt y * (1 + L) * G := ⟨_, rfl⟩
+  have hB0 : 0 ≤ C * G * (1 + L) := by positivity
+  have hPiQ : ∏ p ∈ primesThrough Q, (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) ≤
+      C * G * (1 + L) := by
+    rw [hG, ← hσL]; exact hCb m Q σ hm0 hσpos hσhalf
+  have hPiY : ∏ p ∈ primesThrough (2 * X + 6), (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) ≤
+      C * G * (1 + L) := by
+    rw [hG, ← hσL]; exact hCb m (2 * X + 6) σ hm0 hσpos hσhalf
+  have hPiQ0 : 0 ≤ ∏ p ∈ primesThrough Q, (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) :=
+    Finset.prod_nonneg (fun p _ => by positivity)
+  have hPiY0 : 0 ≤ ∏ p ∈ primesThrough (2 * X + 6),
+      (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) :=
+    Finset.prod_nonneg (fun p _ => by positivity)
+  -- T1
+  have b1 : |R m - mangoldtConvolution m| ≤ K * Z := by
+    have h1 := hKb m hm1
+    have hsm : Real.sqrt (m : ℝ) ≤ Real.sqrt y := Real.sqrt_le_sqrt hmy
+    have hlm : Real.log (m : ℝ) ≤ L := by rw [hL]; exact Real.log_le_log hmpos hmy
+    have hlm0 : 0 ≤ Real.log (m : ℝ) := Real.log_nonneg hm1r
+    have hp1 : Real.sqrt (m : ℝ) * Real.log (m : ℝ) ≤ Real.sqrt y * L :=
+      mul_le_mul hsm hlm hlm0 hsq
+    have hp2 : Real.sqrt y * L ≤ Z := by
+      rw [hZ]
+      have h3 : Real.sqrt y * L ≤ Real.sqrt y * (1 + L) :=
+        mul_le_mul_of_nonneg_left (by linarith) hsq
+      have h4 : 0 ≤ Real.sqrt y * (1 + L) := by positivity
+      have h5 := mul_le_mul_of_nonneg_left hG1 h4
+      linarith
+    calc |R m - mangoldtConvolution m| ≤ K * Real.sqrt (m : ℝ) * Real.log (m : ℝ) := h1
+      _ = K * (Real.sqrt (m : ℝ) * Real.log (m : ℝ)) := by ring
+      _ ≤ K * Z := mul_le_mul_of_nonneg_left (hp1.trans hp2) hK.le
+  -- T3
+  have b3 : ‖majorArcCoefficient y Q m - ((truncatedSingular m Q *
+      (m * Real.exp (-(m : ℝ) / y)) : ℝ) : ℂ)‖ ≤ 8 * Real.exp 1 * C * Z := by
+    have h := mac_sharp (X := y) (P := Q) (n := m) σ hypos hQ0 hm0 hσpos.le hσ1
+    calc _ ≤ 2 * y * (Q : ℝ) ^ (σ - 1) *
+          ∏ p ∈ primesThrough Q, (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) := h
+      _ = 2 * (y * (Q : ℝ) ^ (σ - 1)) *
+          ∏ p ∈ primesThrough Q, (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) := by ring
+      _ ≤ 2 * (4 * Real.exp 1 * Real.sqrt y) * (C * G * (1 + L)) :=
+          mul_le_mul (by linarith) hPiQ hPiQ0 (by positivity)
+      _ = 8 * Real.exp 1 * C * Z := by rw [hZ]; ring
+  -- T4
+  have hT4 : |(∏ p ∈ primesThrough Q, (1 + localTerm m p)) - truncatedSingular m Q| ≤
+      (Q : ℝ) ^ (σ - 1) * ∏ p ∈ primesThrough Q, (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) :=
+    singular_tail_sharp m Q Q σ hQ0 le_rfl hσpos.le hσ1
+  have hT5 : |(∏ p ∈ primesThrough (2 * X + 6), (1 + localTerm m p)) - truncatedSingular m Q| ≤
+      (Q : ℝ) ^ (σ - 1) * ∏ p ∈ primesThrough (2 * X + 6),
+        (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) :=
+    singular_tail_sharp m (2 * X + 6) Q σ hQ0 hQY hσpos.le hσ1
+  have hQPiQ : (m : ℝ) * ((Q : ℝ) ^ (σ - 1) *
+      ∏ p ∈ primesThrough Q, (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|)) ≤
+      4 * Real.exp 1 * C * Z := by
+    calc (m : ℝ) * ((Q : ℝ) ^ (σ - 1) *
+          ∏ p ∈ primesThrough Q, (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|))
+        = ((m : ℝ) * (Q : ℝ) ^ (σ - 1)) *
+          ∏ p ∈ primesThrough Q, (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) := by ring
+      _ ≤ (4 * Real.exp 1 * Real.sqrt y) * (C * G * (1 + L)) :=
+          mul_le_mul hmQσ hPiQ hPiQ0 (by positivity)
+      _ = 4 * Real.exp 1 * C * Z := by rw [hZ]; ring
+  have hQPiY : (m : ℝ) * ((Q : ℝ) ^ (σ - 1) *
+      ∏ p ∈ primesThrough (2 * X + 6), (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|)) ≤
+      4 * Real.exp 1 * C * Z := by
+    calc (m : ℝ) * ((Q : ℝ) ^ (σ - 1) *
+          ∏ p ∈ primesThrough (2 * X + 6), (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|))
+        = ((m : ℝ) * (Q : ℝ) ^ (σ - 1)) *
+          ∏ p ∈ primesThrough (2 * X + 6), (1 + (p : ℝ) ^ (1 - σ) * |localTerm m p|) := by
+          ring
+      _ ≤ (4 * Real.exp 1 * Real.sqrt y) * (C * G * (1 + L)) :=
+          mul_le_mul hmQσ hPiY hPiY0 (by positivity)
+      _ = 4 * Real.exp 1 * C * Z := by rw [hZ]; ring
+  have b4 : (m : ℝ) * |(∏ p ∈ primesThrough Q, (1 + localTerm m p)) - truncatedSingular m Q|
+      ≤ 4 * Real.exp 1 * C * Z :=
+    (mul_le_mul_of_nonneg_left hT4 hmpos.le).trans hQPiQ
+  have b5 : (m : ℝ) * |(∏ p ∈ primesThrough Q, (1 + localTerm m p)) -
+      ∏ p ∈ primesThrough (2 * X + 6), (1 + localTerm m p)| ≤ 8 * Real.exp 1 * C * Z := by
+    have htri := abs_sub_le (∏ p ∈ primesThrough Q, (1 + localTerm m p)) (truncatedSingular m Q)
+      (∏ p ∈ primesThrough (2 * X + 6), (1 + localTerm m p))
+    rw [abs_sub_comm (truncatedSingular m Q)] at htri
+    have h4 := mul_le_mul_of_nonneg_left hT4 hmpos.le
+    have h5 := mul_le_mul_of_nonneg_left hT5 hmpos.le
+    have h6 := mul_le_mul_of_nonneg_left htri hmpos.le
+    linarith
+  have hfin : |R m - mangoldtConvolution m| +
+      ‖majorArcCoefficient y Q m - ((truncatedSingular m Q *
+        (m * Real.exp (-(m : ℝ) / y)) : ℝ) : ℂ)‖ +
+      (m : ℝ) * |(∏ p ∈ primesThrough Q, (1 + localTerm m p)) - truncatedSingular m Q| +
+      (m : ℝ) * |(∏ p ∈ primesThrough Q, (1 + localTerm m p)) -
+        ∏ p ∈ primesThrough (2 * X + 6), (1 + localTerm m p)| ≤
+      (K + 20 * Real.exp 1 * C) * (Real.sqrt y * (1 + L)) * G := by
+    have hZ' : (K + 20 * Real.exp 1 * C) * (Real.sqrt y * (1 + L)) * G =
+        K * Z + 8 * Real.exp 1 * C * Z + 4 * Real.exp 1 * C * Z + 8 * Real.exp 1 * C * Z := by
+      rw [hZ]; ring
+    rw [hZ']
+    linarith
+  rw [← hL, ← hG]
+  refine hpt.trans (mul_le_mul_of_nonneg_left ?_ (Real.exp_pos 1).le)
+  linarith
+
+/-- pointwise Cauchy-Schwarz for the second difference -/
+theorem curv_sq_le (a b c : ℝ) : (a - 2 * b + c) ^ 2 ≤ 6 * (a ^ 2 + b ^ 2 + c ^ 2) := by
+  nlinarith [sq_nonneg (2 * a + b), sq_nonneg (c - a), sq_nonneg (b + 2 * c)]
+
+/-- an injective shift of the summation window lands in the enlarged window -/
+theorem sum_shift_le (f : ℕ → ℝ) (X : ℕ) (_hX : 12 ≤ X) (g : ℕ → ℕ)
+    (hg : Set.InjOn g ((Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n) : Set ℕ))
+    (hmem : ∀ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+      g n ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m)) :
+    (∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n), (f (g n)) ^ 2) ≤
+      ∑ m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m), (f m) ^ 2 := by
+  rw [← Finset.sum_image (f := fun m => (f m) ^ 2) hg]
+  apply Finset.sum_le_sum_of_subset_of_nonneg
+  · intro m hm
+    obtain ⟨n, hn, rfl⟩ := Finset.mem_image.mp hm
+    exact hmem n hn
+  · intro _ _ _
+    positivity
+
+/-- S1 -/
+theorem curvature_le_mean_square : ∀ X : ℕ, 12 ≤ X →
+    (∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+      (E X (n + 6) - 2 * E X n + E X (n - 6)) ^ 2) ≤
+      18 * ∑ m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m),
+        (E X m) ^ 2 := by
+  intro X hX
+  have h1 := sum_shift_le (E X) X hX (fun n => n + 6)
+    (fun a _ b _ h => by simp only at h; omega)
+    (fun n hn => by
+      simp only [Finset.mem_filter, Finset.mem_Ioc, Finset.mem_Icc, Nat.even_iff] at hn ⊢
+      omega)
+  have h2 := sum_shift_le (E X) X hX (fun n => n)
+    (fun a _ b _ h => h)
+    (fun n hn => by
+      simp only [Finset.mem_filter, Finset.mem_Ioc, Finset.mem_Icc, Nat.even_iff] at hn ⊢
+      omega)
+  have h3 := sum_shift_le (E X) X hX (fun n => n - 6)
+    (fun a ha b hb h => by
+      simp only [Finset.mem_coe, Finset.mem_filter, Finset.mem_Ioc] at ha hb
+      simp only at h
+      omega)
+    (fun n hn => by
+      simp only [Finset.mem_filter, Finset.mem_Ioc, Finset.mem_Icc, Nat.even_iff] at hn ⊢
+      omega)
+  simp only at h1 h2 h3
+  calc (∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+          (E X (n + 6) - 2 * E X n + E X (n - 6)) ^ 2)
+      ≤ ∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+          6 * ((E X (n + 6)) ^ 2 + (E X n) ^ 2 + (E X (n - 6)) ^ 2) :=
+        Finset.sum_le_sum (fun n _ => curv_sq_le _ _ _)
+    _ = 6 * ((∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+            (E X (n + 6)) ^ 2) +
+          (∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+            (E X n) ^ 2) +
+          (∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+            (E X (n - 6)) ^ 2)) := by
+        rw [← Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_add_distrib]
+    _ ≤ 6 * ((∑ m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m),
+            (E X m) ^ 2) +
+          (∑ m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m),
+            (E X m) ^ 2) +
+          (∑ m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m),
+            (E X m) ^ 2)) := by
+        gcongr
+    _ = 18 * ∑ m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m),
+          (E X m) ^ 2 := by ring
+
+/-! ## W5: GRH plus an L4 circle hypothesis implies CORE (M8D-11) -/
+
+section H4
+
+open MeasureTheory AddCircle
+
+/-- H4: L4 approximation of the damped prime series by the major arc model -/
+def CircleL4Hyp : Prop :=
+  ∃ K : ℝ, 0 < K ∧ ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+    (∫ t, ‖positiveFrequencySeries (mangoldtWeight (Y : ℝ)) t -
+        arcModel (Y : ℝ) (cutQ Y : ℝ) (cutQ Y) (majorProfile (Y : ℝ)) t‖ ^ (4 : ℕ)
+          ∂AddCircle.haarAddCircle) ≤ K * (Y : ℝ) ^ 2 * (Real.log (Y : ℝ)) ^ (8 : ℕ)
+
+/-- L3: pointwise bound for the difference of squares -/
+theorem h4_sq_sub_sq_le (f v : ℂ) :
+    ‖f ^ 2 - v ^ 2‖ ^ 2 ≤ 2 * ‖f - v‖ ^ 4 + 8 * (‖f - v‖ ^ 2 * ‖v‖ ^ 2) := by
+  have h1 : f ^ 2 - v ^ 2 = (f + v) * (f - v) := by ring
+  have h2 : ‖f + v‖ ≤ ‖f - v‖ + 2 * ‖v‖ := by
+    have e : f + v = (f - v) + 2 * v := by ring
+    rw [e]
+    calc ‖(f - v) + 2 * v‖ ≤ ‖f - v‖ + ‖(2 : ℂ) * v‖ := norm_add_le _ _
+      _ = ‖f - v‖ + 2 * ‖v‖ := by rw [norm_mul]; norm_num
+  rw [h1, norm_mul]
+  have ha0 : 0 ≤ ‖f - v‖ := norm_nonneg _
+  have hb0 : 0 ≤ ‖v‖ := norm_nonneg _
+  have hs0 : 0 ≤ ‖f + v‖ := norm_nonneg _
+  have hs2 : ‖f + v‖ ^ 2 ≤ 2 * ‖f - v‖ ^ 2 + 8 * ‖v‖ ^ 2 := by
+    have h3 := pow_le_pow_left₀ hs0 h2 2
+    nlinarith only [h3, sq_nonneg (‖f - v‖ - 2 * ‖v‖)]
+  calc (‖f + v‖ * ‖f - v‖) ^ 2 = ‖f + v‖ ^ 2 * ‖f - v‖ ^ 2 := by ring
+    _ ≤ (2 * ‖f - v‖ ^ 2 + 8 * ‖v‖ ^ 2) * ‖f - v‖ ^ 2 :=
+        mul_le_mul_of_nonneg_right hs2 (sq_nonneg _)
+    _ = 2 * ‖f - v‖ ^ 4 + 8 * (‖f - v‖ ^ 2 * ‖v‖ ^ 2) := by ring
+
+/-- bounded weighted squares are integrable on the circle -/
+theorem h4_bdd_int (u v : AddCircle (1:ℝ) → ℂ) (hu : AEStronglyMeasurable u haarAddCircle)
+    (hv : AEStronglyMeasurable v haarAddCircle) {A B : ℝ} (hA : ∀ x, ‖u x‖ ≤ A)
+    (hB : ∀ x, ‖v x‖ ≤ B) :
+    Integrable (fun x => ‖u x - v x‖ ^ 2 * ‖v x‖ ^ 2) haarAddCircle := by
+  apply Integrable.of_bound (((hu.sub hv).norm.pow 2).mul (hv.norm.pow 2)) ((A + B) ^ 2 * B ^ 2)
+  filter_upwards with x
+  change ‖‖u x - v x‖ ^ 2 * ‖v x‖ ^ 2‖ ≤ (A + B) ^ 2 * B ^ 2
+  have h1 : ‖u x - v x‖ ≤ A + B := (norm_sub_le _ _).trans (add_le_add (hA x) (hB x))
+  have h2 := pow_le_pow_left₀ (norm_nonneg _) h1 2
+  have h3 := pow_le_pow_left₀ (norm_nonneg _) (hB x) 2
+  rw [Real.norm_of_nonneg (mul_nonneg (sq_nonneg _) (sq_nonneg _))]
+  exact mul_le_mul h2 h3 (sq_nonneg _) (sq_nonneg _)
+
+/-- the major arc model is bounded by a bound for its profiles -/
+theorem h4_arcModel_norm_le {X P : ℝ} {Q : ℕ} (W : ℕ → ℝ → ℂ) {M : ℝ}
+    (hWM : ∀ q t, ‖W q t‖ ≤ M) (hX : 0 < X) (hP : 0 ≤ P) (hsmall : 2 * P * Q < X)
+    (x : AddCircle (1:ℝ)) : ‖arcModel X P Q W x‖ ≤ M := by
+  have hM : 0 ≤ M := (norm_nonneg _).trans (hWM 0 0)
+  by_cases h : ∃ i ∈ majorArcIndices Q, |arcCoordinate i x| ≤ arcWidth X P i.1
+  · obtain ⟨i, hi, hw⟩ := h
+    rw [arcModel_eq_of_mem W hX hP hsmall x hi hw]
+    exact hWM _ _
+  · push Not at h
+    rw [arcModel_eq_zero_of_not_mem W x h, norm_zero]
+    exact hM
+
+/-- a single arc term is bounded by a bound for its profile -/
+theorem h4_arcTerm_norm_le {X P : ℝ} (W : ℕ → ℝ → ℂ) {M : ℝ} (hWM : ∀ q t, ‖W q t‖ ≤ M)
+    (i : ℕ × ℕ) (x : AddCircle (1:ℝ)) : ‖arcTerm X P W i x‖ ≤ M := by
+  have hM : 0 ≤ M := (norm_nonneg _).trans (hWM 0 0)
+  unfold arcTerm
+  split_ifs
+  · exact hWM _ _
+  · rw [norm_zero]
+    exact hM
+
+/-- change of variables for a function of the arc coordinate -/
+theorem h4_arc_integral (c : ℝ) {w : ℝ} (hw0 : 0 ≤ w) (hw : w < 1 / 2) (ψ : ℝ → ℝ) :
+    (∫ x, (Set.Icc (-w) w).indicator ψ
+        (AddCircle.equivIoc 1 (-1/2) (x - (c : AddCircle (1:ℝ))) : ℝ) ∂haarAddCircle) =
+      ∫ t in -w..w, ψ t := by
+  have h1 : (∫ x, (Set.Icc (-w) w).indicator ψ
+        (AddCircle.equivIoc 1 (-1/2) (x - (c : AddCircle (1:ℝ))) : ℝ) ∂haarAddCircle) =
+      ∫ x, AddCircle.liftIoc 1 (-1/2) ((Set.Icc (-w) w).indicator ψ) x ∂haarAddCircle :=
+    integral_sub_right_eq_self (μ := haarAddCircle)
+      (fun x => AddCircle.liftIoc 1 (-1/2) ((Set.Icc (-w) w).indicator ψ) x)
+      (c : AddCircle (1:ℝ))
+  rw [h1, AddCircle.integral_haarAddCircle, AddCircle.integral_liftIoc_eq_intervalIntegral,
+    inv_one, one_smul]
+  rw [intervalIntegral.integral_of_le (by norm_num), integral_indicator measurableSet_Icc,
+    Measure.restrict_restrict measurableSet_Icc, intervalIntegral.integral_of_le (by linarith)]
+  have hsub : Set.Icc (-w) w ⊆ Set.Ioc (-1/2:ℝ) (-1/2+1) :=
+    fun x hx => ⟨by linarith [hx.1], by linarith [hx.2]⟩
+  rw [Set.inter_eq_left.mpr hsub]
+  exact setIntegral_congr_set Ioc_ae_eq_Icc.symm
+
+/-- L1: the weighted energy of the major arc model splits over the arcs -/
+theorem h4_arc_split {X P : ℝ} {Q : ℕ} (W : ℕ → ℝ → ℂ) (hW : ∀ q, Continuous (W q)) {M : ℝ}
+    (hWM : ∀ q t, ‖W q t‖ ≤ M) (G : AddCircle (1:ℝ) → ℂ) (hG : Continuous G)
+    (hX : 0 < X) (hP : 0 ≤ P) (hsmall : 2 * P * Q < X) :
+    (∫ x, ‖G x - arcModel X P Q W x‖ ^ 2 * ‖arcModel X P Q W x‖ ^ 2 ∂haarAddCircle) ≤
+      ∑ i ∈ majorArcIndices Q, ∫ t in -(arcWidth X P i.1)..arcWidth X P i.1,
+        ‖G ((t + arcCenter i : ℝ) : AddCircle (1:ℝ)) - W i.1 t‖ ^ 2 * ‖W i.1 t‖ ^ 2 := by
+  classical
+  obtain ⟨MG, hMG⟩ := (isCompact_univ (X := AddCircle (1:ℝ))).exists_bound_of_continuousOn
+    hG.continuousOn
+  have hGb : ∀ x, ‖G x‖ ≤ MG := fun x => hMG x (Set.mem_univ x)
+  let g : ℕ × ℕ → AddCircle (1:ℝ) → ℝ := fun i x =>
+    ‖G x - arcTerm X P W i x‖ ^ 2 * ‖arcTerm X P W i x‖ ^ 2
+  have hgint : ∀ i ∈ majorArcIndices Q, Integrable (g i) haarAddCircle := by
+    intro i _
+    exact h4_bdd_int G (arcTerm X P W i) hG.aestronglyMeasurable
+      (arcTerm_memLp X P W i (hW _) 2).aestronglyMeasurable hGb (h4_arcTerm_norm_le W hWM i)
+  have hLint : Integrable (fun x => ‖G x - arcModel X P Q W x‖ ^ 2 *
+      ‖arcModel X P Q W x‖ ^ 2) haarAddCircle :=
+    h4_bdd_int G (arcModel X P Q W) hG.aestronglyMeasurable
+      (arcModel_memLp X P Q W hW 2).aestronglyMeasurable hGb
+      (h4_arcModel_norm_le W hWM hX hP hsmall)
+  have hpt : ∀ x, ‖G x - arcModel X P Q W x‖ ^ 2 * ‖arcModel X P Q W x‖ ^ 2 ≤
+      ∑ i ∈ majorArcIndices Q, g i x := by
+    intro x
+    by_cases h : ∃ i ∈ majorArcIndices Q, |arcCoordinate i x| ≤ arcWidth X P i.1
+    · obtain ⟨i, hi, hw⟩ := h
+      have hsum : ∑ j ∈ majorArcIndices Q, g j x = g i x := by
+        apply Finset.sum_eq_single_of_mem i hi
+        intro j hj hne
+        have hnot : ¬ |arcCoordinate j x| ≤ arcWidth X P j.1 := by
+          intro h'
+          exact hne (unique_arc_of_equal_lifts hX hP hsmall hj hi h' hw
+            ((lift_arcCoordinate j x).trans (lift_arcCoordinate i x).symm))
+        simp only [g, arcTerm, if_neg hnot, norm_zero]
+        ring
+      have h1 : arcModel X P Q W x = arcTerm X P W i x := by
+        rw [arcModel_eq_of_mem W hX hP hsmall x hi hw]
+        simp only [arcTerm, if_pos hw]
+      rw [hsum, h1]
+    · push Not at h
+      have h0 : ‖G x - arcModel X P Q W x‖ ^ 2 * ‖arcModel X P Q W x‖ ^ 2 = 0 := by
+        rw [arcModel_eq_zero_of_not_mem W x h, norm_zero]
+        ring
+      rw [h0]
+      exact Finset.sum_nonneg (fun i _ => mul_nonneg (sq_nonneg _) (sq_nonneg _))
+  have hgi : ∀ i ∈ majorArcIndices Q, ∫ x, g i x ∂haarAddCircle =
+      ∫ t in -(arcWidth X P i.1)..arcWidth X P i.1,
+        ‖G ((t + arcCenter i : ℝ) : AddCircle (1:ℝ)) - W i.1 t‖ ^ 2 * ‖W i.1 t‖ ^ 2 := by
+    intro i hi
+    obtain ⟨hq, hQ, _, _⟩ := mem_majorArcIndices.mp hi
+    have hq' : 1 ≤ (i.1 : ℝ) := by exact_mod_cast hq
+    have hQ' : 1 ≤ (Q : ℝ) := by exact_mod_cast hq.trans_le hQ
+    have hw0 : 0 ≤ arcWidth X P i.1 := div_nonneg hP (by positivity)
+    have hw1 : arcWidth X P i.1 < 1 / 2 := by
+      apply (div_lt_iff₀ (mul_pos (by linarith) hX)).2
+      nlinarith [mul_le_mul_of_nonneg_left hQ' hP, mul_le_mul_of_nonneg_right hq' hX.le]
+    have hx : ∀ x, g i x = (Set.Icc (-(arcWidth X P i.1)) (arcWidth X P i.1)).indicator
+        (fun t => ‖G ((t + arcCenter i : ℝ) : AddCircle (1:ℝ)) - W i.1 t‖ ^ 2 * ‖W i.1 t‖ ^ 2)
+        (arcCoordinate i x) := by
+      intro x
+      have hlift := lift_arcCoordinate i x
+      by_cases h : |arcCoordinate i x| ≤ arcWidth X P i.1
+      · rw [Set.indicator_of_mem (Set.mem_Icc.mpr (abs_le.mp h))]
+        simp only [g, arcTerm, if_pos h, hlift]
+      · rw [Set.indicator_of_notMem (fun hm => h (abs_le.mpr (Set.mem_Icc.mp hm)))]
+        simp only [g, arcTerm, if_neg h, norm_zero]
+        ring
+    calc ∫ x, g i x ∂haarAddCircle
+        = ∫ x, (Set.Icc (-(arcWidth X P i.1)) (arcWidth X P i.1)).indicator
+            (fun t => ‖G ((t + arcCenter i : ℝ) : AddCircle (1:ℝ)) - W i.1 t‖ ^ 2 *
+              ‖W i.1 t‖ ^ 2) (arcCoordinate i x) ∂haarAddCircle :=
+          integral_congr_ae (Filter.Eventually.of_forall hx)
+      _ = _ := h4_arc_integral (arcCenter i) hw0 hw1 _
+  calc (∫ x, ‖G x - arcModel X P Q W x‖ ^ 2 * ‖arcModel X P Q W x‖ ^ 2 ∂haarAddCircle)
+      ≤ ∫ x, ∑ i ∈ majorArcIndices Q, g i x ∂haarAddCircle :=
+        integral_mono hLint (integrable_finsetSum _ hgint) hpt
+    _ = ∑ i ∈ majorArcIndices Q, ∫ x, g i x ∂haarAddCircle := integral_finsetSum _ hgint
+    _ = _ := Finset.sum_congr rfl hgi
+
+/-- the major arc profile is bounded by the scale -/
+theorem h4_profile_norm_le {N : ℝ} (hN : 0 < N) (q : ℕ) (t : ℝ) :
+    ‖majorProfile N q t‖ ≤ N := by
+  have hNi : 0 < N⁻¹ := inv_pos.mpr hN
+  have hden : N⁻¹ ≤ ‖((N⁻¹:ℝ):ℂ) - 2 * (Real.pi:ℂ) * (t:ℂ) * Complex.I‖ := by
+    have hre : (((N⁻¹:ℝ):ℂ) - 2 * (Real.pi:ℂ) * (t:ℂ) * Complex.I).re = N⁻¹ := by
+      simp [Complex.mul_re]
+    calc N⁻¹ = |(((N⁻¹:ℝ):ℂ) - 2 * (Real.pi:ℂ) * (t:ℂ) * Complex.I).re| := by
+          rw [hre, abs_of_pos hNi]
+      _ ≤ _ := Complex.abs_re_le_norm _
+  have hc : ‖((ArithmeticFunction.moebius q : ℤ) : ℂ) / (q.totient : ℂ)‖ ≤ 1 := by
+    have hm := norm_moebius_le q
+    rw [norm_div, Complex.norm_natCast]
+    rcases Nat.eq_zero_or_pos q.totient with h0 | hpos
+    · rw [h0, Nat.cast_zero, div_zero]
+      norm_num
+    · have h1 : (1:ℝ) ≤ q.totient := by exact_mod_cast hpos
+      rw [div_le_one (by linarith)]
+      linarith
+  show ‖((ArithmeticFunction.moebius q : ℤ) : ℂ) / (q.totient : ℂ) /
+      (((N⁻¹:ℝ):ℂ) - 2 * (Real.pi:ℂ) * (t:ℂ) * Complex.I)‖ ≤ N
+  generalize hd : (((N⁻¹:ℝ):ℂ) - 2 * (Real.pi:ℂ) * (t:ℂ) * Complex.I) = d at hden ⊢
+  rw [norm_div, div_le_iff₀ (hNi.trans_le hden)]
+  calc ‖((ArithmeticFunction.moebius q : ℤ) : ℂ) / (q.totient : ℂ)‖ ≤ 1 := hc
+    _ = N * N⁻¹ := (mul_inv_cancel₀ hN.ne').symm
+    _ ≤ N * ‖d‖ := mul_le_mul_of_nonneg_left hden hN.le
+
+/-- squared profile against the line weight -/
+theorem h4_profile_sq {N : ℝ} (hN : 0 < N) {q : ℕ} (hq : 0 < q) (t : ℝ) :
+    ‖majorProfile N q t‖ ^ 2 ≤
+      1 / ((q.totient : ℝ)) ^ 2 * (1 / ((N⁻¹) ^ 2 + (2 * Real.pi * t) ^ 2)) := by
+  have hφ : 0 < (q.totient : ℝ) := Nat.cast_pos.mpr (Nat.totient_pos.mpr hq)
+  have hden : ‖((N⁻¹:ℝ):ℂ) - 2 * (Real.pi:ℂ) * (t:ℂ) * Complex.I‖ ^ 2 =
+      (N⁻¹) ^ 2 + (2 * Real.pi * t) ^ 2 := by
+    rw [Complex.sq_norm, Complex.normSq_apply]
+    simp [Complex.mul_re, Complex.mul_im]
+    ring
+  have hNi : 0 < N⁻¹ := inv_pos.mpr hN
+  have hD : 0 < (N⁻¹) ^ 2 + (2 * Real.pi * t) ^ 2 := by positivity
+  have hm2 : ‖((ArithmeticFunction.moebius q : ℤ) : ℂ)‖ ^ 2 ≤ 1 :=
+    pow_le_one₀ (norm_nonneg _) (norm_moebius_le q)
+  show ‖((ArithmeticFunction.moebius q : ℤ) : ℂ) / (q.totient : ℂ) /
+      (((N⁻¹:ℝ):ℂ) - 2 * (Real.pi:ℂ) * (t:ℂ) * Complex.I)‖ ^ 2 ≤ _
+  rw [norm_div, norm_div, Complex.norm_natCast, div_pow, div_pow, hden, div_div,
+    one_div_mul_one_div]
+  exact div_le_div_of_nonneg_right hm2 (by positivity)
+
+/-- dyadic majorant of the line weight -/
+theorem h4_weight {N : ℝ} (hN : 0 < N) (K : ℕ) {t D : ℝ} (ht : |t| ≤ 2 ^ K / N)
+    (hD1 : N⁻¹ ^ 2 ≤ D) (hD2 : t ^ 2 ≤ D) :
+    1 / D ≤ ∑ k ∈ Finset.range (K + 1),
+      (if |t| ≤ 2 ^ k / N then 4 / ((2:ℝ) ^ k / N) ^ 2 else 0) := by
+  classical
+  have hex : ∃ k : ℕ, |t| ≤ 2 ^ k / N := ⟨K, ht⟩
+  have hspec : |t| ≤ 2 ^ (Nat.find hex) / N := Nat.find_spec hex
+  have hmin : ∀ j, j < Nat.find hex → ¬ |t| ≤ 2 ^ j / N := fun j hj => Nat.find_min hex hj
+  have hle : Nat.find hex ≤ K := Nat.find_min' hex ht
+  generalize Nat.find hex = k₀ at hspec hmin hle
+  have hk : 0 < (2:ℝ) ^ k₀ / N := by positivity
+  have hterm : 1 / D ≤ 4 / ((2:ℝ) ^ k₀ / N) ^ 2 := by
+    obtain ⟨s, hs0, hsD, hsk⟩ : ∃ s : ℝ, 0 < s ∧ s ^ 2 ≤ D ∧ (2:ℝ) ^ k₀ / N ≤ 2 * s := by
+      rcases Nat.eq_zero_or_pos k₀ with h0 | hpos
+      · refine ⟨N⁻¹, inv_pos.mpr hN, hD1, ?_⟩
+        rw [h0, pow_zero, one_div]
+        linarith [inv_pos.mpr hN]
+      · obtain ⟨j, hj⟩ : ∃ j, k₀ = j + 1 := ⟨k₀ - 1, by omega⟩
+        have hlt : 2 ^ j / N < |t| := not_le.mp (hmin j (by omega))
+        have hpos' : 0 < (2:ℝ) ^ j / N := by positivity
+        refine ⟨2 ^ j / N, hpos', ?_, ?_⟩
+        · have h1 : (2 ^ j / N) ^ 2 ≤ |t| ^ 2 := pow_le_pow_left₀ hpos'.le hlt.le 2
+          rw [sq_abs] at h1
+          linarith
+        · rw [hj, pow_succ]
+          apply le_of_eq
+          ring
+    have hs2 : 0 < s ^ 2 := by positivity
+    calc 1 / D ≤ 1 / s ^ 2 := one_div_le_one_div_of_le hs2 hsD
+      _ ≤ 4 / ((2:ℝ) ^ k₀ / N) ^ 2 := by
+        rw [div_le_div_iff₀ hs2 (by positivity)]
+        have := pow_le_pow_left₀ hk.le hsk 2
+        nlinarith only [this]
+  have hnn : ∀ k ∈ Finset.range (K + 1),
+      0 ≤ (if |t| ≤ 2 ^ k / N then 4 / ((2:ℝ) ^ k / N) ^ 2 else 0) := by
+    intro k _
+    split_ifs <;> positivity
+  have hmem : k₀ ∈ Finset.range (K + 1) := Finset.mem_range.mpr (by omega)
+  have hsingle := Finset.single_le_sum hnn hmem
+  rw [if_pos hspec] at hsingle
+  exact hterm.trans hsingle
+
+/-- an interval integral of a truncated nonnegative function -/
+theorem h4_int_indicator (A : ℝ → ℝ) (hA : Continuous A) (hA0 : ∀ t, 0 ≤ A t) {w ξ : ℝ}
+    (hw : 0 ≤ w) (hξ : 0 ≤ ξ) :
+    ∫ t in -w..w, Set.indicator (Set.Icc (-ξ) ξ) A t ≤ ∫ t in -ξ..ξ, A t := by
+  rw [intervalIntegral.integral_of_le (by linarith), intervalIntegral.integral_of_le (by linarith),
+    integral_indicator measurableSet_Icc, Measure.restrict_restrict measurableSet_Icc,
+    ← integral_Icc_eq_integral_Ioc]
+  exact setIntegral_mono_set hA.integrableOn_Icc (Filter.Eventually.of_forall hA0)
+    (show Set.Icc (-ξ) ξ ∩ Set.Ioc (-w) w ⊆ Set.Icc (-ξ) ξ from Set.inter_subset_left).eventuallySubset
+
+/-- weighted integral over an arc, split dyadically -/
+theorem h4_weighted_int {N : ℝ} (hN : 0 < N) (K : ℕ) {w : ℝ} (hw0 : 0 ≤ w)
+    (hwK : w ≤ 2 ^ K / N) (A : ℝ → ℝ) (hA : Continuous A) (hA0 : ∀ t, 0 ≤ A t)
+    (B : ℝ → ℝ) (hB : Continuous B) (c : ℝ) (hc : 0 ≤ c)
+    (hBle : ∀ t, B t ≤ c * (1 / ((N⁻¹) ^ 2 + (2 * Real.pi * t) ^ 2))) :
+    ∫ t in -w..w, A t * B t ≤
+      ∑ k ∈ Finset.range (K + 1), c * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+        ∫ t in -(2 ^ k / N)..(2 ^ k / N), A t := by
+  have hpi : (1 : ℝ) ≤ (2 * Real.pi) ^ 2 := by nlinarith [Real.pi_gt_three]
+  have hpt : ∀ t ∈ Set.Icc (-w) w, A t * B t ≤ ∑ k ∈ Finset.range (K + 1),
+      c * (4 / ((2:ℝ) ^ k / N) ^ 2) * Set.indicator (Set.Icc (-(2 ^ k / N)) (2 ^ k / N)) A t := by
+    intro t ht
+    have htK : |t| ≤ 2 ^ K / N := abs_le.mpr ⟨by linarith [ht.1], by linarith [ht.2]⟩
+    have hD1 : N⁻¹ ^ 2 ≤ (N⁻¹) ^ 2 + (2 * Real.pi * t) ^ 2 :=
+      le_add_of_nonneg_right (sq_nonneg _)
+    have hD2 : t ^ 2 ≤ (N⁻¹) ^ 2 + (2 * Real.pi * t) ^ 2 := by
+      have h1 : t ^ 2 ≤ (2 * Real.pi * t) ^ 2 := by
+        rw [mul_pow]
+        exact le_mul_of_one_le_left (sq_nonneg t) hpi
+      linarith [sq_nonneg (N⁻¹)]
+    have hw := h4_weight hN K htK hD1 hD2
+    calc A t * B t ≤ A t * (c * (1 / ((N⁻¹) ^ 2 + (2 * Real.pi * t) ^ 2))) :=
+          mul_le_mul_of_nonneg_left (hBle t) (hA0 t)
+      _ ≤ A t * (c * ∑ k ∈ Finset.range (K + 1),
+            (if |t| ≤ 2 ^ k / N then 4 / ((2:ℝ) ^ k / N) ^ 2 else 0)) :=
+          mul_le_mul_of_nonneg_left (mul_le_mul_of_nonneg_left hw hc) (hA0 t)
+      _ = _ := by
+          rw [Finset.mul_sum, Finset.mul_sum]
+          apply Finset.sum_congr rfl
+          intro k _
+          by_cases h : |t| ≤ 2 ^ k / N
+          · rw [if_pos h, Set.indicator_of_mem (Set.mem_Icc.mpr (abs_le.mp h))]
+            ring
+          · rw [if_neg h, Set.indicator_of_notMem (fun hm => h (abs_le.mpr (Set.mem_Icc.mp hm)))]
+            ring
+  have hint : ∀ k ∈ Finset.range (K + 1), Integrable (fun t => c * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+      Set.indicator (Set.Icc (-(2 ^ k / N)) (2 ^ k / N)) A t) := by
+    intro k _
+    exact ((hA.integrableOn_Icc).integrable_indicator measurableSet_Icc).const_mul _
+  calc ∫ t in -w..w, A t * B t
+      ≤ ∫ t in -w..w, ∑ k ∈ Finset.range (K + 1), c * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+          Set.indicator (Set.Icc (-(2 ^ k / N)) (2 ^ k / N)) A t :=
+        intervalIntegral.integral_mono_on (by linarith) ((hA.mul hB).intervalIntegrable _ _)
+          ((integrable_finsetSum _ hint).intervalIntegrable) hpt
+    _ = ∑ k ∈ Finset.range (K + 1), ∫ t in -w..w, c * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+          Set.indicator (Set.Icc (-(2 ^ k / N)) (2 ^ k / N)) A t :=
+        intervalIntegral.integral_finsetSum (fun k hk => (hint k hk).intervalIntegrable)
+    _ = ∑ k ∈ Finset.range (K + 1), c * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+          ∫ t in -w..w, Set.indicator (Set.Icc (-(2 ^ k / N)) (2 ^ k / N)) A t := by
+        apply Finset.sum_congr rfl
+        intro k _
+        exact intervalIntegral.integral_const_mul _ _
+    _ ≤ _ := Finset.sum_le_sum (fun k _ => mul_le_mul_of_nonneg_left
+        (h4_int_indicator A hA hA0 hw0 (by positivity)) (by positivity))
+
+/-- on a reduced residue the major profile is the Kc model -/
+theorem h4_profile_eq (N : ℝ) (q a : ℕ) [NeZero q] (hcop : a.Coprime q) (t : ℝ) :
+    majorProfile N q t = KcDeviation.ramanujanCoeff q a * (KcDeviation.wLine N t)⁻¹ := by
+  rw [KcDeviation.ramanujanCoeff_eq_moebius_div_totient q a hcop]
+  unfold majorProfile KcDeviation.wLine
+  rw [div_eq_mul_inv]
+
+/-- one denominator: weighted cross term against the Kc grid bound -/
+theorem h4_arc_q (C5 : ℝ) (hC5 : 0 < C5)
+    (H5 : ∀ (q : ℕ) [NeZero q] (N ξ : ℝ), 3 ≤ N → (q : ℝ) ≤ N → 0 < ξ → ξ ≤ 2 →
+      ∑ a ∈ Finset.range q, ∫ u in -ξ..ξ,
+        ‖positiveFrequencySeries (mangoldtWeight N)
+            ((u + (a : ℝ) / (q : ℝ) : ℝ) : AddCircle (1 : ℝ)) -
+          KcDeviation.ramanujanCoeff q a * (KcDeviation.wLine N u)⁻¹‖ ^ 2 ≤
+        C5 * (q : ℝ) * N * ξ * (Real.log (3 * N)) ^ 2)
+    {N : ℝ} (hN : 3 ≤ N) {q : ℕ} (hq : 0 < q) (hqN : (q : ℝ) ≤ N) {w : ℝ} (hw0 : 0 ≤ w)
+    (K : ℕ) (hwK : w ≤ 2 ^ K / N) (hK2 : (2 : ℝ) ^ K / N ≤ 2)
+    (S : Finset ℕ) (hS : ∀ a ∈ S, a < q ∧ a.Coprime q) :
+    ∑ a ∈ S,
+      ∫ t in -w..w, ‖positiveFrequencySeries (mangoldtWeight N)
+          ((t + arcCenter (q, a) : ℝ) : AddCircle (1 : ℝ)) - majorProfile N q t‖ ^ 2 *
+        ‖majorProfile N q t‖ ^ 2 ≤
+      8 * C5 * (q : ℝ) * N ^ 2 * (Real.log (3 * N)) ^ 2 / ((q.totient : ℝ)) ^ 2 := by
+  classical
+  haveI : NeZero q := ⟨hq.ne'⟩
+  have hN0 : 0 < N := by linarith
+  have hφ : 0 < (q.totient : ℝ) := Nat.cast_pos.mpr (Nat.totient_pos.mpr hq)
+  have hFc : Continuous (positiveFrequencySeries (mangoldtWeight N)) :=
+    series_continuous (mangoldtWeight_summable (by linarith))
+  have hAc : ∀ a : ℕ, Continuous (fun t : ℝ =>
+      ‖positiveFrequencySeries (mangoldtWeight N)
+          ((t + (a : ℝ) / (q : ℝ) : ℝ) : AddCircle (1 : ℝ)) - majorProfile N q t‖ ^ 2) := by
+    intro a
+    exact ((hFc.comp ((QuotientAddGroup.continuous_mk).comp
+      (continuous_id.add continuous_const))).sub (majorProfile_continuous hN0 q)).norm.pow 2
+  have hBc : Continuous (fun t : ℝ => ‖majorProfile N q t‖ ^ 2) :=
+    (majorProfile_continuous hN0 q).norm.pow 2
+  have hstep1 : ∀ a : ℕ, ∫ t in -w..w,
+      ‖positiveFrequencySeries (mangoldtWeight N)
+          ((t + (a : ℝ) / (q : ℝ) : ℝ) : AddCircle (1 : ℝ)) - majorProfile N q t‖ ^ 2 *
+        ‖majorProfile N q t‖ ^ 2 ≤
+      ∑ k ∈ Finset.range (K + 1), 1 / ((q.totient : ℝ)) ^ 2 * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+        ∫ t in -(2 ^ k / N)..(2 ^ k / N),
+          ‖positiveFrequencySeries (mangoldtWeight N)
+            ((t + (a : ℝ) / (q : ℝ) : ℝ) : AddCircle (1 : ℝ)) - majorProfile N q t‖ ^ 2 :=
+    fun a => h4_weighted_int hN0 K hw0 hwK _ (hAc a) (fun t => sq_nonneg _) _ hBc _
+      (by positivity) (h4_profile_sq hN0 hq)
+  have hstep2 : ∀ k ∈ Finset.range (K + 1),
+      ∑ a ∈ S,
+        ∫ t in -(2 ^ k / N)..(2 ^ k / N),
+          ‖positiveFrequencySeries (mangoldtWeight N)
+            ((t + (a : ℝ) / (q : ℝ) : ℝ) : AddCircle (1 : ℝ)) - majorProfile N q t‖ ^ 2 ≤
+      C5 * (q : ℝ) * N * ((2:ℝ) ^ k / N) * (Real.log (3 * N)) ^ 2 := by
+    intro k hk
+    have hk' : k ≤ K := Nat.lt_succ_iff.mp (Finset.mem_range.mp hk)
+    have hξ0 : 0 < (2 : ℝ) ^ k / N := by positivity
+    have hpow : (2:ℝ) ^ k ≤ 2 ^ K := pow_le_pow_right₀ (by norm_num) hk'
+    have hξ2 : (2 : ℝ) ^ k / N ≤ 2 := le_trans (div_le_div_of_nonneg_right hpow hN0.le) hK2
+    refine le_trans ?_ (H5 q N _ hN hqN hξ0 hξ2)
+    calc _ = ∑ a ∈ S,
+          ∫ u in -(2 ^ k / N)..(2 ^ k / N),
+            ‖positiveFrequencySeries (mangoldtWeight N)
+                ((u + (a : ℝ) / (q : ℝ) : ℝ) : AddCircle (1 : ℝ)) -
+              KcDeviation.ramanujanCoeff q a * (KcDeviation.wLine N u)⁻¹‖ ^ 2 := by
+          apply Finset.sum_congr rfl
+          intro a ha
+          have hcop : a.Coprime q := (hS a ha).2
+          simp only [h4_profile_eq N q a hcop]
+      _ ≤ _ := Finset.sum_le_sum_of_subset_of_nonneg
+          (fun a ha => Finset.mem_range.mpr (hS a ha).1)
+          (fun a _ _ => intervalIntegral.integral_nonneg (by linarith) (fun u _ => sq_nonneg _))
+  have hgeom : ∑ k ∈ Finset.range (K + 1), (1 / (2:ℝ)) ^ k ≤ 2 := sum_geometric_two_le _
+  calc _ ≤ ∑ a ∈ S,
+        ∑ k ∈ Finset.range (K + 1), 1 / ((q.totient : ℝ)) ^ 2 * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+          ∫ t in -(2 ^ k / N)..(2 ^ k / N),
+            ‖positiveFrequencySeries (mangoldtWeight N)
+              ((t + (a : ℝ) / (q : ℝ) : ℝ) : AddCircle (1 : ℝ)) - majorProfile N q t‖ ^ 2 :=
+        Finset.sum_le_sum (fun a _ => hstep1 a)
+    _ = ∑ k ∈ Finset.range (K + 1), 1 / ((q.totient : ℝ)) ^ 2 * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+          ∑ a ∈ S,
+            ∫ t in -(2 ^ k / N)..(2 ^ k / N),
+              ‖positiveFrequencySeries (mangoldtWeight N)
+                ((t + (a : ℝ) / (q : ℝ) : ℝ) : AddCircle (1 : ℝ)) - majorProfile N q t‖ ^ 2 := by
+        rw [Finset.sum_comm]
+        apply Finset.sum_congr rfl
+        intro k _
+        rw [Finset.mul_sum]
+    _ ≤ ∑ k ∈ Finset.range (K + 1), 1 / ((q.totient : ℝ)) ^ 2 * (4 / ((2:ℝ) ^ k / N) ^ 2) *
+          (C5 * (q : ℝ) * N * ((2:ℝ) ^ k / N) * (Real.log (3 * N)) ^ 2) :=
+        Finset.sum_le_sum (fun k hk => mul_le_mul_of_nonneg_left (hstep2 k hk) (by positivity))
+    _ = C5 * (q : ℝ) * N * (Real.log (3 * N)) ^ 2 / ((q.totient : ℝ)) ^ 2 *
+          ∑ k ∈ Finset.range (K + 1), 4 * N * (1 / (2:ℝ)) ^ k := by
+        rw [Finset.mul_sum]
+        apply Finset.sum_congr rfl
+        intro k _
+        have h2k : (0:ℝ) < 2 ^ k := by positivity
+        rw [one_div_pow]
+        field_simp
+    _ ≤ C5 * (q : ℝ) * N * (Real.log (3 * N)) ^ 2 / ((q.totient : ℝ)) ^ 2 * (8 * N) := by
+        apply mul_le_mul_of_nonneg_left _ (by positivity)
+        rw [← Finset.mul_sum]
+        have h4N : (0:ℝ) ≤ 4 * N := by positivity
+        have := mul_le_mul_of_nonneg_left hgeom h4N
+        linarith
+    _ = 8 * C5 * (q : ℝ) * N ^ 2 * (Real.log (3 * N)) ^ 2 / ((q.totient : ℝ)) ^ 2 := by ring
+
+/-- divisor count is submultiplicative -/
+theorem h4_card_div_mul {a m : ℕ} (ha : a ≠ 0) (hm : m ≠ 0) :
+    (a * m).divisors.card ≤ a.divisors.card * m.divisors.card := by
+  classical
+  have hsub : (a * m).divisors ⊆ (a.divisors ×ˢ m.divisors).image (fun p => p.1 * p.2) := by
+    intro k hk
+    obtain ⟨d₁, d₂, h1, h2, rfl⟩ := exists_dvd_and_dvd_of_dvd_mul (Nat.mem_divisors.mp hk).1
+    exact Finset.mem_image.mpr ⟨(d₁, d₂), Finset.mem_product.mpr
+      ⟨Nat.mem_divisors.mpr ⟨h1, ha⟩, Nat.mem_divisors.mpr ⟨h2, hm⟩⟩, rfl⟩
+  calc (a * m).divisors.card
+      ≤ ((a.divisors ×ˢ m.divisors).image (fun p => p.1 * p.2)).card := Finset.card_le_card hsub
+    _ ≤ (a.divisors ×ˢ m.divisors).card := Finset.card_image_le
+    _ = a.divisors.card * m.divisors.card := Finset.card_product _ _
+
+/-- multiples of a up to Q -/
+theorem h4_inner (f : ℕ → ℝ) (hf : ∀ n, 0 ≤ f n) (Q a : ℕ) (ha : 0 < a) :
+    ∑ q ∈ (Finset.Icc 1 Q).filter (fun q => a ∣ q), f q ≤
+      ∑ m ∈ Finset.Icc 1 Q, f (a * m) := by
+  classical
+  have hsub : (Finset.Icc 1 Q).filter (fun q => a ∣ q) ⊆
+      (Finset.Icc 1 Q).image (fun m => a * m) := by
+    intro q hq
+    rw [Finset.mem_filter, Finset.mem_Icc] at hq
+    obtain ⟨⟨h1, h2⟩, m, rfl⟩ := hq
+    have hm : 1 ≤ m := by
+      rcases Nat.eq_zero_or_pos m with h | h
+      · rw [h, mul_zero] at h1
+        omega
+      · exact h
+    exact Finset.mem_image.mpr
+      ⟨m, Finset.mem_Icc.mpr ⟨hm, le_trans (Nat.le_mul_of_pos_left m ha) h2⟩, rfl⟩
+  have hinj : Set.InjOn (fun m => a * m) (Finset.Icc 1 Q : Set ℕ) := fun x _ y _ h =>
+    Nat.eq_of_mul_eq_mul_left ha h
+  calc _ ≤ ∑ q ∈ (Finset.Icc 1 Q).image (fun m => a * m), f q :=
+        Finset.sum_le_sum_of_subset_of_nonneg hsub (fun n _ _ => hf n)
+    _ = _ := Finset.sum_image hinj
+
+/-- exchange of a divisor sum -/
+theorem h4_exch (g : ℕ → ℝ) (Q : ℕ) :
+    ∑ q ∈ Finset.Icc 1 Q, ∑ _a ∈ q.divisors, g q =
+      ∑ a ∈ Finset.Icc 1 Q, ∑ q ∈ (Finset.Icc 1 Q).filter (fun q => a ∣ q), g q := by
+  apply Finset.sum_comm'
+  intro x y
+  simp only [Finset.mem_Icc, Finset.mem_filter, Nat.mem_divisors]
+  constructor
+  · rintro ⟨⟨h1, h2⟩, hd, _⟩
+    exact ⟨⟨⟨h1, h2⟩, hd⟩, Nat.pos_of_dvd_of_pos hd h1, (Nat.le_of_dvd h1 hd).trans h2⟩
+  · rintro ⟨⟨⟨h1, h2⟩, hd⟩, _, _⟩
+    exact ⟨⟨h1, h2⟩, hd, by omega⟩
+
+/-- sum of d(q)/q is at most the squared harmonic sum -/
+theorem h4_sum_d (Q : ℕ) :
+    ∑ q ∈ Finset.Icc 1 Q, (q.divisors.card : ℝ) / q ≤
+      (∑ b ∈ Finset.Icc 1 Q, (b : ℝ)⁻¹) ^ 2 := by
+  have h1 : ∑ q ∈ Finset.Icc 1 Q, (q.divisors.card : ℝ) / q =
+      ∑ q ∈ Finset.Icc 1 Q, ∑ _a ∈ q.divisors, (q : ℝ)⁻¹ := by
+    apply Finset.sum_congr rfl
+    intro q _
+    rw [Finset.sum_const, nsmul_eq_mul, div_eq_mul_inv]
+  rw [h1, h4_exch]
+  calc _ ≤ ∑ a ∈ Finset.Icc 1 Q, ∑ m ∈ Finset.Icc 1 Q, ((a * m : ℕ) : ℝ)⁻¹ :=
+        Finset.sum_le_sum (fun a ha => h4_inner (fun n => (n : ℝ)⁻¹)
+          (fun n => inv_nonneg.mpr (Nat.cast_nonneg _)) Q a (Finset.mem_Icc.mp ha).1)
+    _ = (∑ b ∈ Finset.Icc 1 Q, (b : ℝ)⁻¹) ^ 2 := by
+        rw [sq, Finset.sum_mul_sum]
+        apply Finset.sum_congr rfl
+        intro a _
+        apply Finset.sum_congr rfl
+        intro m _
+        push_cast
+        rw [mul_inv]
+
+/-- sum of q/phi(q)^2 up to Q -/
+theorem h4_sum_q_phi (Q : ℕ) :
+    ∑ q ∈ Finset.Icc 1 Q, (q : ℝ) / ((q.totient : ℝ)) ^ 2 ≤ (1 + Real.log Q) ^ 4 := by
+  have hH : ∑ b ∈ Finset.Icc 1 Q, (b : ℝ)⁻¹ ≤ 1 + Real.log Q := by
+    have h := harmonic_le_one_add_log Q
+    simp only [harmonic_eq_sum_Icc, Rat.cast_sum, Rat.cast_inv, Rat.cast_natCast] at h
+    exact h
+  have hH0 : 0 ≤ ∑ b ∈ Finset.Icc 1 Q, (b : ℝ)⁻¹ :=
+    Finset.sum_nonneg (fun b _ => inv_nonneg.mpr (Nat.cast_nonneg _))
+  have hT : ∑ q ∈ Finset.Icc 1 Q, (q.divisors.card : ℝ) / q ≤
+      (∑ b ∈ Finset.Icc 1 Q, (b : ℝ)⁻¹) ^ 2 := h4_sum_d Q
+  have hT0 : 0 ≤ ∑ q ∈ Finset.Icc 1 Q, (q.divisors.card : ℝ) / q :=
+    Finset.sum_nonneg (fun q _ => by positivity)
+  have ha : ∀ q ∈ Finset.Icc 1 Q, (q : ℝ) / ((q.totient : ℝ)) ^ 2 ≤
+      ∑ _a ∈ q.divisors, (q.divisors.card : ℝ) / q := by
+    intro q hq
+    have hq0 : 0 < q := (Finset.mem_Icc.mp hq).1
+    have hφ : (0 : ℝ) < q.totient := Nat.cast_pos.mpr (Nat.totient_pos.mpr hq0)
+    have hqr : (0 : ℝ) < q := Nat.cast_pos.mpr hq0
+    have hle : (q : ℝ) ≤ (q.divisors.card : ℝ) * q.totient := by
+      exact_mod_cast r67_le_card_mul_totient q hq0
+    rw [Finset.sum_const, nsmul_eq_mul, ← mul_div_assoc, div_le_div_iff₀ (by positivity) hqr]
+    have h2 := mul_le_mul hle hle hqr.le (by positivity)
+    exact h2.trans (le_of_eq (by ring))
+  have hb : ∑ q ∈ Finset.Icc 1 Q, ∑ _a ∈ q.divisors, (q.divisors.card : ℝ) / q ≤
+      (∑ q ∈ Finset.Icc 1 Q, (q.divisors.card : ℝ) / q) ^ 2 := by
+    rw [h4_exch]
+    calc _ ≤ ∑ a ∈ Finset.Icc 1 Q, ∑ m ∈ Finset.Icc 1 Q,
+          (((a * m).divisors.card : ℕ) : ℝ) / ((a * m : ℕ) : ℝ) :=
+          Finset.sum_le_sum (fun a ha => h4_inner (fun n => (n.divisors.card : ℝ) / n)
+            (fun n => by positivity) Q a (Finset.mem_Icc.mp ha).1)
+      _ ≤ ∑ a ∈ Finset.Icc 1 Q, ∑ m ∈ Finset.Icc 1 Q,
+          ((a.divisors.card : ℝ) / a) * ((m.divisors.card : ℝ) / m) := by
+          apply Finset.sum_le_sum
+          intro a ha
+          apply Finset.sum_le_sum
+          intro m hm
+          have ha0 := (Finset.mem_Icc.mp ha).1
+          have hm0 := (Finset.mem_Icc.mp hm).1
+          have hc : ((a * m).divisors.card : ℝ) ≤ (a.divisors.card : ℝ) * m.divisors.card := by
+            exact_mod_cast h4_card_div_mul (by omega) (by omega)
+          rw [div_mul_div_comm]
+          push_cast
+          exact div_le_div_of_nonneg_right hc (by positivity)
+      _ = (∑ q ∈ Finset.Icc 1 Q, (q.divisors.card : ℝ) / q) ^ 2 := by
+          rw [sq, Finset.sum_mul_sum]
+  calc _ ≤ ∑ q ∈ Finset.Icc 1 Q, ∑ _a ∈ q.divisors, (q.divisors.card : ℝ) / q :=
+        Finset.sum_le_sum ha
+    _ ≤ _ := hb
+    _ ≤ ((∑ b ∈ Finset.Icc 1 Q, (b : ℝ)⁻¹) ^ 2) ^ 2 := pow_le_pow_left₀ hT0 hT 2
+    _ = (∑ b ∈ Finset.Icc 1 Q, (b : ℝ)⁻¹) ^ 4 := by ring
+    _ ≤ (1 + Real.log Q) ^ 4 := pow_le_pow_left₀ hH0 hH 4
+
+set_option maxHeartbeats 1000000 in
+/-- L2: under GRH, the cross term against the major arc model is O(Y^2 log^6 Y) -/
+theorem h4_cross_term (hGRH : GRH) : ∃ C : ℝ, 0 < C ∧ ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+    (∫ t, ‖positiveFrequencySeries (mangoldtWeight (Y : ℝ)) t -
+        arcModel (Y : ℝ) (cutQ Y : ℝ) (cutQ Y) (majorProfile (Y : ℝ)) t‖ ^ 2 *
+        ‖arcModel (Y : ℝ) (cutQ Y : ℝ) (cutQ Y) (majorProfile (Y : ℝ)) t‖ ^ 2
+          ∂AddCircle.haarAddCircle) ≤ C * (Y : ℝ) ^ 2 * (Real.log (Y : ℝ)) ^ (6 : ℕ) := by
+  classical
+  obtain ⟨C5, hC5, H5⟩ := KcDeviation.lemma5_additive_grid_l2
+    (fun d _ ψ _ s h1 h2 h3 => hGRH d ψ s h1 h2 h3)
+  refine ⟨512 * C5, by positivity, 256, ?_⟩
+  intro Y hY
+  obtain ⟨hQ, _, _, hs, _, _, _⟩ := s2d_cut Y hY
+  have h256 : (256 : ℝ) ≤ Y := by exact_mod_cast hY
+  have h1 : (1 : ℝ) ≤ Y := by linarith
+  have hp : (0 : ℝ) < Y := by linarith
+  have hFc : Continuous (positiveFrequencySeries (mangoldtWeight (Y : ℝ))) :=
+    series_continuous (mangoldtWeight_summable h1)
+  have hsplit := h4_arc_split (majorProfile (Y : ℝ)) (majorProfile_continuous hp)
+    (h4_profile_norm_le hp) _ hFc hp (Nat.cast_nonneg _) hs
+  refine hsplit.trans ?_
+  rw [sum_arcIndices]
+  obtain ⟨K, hK⟩ : ∃ K, K = Nat.log 2 Y := ⟨_, rfl⟩
+  have hK1 : 2 ^ K ≤ Y := by rw [hK]; exact Nat.pow_log_le_self 2 (by omega)
+  have hK2 : Y < 2 ^ (K + 1) := by
+    have := Nat.lt_pow_succ_log_self (by norm_num : 1 < 2) Y
+    rw [← hK] at this
+    exact this
+  have hQ2 : 2 * cutQ Y ≤ Y := by
+    have := Nat.sqrt_le_self Y
+    unfold cutQ
+    omega
+  have hQK : (cutQ Y : ℝ) ≤ 2 ^ K := by
+    have : cutQ Y ≤ 2 ^ K := by
+      rw [pow_succ] at hK2
+      omega
+    exact_mod_cast this
+  have hKY : (2 : ℝ) ^ K / Y ≤ 2 := by
+    rw [div_le_iff₀ hp]
+    have : ((2 ^ K : ℕ) : ℝ) ≤ Y := by exact_mod_cast hK1
+    push_cast at this
+    linarith
+  have hQ1n : 1 ≤ cutQ Y := hQ
+  have hQ1 : (1 : ℝ) ≤ cutQ Y := by exact_mod_cast hQ1n
+  have hQY : (cutQ Y : ℝ) ≤ Y := by
+    have : cutQ Y ≤ Y := by omega
+    exact_mod_cast this
+  have hlog1 : 1 ≤ Real.log (Y : ℝ) := by
+    have he : Real.exp 1 ≤ (Y : ℝ) := by linarith [Real.exp_one_lt_d9]
+    have h := Real.log_le_log (Real.exp_pos 1) he
+    rwa [Real.log_exp] at h
+  have hlog3 : Real.log (3 * (Y : ℝ)) ≤ 2 * Real.log (Y : ℝ) := by
+    have h3 : 3 * (Y : ℝ) ≤ (Y : ℝ) ^ 2 := by
+      have := mul_nonneg hp.le (show (0:ℝ) ≤ Y - 3 by linarith)
+      nlinarith only [this]
+    calc Real.log (3 * (Y : ℝ)) ≤ Real.log ((Y : ℝ) ^ 2) := Real.log_le_log (by positivity) h3
+      _ = 2 * Real.log (Y : ℝ) := by rw [Real.log_pow]; push_cast; ring
+  have hlog30 : 0 ≤ Real.log (3 * (Y : ℝ)) := Real.log_nonneg (by linarith)
+  have hlogQ : 1 + Real.log (cutQ Y : ℝ) ≤ 2 * Real.log (Y : ℝ) := by
+    have := Real.log_le_log (by linarith) hQY
+    linarith
+  have hlogQ0 : 0 ≤ 1 + Real.log (cutQ Y : ℝ) := by
+    have := Real.log_nonneg hQ1
+    linarith
+  calc _ ≤ ∑ q ∈ Finset.Icc 1 (cutQ Y), 8 * C5 * (q : ℝ) * (Y : ℝ) ^ 2 *
+          (Real.log (3 * (Y : ℝ))) ^ 2 / ((q.totient : ℝ)) ^ 2 := by
+        apply Finset.sum_le_sum
+        intro q hq
+        obtain ⟨hq1, hqQ⟩ := Finset.mem_Icc.mp hq
+        have hqr : (1 : ℝ) ≤ q := by exact_mod_cast hq1
+        have hqQr : (q : ℝ) ≤ cutQ Y := by exact_mod_cast hqQ
+        have hw0 : 0 ≤ arcWidth (Y : ℝ) (cutQ Y : ℝ) q :=
+          div_nonneg (Nat.cast_nonneg _) (by positivity)
+        have hwK : arcWidth (Y : ℝ) (cutQ Y : ℝ) q ≤ 2 ^ K / Y := by
+          unfold arcWidth
+          rw [div_le_div_iff₀ (mul_pos (by linarith) hp) hp]
+          have h2K : (0:ℝ) ≤ 2 ^ K := by positivity
+          have e1 : (cutQ Y : ℝ) * Y ≤ 2 ^ K * Y := mul_le_mul_of_nonneg_right hQK hp.le
+          have e2 : (2:ℝ) ^ K * Y ≤ 2 ^ K * (q * Y) :=
+            mul_le_mul_of_nonneg_left (le_mul_of_one_le_left hp.le hqr) h2K
+          linarith
+        try dsimp only
+        refine h4_arc_q C5 hC5 H5 (by linarith) (by omega) (hqQr.trans hQY) hw0 K hwK hKY _ ?_
+        intro a ha
+        rw [Finset.mem_filter, Finset.mem_range] at ha
+        exact ha
+    _ = 8 * C5 * (Y : ℝ) ^ 2 * (Real.log (3 * (Y : ℝ))) ^ 2 *
+          ∑ q ∈ Finset.Icc 1 (cutQ Y), (q : ℝ) / ((q.totient : ℝ)) ^ 2 := by
+        rw [Finset.mul_sum]
+        apply Finset.sum_congr rfl
+        intro q _
+        ring
+    _ ≤ 8 * C5 * (Y : ℝ) ^ 2 * (2 * Real.log (Y : ℝ)) ^ 2 * (2 * Real.log (Y : ℝ)) ^ 4 := by
+        have hsq := h4_sum_q_phi (cutQ Y)
+        have hA : (Real.log (3 * (Y : ℝ))) ^ 2 ≤ (2 * Real.log (Y : ℝ)) ^ 2 :=
+          pow_le_pow_left₀ hlog30 hlog3 2
+        have hB : (1 + Real.log (cutQ Y : ℝ)) ^ 4 ≤ (2 * Real.log (Y : ℝ)) ^ 4 :=
+          pow_le_pow_left₀ hlogQ0 hlogQ 4
+        have hS0 : 0 ≤ ∑ q ∈ Finset.Icc 1 (cutQ Y), (q : ℝ) / ((q.totient : ℝ)) ^ 2 :=
+          Finset.sum_nonneg (fun q _ => by positivity)
+        have hc0 : (0:ℝ) ≤ 8 * C5 * (Y : ℝ) ^ 2 := by positivity
+        calc 8 * C5 * (Y : ℝ) ^ 2 * (Real.log (3 * (Y : ℝ))) ^ 2 *
+              ∑ q ∈ Finset.Icc 1 (cutQ Y), (q : ℝ) / ((q.totient : ℝ)) ^ 2
+            ≤ 8 * C5 * (Y : ℝ) ^ 2 * (2 * Real.log (Y : ℝ)) ^ 2 *
+              ∑ q ∈ Finset.Icc 1 (cutQ Y), (q : ℝ) / ((q.totient : ℝ)) ^ 2 :=
+              mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left hA hc0) hS0
+          _ ≤ _ := mul_le_mul_of_nonneg_left (hsq.trans hB) (by positivity)
+    _ = 512 * C5 * (Y : ℝ) ^ 2 * (Real.log (Y : ℝ)) ^ (6 : ℕ) := by ring
+
+/-- L4 core: the L2 norm of F^2 - V^2 against the L4 norm and the cross term -/
+theorem h4_L4_step (F V D : AddCircle (1:ℝ) → ℂ) (hD : ∀ t, D t = F t ^ 2 - V t ^ 2)
+    (hFm : AEStronglyMeasurable F haarAddCircle) (hVm : AEStronglyMeasurable V haarAddCircle)
+    {MF MV : ℝ} (hFb : ∀ t, ‖F t‖ ≤ MF) (hVb : ∀ t, ‖V t‖ ≤ MV)
+    (hDi : Integrable (fun t => ‖D t‖ ^ 2) haarAddCircle) :
+    (∫ t, ‖D t‖ ^ 2 ∂haarAddCircle) ≤
+      2 * (∫ t, ‖F t - V t‖ ^ 4 ∂haarAddCircle) +
+        8 * ∫ t, ‖F t - V t‖ ^ 2 * ‖V t‖ ^ 2 ∂haarAddCircle := by
+  have h4i : Integrable (fun t => ‖F t - V t‖ ^ 4) haarAddCircle := by
+    apply Integrable.of_bound ((hFm.sub hVm).norm.pow 4) ((MF + MV) ^ 4)
+    filter_upwards with t
+    have h0 : ‖F t - V t‖ ≤ MF + MV := (norm_sub_le _ _).trans (add_le_add (hFb t) (hVb t))
+    change ‖‖F t - V t‖ ^ 4‖ ≤ (MF + MV) ^ 4
+    rw [Real.norm_of_nonneg (pow_nonneg (norm_nonneg _) 4)]
+    exact pow_le_pow_left₀ (norm_nonneg _) h0 4
+  have hJi := h4_bdd_int F V hFm hVm hFb hVb
+  have hgi : Integrable (fun t => 2 * ‖F t - V t‖ ^ 4 + 8 * (‖F t - V t‖ ^ 2 * ‖V t‖ ^ 2))
+      haarAddCircle := (h4i.const_mul 2).add (hJi.const_mul 8)
+  have hpt : ∀ t, ‖D t‖ ^ 2 ≤ 2 * ‖F t - V t‖ ^ 4 + 8 * (‖F t - V t‖ ^ 2 * ‖V t‖ ^ 2) := by
+    intro t
+    rw [hD t]
+    exact h4_sq_sub_sq_le (F t) (V t)
+  calc (∫ t, ‖D t‖ ^ 2 ∂haarAddCircle)
+      ≤ ∫ t, (2 * ‖F t - V t‖ ^ 4 + 8 * (‖F t - V t‖ ^ 2 * ‖V t‖ ^ 2)) ∂haarAddCircle :=
+        integral_mono hDi hgi hpt
+    _ = _ := by
+        rw [integral_add (h4i.const_mul 2) (hJi.const_mul 8), integral_const_mul,
+          integral_const_mul]
+
+set_option maxHeartbeats 1000000 in
+/-- L4: coefficient L2 bound under GRH and H4 -/
+theorem coeff_L2_of_H4 (hGRH : GRH) (hH4 : CircleL4Hyp) :
+    ∃ A : ℝ, 0 < A ∧ ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+    ∑ n ∈ Finset.range (Y + 1),
+      ‖((Real.exp (-(n : ℝ) / Y) * mangoldtConvolution n : ℝ) : ℂ) -
+        majorArcCoefficient (Y : ℝ) (cutQ Y) n‖ ^ 2 ≤
+      A * (Y : ℝ) ^ 2 * (Real.log (Y : ℝ)) ^ (8 : ℕ) := by
+  classical
+  obtain ⟨K, hK, Y₁, HK⟩ := hH4
+  obtain ⟨Cj, hCj, Y₂, HJ⟩ := h4_cross_term hGRH
+  refine ⟨2 * K + 8 * Cj, by positivity, max (max Y₁ Y₂) 256, ?_⟩
+  intro Y hY
+  have hY1 : Y₁ ≤ Y := le_trans (le_trans (le_max_left _ _) (le_max_left _ _)) hY
+  have hY2 : Y₂ ≤ Y := le_trans (le_trans (le_max_right _ _) (le_max_left _ _)) hY
+  have hY3 : 256 ≤ Y := le_trans (le_max_right _ _) hY
+  obtain ⟨_, _, _, hs, _, _, _⟩ := s2d_cut Y hY3
+  have h256 : (256 : ℝ) ≤ Y := by exact_mod_cast hY3
+  have h1 : (1 : ℝ) ≤ Y := by linarith
+  have hp : (0 : ℝ) < Y := by linarith
+  have hlog1 : 1 ≤ Real.log (Y : ℝ) := by
+    have he : Real.exp 1 ≤ (Y : ℝ) := by linarith [Real.exp_one_lt_d9]
+    have h := Real.log_le_log (Real.exp_pos 1) he
+    rwa [Real.log_exp] at h
+  let F := positiveFrequencySeries (mangoldtWeight (Y : ℝ))
+  let V := arcModel (Y : ℝ) (cutQ Y : ℝ) (cutQ Y) (majorProfile (Y : ℝ))
+  have hFc : Continuous F := series_continuous (mangoldtWeight_summable h1)
+  obtain ⟨MF, hMF⟩ := (isCompact_univ (X := AddCircle (1:ℝ))).exists_bound_of_continuousOn
+    hFc.continuousOn
+  have hFb : ∀ x, ‖F x‖ ≤ MF := fun x => hMF x (Set.mem_univ x)
+  have hVb : ∀ x, ‖V x‖ ≤ (Y : ℝ) :=
+    h4_arcModel_norm_le _ (h4_profile_norm_le hp) hp (Nat.cast_nonneg _) hs
+  have hF : MemLp F 2 haarAddCircle :=
+    hFc.memLp_of_hasCompactSupport (HasCompactSupport.of_compactSpace _)
+  have hV : MemLp V 2 haarAddCircle :=
+    arcModel_memLp (Y : ℝ) (cutQ Y : ℝ) (cutQ Y) _ (majorProfile_continuous hp) 2
+  let D := fun t => (F t) ^ 2 - (V t) ^ 2
+  have hD : MemLp D 2 haarAddCircle := by
+    apply MemLp.of_bound ((hF.aestronglyMeasurable.pow 2).sub (hV.aestronglyMeasurable.pow 2))
+      (MF ^ 2 + (Y : ℝ) ^ 2)
+    filter_upwards with t
+    change ‖F t ^ 2 - V t ^ 2‖ ≤ _
+    calc ‖F t ^ 2 - V t ^ 2‖ ≤ ‖F t ^ 2‖ + ‖V t ^ 2‖ := norm_sub_le _ _
+      _ = ‖F t‖ ^ 2 + ‖V t‖ ^ 2 := by rw [norm_pow, norm_pow]
+      _ ≤ MF ^ 2 + (Y : ℝ) ^ 2 := add_le_add (pow_le_pow_left₀ (norm_nonneg _) (hFb t) 2)
+          (pow_le_pow_left₀ (norm_nonneg _) (hVb t) 2)
+  have hint (W : AddCircle (1:ℝ) → ℂ) (hW : MemLp W 2 haarAddCircle) :
+      Integrable (fun t => W t ^ 2) haarAddCircle := by
+    simpa only [pow_two, Pi.mul_apply] using
+      (memLp_one_iff_integrable.mp (hW.fun_mul hW : MemLp (fun t => W t * W t) 1 haarAddCircle))
+  have hcoeff (k : ℤ) : fourierCoeff D k =
+      fourierCoeff (fun t => (F t) ^ 2) k - fourierCoeff (fun t => (V t) ^ 2) k := by
+    simp only [fourierCoeff, D, smul_sub]
+    exact integral_sub ((hint F hF).fourier_smul _) ((hint V hV).fourier_smul _)
+  have hco (n : ℕ) : fourierCoeff (fun t => (F t) ^ 2) (n : ℤ) =
+      ((Real.exp (-(n : ℝ) / Y) * mangoldtConvolution n : ℝ) : ℂ) :=
+    mangoldt_series_coefficient h1 n
+  have hcoV (n : ℕ) : fourierCoeff (fun t => (V t) ^ 2) (n : ℤ) =
+      majorArcCoefficient (Y : ℝ) (cutQ Y) n :=
+    arcModel_coeff_eq_majorArcCoefficient (cutQ Y) n hp hs (majorProfile_continuous hp)
+  have hB := nat_fourier_bessel (Finset.range (Y + 1)) D hD
+  simp only [hcoeff, hco, hcoV] at hB
+  apply hB.trans
+  have hL4 : (∫ t, ‖F t - V t‖ ^ 4 ∂haarAddCircle) ≤
+      K * (Y : ℝ) ^ 2 * (Real.log (Y : ℝ)) ^ (8 : ℕ) := HK Y hY1
+  have hJ : (∫ t, ‖F t - V t‖ ^ 2 * ‖V t‖ ^ 2 ∂haarAddCircle) ≤
+      Cj * (Y : ℝ) ^ 2 * (Real.log (Y : ℝ)) ^ (6 : ℕ) := HJ Y hY2
+  have hL68 : (Real.log (Y : ℝ)) ^ (6 : ℕ) ≤ (Real.log (Y : ℝ)) ^ (8 : ℕ) :=
+    pow_le_pow_right₀ hlog1 (by norm_num)
+  have hL68' := mul_le_mul_of_nonneg_left hL68 (by positivity : (0:ℝ) ≤ 8 * Cj * (Y : ℝ) ^ 2)
+  have hstep := h4_L4_step F V D (fun t => rfl) hFc.aestronglyMeasurable
+    hV.aestronglyMeasurable hFb hVb hD.norm.integrable_sq
+  linarith [hstep, hL4, hJ, hL68']
+
+end H4
+
+/-- R8': CORE under GRH and H4 -/
+theorem mean_square_of_H4 (hGRH : GRH) (hH4 : CircleL4Hyp) :
+    ∃ C : ℝ, 0 < C ∧ ∃ X₀ : ℕ, 12 ≤ X₀ ∧ ∀ X : ℕ, X₀ ≤ X →
+      (∑ m ∈ (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m),
+        (E X m) ^ 2) ≤ C * (X : ℝ) ^ 2 * (Real.log (X : ℝ)) ^ (8 : ℕ) := by
+  obtain ⟨A, hA, Y₀, hL2⟩ := coeff_L2_of_H4 hGRH hH4
+  obtain ⟨c, hc, X₁, hEb⟩ := E_bound_sharp
+  obtain ⟨C3, hC3, hgw⟩ := gw_mean_square
+  have hK0 : 0 < 2 * Real.exp 1 ^ 2 * (A + 128 * c ^ 2 * C3) := by
+    have : 0 < A + 128 * c ^ 2 * C3 := by
+      have : 0 ≤ 128 * c ^ 2 * C3 := mul_nonneg (by positivity) hC3.le
+      linarith
+    positivity
+  refine ⟨2 * Real.exp 1 ^ 2 * (A + 128 * c ^ 2 * C3) * (9 * 256), mul_pos hK0 (by norm_num),
+    max (max X₁ Y₀) 12, le_max_right _ _, fun X hX => ?_⟩
+  have hX1 : X₁ ≤ X := le_trans (le_max_left _ _) (le_trans (le_max_left _ _) hX)
+  have hY0 : Y₀ ≤ 2 * X + 6 := by
+    have := le_trans (le_max_right _ _) (le_trans (le_max_left _ _) hX)
+    omega
+  have hX12 : 12 ≤ X := le_trans (le_max_right _ _) hX
+  have hL := hL2 (2 * X + 6) hY0
+  have hg := hgw (2 * X + 6) (by omega)
+  set y : ℝ := ((2 * X + 6 : ℕ) : ℝ) with hy
+  set B := (Finset.Icc (X - 5) (2 * X + 6)).filter (fun m => Even m ∧ ¬ 3 ∣ m) with hB
+  obtain ⟨Lg, hLg⟩ : ∃ Lg : ℝ, Lg = Real.log y := ⟨_, rfl⟩
+  rw [← hLg] at hL hg
+  have hypos : 0 < y := by rw [hy]; positivity
+  have hXr : (12 : ℝ) ≤ X := by exact_mod_cast hX12
+  have hy3 : y ≤ 3 * (X : ℝ) := by rw [hy]; push_cast; linarith
+  have hyX2 : y ≤ (X : ℝ) ^ 2 := by rw [hy]; push_cast; nlinarith only [hXr]
+  have hy3' : (3 : ℝ) ≤ y := by rw [hy]; push_cast; linarith
+  have hLg1 : 1 ≤ Lg := by
+    rw [hLg]
+    have h3 : Real.exp 1 ≤ 3 := by linarith [Real.exp_one_lt_d9]
+    calc (1 : ℝ) = Real.log (Real.exp 1) := (Real.log_exp 1).symm
+      _ ≤ Real.log y := Real.log_le_log (Real.exp_pos 1) (by linarith)
+  have hLgX : Lg ≤ 2 * Real.log (X : ℝ) := by
+    rw [hLg]
+    have hXpos : (0 : ℝ) < X := by linarith
+    calc Real.log y ≤ Real.log ((X : ℝ) ^ 2) := Real.log_le_log hypos hyX2
+      _ = 2 * Real.log (X : ℝ) := by rw [Real.log_pow]; push_cast; ring
+  have hBsub : B ⊆ Finset.range (2 * X + 6 + 1) := by
+    intro m hm
+    have := Finset.mem_Icc.mp (Finset.mem_filter.mp hm).1
+    exact Finset.mem_range.mpr (by omega)
+  obtain ⟨cc, hcc⟩ : ∃ cc : ℝ, cc = c * (Real.sqrt y * (1 + Lg)) := ⟨_, rfl⟩
+  have hcc2 : cc ^ 2 = c ^ 2 * y * (1 + Lg) ^ 2 := by
+    rw [hcc, mul_pow, mul_pow, Real.sq_sqrt hypos.le]; ring
+  have hpt (m : ℕ) (hm : m ∈ B) : (E X m) ^ 2 ≤ 2 * Real.exp 1 ^ 2 *
+      (‖((Real.exp (-(m : ℝ) / y) * mangoldtConvolution m : ℝ) : ℂ) -
+          majorArcCoefficient y (cutQ (2 * X + 6)) m‖ ^ 2 + cc ^ 2 * (gw m) ^ 2) := by
+    have h := hEb X hX1 m hm
+    rw [← hLg, ← hcc] at h
+    have h0 := abs_nonneg (E X m)
+    have hsq := mul_le_mul h h h0 (h0.trans h)
+    have hE2 : (E X m) ^ 2 = |E X m| * |E X m| := by rw [← sq, sq_abs]
+    rw [hE2]
+    exact hsq.trans (sq_add_le_two _ _ _ _)
+  have hT2 : (∑ m ∈ B, ‖((Real.exp (-(m : ℝ) / y) * mangoldtConvolution m : ℝ) : ℂ) -
+      majorArcCoefficient y (cutQ (2 * X + 6)) m‖ ^ 2) ≤ A * y ^ 2 * Lg ^ (8 : ℕ) :=
+    (Finset.sum_le_sum_of_subset_of_nonneg hBsub (fun _ _ _ => by positivity)).trans hL
+  have hG2 : (∑ m ∈ B, (gw m) ^ 2) ≤ C3 * y * (1 + Lg) ^ (5 : ℕ) :=
+    (Finset.sum_le_sum_of_subset_of_nonneg hBsub (fun _ _ _ => by positivity)).trans hg
+  have h7 : (1 + Lg) ^ (7 : ℕ) ≤ 128 * Lg ^ (8 : ℕ) := by
+    have h1 : (1 + Lg) ^ (7 : ℕ) ≤ (2 * Lg) ^ (7 : ℕ) :=
+      pow_le_pow_left₀ (by linarith) (by linarith) 7
+    have h2 : Lg ^ (7 : ℕ) ≤ Lg ^ (8 : ℕ) := by
+      rw [pow_succ]
+      exact le_mul_of_one_le_right (by positivity) hLg1
+    have h3 : (2 * Lg) ^ (7 : ℕ) = 128 * Lg ^ (7 : ℕ) := by ring
+    linarith
+  have hy2 : y ^ 2 ≤ 9 * (X : ℝ) ^ 2 := by
+    have := pow_le_pow_left₀ hypos.le hy3 2
+    linarith [show (3 * (X : ℝ)) ^ 2 = 9 * (X : ℝ) ^ 2 by ring]
+  have hL8 : Lg ^ (8 : ℕ) ≤ 256 * Real.log (X : ℝ) ^ (8 : ℕ) := by
+    have := pow_le_pow_left₀ (by linarith) hLgX 8
+    linarith [show (2 * Real.log (X : ℝ)) ^ (8 : ℕ) = 256 * Real.log (X : ℝ) ^ (8 : ℕ) by ring]
+  have hcC : 0 ≤ c ^ 2 * C3 := mul_nonneg (by positivity) hC3.le
+  have hfin : y ^ 2 * Lg ^ (8 : ℕ) ≤ (9 * 256) * ((X : ℝ) ^ 2 * Real.log (X : ℝ) ^ (8 : ℕ)) := by
+    have := mul_le_mul hy2 hL8 (by positivity) (by positivity)
+    linarith
+  calc (∑ m ∈ B, (E X m) ^ 2)
+      ≤ ∑ m ∈ B, 2 * Real.exp 1 ^ 2 *
+          (‖((Real.exp (-(m : ℝ) / y) * mangoldtConvolution m : ℝ) : ℂ) -
+            majorArcCoefficient y (cutQ (2 * X + 6)) m‖ ^ 2 + cc ^ 2 * (gw m) ^ 2) :=
+        Finset.sum_le_sum hpt
+    _ = 2 * Real.exp 1 ^ 2 *
+          ((∑ m ∈ B, ‖((Real.exp (-(m : ℝ) / y) * mangoldtConvolution m : ℝ) : ℂ) -
+            majorArcCoefficient y (cutQ (2 * X + 6)) m‖ ^ 2) + cc ^ 2 * ∑ m ∈ B, (gw m) ^ 2) := by
+        rw [← Finset.mul_sum, Finset.sum_add_distrib, ← Finset.mul_sum]
+    _ ≤ 2 * Real.exp 1 ^ 2 * (A * y ^ 2 * Lg ^ (8 : ℕ) +
+          cc ^ 2 * (C3 * y * (1 + Lg) ^ (5 : ℕ))) :=
+        mul_le_mul_of_nonneg_left (add_le_add hT2
+          (mul_le_mul_of_nonneg_left hG2 (by positivity))) (by positivity)
+    _ = 2 * Real.exp 1 ^ 2 * (A * (y ^ 2 * Lg ^ (8 : ℕ)) +
+          (c ^ 2 * C3) * (y ^ 2 * (1 + Lg) ^ (7 : ℕ))) := by rw [hcc2]; ring
+    _ ≤ 2 * Real.exp 1 ^ 2 * (A * (y ^ 2 * Lg ^ (8 : ℕ)) +
+          (c ^ 2 * C3) * (y ^ 2 * (128 * Lg ^ (8 : ℕ)))) := by
+        apply mul_le_mul_of_nonneg_left _ (by positivity)
+        refine add_le_add le_rfl ?_
+        exact mul_le_mul_of_nonneg_left (mul_le_mul_of_nonneg_left h7 (by positivity)) hcC
+    _ = 2 * Real.exp 1 ^ 2 * (A + 128 * c ^ 2 * C3) * (y ^ 2 * Lg ^ (8 : ℕ)) := by ring
+    _ ≤ 2 * Real.exp 1 ^ 2 * (A + 128 * c ^ 2 * C3) *
+          ((9 * 256) * ((X : ℝ) ^ 2 * Real.log (X : ℝ) ^ (8 : ℕ))) :=
+        mul_le_mul_of_nonneg_left hfin hK0.le
+    _ = _ := by ring
+
+/-- R9': the frozen statement under GRH and H4, assembled from S1 and R8' -/
+theorem cond_frozen_of_H4 (hGRH : GRH) (hH4 : CircleL4Hyp) :
+    ∃ C : ℝ, 0 < C ∧ ∃ X₀ : ℕ, 12 ≤ X₀ ∧ ∀ X : ℕ, X₀ ≤ X →
+      (∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+        (E X (n + 6) - 2 * E X n + E X (n - 6)) ^ 2) ≤
+        C * (X : ℝ) ^ 2 * (Real.log (X : ℝ)) ^ (8 : ℕ) := by
+  obtain ⟨C, hC, X₀, hX₀, hcore⟩ := mean_square_of_H4 hGRH hH4
+  refine ⟨18 * C, by positivity, X₀, hX₀, fun X hX => ?_⟩
+  have h1 := curvature_le_mean_square X (le_trans hX₀ hX)
+  have h2 := hcore X hX
+  calc _ ≤ _ := h1
+    _ ≤ 18 * (C * (X : ℝ) ^ 2 * (Real.log (X : ℝ)) ^ (8 : ℕ)) := by linarith
+    _ = 18 * C * (X : ℝ) ^ 2 * (Real.log (X : ℝ)) ^ (8 : ℕ) := by ring
+
+/-- CORE (open): the L4 circle hypothesis H4. This is the only open step. -/
+theorem core_L4 : CircleL4Hyp := by
+  sorry
+
+end SixStepCurvatureBP
+
+theorem Conjectures.Goldbach.SixStepErrorCurvatureGrhUpper : (by
+  classical
+  exact
+    let w : ℕ → ℝ := fun p => if p.Prime then Real.log (p : ℝ) else 0
+    let R : ℕ → ℝ := fun n =>
+      ∑ p ∈ Finset.range (n + 1), w p * w (n - p)
+    let S : ℕ → ℕ → ℝ := fun X n =>
+      2 * ∏ q ∈ (Finset.Icc 3 (2 * X + 6)).filter Nat.Prime,
+        if q ∣ n then (q : ℝ) / ((q : ℝ) - 1)
+        else 1 - 1 / ((q : ℝ) - 1) ^ 2
+    let E : ℕ → ℕ → ℝ := fun X n => R n - (n : ℝ) * S X n
+    (∀ (q : ℕ) [NeZero q] (χ : DirichletCharacter ℂ q) (z : ℂ),
+      0 < z.re → z.re < 1 → χ.LFunction z = 0 → z.re = 1 / 2) →
+      ∃ C : ℝ, 0 < C ∧ ∃ X₀ : ℕ, 12 ≤ X₀ ∧ ∀ X : ℕ, X₀ ≤ X →
+        (∑ n ∈ (Finset.Ioc X (2 * X)).filter (fun n => Even n ∧ ¬ 3 ∣ n),
+          (E X (n + 6) - 2 * E X n + E X (n - 6)) ^ 2) ≤
+          C * (X : ℝ) ^ 2 * (Real.log (X : ℝ)) ^ (8 : ℕ)) := by
+  intro w R S E hGRH
+  exact SixStepCurvatureBP.cond_frozen_of_H4 hGRH SixStepCurvatureBP.core_L4
+
+
+#print SixStepCurvatureBP.GRH
+#print SixStepCurvatureBP.CircleL4Hyp
+#check SixStepCurvatureBP.h4_cross_term
+#print axioms SixStepCurvatureBP.h4_cross_term
+#check SixStepCurvatureBP.coeff_L2_of_H4
+#print axioms SixStepCurvatureBP.coeff_L2_of_H4
+#check SixStepCurvatureBP.mean_square_of_H4
+#print axioms SixStepCurvatureBP.mean_square_of_H4
+#check SixStepCurvatureBP.cond_frozen_of_H4
+#print axioms SixStepCurvatureBP.cond_frozen_of_H4
+#check SixStepCurvatureBP.core_L4
+#print axioms SixStepCurvatureBP.core_L4
+#print axioms Conjectures.Goldbach.SixStepErrorCurvatureGrhUpper

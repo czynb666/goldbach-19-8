@@ -1,0 +1,900 @@
+import Mathlib
+
+/-!
+# 1D Arc Sobolev L^infty Sampling and Unified Physical I4 Thresholds
+
+Lightweight self-contained formalization (pure Mathlib) covering two components:
+1. **1D arc Sobolev L^infty sampling core (`section ArcSobolevSampling`)**:
+   - Discrete finite-grid Sobolev inequality (`sup_grid <= mean_grid + discreteTV`).
+   - Continuous 1D arc Sobolev inequality via FTC (`sup_arc <= mean_arc + integral_deriv`),
+     its `sSup` form, discrete-to-continuous sample-node and total-variation bridges, and
+     quadratic `L^2` Gallagher-Sobolev variants for complex-valued functions.
+   - Major-arc specialization matching `OneEighthInterface` / `CTM` arc half-width
+     `Delta_q = 1 / (q * Q_1)` (arc length `2 / (q * Q_1)`), exact `q`-cancellation
+     under pointwise-to-integral assembly (`pointwise-Tq-improvement.md` (1.8)), and
+     trigonometric exponential-sum derivative bridge.
+2. **M7 / B7b unified all-(x,k) physical I4 tightening family and B8c §7 coverage
+   (`section UnifiedPhysicalI4`)**:
+   - `pointwise_Tq_tighter_than_R` (on `x < 2 - k`) and `unified_Tq_min_eq` (`x - 1` globally),
+     plus `B12-G` `A`-absorption checks for all `delta_V < 1/4`.
+   - `three_atom_pointwise_threshold`: `x < (19 + 4k)/10 - 8*eta_0/5` and strict gain over
+     legacy `19/10` and `(11 + 8k)/6 - 8*eta_0/3` on `0 < k < 1/14`.
+   - `phys_L1_Jstar_threshold`: `x < 15/8 + k - 4*eta_0` (on `x + k <= 2`) and global
+     two-branch equivalence.
+   - `conductor_layer_theta_iff`: `g^3 * s^5 > Q^(Theta(x,k) + 8*eta_0 + eta)`, log-coordinate
+     equivalences, full-layer payability, and residual small-`(g,s)` core existence (`q > 2`).
+   - `b8c_phys_cover_high_x` & `b8c_phys_cover_piecewise`: `B8c §7` physical coverage up to
+     `x < 23/12 + k/3 - 4*eta_0/3` (with boundary witness `k = 1/4, x = 1.99, eta_0 = 0.005`).
+   - `witness_new_cover_003_191_049` & `witness_new_cover_003_191_049_eta002`: machine-checked
+     new-coverage witnesses at `(k = 0.03, x = 1.91, ell = 0.49)`.
+-/
+
+open Complex Finset MeasureTheory
+open scoped BigOperators
+
+namespace BCleafPhysSobolev
+
+/-! ## Section 1: 1D Arc Sobolev L^infty Sampling & Major-Arc Bridge -/
+
+section ArcSobolevSampling
+
+/-- Discrete total variation of a sequence `g : N -> E` on `0, ..., N - 1`. -/
+noncomputable def discreteTV {E : Type*} [NormedAddCommGroup E] (g : ℕ → E) (N : ℕ) : ℝ :=
+  ∑ j ∈ Finset.range (N - 1), ‖g (j + 1) - g j‖
+
+theorem discreteTV_nonneg {E : Type*} [NormedAddCommGroup E] (g : ℕ → E) (N : ℕ) :
+    0 ≤ discreteTV g N :=
+  Finset.sum_nonneg fun _ _ => norm_nonneg _
+
+theorem norm_sub_le_sum_Ico_step {E : Type*} [NormedAddCommGroup E]
+    (g : ℕ → E) {j k : ℕ} (hjk : j ≤ k) :
+    ‖g k - g j‖ ≤ ∑ i ∈ Finset.Ico j k, ‖g (i + 1) - g i‖ := by
+  induction k, hjk using Nat.le_induction with
+  | base => simp
+  | succ m hjm ih =>
+    rw [Finset.sum_Ico_succ_top hjm]
+    have htri : ‖g (m + 1) - g j‖ ≤ ‖g (m + 1) - g m‖ + ‖g m - g j‖ := by
+      have heq : g (m + 1) - g j = (g (m + 1) - g m) + (g m - g j) := by abel
+      rw [heq]
+      exact norm_add_le _ _
+    linarith
+
+theorem discrete_diff_le_tv {E : Type*} [NormedAddCommGroup E]
+    (g : ℕ → E) {N j k : ℕ} (hj : j < N) (hk : k < N) :
+    ‖g k - g j‖ ≤ discreteTV g N := by
+  have hle_case : ∀ u v : ℕ, u ≤ v → v < N → ‖g v - g u‖ ≤ discreteTV g N := by
+    intro u v huv hv
+    refine le_trans (norm_sub_le_sum_Ico_step g huv) ?_
+    refine Finset.sum_le_sum_of_subset_of_nonneg ?_ (fun _ _ _ => norm_nonneg _)
+    intro i hi
+    rw [Finset.mem_Ico] at hi
+    rw [Finset.mem_range]
+    omega
+  rcases le_total j k with hjk | hkj
+  · exact hle_case j k hjk hk
+  · rw [norm_sub_rev]
+    exact hle_case k j hkj hj
+
+/-- Pointwise discrete Sobolev inequality on `Finset.range N`:
+every sample value is bounded by the discrete mean plus total variation. -/
+theorem discrete_sobolev_pointwise_le {E : Type*} [NormedAddCommGroup E]
+    (g : ℕ → E) {N k : ℕ} (hN : 1 ≤ N) (hk : k < N) :
+    ‖g k‖ ≤ (∑ j ∈ Finset.range N, ‖g j‖) / (N : ℝ) + discreteTV g N := by
+  have hNpos : (0 : ℝ) < (N : ℝ) := by exact_mod_cast (by omega : 0 < N)
+  have hsum : ∑ _j ∈ Finset.range N, ‖g k‖ ≤
+      ∑ j ∈ Finset.range N, (‖g j‖ + discreteTV g N) := by
+    refine Finset.sum_le_sum fun j hj => ?_
+    have hjlt : j < N := Finset.mem_range.mp hj
+    have htri : ‖g k‖ ≤ ‖g j‖ + ‖g k - g j‖ := by
+      have heq : g k = g j + (g k - g j) := by abel
+      calc ‖g k‖ = ‖g j + (g k - g j)‖ := by rw [← heq]
+        _ ≤ ‖g j‖ + ‖g k - g j‖ := norm_add_le _ _
+    linarith [discrete_diff_le_tv g hjlt hk]
+  rw [Finset.sum_const, Finset.card_range, nsmul_eq_mul,
+    Finset.sum_add_distrib, Finset.sum_const, Finset.card_range, nsmul_eq_mul] at hsum
+  rw [le_div_iff₀ hNpos] at *
+  have hmul : (N : ℝ) * ‖g k‖ ≤
+      (∑ j ∈ Finset.range N, ‖g j‖) + (N : ℝ) * discreteTV g N := hsum
+  have hdiv : ‖g k‖ ≤ ((∑ j ∈ Finset.range N, ‖g j‖) + (N : ℝ) * discreteTV g N) / (N : ℝ) :=
+    (le_div_iff₀ hNpos).mpr (by linarith)
+  rw [add_div, mul_div_cancel_left₀ _ hNpos.ne'] at hdiv
+  exact hdiv
+
+/-- Discrete finite-grid Sobolev `sup' <= mean + TV` inequality. -/
+theorem discrete_sobolev_sup_le_mean_add_tv {E : Type*} [NormedAddCommGroup E]
+    (g : ℕ → E) {N : ℕ} (hN : 1 ≤ N) :
+    Finset.sup' (Finset.range N) (Finset.nonempty_range_iff.mpr (by omega)) (fun k => ‖g k‖) ≤
+      (∑ j ∈ Finset.range N, ‖g j‖) / (N : ℝ) + discreteTV g N := by
+  refine Finset.sup'_le _ _ fun k hk => ?_
+  exact discrete_sobolev_pointwise_le g hN (Finset.mem_range.mp hk)
+
+/-- Helper: FTC norm increment on an ordered subinterval `[u, v] ⊆ [a, b]`. -/
+theorem ftc_norm_sub_le_integral_sub {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [CompleteSpace E] {f f' : ℝ → E} {a b u v : ℝ}
+    (hau : a ≤ u) (huv : u ≤ v) (hvb : v ≤ b)
+    (hderiv : ∀ t ∈ Set.Icc a b, HasDerivAt f (f' t) t)
+    (hint : IntervalIntegrable f' MeasureTheory.volume a b) :
+    ‖f v - f u‖ ≤ ∫ t in u..v, ‖f' t‖ := by
+  have hab : a ≤ b := le_trans hau (le_trans huv hvb)
+  have hsub : Set.uIcc u v ⊆ Set.uIcc a b := by
+    rw [Set.uIcc_of_le huv, Set.uIcc_of_le hab]
+    exact Set.Icc_subset_Icc hau hvb
+  have hderiv_uv : ∀ t ∈ Set.uIcc u v, HasDerivAt f (f' t) t := by
+    intro t ht
+    rw [Set.uIcc_of_le huv] at ht
+    exact hderiv t ⟨le_trans hau ht.1, le_trans ht.2 hvb⟩
+  have hint_uv : IntervalIntegrable f' MeasureTheory.volume u v := hint.mono_set hsub
+  have hftc : ∫ t in u..v, f' t = f v - f u :=
+    intervalIntegral.integral_eq_sub_of_hasDerivAt hderiv_uv hint_uv
+  rw [← hftc]
+  exact intervalIntegral.norm_integral_le_integral_norm huv
+
+/-- Helper: monotonicity of non-negative interval integral on `[u, v] ⊆ [a, b]`. -/
+theorem integral_norm_subinterval_le {E : Type*} [NormedAddCommGroup E]
+    {g : ℝ → E} {a b u v : ℝ}
+    (hau : a ≤ u) (huv : u ≤ v) (hvb : v ≤ b)
+    (hint : IntervalIntegrable g MeasureTheory.volume a b) :
+    ∫ t in u..v, ‖g t‖ ≤ ∫ t in a..b, ‖g t‖ := by
+  have hab : a ≤ b := le_trans hau (le_trans huv hvb)
+  have hgn : IntervalIntegrable (fun t => ‖g t‖) MeasureTheory.volume a b := hint.norm
+  have h1 : IntervalIntegrable (fun t => ‖g t‖) MeasureTheory.volume a u :=
+    hgn.mono_set (by rw [Set.uIcc_of_le hau, Set.uIcc_of_le hab]; exact Set.Icc_subset_Icc le_rfl (le_trans huv hvb))
+  have h2 : IntervalIntegrable (fun t => ‖g t‖) MeasureTheory.volume u v :=
+    hgn.mono_set (by rw [Set.uIcc_of_le huv, Set.uIcc_of_le hab]; exact Set.Icc_subset_Icc hau hvb)
+  have h3 : IntervalIntegrable (fun t => ‖g t‖) MeasureTheory.volume a v :=
+    hgn.mono_set (by rw [Set.uIcc_of_le (le_trans hau huv), Set.uIcc_of_le hab]; exact Set.Icc_subset_Icc le_rfl hvb)
+  have h4 : IntervalIntegrable (fun t => ‖g t‖) MeasureTheory.volume v b :=
+    hgn.mono_set (by rw [Set.uIcc_of_le hvb, Set.uIcc_of_le hab]; exact Set.Icc_subset_Icc (le_trans hau huv) le_rfl)
+  have hadd1 := intervalIntegral.integral_add_adjacent_intervals h1 h2
+  have hadd2 := intervalIntegral.integral_add_adjacent_intervals h3 h4
+  have hnn1 : 0 ≤ ∫ t in a..u, ‖g t‖ :=
+    intervalIntegral.integral_nonneg hau (fun _ _ => norm_nonneg _)
+  have hnn2 : 0 ≤ ∫ t in v..b, ‖g t‖ :=
+    intervalIntegral.integral_nonneg hvb (fun _ _ => norm_nonneg _)
+  linarith
+
+/-- FTC increment bound across any pair `x, y ∈ [a, b]`:
+`‖f x - f y‖ ≤ ∫ t in a..b, ‖f' t‖`. -/
+theorem ftc_norm_sub_le_integral_deriv {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [CompleteSpace E] {f f' : ℝ → E} {a b x y : ℝ}
+    (hderiv : ∀ t ∈ Set.Icc a b, HasDerivAt f (f' t) t)
+    (hint : IntervalIntegrable f' MeasureTheory.volume a b)
+    (hx : x ∈ Set.Icc a b) (hy : y ∈ Set.Icc a b) :
+    ‖f x - f y‖ ≤ ∫ t in a..b, ‖f' t‖ := by
+  rcases le_total y x with hyx | hxy
+  · exact le_trans (ftc_norm_sub_le_integral_sub hy.1 hyx hx.2 hderiv hint)
+      (integral_norm_subinterval_le hy.1 hyx hx.2 hint)
+  · rw [norm_sub_rev]
+    exact le_trans (ftc_norm_sub_le_integral_sub hx.1 hxy hy.2 hderiv hint)
+      (integral_norm_subinterval_le hx.1 hxy hy.2 hint)
+
+/-- Core continuous 1D Sobolev `L^infty` arc inequality (`pointwise <= mean_arc + integral_deriv`). -/
+theorem sobolev_arc_pointwise_le {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [CompleteSpace E] {f f' : ℝ → E} {a b x : ℝ}
+    (hab : a < b)
+    (hderiv : ∀ t ∈ Set.Icc a b, HasDerivAt f (f' t) t)
+    (hint : IntervalIntegrable f' MeasureTheory.volume a b)
+    (hx : x ∈ Set.Icc a b) :
+    ‖f x‖ ≤ (1 / (b - a)) * (∫ y in a..b, ‖f y‖) + ∫ t in a..b, ‖f' t‖ := by
+  have hcont : ContinuousOn (fun y => ‖f y‖) (Set.Icc a b) := by
+    refine ContinuousOn.norm ?_
+    intro y hy
+    exact (hderiv y hy).continuousAt.continuousWithinAt
+  have hfint : IntervalIntegrable (fun y => ‖f y‖) MeasureTheory.volume a b :=
+    hcont.intervalIntegrable_of_Icc hab.le
+  set D : ℝ := ∫ t in a..b, ‖f' t‖
+  have hmono : ∫ _y in a..b, ‖f x‖ ≤ ∫ y in a..b, (‖f y‖ + D) := by
+    refine intervalIntegral.integral_mono_on hab.le intervalIntegrable_const
+      (hfint.add intervalIntegrable_const) fun y hy => ?_
+    have htri : ‖f x‖ ≤ ‖f y‖ + ‖f x - f y‖ := by
+      have heq : f x = f y + (f x - f y) := by abel
+      calc ‖f x‖ = ‖f y + (f x - f y)‖ := by rw [← heq]
+        _ ≤ ‖f y‖ + ‖f x - f y‖ := norm_add_le _ _
+    linarith [ftc_norm_sub_le_integral_deriv hderiv hint hx hy]
+  rw [intervalIntegral.integral_const, smul_eq_mul,
+    intervalIntegral.integral_add hfint intervalIntegrable_const,
+    intervalIntegral.integral_const, smul_eq_mul] at hmono
+  have hpos : 0 < b - a := sub_pos.mpr hab
+  have hdiv : ‖f x‖ ≤ ((∫ y in a..b, ‖f y‖) + (b - a) * D) / (b - a) :=
+    (le_div_iff₀ hpos).mpr (by linarith)
+  rw [add_div, mul_div_cancel_left₀ _ hpos.ne', div_eq_inv_mul, one_div] at hdiv
+  simpa [one_div] using hdiv
+
+/-- Supremum form of the 1D arc Sobolev `L^infty` inequality (`sup_arc <= mean_arc + integral_deriv`). -/
+theorem sobolev_arc_sSup_le {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [CompleteSpace E] {f f' : ℝ → E} {a b : ℝ}
+    (hab : a < b)
+    (hderiv : ∀ t ∈ Set.Icc a b, HasDerivAt f (f' t) t)
+    (hint : IntervalIntegrable f' MeasureTheory.volume a b) :
+    sSup ((fun x => ‖f x‖) '' Set.Icc a b) ≤
+      (1 / (b - a)) * (∫ y in a..b, ‖f y‖) + ∫ t in a..b, ‖f' t‖ := by
+  refine csSup_le ?_ ?_
+  · exact ⟨‖f a‖, a, ⟨le_rfl, hab.le⟩, rfl⟩
+  · rintro _ ⟨x, hx, rfl⟩
+    exact sobolev_arc_pointwise_le hab hderiv hint hx
+
+/-- Discrete-to-continuous sampling bridge: any `N >= 1` sample nodes in `[a, b]`
+control `sup_arc` via their discrete mean plus `∫_a^b ‖f'‖`. -/
+theorem sobolev_discrete_sample_bridge {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [CompleteSpace E] {f f' : ℝ → E} {a b x : ℝ} {N : ℕ} {nodes : ℕ → ℝ}
+    (hN : 1 ≤ N)
+    (hnodes : ∀ j < N, nodes j ∈ Set.Icc a b)
+    (hderiv : ∀ t ∈ Set.Icc a b, HasDerivAt f (f' t) t)
+    (hint : IntervalIntegrable f' MeasureTheory.volume a b)
+    (hx : x ∈ Set.Icc a b) :
+    ‖f x‖ ≤ (∑ j ∈ Finset.range N, ‖f (nodes j)‖) / (N : ℝ) + ∫ t in a..b, ‖f' t‖ := by
+  have hNpos : (0 : ℝ) < (N : ℝ) := by exact_mod_cast (by omega : 0 < N)
+  set D : ℝ := ∫ t in a..b, ‖f' t‖
+  have hsum : ∑ _j ∈ Finset.range N, ‖f x‖ ≤ ∑ j ∈ Finset.range N, (‖f (nodes j)‖ + D) := by
+    refine Finset.sum_le_sum fun j hj => ?_
+    have hjlt : j < N := Finset.mem_range.mp hj
+    have htri : ‖f x‖ ≤ ‖f (nodes j)‖ + ‖f x - f (nodes j)‖ := by
+      have heq : f x = f (nodes j) + (f x - f (nodes j)) := by abel
+      calc ‖f x‖ = ‖f (nodes j) + (f x - f (nodes j))‖ := by rw [← heq]
+        _ ≤ ‖f (nodes j)‖ + ‖f x - f (nodes j)‖ := norm_add_le _ _
+    linarith [ftc_norm_sub_le_integral_deriv hderiv hint hx (hnodes j hjlt)]
+  rw [Finset.sum_const, Finset.card_range, nsmul_eq_mul,
+    Finset.sum_add_distrib, Finset.sum_const, Finset.card_range, nsmul_eq_mul] at hsum
+  have hdiv : ‖f x‖ ≤ ((∑ j ∈ Finset.range N, ‖f (nodes j)‖) + (N : ℝ) * D) / (N : ℝ) :=
+    (le_div_iff₀ hNpos).mpr (by linarith)
+  rw [add_div, mul_div_cancel_left₀ _ hNpos.ne'] at hdiv
+  exact hdiv
+
+/-- Discrete total variation along any monotone mesh in `[a, b]` is bounded by `∫_a^b ‖f'‖`. -/
+theorem discreteTV_sample_le_integral_deriv {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [CompleteSpace E] {f f' : ℝ → E} {a b : ℝ} {N : ℕ} {nodes : ℕ → ℝ}
+    (hN : 1 ≤ N)
+    (hlo : a ≤ nodes 0)
+    (hmono : ∀ j < N - 1, nodes j ≤ nodes (j + 1))
+    (hhi : nodes (N - 1) ≤ b)
+    (hderiv : ∀ t ∈ Set.Icc a b, HasDerivAt f (f' t) t)
+    (hint : IntervalIntegrable f' MeasureTheory.volume a b) :
+    discreteTV (fun j => f (nodes j)) N ≤ ∫ t in a..b, ‖f' t‖ := by
+  have hmono_le : ∀ {i j : ℕ}, i ≤ j → j < N → nodes i ≤ nodes j := by
+    intro i j hij hj
+    induction j, hij using Nat.le_induction with
+    | base => exact le_rfl
+    | succ m him ih =>
+      exact le_trans (ih (by omega)) (hmono m (by omega))
+  have hpart : ∀ m ≤ N - 1,
+      ∑ j ∈ Finset.range m, ‖f (nodes (j + 1)) - f (nodes j)‖ ≤
+        ∫ t in (nodes 0)..(nodes m), ‖f' t‖ := by
+    intro m hm
+    induction m with
+    | zero => simp
+    | succ k ih =>
+      rw [Finset.sum_range_succ]
+      have hk_le : k ≤ N - 1 := by omega
+      have h0k : nodes 0 ≤ nodes k := hmono_le (Nat.zero_le k) (by omega)
+      have hkk1 : nodes k ≤ nodes (k + 1) := hmono k (by omega)
+      have hk1b : nodes (k + 1) ≤ b := le_trans (hmono_le (by omega) (by omega)) hhi
+      have hstep : ‖f (nodes (k + 1)) - f (nodes k)‖ ≤
+          ∫ t in (nodes k)..(nodes (k + 1)), ‖f' t‖ :=
+        ftc_norm_sub_le_integral_sub (le_trans hlo h0k) hkk1 hk1b hderiv hint
+      have hab : a ≤ b := le_trans hlo (le_trans (hmono_le (Nat.zero_le _) (by omega)) hhi)
+      have hgn : IntervalIntegrable (fun t => ‖f' t‖) MeasureTheory.volume a b := hint.norm
+      have hi1 : IntervalIntegrable (fun t => ‖f' t‖) MeasureTheory.volume (nodes 0) (nodes k) :=
+        hgn.mono_set (by
+          rw [Set.uIcc_of_le h0k, Set.uIcc_of_le hab]
+          exact Set.Icc_subset_Icc hlo (le_trans hkk1 hk1b))
+      have hi2 : IntervalIntegrable (fun t => ‖f' t‖) MeasureTheory.volume (nodes k) (nodes (k + 1)) :=
+        hgn.mono_set (by
+          rw [Set.uIcc_of_le hkk1, Set.uIcc_of_le hab]
+          exact Set.Icc_subset_Icc (le_trans hlo h0k) hk1b)
+      have hadd := intervalIntegral.integral_add_adjacent_intervals hi1 hi2
+      linarith [ih hk_le]
+  have h0end : nodes 0 ≤ nodes (N - 1) := hmono_le (Nat.zero_le _) (by omega)
+  exact le_trans (hpart (N - 1) le_rfl) (integral_norm_subinterval_le hlo h0end hhi hint)
+
+/-- Elementary `R^2` Cauchy-Schwarz bound for the derivative of `‖f(t)‖^2`. -/
+theorem abs_re_im_dot_le_mul_norm (z w : ℂ) :
+    |z.re * w.re + z.im * w.im| ≤ ‖z‖ * ‖w‖ := by
+  have hsq : (z.re * w.re + z.im * w.im) ^ 2 ≤ (‖z‖ * ‖w‖) ^ 2 := by
+    have hz : ‖z‖ ^ 2 = z.re ^ 2 + z.im ^ 2 := by
+      rw [Complex.sq_norm, Complex.normSq_apply]
+      ring
+    have hw : ‖w‖ ^ 2 = w.re ^ 2 + w.im ^ 2 := by
+      rw [Complex.sq_norm, Complex.normSq_apply]
+      ring
+    rw [mul_pow, hz, hw]
+    nlinarith [sq_nonneg (z.re * w.im - z.im * w.re)]
+  have hnn : 0 ≤ ‖z‖ * ‖w‖ := mul_nonneg (norm_nonneg z) (norm_nonneg w)
+  have habs : |z.re * w.re + z.im * w.im| ≤ |‖z‖ * ‖w‖| := sq_le_sq.mp hsq
+  rwa [abs_of_nonneg hnn] at habs
+
+/-- Derivative of `t ↦ ‖f t‖^2` for `f : ℝ → ℂ`. -/
+theorem hasDerivAt_norm_sq_complex {f : ℝ → ℂ} {f' : ℂ} {t : ℝ}
+    (hf : HasDerivAt f f' t) :
+    HasDerivAt (fun s => ‖f s‖ ^ 2) (2 * ((f t).re * f'.re + (f t).im * f'.im)) t := by
+  have hre : HasDerivAt (fun s => (f s).re) f'.re t := Complex.reCLM.hasDerivAt.comp t hf
+  have him : HasDerivAt (fun s => (f s).im) f'.im t := Complex.imCLM.hasDerivAt.comp t hf
+  have hsum : HasDerivAt (fun s => (f s).re ^ 2 + (f s).im ^ 2)
+      (2 * (f t).re * f'.re + 2 * (f t).im * f'.im) t := by
+    have h1 := hre.pow 2
+    have h2 := him.pow 2
+    convert h1.add h2 using 1
+    ring
+  have heq : (fun s => ‖f s‖ ^ 2) = (fun s => (f s).re ^ 2 + (f s).im ^ 2) := by
+    funext s
+    rw [Complex.sq_norm, Complex.normSq_apply]
+    ring
+  rw [heq]
+  convert hsum using 1
+  ring
+
+/-- Quadratic Gallagher-Sobolev `L^infty` inequality on `[a, b]` for `f : ℝ → ℂ`:
+`‖f x‖^2 ≤ (1/(b-a)) ∫_a^b ‖f‖^2 + 2 ∫_a^b ‖f‖ ‖f'‖`. -/
+theorem sobolev_arc_sq_le_mean_add_deriv {f f' : ℝ → ℂ} {a b x : ℝ}
+    (hab : a < b)
+    (hderiv : ∀ t ∈ Set.Icc a b, HasDerivAt f (f' t) t)
+    (hcont' : ContinuousOn f' (Set.Icc a b))
+    (hx : x ∈ Set.Icc a b) :
+    ‖f x‖ ^ 2 ≤ (1 / (b - a)) * (∫ y in a..b, ‖f y‖ ^ 2) +
+      2 * ∫ t in a..b, ‖f t‖ * ‖f' t‖ := by
+  have hcont : ContinuousOn f (Set.Icc a b) := fun t ht => (hderiv t ht).continuousAt.continuousWithinAt
+  let g : ℝ → ℝ := fun t => ‖f t‖ ^ 2
+  let g' : ℝ → ℝ := fun t => 2 * ((f t).re * (f' t).re + (f t).im * (f' t).im)
+  have hgderiv : ∀ t ∈ Set.Icc a b, HasDerivAt g (g' t) t :=
+    fun t ht => hasDerivAt_norm_sq_complex (hderiv t ht)
+  have hcont_re : ContinuousOn (fun t => (f t).re) (Set.Icc a b) :=
+    Complex.continuous_re.comp_continuousOn hcont
+  have hcont_im : ContinuousOn (fun t => (f t).im) (Set.Icc a b) :=
+    Complex.continuous_im.comp_continuousOn hcont
+  have hcont_re' : ContinuousOn (fun t => (f' t).re) (Set.Icc a b) :=
+    Complex.continuous_re.comp_continuousOn hcont'
+  have hcont_im' : ContinuousOn (fun t => (f' t).im) (Set.Icc a b) :=
+    Complex.continuous_im.comp_continuousOn hcont'
+  have hg'cont : ContinuousOn g' (Set.Icc a b) :=
+    continuousOn_const.mul ((hcont_re.mul hcont_re').add (hcont_im.mul hcont_im'))
+  have hg'int : IntervalIntegrable g' MeasureTheory.volume a b :=
+    hg'cont.intervalIntegrable_of_Icc hab.le
+  have hsob := sobolev_arc_pointwise_le hab hgderiv hg'int hx
+  have hnorm_g : ∀ t, ‖g t‖ = ‖f t‖ ^ 2 := fun t => Real.norm_of_nonneg (sq_nonneg _)
+  have hprod_cont : ContinuousOn (fun t => 2 * (‖f t‖ * ‖f' t‖)) (Set.Icc a b) :=
+    continuousOn_const.mul (hcont.norm.mul hcont'.norm)
+  have hbound : ∫ t in a..b, ‖g' t‖ ≤ ∫ t in a..b, 2 * (‖f t‖ * ‖f' t‖) := by
+    refine intervalIntegral.integral_mono_on hab.le hg'int.norm
+      (hprod_cont.intervalIntegrable_of_Icc hab.le) fun t _ => ?_
+    change |2 * ((f t).re * (f' t).re + (f t).im * (f' t).im)| ≤ 2 * (‖f t‖ * ‖f' t‖)
+    rw [abs_mul, abs_of_nonneg (by norm_num : (0 : ℝ) ≤ 2)]
+    linarith [abs_re_im_dot_le_mul_norm (f t) (f' t)]
+  rw [intervalIntegral.integral_const_mul] at hbound
+  simp only [hnorm_g] at hsob
+  linarith
+
+/-- Weighted `L^2` Gallagher-Sobolev bound for any `lam > 0`:
+`‖f x‖^2 ≤ (1/(b-a) + lam) ∫_a^b ‖f‖^2 + lam⁻¹ ∫_a^b ‖f'‖^2`. -/
+theorem sobolev_arc_sq_le_l2_weighted {f f' : ℝ → ℂ} {a b x lam : ℝ}
+    (hab : a < b) (hlam : 0 < lam)
+    (hderiv : ∀ t ∈ Set.Icc a b, HasDerivAt f (f' t) t)
+    (hcont' : ContinuousOn f' (Set.Icc a b))
+    (hx : x ∈ Set.Icc a b) :
+    ‖f x‖ ^ 2 ≤ (1 / (b - a) + lam) * (∫ y in a..b, ‖f y‖ ^ 2) +
+      lam⁻¹ * (∫ t in a..b, ‖f' t‖ ^ 2) := by
+  have hcont : ContinuousOn f (Set.Icc a b) := fun t ht => (hderiv t ht).continuousAt.continuousWithinAt
+  have h1 : IntervalIntegrable (fun t => ‖f t‖ ^ 2) MeasureTheory.volume a b :=
+    (hcont.norm.pow 2).intervalIntegrable_of_Icc hab.le
+  have h2 : IntervalIntegrable (fun t => ‖f' t‖ ^ 2) MeasureTheory.volume a b :=
+    (hcont'.norm.pow 2).intervalIntegrable_of_Icc hab.le
+  have hp : IntervalIntegrable (fun t => 2 * (‖f t‖ * ‖f' t‖)) MeasureTheory.volume a b :=
+    (continuousOn_const.mul (hcont.norm.mul hcont'.norm)).intervalIntegrable_of_Icc hab.le
+  have hamgm : ∫ t in a..b, 2 * (‖f t‖ * ‖f' t‖) ≤
+      ∫ t in a..b, (lam * ‖f t‖ ^ 2 + lam⁻¹ * ‖f' t‖ ^ 2) := by
+    refine intervalIntegral.integral_mono_on hab.le hp
+      ((h1.const_mul lam).add (h2.const_mul lam⁻¹)) fun t _ => ?_
+    have hsq : 0 ≤ (lam * ‖f t‖ - ‖f' t‖) ^ 2 := sq_nonneg _
+    have hmul : 2 * lam * (‖f t‖ * ‖f' t‖) ≤ lam ^ 2 * ‖f t‖ ^ 2 + ‖f' t‖ ^ 2 := by nlinarith
+    have hdiv : 2 * (‖f t‖ * ‖f' t‖) ≤ (lam ^ 2 * ‖f t‖ ^ 2 + ‖f' t‖ ^ 2) / lam := by
+      rw [le_div_iff₀ hlam]
+      linarith
+    have hrew : (lam ^ 2 * ‖f t‖ ^ 2 + ‖f' t‖ ^ 2) / lam =
+        lam * ‖f t‖ ^ 2 + lam⁻¹ * ‖f' t‖ ^ 2 := by
+      field_simp [hlam.ne']
+    linarith
+  rw [intervalIntegral.integral_const_mul, intervalIntegral.integral_add (h1.const_mul lam) (h2.const_mul lam⁻¹),
+    intervalIntegral.integral_const_mul, intervalIntegral.integral_const_mul] at hamgm
+  have hsob := sobolev_arc_sq_le_mean_add_deriv hab hderiv hcont' hx
+  linarith
+
+/-- Major-arc half-width `Delta_q = 1 / (q * Q_1)` matching `CTM` and `OneEighthInterface`. -/
+noncomputable def arcHalfWidth (q : ℕ) (Q₁ : ℝ) : ℝ :=
+  1 / ((q : ℝ) * Q₁)
+
+theorem arcHalfWidth_pos {q : ℕ} {Q₁ : ℝ} (hq : 1 ≤ q) (hQ₁ : 0 < Q₁) :
+    0 < arcHalfWidth q Q₁ := by
+  unfold arcHalfWidth
+  have hqp : (0 : ℝ) < (q : ℝ) := by exact_mod_cast (by omega : 0 < q)
+  exact one_div_pos.mpr (mul_pos hqp hQ₁)
+
+theorem major_arc_length_eq {q : ℕ} {Q₁ : ℝ} :
+    arcHalfWidth q Q₁ - (-arcHalfWidth q Q₁) = 2 / ((q : ℝ) * Q₁) := by
+  unfold arcHalfWidth
+  ring
+
+/-- Major-arc `L^infty` Sobolev bound on `[-Delta_q, Delta_q]` (`Delta_q = 1 / (q * Q_1)`):
+`‖f beta‖ <= (q * Q_1 / 2) * ∫_{-Delta_q}^{Delta_q} ‖f‖ + ∫_{-Delta_q}^{Delta_q} ‖f'‖`. -/
+theorem sobolev_major_arc_sup_le {E : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
+    [CompleteSpace E] {f f' : ℝ → E} {q : ℕ} {Q₁ β : ℝ}
+    (hq : 1 ≤ q) (hQ₁ : 0 < Q₁)
+    (hderiv : ∀ t ∈ Set.Icc (-arcHalfWidth q Q₁) (arcHalfWidth q Q₁), HasDerivAt f (f' t) t)
+    (hint : IntervalIntegrable f' MeasureTheory.volume (-arcHalfWidth q Q₁) (arcHalfWidth q Q₁))
+    (hβ : β ∈ Set.Icc (-arcHalfWidth q Q₁) (arcHalfWidth q Q₁)) :
+    ‖f β‖ ≤ ((q : ℝ) * Q₁ / 2) * (∫ t in (-arcHalfWidth q Q₁)..(arcHalfWidth q Q₁), ‖f t‖) +
+      ∫ t in (-arcHalfWidth q Q₁)..(arcHalfWidth q Q₁), ‖f' t‖ := by
+  have hΔ : 0 < arcHalfWidth q Q₁ := arcHalfWidth_pos hq hQ₁
+  have hlt : -arcHalfWidth q Q₁ < arcHalfWidth q Q₁ := by linarith
+  have hsob := sobolev_arc_pointwise_le hlt hderiv hint hβ
+  have hqp : (0 : ℝ) < (q : ℝ) := by exact_mod_cast (by omega : 0 < q)
+  have hcoeff : 1 / (arcHalfWidth q Q₁ - (-arcHalfWidth q Q₁)) = (q : ℝ) * Q₁ / 2 := by
+    rw [major_arc_length_eq]
+    field_simp [hqp.ne', hQ₁.ne']
+  rw [hcoeff] at hsob
+  exact hsob
+
+/-- Major-arc quadratic Gallagher-Sobolev bound on `[-Delta_q, Delta_q]` for `f : ℝ → ℂ`. -/
+theorem sobolev_major_arc_sq_le {f f' : ℝ → ℂ} {q : ℕ} {Q₁ β : ℝ}
+    (hq : 1 ≤ q) (hQ₁ : 0 < Q₁)
+    (hderiv : ∀ t ∈ Set.Icc (-arcHalfWidth q Q₁) (arcHalfWidth q Q₁), HasDerivAt f (f' t) t)
+    (hcont' : ContinuousOn f' (Set.Icc (-arcHalfWidth q Q₁) (arcHalfWidth q Q₁)))
+    (hβ : β ∈ Set.Icc (-arcHalfWidth q Q₁) (arcHalfWidth q Q₁)) :
+    ‖f β‖ ^ 2 ≤ ((q : ℝ) * Q₁ / 2) * (∫ t in (-arcHalfWidth q Q₁)..(arcHalfWidth q Q₁), ‖f t‖ ^ 2) +
+      2 * ∫ t in (-arcHalfWidth q Q₁)..(arcHalfWidth q Q₁), ‖f t‖ * ‖f' t‖ := by
+  have hΔ : 0 < arcHalfWidth q Q₁ := arcHalfWidth_pos hq hQ₁
+  have hlt : -arcHalfWidth q Q₁ < arcHalfWidth q Q₁ := by linarith
+  have hsob := sobolev_arc_sq_le_mean_add_deriv hlt hderiv hcont' hβ
+  have hqp : (0 : ℝ) < (q : ℝ) := by exact_mod_cast (by omega : 0 < q)
+  have hcoeff : 1 / (arcHalfWidth q Q₁ - (-arcHalfWidth q Q₁)) = (q : ℝ) * Q₁ / 2 := by
+    rw [major_arc_length_eq]
+    field_simp [hqp.ne', hQ₁.ne']
+  rw [hcoeff] at hsob
+  exact hsob
+
+/-- Exact `q`-cancellation in `M7` pointwise-to-major-arc integral assembly
+(`pointwise-Tq-improvement.md` (1.7)-(1.8)): integrating a pointwise `M * q * X`
+bound over `[-1/(q*Q_1), 1/(q*Q_1)]` cancels `q` identically to give `2 * M * X / Q_1`. -/
+theorem major_arc_pointwise_to_integral_q_cancel {q : ℕ} {Q₁ M X : ℝ}
+    (hq : 1 ≤ q) (hQ₁ : 0 < Q₁) (S : Finset ℕ) (D : ℕ → ℝ → ℂ)
+    (hint : ∀ a ∈ S, IntervalIntegrable (fun β => ‖D a β‖ ^ 2) MeasureTheory.volume
+      (-arcHalfWidth q Q₁) (arcHalfWidth q Q₁))
+    (hpt : ∀ β ∈ Set.Icc (-arcHalfWidth q Q₁) (arcHalfWidth q Q₁),
+      ∑ a ∈ S, ‖D a β‖ ^ 2 ≤ M * (q : ℝ) * X) :
+    ∑ a ∈ S, ∫ β in (-arcHalfWidth q Q₁)..(arcHalfWidth q Q₁), ‖D a β‖ ^ 2 ≤
+      2 * M * X / Q₁ := by
+  have hΔ : 0 < arcHalfWidth q Q₁ := arcHalfWidth_pos hq hQ₁
+  have hle : -arcHalfWidth q Q₁ ≤ arcHalfWidth q Q₁ := by linarith
+  rw [← intervalIntegral.integral_finset_sum hint]
+  have hmono : ∫ β in (-arcHalfWidth q Q₁)..(arcHalfWidth q Q₁), ∑ a ∈ S, ‖D a β‖ ^ 2 ≤
+      ∫ _β in (-arcHalfWidth q Q₁)..(arcHalfWidth q Q₁), (M * (q : ℝ) * X) :=
+    intervalIntegral.integral_mono_on hle (IntervalIntegrable.sum S hint)
+      intervalIntegrable_const hpt
+  rw [intervalIntegral.integral_const, smul_eq_mul, major_arc_length_eq] at hmono
+  have hqp : (0 : ℝ) < (q : ℝ) := by exact_mod_cast (by omega : 0 < q)
+  have hcancel : (2 / ((q : ℝ) * Q₁)) * (M * (q : ℝ) * X) = 2 * M * X / Q₁ := by
+    field_simp [hqp.ne', hQ₁.ne']
+  linarith
+
+/-- Additive phase `e(x) = exp(2π i x)` (aligned with `OneEighthInterface.circlePhase`). -/
+noncomputable def arcPhase (x : ℝ) : ℂ :=
+  Complex.exp (((2 * Real.pi * x : ℝ) : ℂ) * Complex.I)
+
+/-- Finite trigonometric polynomial `β ↦ ∑_{n ∈ S} c(n) e(n β)`. -/
+noncomputable def trigArcSum (S : Finset ℕ) (c : ℕ → ℂ) (β : ℝ) : ℂ :=
+  ∑ n ∈ S, c n * arcPhase ((n : ℝ) * β)
+
+/-- Exact derivative of a finite trigonometric polynomial `trigArcSum S c`. -/
+theorem trigArcSum_hasDerivAt (S : Finset ℕ) (c : ℕ → ℂ) (β : ℝ) :
+    HasDerivAt (trigArcSum S c)
+      (∑ n ∈ S, c n * ((((2 * Real.pi * (n : ℝ) : ℝ) : ℂ) * Complex.I) * arcPhase ((n : ℝ) * β))) β := by
+  unfold trigArcSum
+  refine HasDerivAt.fun_sum fun n _ => ?_
+  have hlin : HasDerivAt (fun t : ℝ => (2 * Real.pi * (n : ℝ) * t : ℝ)) (2 * Real.pi * (n : ℝ)) β := by
+    simpa [mul_assoc] using (hasDerivAt_id β).const_mul (2 * Real.pi * (n : ℝ))
+  have hofReal : HasDerivAt (fun t : ℝ => ((2 * Real.pi * (n : ℝ) * t : ℝ) : ℂ))
+      ((2 * Real.pi * (n : ℝ) : ℝ) : ℂ) β :=
+    Complex.ofRealCLM.hasDerivAt.comp β hlin
+  have hmulI : HasDerivAt (fun t : ℝ => ((2 * Real.pi * (n : ℝ) * t : ℝ) : ℂ) * Complex.I)
+      (((2 * Real.pi * (n : ℝ) : ℝ) : ℂ) * Complex.I) β :=
+    hofReal.mul_const Complex.I
+  have hexp : HasDerivAt (fun t : ℝ => arcPhase ((n : ℝ) * t))
+      (arcPhase ((n : ℝ) * β) * (((2 * Real.pi * (n : ℝ) : ℝ) : ℂ) * Complex.I)) β := by
+    have hfun : (fun t : ℝ => arcPhase ((n : ℝ) * t)) =
+        (fun t : ℝ => Complex.exp (((2 * Real.pi * (n : ℝ) * t : ℝ) : ℂ) * Complex.I)) := by
+      funext t
+      unfold arcPhase
+      ring_nf
+    rw [hfun]
+    simpa [arcPhase, mul_assoc] using hmulI.cexp
+  have hterm := hexp.const_mul (c n)
+  convert hterm using 1
+  ring
+
+end ArcSobolevSampling
+
+/-! ## Section 2: M7 / B7b Unified Physical I4 Tightening Family & B8c §7 Coverage -/
+
+section UnifiedPhysicalI4
+
+/-- Pointwise `B12-2 + HS-1` exponent for `T̃_q^{pt}` (without `4 η₀`):
+`(x - 1) + max 0 (x + k - 2)`. -/
+noncomputable def tqPtExp (x k : ℝ) : ℝ :=
+  (x - 1) + max 0 (x + k - 2)
+
+/-- Legacy `B12-1'` exponent for `T̃_q^{B12-1'}` (without `4 η₀`, `X_λ/Q + R`):
+`max (x - 1) (1 - k)`. -/
+noncomputable def tqB12Exp (x k : ℝ) : ℝ :=
+  max (x - 1) (1 - k)
+
+/-- Shell-summed `T̃_q^{pt}` exponent with `R = Q^(1-k)` and `Y^(2 η₀) = Q^(4 η₀)`. -/
+noncomputable def shellTqPtExp (x k η₀ : ℝ) : ℝ :=
+  (1 - k) + tqPtExp x k + 4 * η₀
+
+/-- Shell-summed `B12-1'` exponent with `R = Q^(1-k)` and `Y^(2 η₀) = Q^(4 η₀)`. -/
+noncomputable def shellTqB12Exp (x k η₀ : ℝ) : ℝ :=
+  (1 - k) + tqB12Exp x k + 4 * η₀
+
+/-- All-`(x, k)` unified minimum of pointwise `B12-2` and `B12-1'` collapses identically to `x - 1`
+(`B7b-conductor-b12.md` (3.2)). -/
+theorem unified_Tq_min_eq (x k : ℝ) :
+    min (tqPtExp x k) (tqB12Exp x k) = x - 1 := by
+  unfold tqPtExp tqB12Exp
+  by_cases h : x + k ≤ 2
+  · rw [max_eq_left (by linarith), max_eq_right (by linarith)]
+    exact min_eq_left (by linarith)
+  · rw [max_eq_right (by linarith), max_eq_left (by linarith)]
+    exact min_eq_right (by linarith)
+
+/-- Shell-summed unified minimum collapses identically to `x - k + 4 η₀` for all `(x, k)`. -/
+theorem unified_shell_Tq_min_eq (x k η₀ : ℝ) :
+    min (shellTqPtExp x k η₀) (shellTqB12Exp x k η₀) = x - k + 4 * η₀ := by
+  unfold shellTqPtExp shellTqB12Exp
+  have h1 : min ((1 - k) + tqPtExp x k + 4 * η₀) ((1 - k) + tqB12Exp x k + 4 * η₀) =
+      (1 - k) + min (tqPtExp x k) (tqB12Exp x k) + 4 * η₀ := by
+    by_cases h : tqPtExp x k ≤ tqB12Exp x k
+    · rw [min_eq_left h, min_eq_left (by linarith)]
+    · rw [min_eq_right (le_of_not_ge h), min_eq_right (by linarith)]
+  rw [h1, unified_Tq_min_eq]
+  ring
+
+/-- Core M7/B7b tightening theorem (`pointwise-Tq-improvement.md` §1-2, `B7b` §3.2):
+whenever `x < 2 - k`, the pointwise `T̃_q^{pt}` exponent `x - 1` is strictly tighter than
+the `R = Q^(1-k)` term of `B12-1'`, saving exactly `2 - k - x > 0`. -/
+theorem pointwise_Tq_tighter_than_R {x k : ℝ} (hxk : x < 2 - k) :
+    tqPtExp x k = x - 1 ∧
+    tqB12Exp x k = 1 - k ∧
+    tqPtExp x k < tqB12Exp x k ∧
+    tqB12Exp x k - tqPtExp x k = 2 - k - x := by
+  unfold tqPtExp tqB12Exp
+  rw [max_eq_left (by linarith), max_eq_right (by linarith)]
+  exact ⟨by ring, rfl, by linarith, by ring⟩
+
+/-- Shell-level Parseval-vs-GRH gain when `x < 2 - k` and `4 η₀ < k`:
+exact saving `min (k - 4 η₀) (2 - k - x) > 0` (`pointwise-Tq-improvement.md` §3.1). -/
+theorem pointwise_shell_Tq_gain {x k η₀ : ℝ} (hxk : x < 2 - k) (hk : 4 * η₀ < k) :
+    min x (shellTqPtExp x k η₀) < min x (shellTqB12Exp x k η₀) ∧
+    min x (shellTqB12Exp x k η₀) - min x (shellTqPtExp x k η₀) =
+      min (k - 4 * η₀) (2 - k - x) := by
+  obtain ⟨hpt, hb12, _, _⟩ := pointwise_Tq_tighter_than_R hxk
+  unfold shellTqPtExp shellTqB12Exp
+  rw [hpt, hb12]
+  have h1 : min x ((1 - k) + (x - 1) + 4 * η₀) = x - k + 4 * η₀ :=
+    min_eq_right (by linarith)
+  rw [h1]
+  by_cases h2 : x ≤ (1 - k) + (1 - k) + 4 * η₀
+  · rw [min_eq_left h2, min_eq_left (by linarith)]
+    exact ⟨by linarith, by ring⟩
+  · rw [min_eq_right (le_of_not_ge h2), min_eq_right (by linarith)]
+    exact ⟨by linarith, by ring⟩
+
+/-- `B12-G` `A`-absorption check (`pointwise-Tq-improvement.md` §2.2):
+for `delta_V < 1/4` and `k >= 0`, the true `A` exponent never exceeds `x - 1`
+in cases `(a)`, `(b)`, and `(c)`. -/
+theorem b12G_A_absorbed_by_X_div_Q {x σ ℓ m k δV : ℝ}
+    (hk : 0 ≤ k) (hδV : δV < 1 / 4) :
+    (1 + k ≤ σ → x - σ ≤ x - 1) ∧
+    (x = σ + ℓ + m → 3 / 2 - 2 * δV ≤ σ + ℓ → min ℓ m < x - 1) ∧
+    (x = (3 / 2 - 2 * δV) + m → m < x - 1) := by
+  refine ⟨fun hσ => by linarith, fun hx hbd => ?_, fun hx => by linarith⟩
+  rcases le_total ℓ m with hlm | hml
+  · rw [min_eq_left hlm]; linarith
+  · rw [min_eq_right hml]; linarith
+
+/-- Unified 3-atom + `T̃_q^{pt}` physical `I_4` exponent (`B7b` (3.4)):
+`3/2 * x + (x - k + 4 η₀)`. -/
+noncomputable def threeAtomUnifiedExp (x k η₀ : ℝ) : ℝ :=
+  3 / 2 * x + (x - k + 4 * η₀)
+
+/-- Legacy 3-atom + `B12-1'` exponent on `x + k <= 2`: `3/2 * x + (2 - 2k + 4 η₀)`. -/
+noncomputable def threeAtomOldB12Exp (x k η₀ : ℝ) : ℝ :=
+  3 / 2 * x + (2 - 2 * k + 4 * η₀)
+
+/-- GRH-sup variant of 3-atom + `T̃_q^{pt}` exponent (`pointwise-Tq-improvement.md` §3.2):
+`3/2 * x + 4 η₀ + (x - k + 4 η₀)`. -/
+noncomputable def threeAtomUnifiedExp8 (x k η₀ : ℝ) : ℝ :=
+  3 / 2 * x + (x - k + 8 * η₀)
+
+/-- `M7` / `B7b` three-atom pointwise threshold theorem (`B7b` (3.4)):
+exact equivalence `threeAtomUnifiedExp x k η₀ < 19/4 ↔ x < (19 + 4k)/10 - 8*η₀/5`. -/
+theorem three_atom_pointwise_threshold (x k η₀ : ℝ) :
+    threeAtomUnifiedExp x k η₀ < 19 / 4 ↔ x < (19 + 4 * k) / 10 - 8 * η₀ / 5 := by
+  unfold threeAtomUnifiedExp
+  constructor <;> intro h <;> linarith
+
+/-- General `δ_M` and `8 η₀` GRH-sup variant of the three-atom pointwise threshold. -/
+theorem three_atom_pointwise_threshold_general (x k η₀ δM : ℝ) :
+    threeAtomUnifiedExp8 x k η₀ < 5 - 2 * δM ↔
+      x < 2 - 4 * δM / 5 + 2 * k / 5 - 16 * η₀ / 5 := by
+  unfold threeAtomUnifiedExp8
+  constructor <;> intro h <;> linarith
+
+/-- Strict improvement of `three_atom_pointwise_threshold` over both unconditional `19/10`
+and legacy `B12-1'` `(11 + 8k)/6 - 8*η₀/3` on `4 η₀ < k < 1/14 + 8 η₀/7`. -/
+theorem three_atom_pointwise_beats_old {k η₀ : ℝ}
+    (hk_lo : 4 * η₀ < k) (hk_hi : k < 1 / 14 + 8 * η₀ / 7) :
+    19 / 10 < (19 + 4 * k) / 10 - 8 * η₀ / 5 ∧
+    (11 + 8 * k) / 6 - 8 * η₀ / 3 < (19 + 4 * k) / 10 - 8 * η₀ / 5 :=
+  ⟨by linarith, by linarith⟩
+
+/-- Unified physical `L^1 - J_*` / `VMI(4)` shell exponent (`B7b` (3.5), `M7` §3.1(2)):
+`max (2x + 1 - 2k) (3x - 1 - k) + 8 η₀`. -/
+noncomputable def physL1JstarExp (x k η₀ : ℝ) : ℝ :=
+  max (2 * x + 1 - 2 * k) (3 * x - 1 - k) + 8 * η₀
+
+/-- `M7` / `B7b` physical `L^1 - J_*` threshold theorem (`B7b` (3.5)):
+global exact equivalence and low-branch specialization `x < 15/8 + k - 4 η₀` on `x + k <= 2`. -/
+theorem phys_L1_Jstar_threshold (x k η₀ : ℝ) :
+    (physL1JstarExp x k η₀ < 19 / 4 ↔
+      x < min (15 / 8 + k - 4 * η₀) ((23 + 4 * k) / 12 - 8 * η₀ / 3)) ∧
+    (x + k ≤ 2 → (physL1JstarExp x k η₀ < 19 / 4 ↔ x < 15 / 8 + k - 4 * η₀)) := by
+  unfold physL1JstarExp
+  constructor
+  · rw [add_lt_iff_lt_sub_right, max_lt_iff, lt_min_iff]
+    constructor <;> rintro ⟨h1, h2⟩ <;> exact ⟨by linarith, by linarith⟩
+  · intro hxk
+    rw [max_eq_left (by linarith)]
+    constructor <;> intro h <;> linarith
+
+/-- General `δ_M` physical `L^1 - J_*` low-branch threshold (`pointwise-Tq-improvement.md` §3.1(2))
+and strict gain over legacy `VMI(4)` (`7/4 + 3k - 8 η₀`) on `k < 1/16 + 2 η₀`. -/
+theorem phys_L1_Jstar_general_and_gain {x k η₀ δM : ℝ} :
+    (x + k ≤ 2 → (physL1JstarExp x k η₀ < 5 - 2 * δM ↔ x < 2 - δM + k - 4 * η₀)) ∧
+    (k < 1 / 16 + 2 * η₀ → 7 / 4 + 3 * k - 8 * η₀ < 15 / 8 + k - 4 * η₀) := by
+  refine ⟨fun hxk => ?_, fun hk => by linarith⟩
+  unfold physL1JstarExp
+  rw [max_eq_left (by linarith)]
+  constructor <;> intro h <;> linarith
+
+/-- Conductor-layer shell exponent `E_shell(x, k)` (`B7b-conductor-b12.md` (2.8)). -/
+noncomputable def conductorShellExp (x k : ℝ) : ℝ :=
+  max (2 * x + 1 - 2 * k) (3 * x - 1 - k)
+
+/-- Conductor-layer threshold `Theta(x, k) = E_shell(x, k) - 19/4` (`B7b` (2.9)). -/
+noncomputable def conductorTheta (x k : ℝ) : ℝ :=
+  conductorShellExp x k - 19 / 4
+
+theorem conductorTheta_eq_of_le {x k : ℝ} (h : x + k ≤ 2) :
+    conductorTheta x k = 2 * x - 2 * k - 15 / 4 := by
+  unfold conductorTheta conductorShellExp
+  rw [max_eq_left (by linarith)]
+  ring
+
+theorem conductorTheta_eq_of_ge {x k : ℝ} (h : 2 ≤ x + k) :
+    conductorTheta x k = 3 * x - k - 23 / 4 := by
+  unfold conductorTheta conductorShellExp
+  rw [max_eq_right (by linarith)]
+  ring
+
+/-- `B7b` conductor-layer payability equivalence (`B7b-conductor-b12.md` §0, (2.7)-(2.9)):
+for `Q > 1`, `g > 0`, `s > 0`, the `(g, s)` layer fourth-moment shell bound is below `Q^(19/4 - η)`
+iff `g^3 * s^5 > Q^(Theta(x, k) + 8 η₀ + η)`. -/
+theorem conductor_layer_theta_iff {Q g s x k η₀ η : ℝ}
+    (hQ : 1 < Q) (hg : 0 < g) (hs : 0 < s) :
+    Q ^ (conductorShellExp x k + 8 * η₀) / (g ^ 3 * s ^ 5) < Q ^ ((19 : ℝ) / 4 - η) ↔
+      Q ^ (conductorTheta x k + 8 * η₀ + η) < g ^ 3 * s ^ 5 := by
+  have hQpos : 0 < Q := by linarith
+  have hgs : 0 < g ^ 3 * s ^ 5 := mul_pos (pow_pos hg 3) (pow_pos hs 5)
+  have hQp : 0 < Q ^ ((19 : ℝ) / 4 - η) := Real.rpow_pos_of_pos hQpos _
+  rw [div_lt_iff₀ hgs]
+  have hpow : Q ^ (conductorShellExp x k + 8 * η₀) =
+      Q ^ ((19 : ℝ) / 4 - η) * Q ^ (conductorTheta x k + 8 * η₀ + η) := by
+    rw [← Real.rpow_add hQpos]
+    congr 1
+    unfold conductorTheta
+    ring
+  rw [hpow, mul_lt_mul_iff_right₀ hQp]
+
+/-- Logarithmic `(G, S)`, `(F, S)`, and `(F, G)` forms of `conductor_layer_theta_iff`
+under `G + S + F = 1 - k` (`B7b` §2.3 table). -/
+theorem conductor_layer_log_iff {G S F x k η₀ η : ℝ} (hsum : G + S + F = 1 - k) :
+    (conductorTheta x k + 8 * η₀ + η < 3 * G + 5 * S ↔
+      conductorTheta x k - 3 * (1 - k) + 8 * η₀ + η < 2 * S - 3 * F) ∧
+    (conductorTheta x k + 8 * η₀ + η < 3 * G + 5 * S ↔
+      2 * G + 5 * F < 5 * (1 - k) - conductorTheta x k - 8 * η₀ - η) :=
+  ⟨⟨fun h => by linarith, fun h => by linarith⟩,
+   ⟨fun h => by linarith, fun h => by linarith⟩⟩
+
+/-- Full-layer payability (`Theta(x, k) + 8 η₀ < 0`) and top-product specialization
+`Theta(2, k) = 1/4 - k` (`B7b` §2.3). -/
+theorem conductor_all_layers_paid_and_top (x k η₀ : ℝ) :
+    (conductorTheta x k + 8 * η₀ < 0 ↔
+      x < min (15 / 8 + k - 4 * η₀) ((23 + 4 * k) / 12 - 8 * η₀ / 3)) ∧
+    (0 ≤ k → conductorTheta 2 k = 1 / 4 - k) := by
+  constructor
+  · have heq : conductorTheta x k + 8 * η₀ < 0 ↔ physL1JstarExp x k η₀ < 19 / 4 := by
+      unfold conductorTheta conductorShellExp physL1JstarExp
+      constructor <;> intro h <;> linarith
+    rw [heq]
+    exact (phys_L1_Jstar_threshold x k η₀).1
+  · intro hk
+    rw [conductorTheta_eq_of_ge (by linarith)]
+    ring
+
+/-- Structural non-tightening obstacle (`B7b` §3.3): every modulus `q > 2` admits a
+factorization `q = g * f * s` with `f >= 3`, `f mod 4 != 2` (so primitive characters
+mod `f` exist), `g <= 2`, `s = 1`, and `g^3 * s^5 <= 8`. -/
+theorem conductor_residual_core_exists {q : ℕ} (hq : 2 < q) :
+    ∃ g f s : ℕ, g * f * s = q ∧ 3 ≤ f ∧ Nat.mod f 4 ≠ 2 ∧ g ≤ 2 ∧ s = 1 ∧ g ^ 3 * s ^ 5 ≤ 8 := by
+  by_cases hmod : Nat.mod q 4 = 2
+  · refine ⟨2, Nat.div q 2, 1, ?_, ?_, ?_, by omega, rfl, by norm_num⟩
+    · have hdiv4 : 4 * Nat.div q 4 + Nat.mod q 4 = q := Nat.div_add_mod q 4
+      omega
+    · have hdiv4 : 4 * Nat.div q 4 + Nat.mod q 4 = q := Nat.div_add_mod q 4
+      omega
+    · have hdiv4 : 4 * Nat.div q 4 + Nat.mod q 4 = q := Nat.div_add_mod q 4
+      have hq2 : Nat.div q 2 = 2 * Nat.div q 4 + 1 := by omega
+      have hodd : Nat.mod (2 * Nat.div q 4 + 1) 4 ≠ 2 := by omega
+      simpa [hq2] using hodd
+  · exact ⟨1, q, 1, by omega, by omega, hmod, by omega, rfl, by norm_num⟩
+
+/-- `B8c §7.2` Eq. (12) physical arc `sup |D_q^0|^2` exponent:
+`min (3/2 * x) (x + max (1 - k) (x - 1))`. -/
+noncomputable def b8cSupSqExp (x k : ℝ) : ℝ :=
+  min (3 / 2 * x) (x + max (1 - k) (x - 1))
+
+/-- `B8c §7.2` physical `I_4^0` exponent pairing `b8cSupSqExp` with Parseval vs `B12-1'`. -/
+noncomputable def b8cPhysI4Exp (x k η₀ : ℝ) : ℝ :=
+  b8cSupSqExp x k + min x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀)
+
+/-- `B8c §7.2` high-`x` physical coverage theorem:
+whenever `2 - k <= x` and `x < 23/12 + k/3 - 4*η₀/3`, we have `b8cPhysI4Exp x k η₀ < 19/4`. -/
+theorem b8c_phys_cover_high_x {x k η₀ : ℝ}
+    (hxk : 2 - k ≤ x) (hx : x < 23 / 12 + k / 3 - 4 * η₀ / 3) :
+    b8cPhysI4Exp x k η₀ < 19 / 4 := by
+  unfold b8cPhysI4Exp b8cSupSqExp
+  have h1 : min (3 / 2 * x) (x + max (1 - k) (x - 1)) ≤ 2 * x - 1 := by
+    refine le_trans (min_le_right _ _) ?_
+    rw [max_eq_right (by linarith)]
+    linarith
+  have h2 : min x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀) ≤ x - k + 4 * η₀ := by
+    refine le_trans (min_le_right _ _) ?_
+    rw [max_eq_left (by linarith)]
+    linarith
+  linarith
+
+/-- Complete three-regime `B8c §7.2` physical coverage theorem (unconditional `x < 19/10`,
+mid-branch `x < (11 + 8k)/6 - 8*η₀/3`, and high-branch `x < 23/12 + k/3 - 4*η₀/3`). -/
+theorem b8c_phys_cover_piecewise {x k η₀ : ℝ}
+    (h : x < 19 / 10 ∨
+      (x ≤ 2 - k ∧ x < (11 + 8 * k) / 6 - 8 * η₀ / 3) ∨
+      (2 - k ≤ x ∧ x < 23 / 12 + k / 3 - 4 * η₀ / 3)) :
+    b8cPhysI4Exp x k η₀ < 19 / 4 := by
+  rcases h with h1 | ⟨hxk, h2⟩ | ⟨hxk, h3⟩
+  · unfold b8cPhysI4Exp b8cSupSqExp
+    have ha : min (3 / 2 * x) (x + max (1 - k) (x - 1)) ≤ 3 / 2 * x := min_le_left _ _
+    have hb : min x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀) ≤ x := min_le_left _ _
+    linarith
+  · unfold b8cPhysI4Exp b8cSupSqExp
+    have ha : min (3 / 2 * x) (x + max (1 - k) (x - 1)) ≤ 3 / 2 * x := min_le_left _ _
+    have hb : min x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀) ≤ 2 - 2 * k + 4 * η₀ := by
+      refine le_trans (min_le_right _ _) ?_
+      rw [max_eq_right (by linarith)]
+      linarith
+    linarith
+  · exact b8c_phys_cover_high_x hxk h3
+
+/-- `B8c §7.2` high-branch strictly improves `three_atom_pointwise_threshold` on `k < 1/4 + 4 η₀`. -/
+theorem b8c_beats_three_atom_on_quarter {k η₀ : ℝ} (hk : k < 1 / 4 + 4 * η₀) :
+    (19 + 4 * k) / 10 - 8 * η₀ / 5 < 23 / 12 + k / 3 - 4 * η₀ / 3 := by
+  linarith
+
+/-- Machine-checked `B8c §7.2` witness (`audit-b-boundary-shell-coverage.md:95`):
+`(k = 1/4, x = 1.99, η₀ = 0.005)` is paid with `b8cPhysI4Exp = 4.74 < 4.75`. -/
+theorem b8c_witness_boundary_95 :
+    let k : ℝ := 1 / 4
+    let x : ℝ := 199 / 100
+    let η₀ : ℝ := 5 / 1000
+    2 - k ≤ x ∧
+    x < 23 / 12 + k / 3 - 4 * η₀ / 3 ∧
+    b8cPhysI4Exp x k η₀ = 474 / 100 ∧
+    b8cPhysI4Exp x k η₀ < 19 / 4 := by
+  dsimp only
+  refine ⟨by norm_num, by norm_num, ?_, ?_⟩
+  · unfold b8cPhysI4Exp b8cSupSqExp
+    norm_num
+  · exact b8c_phys_cover_high_x (by norm_num) (by norm_num)
+
+/-- Unified physical Type I criterion exponent (`pointwise-Tq-improvement.md` (3.2)):
+`2 * max (x - ℓ) (1 - k) + min x (x - k + 4 η₀)`. -/
+noncomputable def physTIUnifiedExp (x k ℓ η₀ : ℝ) : ℝ :=
+  2 * max (x - ℓ) (1 - k) + min x (x - k + 4 * η₀)
+
+/-- Legacy physical Type I criterion exponent (`one-eighth-physical-type-i.md` (2) / `B7d` (2.1)):
+`2 * max (x - ℓ) (1 - k) + min x (2 - 2k + 4 η₀)`. -/
+noncomputable def physTIOldExp (x k ℓ η₀ : ℝ) : ℝ :=
+  2 * max (x - ℓ) (1 - k) + min x (2 - 2 * k + 4 * η₀)
+
+/-- Exact Type I threshold `ℓ_*` lowering under `physTIUnifiedExp` on `x - ℓ >= 1 - k`, `4 η₀ <= k`. -/
+theorem physTI_unified_ell_threshold {x k ℓ η₀ : ℝ}
+    (h1 : 1 - k ≤ x - ℓ) (h2 : 4 * η₀ ≤ k) :
+    physTIUnifiedExp x k ℓ η₀ < 19 / 4 ↔
+      3 / 2 * x - 1 / 2 * k - 19 / 8 + 2 * η₀ < ℓ := by
+  unfold physTIUnifiedExp
+  rw [max_eq_left h1, min_eq_right (by linarith)]
+  constructor <;> intro h <;> linarith
+
+/-- Machine-checked new-coverage witness at `(k = 0.03, x = 1.91, ell = 0.49, eta_0 = 0.001)`
+(`pointwise-Tq-improvement.md` §3.1):
+- Strict pointwise regime `x < 2 - k`;
+- New unified physical Type I `(3.2)` PASSES with `4.724 < 4.75` (margin `0.026`);
+- Legacy `physTI (2)`, `VMI (4)`, `phys_L1_Jstar`, unconditional `19/10`, legacy `3-atom + B12-1'`,
+  and GRH-sup `3-atom + T̃_q^{pt}` ALL FAIL. -/
+theorem witness_new_cover_003_191_049 :
+    let k : ℝ := 3 / 100
+    let x : ℝ := 191 / 100
+    let ℓ : ℝ := 49 / 100
+    let η₀ : ℝ := 1 / 1000
+    x < 2 - k ∧
+    physTIUnifiedExp x k ℓ η₀ = 4724 / 1000 ∧
+    physTIUnifiedExp x k ℓ η₀ < 19 / 4 ∧
+    physTIOldExp x k ℓ η₀ = 19 / 4 ∧
+    ¬ (physTIOldExp x k ℓ η₀ < 19 / 4) ∧
+    ¬ (x < 7 / 4 + 3 * k - 8 * η₀) ∧
+    ¬ (physL1JstarExp x k η₀ < 19 / 4) ∧
+    ¬ (x < 19 / 10) ∧
+    ¬ (threeAtomOldB12Exp x k η₀ < 19 / 4) ∧
+    ¬ (threeAtomUnifiedExp8 x k η₀ < 19 / 4) := by
+  dsimp only
+  unfold physTIUnifiedExp physTIOldExp physL1JstarExp threeAtomOldB12Exp threeAtomUnifiedExp8
+  refine ⟨by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+    by norm_num, by norm_num, by norm_num, by norm_num, by norm_num⟩
+
+/-- Stronger separation witness at `(k = 0.03, x = 1.91, ell = 0.49, eta_0 = 0.002)`:
+new `(3.2)` PASSES at `4.728 < 4.75`, while even the `4 η₀`-penalty `threeAtomUnifiedExp`
+(`4.753 >= 4.75`) together with legacy `physTI (2)`, `VMI (4)`, and `physL1JstarExp` ALL FAIL. -/
+theorem witness_new_cover_003_191_049_eta002 :
+    let k : ℝ := 3 / 100
+    let x : ℝ := 191 / 100
+    let ℓ : ℝ := 49 / 100
+    let η₀ : ℝ := 2 / 1000
+    x < 2 - k ∧
+    physTIUnifiedExp x k ℓ η₀ = 4728 / 1000 ∧
+    physTIUnifiedExp x k ℓ η₀ < 19 / 4 ∧
+    ¬ (physTIOldExp x k ℓ η₀ < 19 / 4) ∧
+    ¬ (threeAtomUnifiedExp x k η₀ < 19 / 4) ∧
+    ¬ (physL1JstarExp x k η₀ < 19 / 4) := by
+  dsimp only
+  unfold physTIUnifiedExp physTIOldExp threeAtomUnifiedExp physL1JstarExp
+  refine ⟨by norm_num, by norm_num, by norm_num, by norm_num, by norm_num, by norm_num⟩
+
+/-- Machine-checked `B7b` witness at `(k = 0.05, x = 1.91, eta_0 = 0.002)` (`B7b` §3.2):
+both `three_atom_pointwise_threshold` (`4.733 < 4.75`) and `phys_L1_Jstar_threshold`
+(`4.736 < 4.75`) PASS, while legacy `19/10`, `threeAtomOldB12Exp`, and `VMI(4)` ALL FAIL. -/
+theorem witness_b7b_005_191 :
+    let k : ℝ := 5 / 100
+    let x : ℝ := 191 / 100
+    let η₀ : ℝ := 2 / 1000
+    x < 2 - k ∧
+    threeAtomUnifiedExp x k η₀ = 4733 / 1000 ∧
+    threeAtomUnifiedExp x k η₀ < 19 / 4 ∧
+    physL1JstarExp x k η₀ = 4736 / 1000 ∧
+    physL1JstarExp x k η₀ < 19 / 4 ∧
+    ¬ (x < 19 / 10) ∧
+    ¬ (threeAtomOldB12Exp x k η₀ < 19 / 4) ∧
+    ¬ (x < 7 / 4 + 3 * k - 8 * η₀) := by
+  dsimp only
+  unfold threeAtomUnifiedExp physL1JstarExp threeAtomOldB12Exp
+  refine ⟨by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+    by norm_num, by norm_num, by norm_num⟩
+
+end UnifiedPhysicalI4
+
+end BCleafPhysSobolev

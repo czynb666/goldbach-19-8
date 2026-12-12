@@ -1,0 +1,603 @@
+"""
+Verification script for A6al-OutOfShellHS1OnCodexGratMinusJT.
+Pure Python stdlib (fractions.Fraction, math, cmath, random).
+Strictly obeys Mertens rule: finite-scale probes verify exact algebraic identities,
+structural ratios, and sharpness witnesses ONLY — never asymptotic extrapolation.
+"""
+
+import cmath
+import math
+import random
+from collections import defaultdict
+from fractions import Fraction
+
+
+def mobius_sieve(n_max):
+    mu = [1] * (n_max + 1)
+    mu[0] = 0
+    is_prime = [True] * (n_max + 1)
+    for p in range(2, n_max + 1):
+        if is_prime[p]:
+            for k in range(p, n_max + 1, p):
+                is_prime[k] = False
+                mu[k] = -mu[k]
+            p2 = p * p
+            for k in range(p2, n_max + 1, p2):
+                mu[k] = 0
+    return mu
+
+
+def euler_phi(n):
+    res = n
+    temp = n
+    d = 2
+    while d * d <= temp:
+        if temp % d == 0:
+            while temp % d == 0:
+                temp //= d
+            res -= res // d
+        d += 1
+    if temp > 1:
+        res -= res // temp
+    return res
+
+
+def toric_dist(x):
+    frac = x - math.floor(x)
+    return min(frac, 1.0 - frac)
+
+
+def section1_exact_rational_exponents():
+    print("=" * 72)
+    print("SECTION 1: EXACT RATIONAL EXPONENT & POLYTOPE VERIFICATION (Fraction)")
+    print("=" * 72)
+
+    # Ridge: l = 5/8, x = 2, sigma in [3/4, 1], m = 11/8 - sigma, b = sigma + 5/8
+    ell = Fraction(5, 8)
+    x_full = Fraction(2, 1)
+    eta0_codex = Fraction(1, 1024)
+    u_star_exp = Fraction(1, 64)
+
+    ridge_points = [
+        ("C1 (Worst small-D)", Fraction(3, 4)),
+        ("codex Benchmark", Fraction(7, 8)),
+        ("Mid-upper (15/16)", Fraction(15, 16)),
+        ("C4 (Small-A)", Fraction(1, 1)),
+    ]
+
+    for name, sigma in ridge_points:
+        m = x_full - sigma - ell
+        b = sigma + ell
+        assert m == Fraction(11, 8) - sigma
+        assert b == sigma + Fraction(5, 8)
+
+        # Theorem 1: Unconditional diagonal bound (UNCOND-DIAG)
+        # G^w_{qq} / B << Q^{2 - 2*ell} + Q^m
+        bg_diag = x_full - 2 * ell  # = 3/4
+        pole_v0 = 2 * x_full - b - 2  # = m
+        pole_vneq1 = 2 - b  # = m
+        pole_vneq2 = m
+        assert bg_diag == Fraction(3, 4)
+        assert pole_v0 == m and pole_vneq1 == m and pole_vneq2 == m
+        assert m < Fraction(3, 4), f"m={m} must be < 3/4 on strict delta_V < 1/12"
+        diag_exp = max(bg_diag, m)
+        assert diag_exp == Fraction(3, 4)
+
+        # Trivial off-diag Frobenius from (UNCOND-DIAG): Q^2 * (B Q^{3/4})^2 = B^2 Q^{7/2} (EXACT Q^0 TIE)
+        frob_tie = 2 + 2 * diag_exp
+        assert frob_tie == Fraction(7, 2)
+
+        # Theorem 1 (2): Hyperbola J_hyp
+        # Sum |J_{T,w}|^2 / B^2 << Q^{5/2} (Q^2 w T^2 / A + sqrt(T))
+        # Coefficient Q A^2 D^4 / B^2 = Q^{1 + 2m + 4*sigma - 2b}
+        coeff_jt = 1 + 2 * m + 4 * sigma - 2 * b
+        assert coeff_jt == Fraction(5, 2), f"Expected 5/2, got {coeff_jt}"
+
+        # Uniqueness: (3 A T)^2 << Q^2 P = A / w  <=>  T^2 w << Q^{-m}
+        # DC target (eta0=0): Q^{5/2} * Q^{2 - m} w T^2 <= Q^{7/2}  <=>  T^2 w <= Q^{m - 1}
+        hyp_exp_zero = -max(1 - m, m)
+        # At w = 1/B = Q^{-b}: max T for 1/B-cell collisions
+        t_cell_max = (hyp_exp_zero + b) / 2
+        # At codex drift floor w_min = Q^{-2*sigma + u_star_exp}:
+        w_drift = -2 * sigma + u_star_exp
+        t_drift_max = (hyp_exp_zero - w_drift) / 2
+
+        # Theorem 2: Lemma A (GRH Parseval) saving over D^2
+        # Mean |F_rat(b/r)|^2 over U_r << B = D L = D^2 * Q^{-(sigma - ell)}
+        lemma_a_saving = sigma - ell
+        assert lemma_a_saving > 0
+        # Multiplicity ceiling at r ~ D: Q^2 / (D r) ~ Q^{2 - 2*sigma}
+        mu_max_at_D = 2 - 2 * sigma
+        # Heavy-denom threshold K_r(mu_0) >= (r L / D) Q^delta ~ Q^{ell} = Q^{5/8}
+        k_thr_at_D = ell
+        # Active denominators at mu_0 = 1: Q^{1 + m} / Q^{5/8} = Q^{3/8 + m}
+        r_act_min = 1 + m - ell
+
+        # Theorem 3: Upgraded Bohr Peeling (PEEL-5/8) & MASTER-DIFF (MD-5/8)
+        # Peel full-cluster reach (eta0 -> 0): r' <= Q^{7/4}, K_tilde <= Q^{3/4}
+        r_peel_max = Fraction(7, 4)
+        k_peel_max = Fraction(3, 4)
+        # P31X-R1 pole-term r'-floor: A L' / r' <= Q^{3/4} <=> r' >= m + ell - 3/4 = 5/4 - sigma
+        r_pole_floor = m + ell - Fraction(3, 4)
+        assert r_pole_floor == Fraction(5, 4) - sigma
+        # MASTER-DIFF (MD-5/8): B^2 Q^{11/4} (Q delta_0^{1/2} + d^{1/2} + Q^{1 - sigma}) <= B^2 Q^{7/2}
+        # Budget inside parens = Q^{3/4}
+        md_delta0 = -Fraction(1, 2)  # Q * delta_0^{1/2} <= Q^{3/4} => delta_0 <= Q^{-1/2}
+        md_d_sum = min(Fraction(1, 2), sigma - Fraction(1, 4))  # D^{3/2} <= Q^{3/4} and D Q^{1-sigma} <= Q^{3/4}
+        assert md_d_sum == Fraction(1, 2)
+
+        # A6z Thm 3 Band Lemma at single host r_0 <= B:
+        # Tr(G_{C, N_{r0}}) / B << Q^{sigma + b/2 - b} * max(1 + m, (1 + m + b)/2)
+        bl_t1 = sigma - b / 2 + 1 + m
+        bl_t2 = sigma - b / 2 + (1 + m + b) / 2
+        bl_exp = max(bl_t1, bl_t2)
+        bl_saving_vs_74 = Fraction(7, 4) - bl_exp
+
+        # Theorem 4: Diag_m margin & E_beta random scaling
+        diag_m_exp = m + 2 + 4 * sigma - 2 * b  # A Q^2 D^4 / B^2
+        diag_m_margin = Fraction(7, 2) - diag_m_exp
+        assert diag_m_exp == Fraction(17, 8) + sigma
+        assert diag_m_margin > 0
+
+        # Mode S2 collision count C_tot = (Q A)^2 / L^2 = Q^{2 + 2m - 2*ell}
+        c_tot_exp = 2 + 2 * m - 2 * ell
+        n_avg_exp = c_tot_exp - 2  # = 2m - 5/4
+        # E_beta random norms vs B^2 Q^{1/2}:
+        e_beta_2_margin = Fraction(1, 2) - m
+        e_beta_4_margin = Fraction(1, 2) - m / 2
+
+        print(f"\n[{name}] (sigma={sigma}, ell={ell}, m={m}, b={b}):")
+        print(f"  UNCOND-DIAG G_qq/B <= Q^{diag_exp} (pole={m}), Frob tie = Q^{frob_tie}")
+        print(f"  J_hyp: T^2 w <= Q^{hyp_exp_zero}; at w=1/B: T<=Q^{t_cell_max}; at drift floor Q^{w_drift}: T<=Q^{t_drift_max}")
+        print(f"  Lemma A: mean saving Q^-{lemma_a_saving}, mu_max(D)=Q^{mu_max_at_D}, K_thr=Q^{k_thr_at_D}, #R_act>=Q^{r_act_min}/mu0")
+        print(f"  PEEL-5/8: r'<=Q^{r_peel_max}, K~<=Q^{k_peel_max}, P31X-R1 pole floor r'>=Q^{r_pole_floor}")
+        print(f"  MD-5/8: close-freq <= Q^{md_delta0}, D_Delta = Q^{md_d_sum}")
+        print(f"  A6z Band Lemma (r0<=B): Tr/B <= Q^{bl_exp} (saving Q^-{bl_saving_vs_74} below Q^(7/4))")
+        print(f"  Diag_m/B^2 <= Q^{diag_m_exp} (margin Q^{diag_m_margin}); N_avg=Q^{n_avg_exp}")
+        print(f"  E_beta random margins: 2nd-trace={e_beta_2_margin}, 4th-trace={e_beta_4_margin}")
+
+    # Verify exact codex benchmark numbers with eta0 = 1/1024
+    print("\n[Exact codex Benchmark Check with eta0 = 1/1024, U_* = Q^{1/64}]:")
+    s_codex = Fraction(1, 4) + 8 * eta0_codex
+    assert s_codex == Fraction(33, 128)
+    dc_target = 4 - 2 * s_codex
+    assert dc_target == Fraction(223, 64)
+    # codex J_T at T = 3/5, P = 15/64
+    jt_codex = Fraction(5, 2) + max(2 * Fraction(3, 5) - Fraction(15, 64), Fraction(3, 10))
+    assert jt_codex == Fraction(1109, 320)
+    assert dc_target - jt_codex == Fraction(3, 160)
+    # Our J_hyp ceiling at w = Q^{-111/64} (P = 15/64) and eta0 = 1/1024:
+    # 5/2 + 2*t - 15/64 < 223/64 <=> 2*t < 223/64 - 160/64 + 15/64 = 78/64 <=> t < 39/64
+    t_max_exact = (dc_target - Fraction(5, 2) + Fraction(15, 64)) / 2
+    assert t_max_exact == Fraction(39, 64)
+    # Uniqueness at t = 39/64: (3 A T)^2 = Q^{1 + 2*39/64} = Q^{142/64} < Q^{143/64} = Q^2 P (margin 1/64!)
+    uniq_margin = Fraction(143, 64) - (1 + 2 * t_max_exact)
+    assert uniq_margin == Fraction(1, 64)
+    # Check J_hyp at t = 1 (w = Q^{-1/2 - 16*eta0}) and w = 1/B (t = 1/2 - 8*eta0)
+    w_t1 = -Fraction(1, 2) - 16 * eta0_codex
+    assert w_t1 == Fraction(-33, 64)
+    t_cell_exact = Fraction(1, 2) - 8 * eta0_codex
+    assert t_cell_exact == Fraction(63, 128)
+    # Check general shell k <= 1/8 for (UNCOND-DIAG) at (7/8, 5/8, 1/2):
+    # m + 2k <= 3/4 <=> k <= 1/8
+    for k_test in [Fraction(0), Fraction(1, 32), Fraction(1, 16), Fraction(1, 8)]:
+        assert Fraction(1, 2) + 2 * k_test <= Fraction(3, 4)
+
+    # Check Tier-III b_n^{(obs)} HS-1 with N^nat = 1 at (7/8, 5/8, 1/2):
+    # g=1: sqrt(L^2 * B) / L = sqrt(B) = Q^{3/4}
+    # general g >= 1: (1/L) * sqrt(L^2 * B/g) = sqrt(B/g) (for generic random xi_j)
+    # And even worst-case large sieve: (1/L)*sqrt((B/g + L^2)*(B/g)) vs sqrt(B*L/g):
+    # B/L^3 = D/L^2 = Q^{7/8 - 5/4} = Q^{-3/8} < 1
+    assert Fraction(7, 8) - 2 * Fraction(5, 8) == Fraction(-3, 8)
+
+    # Check C1 global Lemma A phase transition at 2*sigma = 7/4:
+    # sum_{r <= 10 D} sum_{b in U_r} |F_rat(b/r)|^2 << D^2 B = B Q^{2*sigma}
+    # vs exact-tie trace B Q^{7/4}: saving = 7/4 - 2*sigma
+    for name, sigma in ridge_points:
+        global_la_gap = Fraction(7, 4) - 2 * sigma
+        if sigma < Fraction(7, 8):
+            assert global_la_gap > 0  # Strictly closes all mu_0 <= Q^{7/4 - 2*sigma - delta}!
+        elif sigma == Fraction(7, 8):
+            assert global_la_gap == 0  # Exact phase transition at codex benchmark!
+        else:
+            assert global_la_gap < 0
+
+    # Verify A5au:167 4th-moment target at codex benchmark (7/8, 5/8, 1/2):
+    # D^4 B = Q^{7/2 + 3/2} = Q^5 == D^2 B^2 Q^{1/4}
+    assert 4 * Fraction(7, 8) + Fraction(3, 2) == 2 * Fraction(7, 8) + 2 * Fraction(3, 2) + Fraction(1, 4) == Fraction(5, 1)
+
+    # Check rational-lattice compression impossibility on Q_gen:
+    # M_{r0} * A < r0 * Q^{-3/4 + 1/2} = r0 * Q^{-1/4} << r0
+    assert -Fraction(3, 4) + Fraction(1, 2) == Fraction(-1, 4)
+    print(f"  DC target = Q^{dc_target}, codex J_T = Q^{jt_codex} (margin {dc_target - jt_codex})")
+    print(f"  J_hyp max T at w=Q^(-111/64): T < Q^{t_max_exact} (uniqueness margin {uniq_margin})")
+    print(f"  J_hyp at t=1: w < Q^{w_t1}; at w=1/B: T < Q^{t_cell_exact}")
+    print(f"  Global Lemma A phase transition: 7/4 - 2*sigma = +1/4 at C1 (closes mu0<=Q^(1/4-d)), 0 at codex (7/8)!")
+    print("  ALL SECTION 1 EXACT RATIONAL ASSERTIONS PASSED!")
+
+
+def section2_character_parseval_and_lemma_a():
+    print("\n" + "=" * 72)
+    print("SECTION 2: FINITE-SCALE EXACT CHARACTER PARSEVAL & LEMMA A PROBE")
+    print("  (Mertens-compliant: verifies exact algebraic identity & finite ratios only)")
+    print("=" * 72)
+
+    mu = mobius_sieve(2000)
+
+    # Test on prime r=89 and composite r=90 (with h=(d,r) divisors!)
+    # D=64, L=24, B=2*D*L=3072 -> r > 2L = 48
+    D, L = 64, 24
+    B = 2 * D * L
+    print(f"  Finite parameters: D={D}, L={L}, B={B}, log(2B)={math.log(2*B):.3f}")
+
+    # Test exact multiplicative convolution Parseval identity on a prime modulus p=71 > 2L=48
+    p = 71
+    # Find primitive root mod p
+    g_root = None
+    for cand in range(2, p):
+        seen = set()
+        val = 1
+        for _ in range(p - 1):
+            seen.add(val)
+            val = (val * cand) % p
+        if len(seen) == p - 1:
+            g_root = cand
+            break
+    dlog = {}
+    val = 1
+    for k in range(p - 1):
+        dlog[val] = k
+        val = (val * g_root) % p
+
+    # Factored version: f(b) = sum_{d in [D,2D), p nmid d} mu(d) W(b*d mod p)
+    # where W(u) = sum_{l in [L,2L)} e(u*l/p)
+    W = {}
+    for u in range(1, p):
+        W[u] = sum(cmath.exp(2j * math.pi * (u * l) / p) for l in range(L, 2 * L))
+
+    f_direct = {}
+    for b in range(1, p):
+        s = 0j
+        for d in range(D, 2 * D):
+            if d % p != 0 and mu[d] != 0:
+                s += mu[d] * W[(b * d) % p]
+        f_direct[b] = s
+
+    # Compute character transforms S_mu(chi_k) and W_hat(bar chi_k)
+    phi_p = p - 1
+    lhs_parseval = sum(abs(f_direct[b]) ** 2 for b in range(1, p))
+    rhs_parseval = 0.0
+    max_s_mu = 0.0
+    w_hat_sq_sum = 0.0
+    for k in range(phi_p):
+        # chi_k(x) = exp(2pi i k dlog[x] / (p-1))
+        s_mu = 0j
+        for d in range(D, 2 * D):
+            if d % p != 0 and mu[d] != 0:
+                s_mu += mu[d] * cmath.exp(2j * math.pi * k * dlog[d % p] / phi_p)
+        w_hat = 0j
+        for u in range(1, p):
+            w_hat += W[u] * cmath.exp(-2j * math.pi * k * dlog[u] / phi_p)
+        max_s_mu = max(max_s_mu, abs(s_mu))
+        w_hat_sq_sum += abs(w_hat) ** 2
+        rhs_parseval += (abs(s_mu) ** 2) * (abs(w_hat) ** 2) / phi_p
+
+    rel_err = abs(lhs_parseval - rhs_parseval) / lhs_parseval
+    w_l2 = sum(abs(W[u]) ** 2 for u in range(1, p))
+    assert rel_err < 1e-11, f"Parseval mismatch: {rel_err}"
+    assert abs(w_hat_sq_sum / phi_p - w_l2) / w_l2 < 1e-11
+    assert w_l2 <= p * L + 1e-9  # Exact additive Parseval bound since p > 2L!
+
+    print(f"  [Prime r={p}] Exact mult Parseval rel_err = {rel_err:.3e} (PASS)")
+    print(f"    sum_u |W(u)|^2 = {w_l2:.2f} <= r*L = {p*L} (ratio={w_l2/(p*L):.4f})")
+    print(f"    max_chi |S_mu(chi)| = {max_s_mu:.3f} vs sqrt(D)={math.sqrt(D):.3f} (ratio={max_s_mu/math.sqrt(D):.3f})")
+    mean_sq = lhs_parseval / phi_p
+    print(f"    Mean |f(b/r)|^2 over U_r = {mean_sq:.2f} vs B={B} (ratio={mean_sq/B:.4f}) vs D^2={D*D} (ratio={mean_sq/(D*D):.4f})")
+
+    # Now test actual sharp-box F_rat(b/r) (with d*l in [B,2B)) on prime AND composite r!
+    for r in [61, 72, 90, 120]:
+        units = [b for b in range(1, r) if math.gcd(b, r) == 1]
+        vals = []
+        for b in units:
+            # F_rat(b/r): (d,r) < r (drop r|d), d in [D,2D), l in [L,2L), d*l in [B,2B)
+            tot = 0j
+            for d in range(D, 2 * D):
+                if d % r == 0 or mu[d] == 0:
+                    continue
+                l_lo = max(L, (B + d - 1) // d)
+                l_hi = min(2 * L, (2 * B + d - 1) // d)
+                if l_lo >= l_hi:
+                    continue
+                # Geometric sum for sum_{l=l_lo}^{l_hi-1} e(b*d*l/r)
+                theta = (b * d) % r
+                z = cmath.exp(2j * math.pi * theta / r)
+                geom = (z ** l_lo) * (1 - z ** (l_hi - l_lo)) / (1 - z)
+                tot += mu[d] * geom
+            vals.append(abs(tot) ** 2)
+        mean_v = sum(vals) / len(vals)
+        max_v = max(vals)
+        print(f"  [Sharp-box r={r:3d}, phi={len(units):3d}] mean|F_rat|^2 / B = {mean_v/B:.4f}, max|F_rat|^2 / D^2 = {max_v/(D*D):.4f}")
+
+
+def section3_multiplicity_ceiling_and_saturation():
+    print("\n" + "=" * 72)
+    print("SECTION 3: EXACT MULTIPLICITY CEILING mu(b/r) & SATURATION WITNESS")
+    print("=" * 72)
+
+    # Test across composite shell (Q/2, Q] with Q=120, D=48, A=10
+    # Here |v| <= q/(10D) is too small at Q=120, so use scaled V_cap = 4 to test the exact congruence
+    # r * m * a_q - b_qm * q = v with |v| <= V_cap, r in (R_min, R_max]
+    Q = 320
+    V_cap = 4
+    r_test = 67  # prime > 2*V_cap
+    b_test = 1
+    A_lo, A_hi = 8, 24
+
+    # Exact universal upper bound on #{q in (Q/2, Q] : -b q equiv v (mod r) for some 1 <= |v| <= V_cap}:
+    # Each v in [-V_cap, V_cap]\{0} (2*V_cap values) gives at most ceil((Q/2)/r) <= 1 + Q/(2r) moduli q
+    # Plus v=0 gives <= 1 + Q/(2r)
+    q_solutions = []
+    for q in range(Q // 2 + 1, Q + 1):
+        rem = (-b_test * q) % r_test
+        v = rem if rem <= r_test // 2 else rem - r_test
+        if abs(v) <= V_cap and v != 0:
+            # Check if we can choose a_q in U_q and m in [A_lo, A_hi) so r*m*a_q - (b + j*r)*q = v
+            k = (b_test * q + v) // r_test
+            if math.gcd(k, q) == 1:
+                # Pick any m in [A_lo, A_hi) with gcd(m, q) = 1
+                for m in range(A_lo, A_hi):
+                    if math.gcd(m, q) == 1:
+                        a_q = (k * pow(m, -1, q)) % q
+                        assert math.gcd(a_q, q) == 1
+                        b_qm = (r_test * m * a_q - v) // q
+                        assert r_test * m * a_q - b_qm * q == v
+                        assert b_qm % r_test == b_test
+                        q_solutions.append((q, m, a_q, b_qm, v))
+                        break
+
+    upper_bound = 2 * V_cap * (1 + Q / (2.0 * r_test))
+    print(f"  Q={Q}, r={r_test}, b={b_test}, V_cap={V_cap}:")
+    print(f"  Constructed real fixed-selector multiplicity mu({b_test}/{r_test}) = {len(q_solutions)}")
+    print(f"  Universal bound 2*V_cap*(1 + Q/(2r)) = {upper_bound:.2f}")
+    assert len(q_solutions) <= upper_bound + 1e-9
+    assert len(q_solutions) >= 6  # Non-trivial saturation witness
+
+    # Verify universal bound on a random selector across ALL (b, r) with r in [30, 80]
+    rng = random.Random(20261211)
+    selector = {}
+    for q in range(Q // 2 + 1, Q + 1):
+        units_q = [a for a in range(1, q) if math.gcd(a, q) == 1]
+        selector[q] = rng.choice(units_q)
+
+    counts = defaultdict(int)
+    for q, a_q in selector.items():
+        for m in range(A_lo, A_hi):
+            x = (m * a_q) / q
+            # Find best r in [30, 80] with |r*m*a_q - b*q| <= V_cap
+            for r in range(30, 81):
+                b = round(r * x)
+                v = r * m * a_q - b * q
+                if 0 < abs(v) <= V_cap and math.gcd(b, r) == 1:
+                    counts[(b % r, r)] += 1
+                    break
+
+    max_ratio = 0.0
+    for (b, r), cnt in counts.items():
+        ub = 2 * V_cap * (1 + Q / (2.0 * r))
+        max_ratio = max(max_ratio, cnt / ub)
+    assert max_ratio <= 1.0 + 1e-9
+    print(f"  Random selector check across all (b,r): max(mu / ub) = {max_ratio:.4f} <= 1.0 (PASS)")
+
+
+def section4_finite_grat_minus_jt_out_of_shell_probe():
+    print("\n" + "=" * 72)
+    print("SECTION 4: FINITE-SCALE G_rat - J_T PROBE (RANDOM vs OUT-OF-SHELL HOST r0 > Q)")
+    print("  (Mertens-compliant finite structural probe at Q=96, log Y=9.129)")
+    print("=" * 72)
+
+    Q = 96
+    Y = Q * Q
+    D = 20
+    L = 10
+    B = 2 * D * L
+    A_lo, A_hi = 4, 10
+    mu = mobius_sieve(4 * D)
+    print(f"  Scale: Q={Q}, Y={Y}, log Y={math.log(Y):.3f}, D={D}, L={L}, B={B}, m in [{A_lo},{A_hi})")
+
+    # Smooth-ish weight w0 on [A_lo, A_hi)
+    w0 = {m: 1.0 for m in range(A_lo, A_hi)}
+
+    def eval_F(x):
+        tot = 0j
+        for d in range(D, 2 * D):
+            if mu[d] == 0:
+                continue
+            l_lo = max(L, (B + d - 1) // d)
+            l_hi = min(2 * L, (2 * B + d - 1) // d)
+            if l_lo >= l_hi:
+                continue
+            z = cmath.exp(2j * math.pi * d * x)
+            if abs(1 - z) < 1e-12:
+                geom = l_hi - l_lo
+            else:
+                geom = (z ** l_lo) * (1 - z ** (l_hi - l_lo)) / (1 - z)
+            tot += mu[d] * geom
+        return tot
+
+    def dirichlet_approx(m, a_q, q, r_max):
+        x = (m * a_q) / q
+        best = None
+        for r in range(1, r_max + 1):
+            b = round(r * x)
+            err = abs(x - b / r)
+            if err <= 1.0 / (r * r_max) + 1e-12 and math.gcd(b, r) == 1:
+                best = (b, r, r * m * a_q - b * q)
+                break
+        if best is None:
+            r = r_max
+            b = round(r * x)
+            g = math.gcd(b, r)
+            b //= g
+            r //= g
+            best = (b, r, r * m * a_q - b * q)
+        return best
+
+    # Moduli shell (Q/2, Q] = (48, 96]; ensure r_max = 32 < Q/2 = 48 so v != 0 generically!
+    shell = list(range(Q // 2 + 1, Q + 1))
+
+    # Selector 1: Random selector
+    rng = random.Random(42)
+    sel_rand = {q: rng.choice([a for a in range(1, q) if math.gcd(a, q) == 1]) for q in shell}
+
+    # Selector 2: Out-of-shell host r0 = 131 > Q = 96 (a_q = inv(r0) mod q)
+    r0_out = 131
+    assert r0_out > Q
+    sel_out = {}
+    for q in shell:
+        if math.gcd(r0_out, q) == 1:
+            sel_out[q] = pow(r0_out, -1, q)
+        else:
+            sel_out[q] = 1
+
+    # Compare G^w, G_rat, and G_rat - J_T (T_cut = 5, w_cut = 1/(4*B))
+    T_cut = 5
+    w_cut = 1.0 / (4 * B)
+    r_max = 32
+    r_min = 12
+
+    def analyze_selector(label, sel):
+        F_raw = {}
+        F_rat = {}
+        coord = {}
+        retained_count = 0
+        for q in shell:
+            for m in range(A_lo, A_hi):
+                x = (m * sel[q]) / q
+                F_raw[(q, m)] = eval_F(x)
+                b, r, v = dirichlet_approx(m, sel[q], q, r_max)
+                if r > r_min and v != 0:
+                    F_rat[(q, m)] = eval_F(b / r)
+                    coord[(q, m)] = (b, r)
+                    retained_count += 1
+                else:
+                    F_rat[(q, m)] = 0j
+                    coord[(q, m)] = None
+
+        tr_off_raw = 0.0
+        tr_off_rat = 0.0
+        tr_off_minus_jt = 0.0
+        jt_deleted_triples = 0
+        total_ret_triples = 0
+
+        for i, q1 in enumerate(shell):
+            for j, q2 in enumerate(shell):
+                if i == j:
+                    continue
+                g_raw = 0j
+                g_rat = 0j
+                g_mjt = 0j
+                for m in range(A_lo, A_hi):
+                    g_raw += w0[m] * F_raw[(q1, m)] * F_raw[(q2, m)].conjugate()
+                    c1, c2 = coord[(q1, m)], coord[(q2, m)]
+                    if c1 is not None and c2 is not None:
+                        total_ret_triples += 1
+                        prod = w0[m] * F_rat[(q1, m)] * F_rat[(q2, m)].conjugate()
+                        g_rat += prod
+                        diff = c1[0] / c1[1] - c2[0] / c2[1]
+                        near_rat = False
+                        for t in range(1, T_cut + 1):
+                            if toric_dist(t * diff) <= t * w_cut:
+                                near_rat = True
+                                break
+                        if near_rat:
+                            jt_deleted_triples += 1
+                        else:
+                            g_mjt += prod
+                tr_off_raw += abs(g_raw) ** 2
+                tr_off_rat += abs(g_rat) ** 2
+                tr_off_minus_jt += abs(g_mjt) ** 2
+
+        norm_scale = (B ** 2) * (Q ** 3.5)
+        surv_frac = (total_ret_triples - jt_deleted_triples) / max(1, total_ret_triples)
+        print(f"  [{label}] retained={retained_count}/{len(shell)*(A_hi-A_lo)}, J_T-surviving triples={surv_frac*100:.1f}%")
+        print(f"    Tr(G_off^2)/(B^2 Q^3.5)         = {tr_off_raw/norm_scale:.5f}")
+        print(f"    Tr(G_rat_off^2)/(B^2 Q^3.5)     = {tr_off_rat/norm_scale:.5f}")
+        print(f"    Tr((G_rat-J_T)_off^2)/(B^2Q^3.5)= {tr_off_minus_jt/norm_scale:.5f}")
+        return tr_off_minus_jt, surv_frac
+
+    _, surv_rand = analyze_selector("Random selector", sel_rand)
+    _, surv_out = analyze_selector(f"Out-of-shell host r0={r0_out} > Q={Q}", sel_out)
+    assert surv_out > 0.70, "Out-of-shell host r0 > Q must substantially survive J_T!"
+    print(f"  Confirmed: Out-of-shell host r0={r0_out} > Q={Q} has {surv_out*100:.1f}% triples surviving J_T!")
+
+
+def section5_tier3_peak_cell_obstruction_model():
+    print("\n" + "=" * 72)
+    print("SECTION 5: FINITE-SCALE CHECK OF TIER-III PEAK-CELL MODEL b_n^{(obs)}")
+    print("  (Mertens-compliant finite check at D=32, L=16, B=512, K=L^2=256)")
+    print("=" * 72)
+
+    D, L = 32, 16
+    B = D * L
+    K = L * L
+    rng = random.Random(1337)
+    # K well-separated irrational-like centers in [0, 1)
+    phi_gold = (math.sqrt(5) - 1.0) / 2.0
+    centers = [((j * phi_gold) % 1.0) for j in range(1, K + 1)]
+    signs = [rng.choice([-1, 1]) for _ in range(K)]
+
+    # b_n = (1/L) sum_{j=1}^K signs[j] e(-n * centers[j]) for n in [B, 2B)
+    b_seq = []
+    for n in range(B, 2 * B):
+        val = 0j
+        for j in range(K):
+            val += signs[j] * cmath.exp(-2j * math.pi * n * centers[j])
+        b_seq.append(val / L)
+
+    max_bn = max(abs(z) for z in b_seq)
+    l2_bn = sum(abs(z) ** 2 for z in b_seq)
+
+    # Check peak height at centers vs off-centers
+    def F_obs(theta):
+        return sum(b_seq[idx] * cmath.exp(2j * math.pi * (B + idx) * theta) for idx in range(B))
+
+    peak_vals = [abs(F_obs(centers[j])) for j in range(0, K, 16)]
+    off_vals = [abs(F_obs(rng.random())) for _ in range(32)]
+    mean_peak = sum(peak_vals) / len(peak_vals)
+    mean_off = sum(off_vals) / len(off_vals)
+
+    # Check HS-1 at in-shell & out-of-shell prime moduli r and heights t
+    max_hs1_ratio = 0.0
+    sqrt_B = math.sqrt(B)
+    for r in [1, 7, 29, 53, 97]:
+        for t in [0.0, 10.0, 50.0, 200.0]:
+            # Principal / Legendre twist
+            s = 0j
+            for idx in range(B):
+                n = B + idx
+                if r == 1:
+                    chi = 1
+                elif n % r == 0:
+                    chi = 0
+                else:
+                    chi = 1 if pow(n % r, (r - 1) // 2, r) == 1 else -1
+                s += b_seq[idx] * chi * cmath.exp(-1j * t * math.log(n))
+            max_hs1_ratio = max(max_hs1_ratio, abs(s) / sqrt_B)
+
+    print(f"  D={D}, L={L}, B={B}, K=L^2={K}, log(2B)={math.log(2*B):.3f}:")
+    print(f"  max|b_n| = {max_bn:.3f} (O(sqrt(log B))={math.sqrt(math.log(B)):.3f}), L2(b)/B = {l2_bn/B:.4f}")
+    print(f"  mean |F_obs(xi_j)| / D = {mean_peak/D:.4f} (target ~1.0), mean off-peak |F_obs|/sqrt(B) = {mean_off/sqrt_B:.4f}")
+    print(f"  max |HS-1(r,t)| / sqrt(B) across r<=97, t<=200: {max_hs1_ratio:.3f} (PASS: O(sqrt(log B)))")
+    assert mean_peak / D > 0.75
+    assert max_hs1_ratio < 5.0
+
+
+if __name__ == "__main__":
+    section1_exact_rational_exponents()
+    section2_character_parseval_and_lemma_a()
+    section3_multiplicity_ceiling_and_saturation()
+    section4_finite_grat_minus_jt_out_of_shell_probe()
+    section5_tier3_peak_cell_obstruction_model()
+    print("\n" + "=" * 72)
+    print("ALL VERIFICATION SECTIONS COMPLETED SUCCESSFULLY (EXIT 0)!")
+    print("=" * 72)

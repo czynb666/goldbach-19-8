@@ -1,0 +1,1210 @@
+import Mathlib
+
+/-!
+# One-Eighth Hybrid CT-M Blueprint and SixStep Alignment
+
+Formalizes the smoothed CT-M hybrid disjunctive skeleton at target `δ_M = 1/8`
+(`Y^{19/8}` / `Q^{19/4}`), aligned with:
+- `CTMLean` (`blueprint_CTM.lean`): `CTMParams`, `D4Bound`, `MeanSquareBound`,
+  `reduction_1_1`, `bandSet`, `shellMoment`, and dyadic band assembly (`part5_band_shell`);
+- `SixStepCurvatureBP` (`SixStepErrorCurvatureGrhUpper.lean`): `GRH`, `CircleL4Hyp`,
+  `coeff_L2_of_H4`, and `mean_square_of_H4`.
+
+Main declarations:
+1. `OneEighthParams`: parameter package with `v ∈ (1/16, 1/12)`, `η₀ ∈ (0, 1/32)`,
+   `c₁ ∈ (0, 1/2)`, `δBC ∈ (0, 1/2]`, and `1/4 + 8 * η₀ ≤ min c₁ (3 * δBC / 2)`.
+2. `NonBoundaryBlock` and `BoundaryBlock`: `Q`-logarithmic exponent predicates for
+   Heath-Brown expanded Type `(II)` blocks (`CTM-theorem-part3.md` §5.2′(b3), §5.3),
+   together with difference sets `InD1`..`InD4` and `WP-TI` exponent bounds.
+3. `OneEighthHybridLeaf`: per-`(λ, K)` block disjunction across physical `I₄` (`WP-TI` /
+   three-atom / short-product / full-circle Type I / boundary `I₄`), `MAXLS⁰`, and `(BC*)`.
+4. Feasibility and assembly theorems:
+   `eta0_lt_one_32_necessary`, `deltaM_eq_one_eighth_valid`,
+   `wp_ti_threshold_covers_one_eighth`, `wp_ti_covers_D1_D2_at_one_eighth`,
+   `wp_ti_d3_remainder_empty_at_one_eighth`, `valid_typeII_diff_empty_at_one_eighth`,
+   `b12_A0_reduction_at_one_eighth`, `b12_A_reduction_at_one_eighth`,
+   `hybrid_shell_sum_le`, `sixStep_circleL4_implies_one_eighth_D4`,
+   `one_eighth_D4_implies_mean_square`, and `one_eighth_hybrid_assembly_to_mean_square`.
+-/
+
+namespace BCleafOneEighthBP
+
+section Parameters
+
+/-- Target Goldbach mean-square saving exponent `δ_M = 1/8` (`Y^{19/8}` / `Q^{19/4}`). -/
+noncomputable def deltaOneEighth : ℝ := 1 / 8
+
+/-- Parameter package for the `δ_M = 1/8` CT-M hybrid assembly (`CTM-theorem.md` §0.2):
+`v = δ_V ∈ (1/16, 1/12)`, `η₀ ∈ (0, 1/32)`, `c₁ ∈ (0, 1/2)`, `δBC ∈ (0, 1/2]`,
+and `1/4 + 8 * η₀ ≤ min c₁ (3 * δBC / 2)`. -/
+structure OneEighthParams where
+  v : ℝ
+  η₀ : ℝ
+  c₁ : ℝ
+  δBC : ℝ
+  hv_lo : 1 / 16 < v
+  hv_hi : v < 1 / 12
+  hη₀_pos : 0 < η₀
+  hη₀_lt : η₀ < 1 / 32
+  hc₁_pos : 0 < c₁
+  hc₁_lt : c₁ < 1 / 2
+  hδBC_pos : 0 < δBC
+  hδBC_le : δBC ≤ 1 / 2
+  hδ'_reach : 1 / 4 + 8 * η₀ ≤ min c₁ (3 * δBC / 2)
+
+/-- `δ' = min(c₁, 3δ_BC/2)` (`blueprint_CTM.lean:234`). -/
+noncomputable def OneEighthParams.δ' (P : OneEighthParams) : ℝ :=
+  min P.c₁ (3 * P.δBC / 2)
+
+/-- `δ_M` capacity `min(δ'/2 - 4η₀, 2v)` (`blueprint_CTM.lean:237`). -/
+noncomputable def OneEighthParams.capDeltaM (P : OneEighthParams) : ℝ :=
+  min (P.δ' / 2 - 4 * P.η₀) (2 * P.v)
+
+/-- Low-band `(N1)(N2)` shell threshold `k₀ = 1/2 - 2v` (`CTM-theorem.md` §0.4). -/
+noncomputable def OneEighthParams.k0 (P : OneEighthParams) : ℝ :=
+  1 / 2 - 2 * P.v
+
+/-- Boundary scale exponent `log_Q U = 3/2 - 2v` (`CTM-theorem.md` §0.2). -/
+noncomputable def OneEighthParams.bdryUExp (P : OneEighthParams) : ℝ :=
+  3 / 2 - 2 * P.v
+
+/-- Vaughan cutoff exponent `log_Q L₀ = 1/2 + 2v` (`CTM-theorem.md` §0.2). -/
+noncomputable def OneEighthParams.cutoffL0Exp (P : OneEighthParams) : ℝ :=
+  1 / 2 + 2 * P.v
+
+/-- Minimal `μ_D` cutoff exponent `log_Q D₀ = 1 - 4v` (`CTM-theorem.md` §0.2). -/
+noncomputable def OneEighthParams.cutoffD0Exp (P : OneEighthParams) : ℝ :=
+  1 - 4 * P.v
+
+/-- Type I threshold exponent `log_Q L₁ = 1/2 + δ_M = 5/8` at `δ_M = 1/8`. -/
+noncomputable def typeIL1Exp : ℝ := 1 / 2 + deltaOneEighth
+
+/-- Signature-faithful mirror of `CTMLean.CTMParams` (`blueprint_CTM.lean:223-231`). -/
+structure CTMParamsSpec where
+  c₁ : ℝ
+  δBC : ℝ
+  η₀ : ℝ
+  δV : ℝ
+  hδV : 0 < δV ∧ δV < 1 / 12
+  hc₁ : 0 < c₁ ∧ c₁ < 1 / 2
+  hδBC : 0 < δBC ∧ δBC ≤ 1 / 2
+  hη₀ : 0 < η₀ ∧ η₀ < min c₁ (3 * δBC / 2) / 8
+
+/-- Embedding `OneEighthParams` into `CTMParamsSpec` (exact `CTMParams` side conditions). -/
+def OneEighthParams.toCTMParamsSpec (P : OneEighthParams) : CTMParamsSpec where
+  c₁ := P.c₁
+  δBC := P.δBC
+  η₀ := P.η₀
+  δV := P.v
+  hδV := ⟨by linarith [P.hv_lo], P.hv_hi⟩
+  hc₁ := ⟨P.hc₁_pos, P.hc₁_lt⟩
+  hδBC := ⟨P.hδBC_pos, P.hδBC_le⟩
+  hη₀ := by
+    refine ⟨P.hη₀_pos, ?_⟩
+    have hreach : 1 / 4 + 8 * P.η₀ ≤ min P.c₁ (3 * P.δBC / 2) := P.hδ'_reach
+    linarith
+
+/-- Necessity of `η₀ < 1/32` whenever `c₁ < 1/2` and `1/4 + 8η₀ ≤ min(c₁, 3δ_BC/2)`. -/
+theorem eta0_lt_one_32_necessary {c₁ δBC η₀ : ℝ}
+    (hc₁ : c₁ < 1 / 2) (hreach : 1 / 4 + 8 * η₀ ≤ min c₁ (3 * δBC / 2)) :
+    η₀ < 1 / 32 := by
+  have hmin : min c₁ (3 * δBC / 2) ≤ c₁ := min_le_left _ _
+  linarith
+
+/-- Parameter feasibility and CT-M compatibility at `δ_M = 1/8`:
+`OneEighthParams` satisfies all `CTMParams` inequalities, yields `1/8 ≤ capDeltaM < 1/6`,
+provides strict Type I slack `1/8 < 2v` and uncentered `B12-A` slack `1/8 < 1/4 - v`,
+and places all band shells `k ≤ 2 * (1/8) = 1/4` below both `k₀` and `1 - 2 * (1/8)`. -/
+theorem deltaM_eq_one_eighth_valid (P : OneEighthParams) :
+    (0 < P.v ∧ P.v < 1 / 12) ∧
+    (0 < P.c₁ ∧ P.c₁ < 1 / 2) ∧
+    (0 < P.δBC ∧ P.δBC ≤ 1 / 2) ∧
+    (0 < P.η₀ ∧ P.η₀ < P.δ' / 8) ∧
+    (deltaOneEighth ≤ P.capDeltaM ∧ P.capDeltaM < 1 / 6) ∧
+    (deltaOneEighth < 2 * P.v ∧ deltaOneEighth < 1 / 4 - P.v) ∧
+    (∀ k : ℝ, k ≤ 2 * deltaOneEighth → k < P.k0 ∧ k < 1 - 2 * deltaOneEighth) := by
+  have hvpos : 0 < P.v := by linarith [P.hv_lo]
+  have hη_bound : P.η₀ < P.δ' / 8 := by
+    have hreach : 1 / 4 + 8 * P.η₀ ≤ P.δ' := P.hδ'_reach
+    linarith
+  have hcap_ge : deltaOneEighth ≤ P.capDeltaM := by
+    unfold OneEighthParams.capDeltaM deltaOneEighth
+    apply le_min
+    · have hreach : 1 / 4 + 8 * P.η₀ ≤ P.δ' := P.hδ'_reach
+      linarith
+    · linarith [P.hv_lo]
+  have hcap_lt : P.capDeltaM < 1 / 6 := by
+    unfold OneEighthParams.capDeltaM
+    exact (min_le_right _ _).trans_lt (by linarith [P.hv_hi])
+  have hslack_v : deltaOneEighth < 2 * P.v ∧ deltaOneEighth < 1 / 4 - P.v := by
+    unfold deltaOneEighth
+    exact ⟨by linarith [P.hv_lo], by linarith [P.hv_hi]⟩
+  refine ⟨⟨hvpos, P.hv_hi⟩, ⟨P.hc₁_pos, P.hc₁_lt⟩, ⟨P.hδBC_pos, P.hδBC_le⟩,
+    ⟨P.hη₀_pos, hη_bound⟩, ⟨hcap_ge, hcap_lt⟩, hslack_v, ?_⟩
+  intro k hk
+  unfold OneEighthParams.k0
+  unfold deltaOneEighth at hk ⊢
+  exact ⟨by linarith [P.hv_hi], by linarith⟩
+
+/-- Canonical `OneEighthParams` witness achieving exact capacity `capDeltaM = 1/8`. -/
+noncomputable def canonicalOneEighthParams : OneEighthParams where
+  v := 7 / 96
+  η₀ := 1 / 64
+  c₁ := 3 / 8
+  δBC := 1 / 4
+  hv_lo := by norm_num
+  hv_hi := by norm_num
+  hη₀_pos := by norm_num
+  hη₀_lt := by norm_num
+  hc₁_pos := by norm_num
+  hc₁_lt := by norm_num
+  hδBC_pos := by norm_num
+  hδBC_le := by norm_num
+  hδ'_reach := by norm_num
+
+theorem canonical_oneEighthParams_eq :
+    canonicalOneEighthParams.capDeltaM = deltaOneEighth := by
+  unfold OneEighthParams.capDeltaM OneEighthParams.δ' canonicalOneEighthParams deltaOneEighth
+  norm_num
+
+/-- Strict-slack `OneEighthParams` witness achieving `1/8 < capDeltaM` and `v + 4η₀ ≤ 1/8`. -/
+noncomputable def strictOneEighthParams : OneEighthParams where
+  v := 7 / 96
+  η₀ := 1 / 128
+  c₁ := 7 / 16
+  δBC := 7 / 24
+  hv_lo := by norm_num
+  hv_hi := by norm_num
+  hη₀_pos := by norm_num
+  hη₀_lt := by norm_num
+  hc₁_pos := by norm_num
+  hc₁_lt := by norm_num
+  hδBC_pos := by norm_num
+  hδBC_le := by norm_num
+  hδ'_reach := by norm_num
+
+theorem strict_oneEighthParams_lt :
+    deltaOneEighth < strictOneEighthParams.capDeltaM := by
+  unfold OneEighthParams.capDeltaM OneEighthParams.δ' strictOneEighthParams deltaOneEighth
+  norm_num
+
+theorem strict_oneEighthParams_uncentered_margin :
+    strictOneEighthParams.v + 4 * strictOneEighthParams.η₀ ≤ 1 / 8 := by
+  unfold strictOneEighthParams
+  norm_num
+
+end Parameters
+
+section BlocksAndWPTI
+
+/-- Six `Q`-logarithmic atom exponents of an HB-expanded Type `(II)` block
+(`CTM-theorem-part3.md` §5.2′(b3)): `σ = log_Q D`, `ℓ = log_Q L'`,
+`m₁, m₂ = log_Q M₁, log_Q M₂`, `n₁, n₂ = log_Q N₁, log_Q N₂`. -/
+structure TypeIIBlockExp where
+  σ : ℝ
+  ℓ : ℝ
+  m₁ : ℝ
+  m₂ : ℝ
+  n₁ : ℝ
+  n₂ : ℝ
+
+/-- Total HB-factor exponent `m = m₁ + m₂ + n₁ + n₂`. -/
+def TypeIIBlockExp.hbTotal (b : TypeIIBlockExp) : ℝ :=
+  b.m₁ + b.m₂ + b.n₁ + b.n₂
+
+/-- Total block product exponent `x = log_Q X_λ = σ + ℓ + m₁ + m₂ + n₁ + n₂`. -/
+def TypeIIBlockExp.totalX (b : TypeIIBlockExp) : ℝ :=
+  b.σ + b.ℓ + b.hbTotal
+
+/-- Longest smooth-atom exponent `ℓ_* = max(ℓ, n₁, n₂)` (`1_{L'}`, `log_{N₁}`, `1_{N₂}`). -/
+def TypeIIBlockExp.maxSmoothAtom (b : TypeIIBlockExp) : ℝ :=
+  max b.ℓ (max b.n₁ b.n₂)
+
+/-- Type `(II)` block descriptor with `isBoundary = true` iff `χ(dℓ/U)` is active
+(`DL' ∈ [U/8, U)`), and `isBoundary = false` iff `DL' ≥ U` (`χ ≡ 1`). -/
+structure CTMBlock where
+  exp : TypeIIBlockExp
+  isBoundary : Bool
+
+/-- Admissibility of `(II)` block exponents under `CTM-theorem-part3.md` §5.2′(b3) at `δ_M = 1/8`. -/
+def IsValidTypeIIExp (v : ℝ) (b : TypeIIBlockExp) : Prop :=
+  0 ≤ b.ℓ ∧ 0 ≤ b.m₁ ∧ 0 ≤ b.m₂ ∧ 0 ≤ b.n₁ ∧ 0 ≤ b.n₂ ∧
+  3 / 2 - 2 * v ≤ b.σ + b.ℓ ∧
+  b.σ ≤ 3 / 2 - 2 * v ∧
+  b.ℓ < 1 / 2 + deltaOneEighth ∧
+  b.n₁ < 1 / 2 + deltaOneEighth ∧
+  b.n₂ < 1 / 2 + deltaOneEighth ∧
+  b.m₁ ≤ 1 / 4 + v ∧
+  b.m₂ ≤ 1 / 4 + v ∧
+  b.hbTotal ≤ 1 / 2 + 2 * v ∧
+  b.totalX ≤ 2
+
+/-- Non-boundary `(II)` block family predicate (`DL' ≥ U`, `χ ≡ 1`, `B12-G` cases (a)/(b)). -/
+def NonBoundaryBlock (P : OneEighthParams) (blk : CTMBlock) : Prop :=
+  IsValidTypeIIExp P.v blk.exp ∧ blk.isBoundary = false
+
+/-- Boundary `(II)` block family predicate (`DL' ∈ [U/8, U)`, `χ(dℓ/U)` active, `B12-G` case (c)). -/
+def BoundaryBlock (P : OneEighthParams) (blk : CTMBlock) : Prop :=
+  IsValidTypeIIExp P.v blk.exp ∧ blk.isBoundary = true ∧ blk.exp.σ + blk.exp.ℓ = 3 / 2 - 2 * P.v
+
+theorem nonBoundary_disjoint_boundary (P : OneEighthParams) (blk : CTMBlock) :
+    NonBoundaryBlock P blk → BoundaryBlock P blk → False := by
+  rintro ⟨_, hnb⟩ ⟨_, hb, _⟩
+  rw [hnb] at hb
+  cases hb
+
+/-- Automatic `D > D₀` lower bound (`σ > 1 - 4v` and `σ > 1 - 2v - 1/8`) for every valid `(II)` block
+when `v > 1/16`. -/
+theorem valid_typeII_sigma_gt_cutoff (P : OneEighthParams) (b : TypeIIBlockExp)
+    (hb : IsValidTypeIIExp P.v b) :
+    P.cutoffD0Exp < b.σ ∧ 1 - 2 * P.v - deltaOneEighth < b.σ := by
+  rcases hb with ⟨_, _, _, _, _, hDL, _, hℓ, _, _, _, _, _, _⟩
+  unfold OneEighthParams.cutoffD0Exp deltaOneEighth
+  unfold deltaOneEighth at hℓ
+  exact ⟨by linarith [P.hv_lo], by linarith⟩
+
+/-- Difference-set family `D1` (`ℓ > 1 - k`, `CMIN.md` §2.4). -/
+def InD1 (b : TypeIIBlockExp) (k : ℝ) : Prop :=
+  1 - k < b.ℓ
+
+/-- Difference-set family `D2` (`n₁ > 1 - k ∨ n₂ > 1 - k`, `CMIN.md` §2.4). -/
+def InD2 (b : TypeIIBlockExp) (k : ℝ) : Prop :=
+  1 - k < b.n₁ ∨ 1 - k < b.n₂
+
+/-- Difference-set family `D3` (three balanced smooth atoms ≤ `1 - k` with pairwise sums > `1 - k`). -/
+def InD3 (b : TypeIIBlockExp) (k : ℝ) : Prop :=
+  b.ℓ ≤ 1 - k ∧ b.n₁ ≤ 1 - k ∧ b.n₂ ≤ 1 - k ∧
+  1 - k < b.n₁ + b.n₂ ∧ 1 - k < b.ℓ + b.n₁ ∧ 1 - k < b.ℓ + b.n₂
+
+/-- Difference-set family `D4` (strict `(T)` boundary difference outside `D1 ∪ D2 ∪ D3`). -/
+def InD4 (b : TypeIIBlockExp) (k : ℝ) : Prop :=
+  1 - k < b.hbTotal ∧ ¬ InD1 b k ∧ ¬ InD2 b k ∧ ¬ InD3 b k
+
+/-- Four `Q`-exponent terms `E1..E4` of `WP-TI` (`VRWP-verify-wp.md` §3.1, with `Y^{2η₀} = Q^{4η₀}`). -/
+def wpTIE1 (x k η₀ : ℝ) : ℝ := 2 * x + k + 4 * η₀
+def wpTIE2 (x k ℓstar η₀ : ℝ) : ℝ := 2 * x + 2 - k - 2 * ℓstar + 4 * η₀
+def wpTIE3 (k ℓstar η₀ : ℝ) : ℝ := 2 - k + 2 * ℓstar + 4 * η₀
+def wpTIE4 (k η₀ : ℝ) : ℝ := 4 - 3 * k + 4 * η₀
+
+/-- Maximum `Q`-exponent of `WP-TI` `I₄(λ, K)`. -/
+noncomputable def wpTIMaxExp (x k ℓstar η₀ : ℝ) : ℝ :=
+  max (wpTIE1 x k η₀) (max (wpTIE2 x k ℓstar η₀) (max (wpTIE3 k ℓstar η₀) (wpTIE4 k η₀)))
+
+/-- Candidate `WP-TI` smooth-atom threshold at `δ_M = 1/8` with fixed `2η₀` power margin:
+`5/8 - k/2 + 2η₀` (`one-eighth-window-interface.md:26-28`). -/
+noncomputable def WPTIThreshold (k η₀ : ℝ) : ℝ := 5 / 8 - k / 2 + 2 * η₀
+
+/-- Whenever a smooth atom satisfies `5/8 - k/2 + 2η₀ < ℓ_* < 11/8 + k/2 - 2η₀` (automatic
+for `ℓ_* < 5/8` or `ℓ_* ≤ 1`), all four `WP-TI` exponents lie strictly below `19/4 = 5 - 2(1/8)`. -/
+theorem wp_ti_threshold_covers_one_eighth {x k ℓstar η₀ : ℝ}
+    (hk0 : 0 ≤ k) (hk_hi : k ≤ 2 * deltaOneEighth)
+    (hη_pos : 0 < η₀) (hη_lt : η₀ < 1 / 32) (hx : x ≤ 2)
+    (hlo : WPTIThreshold k η₀ < ℓstar) (hhi : ℓstar < 11 / 8 + k / 2 - 2 * η₀) :
+    wpTIMaxExp x k ℓstar η₀ < 5 - 2 * deltaOneEighth := by
+  unfold wpTIMaxExp wpTIE1 wpTIE2 wpTIE3 wpTIE4 WPTIThreshold deltaOneEighth at *
+  have h1 : 2 * x + k + 4 * η₀ < 5 - 2 * (1 / 8 : ℝ) := by linarith
+  have h2 : 2 * x + 2 - k - 2 * ℓstar + 4 * η₀ < 5 - 2 * (1 / 8 : ℝ) := by linarith
+  have h3 : 2 - k + 2 * ℓstar + 4 * η₀ < 5 - 2 * (1 / 8 : ℝ) := by linarith
+  have h4 : 4 - 3 * k + 4 * η₀ < 5 - 2 * (1 / 8 : ℝ) := by linarith
+  exact max_lt h1 (max_lt h2 (max_lt h3 h4))
+
+/-- At `δ_M = 1/8`, any block in `D1 ∪ D2` (with `x ≤ 2` and `ℓ_* < 11/8 + k/2 - 2η₀`)
+strictly exceeds `WPTIThreshold k P.η₀` (by `> 3/16`) and has `wpTIMaxExp < 19/4`. -/
+theorem wp_ti_covers_D1_D2_at_one_eighth (P : OneEighthParams) (b : TypeIIBlockExp) {k : ℝ}
+    (hk0 : 0 ≤ k) (hk_hi : k ≤ 2 * deltaOneEighth) (hx : b.totalX ≤ 2)
+    (hupper : b.maxSmoothAtom < 11 / 8 + k / 2 - 2 * P.η₀)
+    (hD12 : InD1 b k ∨ InD2 b k) :
+    WPTIThreshold k P.η₀ < b.maxSmoothAtom ∧
+      wpTIMaxExp b.totalX k b.maxSmoothAtom P.η₀ < 5 - 2 * deltaOneEighth := by
+  have hT_lt : 1 - k < b.maxSmoothAtom := by
+    unfold TypeIIBlockExp.maxSmoothAtom
+    rcases hD12 with h1 | h2
+    · exact lt_of_lt_of_le h1 (le_max_left _ _)
+    · rcases h2 with h21 | h22
+      · exact lt_of_lt_of_le h21 (le_trans (le_max_left _ _) (le_max_right _ _))
+      · exact lt_of_lt_of_le h22 (le_trans (le_max_right _ _) (le_max_right _ _))
+  have hthresh : WPTIThreshold k P.η₀ < b.maxSmoothAtom := by
+    unfold WPTIThreshold
+    unfold deltaOneEighth at hk_hi
+    linarith [P.hη₀_lt]
+  exact ⟨hthresh, wp_ti_threshold_covers_one_eighth hk0 hk_hi P.hη₀_pos P.hη₀_lt hx hthresh hupper⟩
+
+/-- Geometric emptiness of the `VRWP` §6 `D3` remainder at `δ_M = 1/8` (`sync-Ah.md` §1):
+the interval `(T/2, min(1/4 + δ/2, (T + 2δ)/2)]` with `T = 1 - k`, `k ≤ 2δ_M` is empty. -/
+theorem wp_ti_d3_remainder_empty_at_one_eighth {k : ℝ} (hk_hi : k ≤ 2 * deltaOneEighth) :
+    ¬ ((1 - k) / 2 < 1 / 4 + deltaOneEighth / 2) := by
+  unfold deltaOneEighth at hk_hi ⊢
+  linarith
+
+/-- For every valid `(II)` block (`IsValidTypeIIExp P.v b`, `v < 1/12`, `L', N₁, N₂ < L₁ = Q^{5/8}`)
+on any `δ_M = 1/8` band shell `k ≤ 1/4`, all four difference sets `D1..D4` are empty. -/
+theorem valid_typeII_diff_empty_at_one_eighth (P : OneEighthParams) (b : TypeIIBlockExp) {k : ℝ}
+    (hb : IsValidTypeIIExp P.v b) (hk_hi : k ≤ 2 * deltaOneEighth) :
+    ¬ InD1 b k ∧ ¬ InD2 b k ∧ ¬ InD3 b k ∧ ¬ InD4 b k := by
+  rcases hb with ⟨_, _, _, _, _, _, _, hℓ, hn1, hn2, _, _, hm_tot, _⟩
+  unfold InD1 InD2 InD3 InD4
+  unfold deltaOneEighth at hk_hi hℓ hn1 hn2
+  have hk_T : 3 / 4 ≤ 1 - k := by linarith
+  have hn12 : b.n₁ + b.n₂ ≤ b.hbTotal := by
+    unfold TypeIIBlockExp.hbTotal
+    linarith
+  have hm_lt : b.hbTotal < 2 / 3 := by linarith [P.hv_hi]
+  refine ⟨by linarith, ?_, ?_, ?_⟩
+  · rintro (h | h) <;> linarith
+  · rintro ⟨_, _, _, hsum, _, _⟩
+    linarith
+  · rintro ⟨h1, _⟩
+    linarith
+
+/-- Non-emptiness of the genuine `WP-TI` sub-domain inside `IsValidTypeIIExp`:
+both `NonBoundaryBlock` and `BoundaryBlock` contain blocks on `k = 1/4` covered by `WP-TI`
+without invoking `BC*` or `MAXLS⁰`. -/
+theorem wp_ti_nonempty_window_at_one_eighth (P : OneEighthParams) :
+    ∃ blk : CTMBlock, BoundaryBlock P blk ∧
+      WPTIThreshold (1 / 4) P.η₀ < blk.exp.maxSmoothAtom ∧
+      wpTIMaxExp blk.exp.totalX (1 / 4) blk.exp.maxSmoothAtom P.η₀ < 5 - 2 * deltaOneEighth := by
+  let b : TypeIIBlockExp :=
+    { σ := 15 / 16 - 2 * P.v
+      ℓ := 9 / 16
+      m₁ := 0
+      m₂ := 0
+      n₁ := 0
+      n₂ := 0 }
+  refine ⟨⟨b, true⟩, ?_, ?_, ?_⟩
+  · refine ⟨?_, rfl, ?_⟩
+    · refine ⟨by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+        by unfold b; linarith, by unfold b; linarith, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      · unfold b deltaOneEighth; norm_num
+      · unfold b deltaOneEighth; norm_num
+      · unfold b deltaOneEighth; norm_num
+      · unfold b; linarith [P.hv_lo]
+      · unfold b; linarith [P.hv_lo]
+      · unfold b TypeIIBlockExp.hbTotal; linarith [P.hv_lo]
+      · unfold b TypeIIBlockExp.totalX TypeIIBlockExp.hbTotal; linarith [P.hv_lo]
+    · unfold b; ring
+  · have hmax : b.maxSmoothAtom = 9 / 16 := by
+      unfold b TypeIIBlockExp.maxSmoothAtom
+      norm_num
+    rw [hmax]
+    unfold WPTIThreshold
+    linarith [P.hη₀_lt]
+  · have hmax : b.maxSmoothAtom = 9 / 16 := by
+      unfold b TypeIIBlockExp.maxSmoothAtom
+      norm_num
+    have hX : b.totalX ≤ 2 := by
+      unfold b TypeIIBlockExp.totalX TypeIIBlockExp.hbTotal
+      linarith [P.hv_lo]
+    have hhi : b.maxSmoothAtom < 11 / 8 + (1 / 4 : ℝ) / 2 - 2 * P.η₀ := by
+      rw [hmax]
+      linarith [P.hη₀_lt]
+    have hlo : WPTIThreshold (1 / 4) P.η₀ < b.maxSmoothAtom := by
+      rw [hmax]
+      unfold WPTIThreshold
+      linarith [P.hη₀_lt]
+    exact wp_ti_threshold_covers_one_eighth (by norm_num) (by unfold deltaOneEighth; norm_num)
+      P.hη₀_pos P.hη₀_lt hX hlo hhi
+
+end BlocksAndWPTI
+
+section HybridLeafAndAssembly
+
+/-- Minimal `MAXLS⁰` shell-saving exponent `δ_S(k) = (1/4 - k + 8η₀) / (1 - k)` at `δ_M = 1/8`
+(`CTM-plus.md:49`, `CMIN.md:22`), clamped at `k = 1/4` so dyadic bands `K ∈ (Y^{1/8}, 2Y^{1/8}]`
+remain cleanly bounded. -/
+noncomputable def maxlsShellExp (η₀ k : ℝ) : ℝ :=
+  (1 / 4 - min k (1 / 4) + 8 * η₀) / (1 - min k (1 / 4))
+
+/-- Exact exponent cancellation `5 - k - (1 - k) * δ_S(k) + 8η₀ = 19/4` on `k ∈ [0, 1/4]`. -/
+theorem maxls_shell_exponent_eq_one_eighth {η₀ k : ℝ}
+    (hη_pos : 0 < η₀) (hη_lt : η₀ < 1 / 32) (_hk0 : 0 ≤ k) (hk_hi : k ≤ 1 / 4) :
+    0 < maxlsShellExp η₀ k ∧ maxlsShellExp η₀ k < 1 ∧
+      5 - k - (1 - k) * maxlsShellExp η₀ k + 8 * η₀ = 19 / 4 := by
+  have hmin : min k (1 / 4) = k := min_eq_left hk_hi
+  unfold maxlsShellExp
+  rw [hmin]
+  have hden : 0 < 1 - k := by linarith
+  have hpos : 0 < (1 / 4 - k + 8 * η₀) / (1 - k) := div_pos (by linarith) hden
+  have hlt : (1 / 4 - k + 8 * η₀) / (1 - k) < 1 := (div_lt_one hden).2 (by linarith)
+  have heq : 5 - k - (1 - k) * ((1 / 4 - k + 8 * η₀) / (1 - k)) + 8 * η₀ = 19 / 4 := by
+    have hne : 1 - k ≠ 0 := hden.ne'
+    field_simp [hne]
+    ring
+  exact ⟨hpos, hlt, heq⟩
+
+/-- `B12-A⁰` (`MAXLS⁰ → I₄`) power reduction at `δ_M = 1/8` across all dyadic bands
+`1 ≤ K ≤ 2 * Y^{1/8}` (`Y ≥ 256`). -/
+theorem b12_A0_reduction_at_one_eighth {η₀ : ℝ} (hη_pos : 0 < η₀) (hη_lt : η₀ < 1 / 32)
+    {Y : ℕ} (hY : 256 ≤ Y) {K : ℝ} (hK_lo : 1 ≤ K) (hK_hi : K ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ)) :
+    let Q := Real.sqrt (Y : ℝ)
+    let k := Real.log K / Real.log Q
+    let δS := maxlsShellExp η₀ k
+    0 < δS ∧ δS < 1 ∧
+      (Y : ℝ) ^ (4 * η₀) * Q ^ (5 : ℕ) * K⁻¹ * (Q / K) ^ (-δS) ≤ 2 * (Y : ℝ) ^ (19 / 8 : ℝ) := by
+  intro Q k δS
+  have hYR : (256 : ℝ) ≤ (Y : ℝ) := by exact_mod_cast hY
+  have hYpos : (0 : ℝ) < (Y : ℝ) := by linarith
+  have hY1 : (1 : ℝ) ≤ (Y : ℝ) := by linarith
+  have hQ_eq : Q = (Y : ℝ) ^ (1 / 2 : ℝ) := Real.sqrt_eq_rpow (Y : ℝ)
+  have hQ_ge : (16 : ℝ) ≤ Q := by
+    have h256 : (16 : ℝ) ^ 2 ≤ (Y : ℝ) := by linarith [hYR]
+    calc (16 : ℝ) = Real.sqrt ((16 : ℝ) ^ 2) := (Real.sqrt_sq (by norm_num)).symm
+      _ ≤ Q := Real.sqrt_le_sqrt h256
+  have hQ_pos : 0 < Q := by linarith
+  have hQ_gt1 : 1 < Q := by linarith
+  have hlogQ_pos : 0 < Real.log Q := Real.log_pos hQ_gt1
+  have hK_pos : 0 < K := by linarith
+  have hk0 : 0 ≤ k := div_nonneg (Real.log_nonneg hK_lo) hlogQ_pos.le
+  have hk'_nonneg : 0 ≤ min k (1 / 4) := le_min hk0 (by norm_num)
+  have hk'_le : min k (1 / 4) ≤ 1 / 4 := min_le_right _ _
+  have hδ_range : 0 < δS ∧ δS < 1 := by
+    have hden : 0 < 1 - min k (1 / 4) := by linarith
+    refine ⟨div_pos (by linarith) hden, (div_lt_one hden).2 (by linarith)⟩
+  have hQK_pos : 0 < Q / K := div_pos hQ_pos hK_pos
+  have hY_pow18 : (Y : ℝ) ^ (1 / 8 : ℝ) = Q ^ (1 / 4 : ℝ) := by
+    rw [hQ_eq, ← Real.rpow_mul hYpos.le]
+    norm_num
+  have hQ_pow5 : Q ^ (5 : ℕ) = Q ^ (5 : ℝ) := (Real.rpow_natCast Q 5).symm
+  have hY_4eta : (Y : ℝ) ^ (4 * η₀) = Q ^ (8 * η₀) := by
+    rw [hQ_eq, ← Real.rpow_mul hYpos.le]
+    ring_nf
+  have hY_198 : (Y : ℝ) ^ (19 / 8 : ℝ) = Q ^ (19 / 4 : ℝ) := by
+    rw [hQ_eq, ← Real.rpow_mul hYpos.le]
+    norm_num
+  refine ⟨hδ_range.1, hδ_range.2, ?_⟩
+  rw [hY_4eta, hY_198, hQ_pow5]
+  by_cases hk_le : k ≤ 1 / 4
+  · have hmin : min k (1 / 4) = k := min_eq_left hk_le
+    have hK_pow : K = Q ^ k := by
+      have hk_mul : Real.log K = k * Real.log Q := by
+        dsimp [k]
+        field_simp [hlogQ_pos.ne']
+      calc K = Real.exp (Real.log K) := (Real.exp_log hK_pos).symm
+        _ = Real.exp (k * Real.log Q) := by rw [hk_mul]
+        _ = Real.exp (Real.log Q * k) := by rw [mul_comm]
+        _ = Q ^ k := by rw [Real.rpow_def_of_pos hQ_pos]
+    have hQK_pow : Q / K = Q ^ (1 - k) := by
+      rw [hK_pow, Real.rpow_sub hQ_pos, Real.rpow_one]
+    have hδ_eq : (1 - k) * δS = 1 / 4 - k + 8 * η₀ := by
+      dsimp [δS]
+      unfold maxlsShellExp
+      rw [hmin]
+      have hne : 1 - k ≠ 0 := by linarith
+      field_simp [hne]
+    calc Q ^ (8 * η₀) * Q ^ (5 : ℝ) * K⁻¹ * (Q / K) ^ (-δS)
+        = Q ^ (8 * η₀) * Q ^ (5 : ℝ) * (Q ^ k)⁻¹ * (Q ^ (1 - k)) ^ (-δS) := by
+            rw [hQK_pow, hK_pow]
+      _ = Q ^ (8 * η₀) * Q ^ (5 : ℝ) * Q ^ (-k) * Q ^ (-(1 - k) * δS) := by
+            rw [← Real.rpow_neg hQ_pos.le, ← Real.rpow_mul hQ_pos.le]
+            ring_nf
+      _ = Q ^ (8 * η₀ + 5 + -k + -(1 - k) * δS) := by
+            rw [← Real.rpow_add hQ_pos, ← Real.rpow_add hQ_pos, ← Real.rpow_add hQ_pos]
+      _ = Q ^ (19 / 4 : ℝ) := by
+            congr 1
+            linarith [hδ_eq]
+      _ ≤ 2 * Q ^ (19 / 4 : ℝ) := by
+            have hnn : 0 ≤ Q ^ (19 / 4 : ℝ) := Real.rpow_nonneg hQ_pos.le _
+            linarith
+  · have hk_gt : 1 / 4 < k := lt_of_not_ge hk_le
+    have hmin : min k (1 / 4) = 1 / 4 := min_eq_right hk_gt.le
+    have hδ_val : δS = 32 * η₀ / 3 := by
+      dsimp [δS]
+      unfold maxlsShellExp
+      rw [hmin]
+      ring
+    have hK_ge : Q ^ (1 / 4 : ℝ) ≤ K := by
+      have hlog_ge : (1 / 4 : ℝ) * Real.log Q ≤ Real.log K := by
+        have := (lt_div_iff₀ hlogQ_pos).1 hk_gt
+        linarith
+      calc Q ^ (1 / 4 : ℝ) = Real.exp (Real.log Q * (1 / 4 : ℝ)) := by
+            rw [Real.rpow_def_of_pos hQ_pos]
+        _ ≤ Real.exp (Real.log K) := Real.exp_le_exp.mpr (by linarith)
+        _ = K := Real.exp_log hK_pos
+    have hK_inv : K⁻¹ ≤ Q ^ (-(1 / 4 : ℝ)) := by
+      rw [Real.rpow_neg hQ_pos.le]
+      exact inv_anti₀ (Real.rpow_pos_of_pos hQ_pos _) hK_ge
+    have hQK_ge : Q ^ (3 / 4 : ℝ) / 2 ≤ Q / K := by
+      have hK_le' : K ≤ 2 * Q ^ (1 / 4 : ℝ) := by rwa [← hY_pow18]
+      have hq : Q ^ (3 / 4 : ℝ) * Q ^ (1 / 4 : ℝ) = Q := by
+        rw [← Real.rpow_add hQ_pos]
+        norm_num
+      have hq4_ne : Q ^ (1 / 4 : ℝ) ≠ 0 := (Real.rpow_pos_of_pos hQ_pos _).ne'
+      calc Q ^ (3 / 4 : ℝ) / 2
+          = (Q ^ (3 / 4 : ℝ) * Q ^ (1 / 4 : ℝ)) / (2 * Q ^ (1 / 4 : ℝ)) := by
+              field_simp [hq4_ne]
+        _ = Q / (2 * Q ^ (1 / 4 : ℝ)) := by rw [hq]
+        _ ≤ Q / K := div_le_div_of_nonneg_left hQ_pos.le hK_pos hK_le'
+    have hQK_neg : (Q / K) ^ (-δS) ≤ (Q ^ (3 / 4 : ℝ) / 2) ^ (-δS) := by
+      rw [Real.rpow_neg hQK_pos.le, Real.rpow_neg (by positivity)]
+      exact inv_anti₀ (Real.rpow_pos_of_pos (by positivity) _)
+        (Real.rpow_le_rpow (by positivity) hQK_ge hδ_range.1.le)
+    have hsplit : (Q ^ (3 / 4 : ℝ) / 2) ^ (-δS) = (2 : ℝ) ^ δS * Q ^ (-(3 / 4 : ℝ) * δS) := by
+      have h2pos : (0 : ℝ) < 2 := by norm_num
+      have hq34 : 0 ≤ Q ^ (3 / 4 : ℝ) := Real.rpow_nonneg hQ_pos.le _
+      rw [Real.div_rpow hq34 h2pos.le, Real.rpow_neg h2pos.le, div_inv_eq_mul, mul_comm,
+        ← Real.rpow_mul hQ_pos.le]
+      ring_nf
+    have h2δ : (2 : ℝ) ^ δS ≤ 2 := by
+      calc (2 : ℝ) ^ δS ≤ (2 : ℝ) ^ (1 : ℝ) :=
+            Real.rpow_le_rpow_of_exponent_le (by norm_num) hδ_range.2.le
+        _ = 2 := Real.rpow_one 2
+    have hprod_le : Q ^ (8 * η₀) * Q ^ (5 : ℝ) * K⁻¹ * (Q / K) ^ (-δS)
+        ≤ Q ^ (8 * η₀) * Q ^ (5 : ℝ) * Q ^ (-(1 / 4 : ℝ)) * ((2 : ℝ) ^ δS * Q ^ (-(3 / 4 : ℝ) * δS)) := by
+      have h1 : Q ^ (8 * η₀) * Q ^ (5 : ℝ) * K⁻¹ ≤ Q ^ (8 * η₀) * Q ^ (5 : ℝ) * Q ^ (-(1 / 4 : ℝ)) :=
+        mul_le_mul_of_nonneg_left hK_inv (by positivity)
+      have h2 := mul_le_mul h1 hQK_neg (Real.rpow_nonneg hQK_pos.le _) (by positivity)
+      rwa [hsplit] at h2
+    have hexp_eq : 8 * η₀ + 5 + -(1 / 4 : ℝ) + -(3 / 4 : ℝ) * δS = 19 / 4 := by
+      rw [hδ_val]
+      ring
+    calc Q ^ (8 * η₀) * Q ^ (5 : ℝ) * K⁻¹ * (Q / K) ^ (-δS)
+        ≤ (2 : ℝ) ^ δS * (Q ^ (8 * η₀) * Q ^ (5 : ℝ) * Q ^ (-(1 / 4 : ℝ)) * Q ^ (-(3 / 4 : ℝ) * δS)) := by
+            linarith [hprod_le]
+      _ = (2 : ℝ) ^ δS * Q ^ (8 * η₀ + 5 + -(1 / 4 : ℝ) + -(3 / 4 : ℝ) * δS) := by
+            rw [← Real.rpow_add hQ_pos, ← Real.rpow_add hQ_pos, ← Real.rpow_add hQ_pos]
+      _ = (2 : ℝ) ^ δS * Q ^ (19 / 4 : ℝ) := by rw [hexp_eq]
+      _ ≤ 2 * Q ^ (19 / 4 : ℝ) := by
+            exact mul_le_mul_of_nonneg_right h2δ (Real.rpow_nonneg hQ_pos.le _)
+
+/-- `B12-A` (`(BC*) → I₄`) power reduction at `δ_M = 1/8` (`CTM-theorem-part5.md:42-44`):
+given `P.v + 2 * P.η₀ ≤ 1/8` (from step 5 Lemma 7.8), both the Frobenius/Gram term and the
+uncentered `⟨S⟩_q` term are bounded by `2 * Y^{19/8}` across all `1 ≤ K ≤ 2 * Y^{1/8}`. -/
+theorem b12_A_reduction_at_one_eighth (P : OneEighthParams) (h_uncentered : P.v + 2 * P.η₀ ≤ 1 / 8)
+    {Y : ℕ} (hY : 256 ≤ Y) {K : ℝ} (hK_lo : 1 ≤ K) (_hK_hi : K ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ)) :
+    let Q := Real.sqrt (Y : ℝ)
+    (Y : ℝ) ^ (4 * P.η₀) * Q ^ (5 : ℕ) * K⁻¹ * (Q / K) ^ (-P.δ') +
+      (Y : ℝ) ^ (9 / 4 + P.v + 2 * P.η₀) ≤ 2 * (Y : ℝ) ^ (19 / 8 : ℝ) := by
+  intro Q
+  have hYR : (256 : ℝ) ≤ (Y : ℝ) := by exact_mod_cast hY
+  have hYpos : (0 : ℝ) < (Y : ℝ) := by linarith
+  have hY1 : (1 : ℝ) ≤ (Y : ℝ) := by linarith
+  have hQ_eq : Q = (Y : ℝ) ^ (1 / 2 : ℝ) := Real.sqrt_eq_rpow (Y : ℝ)
+  have hQ_pos : 0 < Q := Real.sqrt_pos.mpr hYpos
+  have hK_pos : 0 < K := by linarith
+  have hδ'_lt : P.δ' < 1 / 2 := lt_of_le_of_lt (min_le_left _ _) P.hc₁_lt
+  have hδ'_pos : 0 < P.δ' := by
+    have hreach : 1 / 4 + 8 * P.η₀ ≤ P.δ' := P.hδ'_reach
+    linarith [P.hη₀_pos]
+  have hY_4eta : (Y : ℝ) ^ (4 * P.η₀) = Q ^ (8 * P.η₀) := by
+    rw [hQ_eq, ← Real.rpow_mul hYpos.le]
+    ring_nf
+  have hY_198 : (Y : ℝ) ^ (19 / 8 : ℝ) = Q ^ (19 / 4 : ℝ) := by
+    rw [hQ_eq, ← Real.rpow_mul hYpos.le]
+    norm_num
+  have hQ_pow5 : Q ^ (5 : ℕ) = Q ^ (5 : ℝ) := (Real.rpow_natCast Q 5).symm
+  have hterm1 : (Y : ℝ) ^ (4 * P.η₀) * Q ^ (5 : ℕ) * K⁻¹ * (Q / K) ^ (-P.δ') ≤
+      (Y : ℝ) ^ (19 / 8 : ℝ) := by
+    rw [hY_4eta, hY_198, hQ_pow5]
+    have hdiv : (Q / K) ^ (-P.δ') = Q ^ (-P.δ') * K ^ P.δ' := by
+      rw [Real.rpow_neg (div_nonneg hQ_pos.le hK_pos.le), Real.div_rpow hQ_pos.le hK_pos.le,
+        inv_div, div_eq_mul_inv, Real.rpow_neg hQ_pos.le]
+      ring
+    have hK_inv : K⁻¹ = K ^ (-1 : ℝ) := (Real.rpow_neg_one K).symm
+    have hK_le1 : K ^ (P.δ' - 1) ≤ 1 := by
+      have h1 : K ^ (P.δ' - 1) ≤ K ^ (0 : ℝ) :=
+        Real.rpow_le_rpow_of_exponent_le hK_lo (by linarith)
+      simpa using h1
+    have hQ_le : Q ^ (8 * P.η₀ + 5 - P.δ') ≤ Q ^ (19 / 4 : ℝ) := by
+      have hQ1 : 1 ≤ Q := by
+        rw [hQ_eq]
+        exact Real.one_le_rpow hY1 (by norm_num)
+      refine Real.rpow_le_rpow_of_exponent_le hQ1 ?_
+      have hreach : 1 / 4 + 8 * P.η₀ ≤ P.δ' := P.hδ'_reach
+      linarith
+    calc Q ^ (8 * P.η₀) * Q ^ (5 : ℝ) * K⁻¹ * (Q / K) ^ (-P.δ')
+        = (Q ^ (8 * P.η₀) * Q ^ (5 : ℝ) * Q ^ (-P.δ')) * (K ^ (-1 : ℝ) * K ^ P.δ') := by
+            rw [hdiv, hK_inv]; ring
+      _ = Q ^ (8 * P.η₀ + 5 - P.δ') * K ^ (P.δ' - 1) := by
+            rw [← Real.rpow_add hQ_pos, ← Real.rpow_add hQ_pos, ← Real.rpow_add hK_pos]
+            congr 2; ring
+      _ ≤ Q ^ (19 / 4 : ℝ) * 1 := mul_le_mul hQ_le hK_le1 (Real.rpow_nonneg hK_pos.le _)
+            (Real.rpow_nonneg hQ_pos.le _)
+      _ = Q ^ (19 / 4 : ℝ) := mul_one _
+  have hterm2 : (Y : ℝ) ^ (9 / 4 + P.v + 2 * P.η₀) ≤ (Y : ℝ) ^ (19 / 8 : ℝ) := by
+    refine Real.rpow_le_rpow_of_exponent_le hY1 ?_
+    linarith
+  linarith
+
+/-- Logarithmic-power absorption helper (`blueprint_CTM.lean:612-622`). -/
+theorem log_pow_le_rpow (k : ℕ) {ε : ℝ} (hε : 0 < ε) :
+    ∃ Z : ℝ, ∀ Y : ℝ, Z ≤ Y → Real.log Y ^ k ≤ Y ^ ε := by
+  have h := isLittleO_log_rpow_rpow_atTop (k : ℝ) hε
+  obtain ⟨Z, hZ⟩ := Filter.eventually_atTop.1 (h.bound one_pos)
+  refine ⟨max Z 1, fun Y hY => ?_⟩
+  have h1 := hZ Y (le_trans (le_max_left _ _) hY)
+  have hY1 : 1 ≤ Y := le_trans (le_max_right _ _) hY
+  have hlog : 0 ≤ Real.log Y := Real.log_nonneg hY1
+  rw [Real.norm_of_nonneg (Real.rpow_nonneg hlog _),
+    Real.norm_of_nonneg (Real.rpow_nonneg (by linarith) _), one_mul, Real.rpow_natCast] at h1
+  exact h1
+
+/-- Abstract circle `D⁴` and block assembly system at `δ_M = 1/8`, matching the Farey split,
+low-shell R1 bound, Lemma 8.1 main term, Type I Cor. 6.2′, and Minkowski block decomposition
+of `CTM-theorem-part5.md` §8–§9 (`blueprint_CTM.lean:770-805`). -/
+structure HybridAssemblySystem (P : OneEighthParams) where
+  totalD4 : ℕ → ℝ
+  lowShellD4 : ℕ → ℝ
+  bandShellD4 : ℕ → ℕ → ℝ
+  mainTermD4 : ℕ → ℕ → ℝ
+  typeICount : ℕ → ℕ
+  typeID4 : ℕ → ℕ → ℕ → ℝ
+  typeIICount : ℕ → ℕ
+  typeIIBlock : ∀ Y : ℕ, Fin (typeIICount Y) → CTMBlock
+  typeIID4 : ∀ Y : ℕ, ℕ → Fin (typeIICount Y) → ℝ
+  C_low : ℝ
+  hC_low : 0 < C_low
+  C_main : ℝ
+  hC_main : 0 < C_main
+  C_cntI : ℝ
+  hC_cntI : 0 < C_cntI
+  C_cntII : ℝ
+  hC_cntII : 0 < C_cntII
+  Y₀_base : ℕ
+  hY₀_base : 256 ≤ Y₀_base
+  htotal_nonneg : ∀ Y, 0 ≤ totalD4 Y
+  hlow_nonneg : ∀ Y, 0 ≤ lowShellD4 Y
+  hlow_bound : ∀ Y, Y₀_base ≤ Y →
+    lowShellD4 Y ≤ C_low * (Y : ℝ) ^ (19 / 8 : ℝ) * Real.log (Y : ℝ) ^ 7
+  hmain_nonneg : ∀ Y i, 0 ≤ mainTermD4 Y i
+  hmain_bound : ∀ Y i, Y₀_base ≤ Y → (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ) →
+    mainTermD4 Y i ≤ C_main * ((2 : ℝ) ^ i) ^ 7 * Real.log (Y : ℝ) ^ 12
+  htypeICount_bound : ∀ Y, Y₀_base ≤ Y →
+    (typeICount Y : ℝ) ≤ C_cntI * Real.log (Y : ℝ) ^ 6
+  htypeID4_nonneg : ∀ Y i j, 0 ≤ typeID4 Y i j
+  htypeIBound : ∀ ε : ℝ, 0 < ε → ∃ C_TI : ℝ, 0 < C_TI ∧ ∃ Y₁ : ℕ, ∀ Y : ℕ, Y₁ ≤ Y →
+    ∀ i : ℕ, (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ) →
+      ∀ j : ℕ, j < typeICount Y → typeID4 Y i j ≤ C_TI * (Y : ℝ) ^ (19 / 8 + ε)
+  htypeIICount_bound : ∀ Y, Y₀_base ≤ Y →
+    (typeIICount Y : ℝ) ≤ C_cntII * Real.log (Y : ℝ) ^ 6
+  htypeII_valid : ∀ Y m, NonBoundaryBlock P (typeIIBlock Y m) ∨ BoundaryBlock P (typeIIBlock Y m)
+  htypeIID4_nonneg : ∀ Y i m, 0 ≤ typeIID4 Y i m
+  hfarey_split : ∀ Y, Y₀_base ≤ Y →
+    totalD4 Y ≤ lowShellD4 Y +
+      ∑ i ∈ (Finset.range (Nat.log 2 (2 * Y) + 1)).filter
+        (fun i => (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ)), bandShellD4 Y i
+  hminkowski_band : ∀ Y, Y₀_base ≤ Y →
+    ∀ i, (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ) →
+      bandShellD4 Y i ≤ ((1 + typeICount Y + typeIICount Y : ℕ) : ℝ) ^ 3 *
+        (mainTermD4 Y i +
+          (∑ j ∈ Finset.range (typeICount Y), typeID4 Y i j) +
+          (∑ m : Fin (typeIICount Y), typeIID4 Y i m))
+
+/-- Hybrid disjunctive core hypothesis `OneEighthHybridLeaf` at `δ_M = 1/8`:
+for every scale `Y`, dyadic band `K = 2^i ≤ 2 Y^{1/8}`, and Type `(II)` block `λ` (whether
+`NonBoundaryBlock` or `BoundaryBlock`), the block independently satisfies at least one of:
+1. Physical `I₄` (`WP-TI`, three-atom physical, short-product Fourier, full-circle Type I, or
+   boundary physical `I₄`),
+2. Centered `MAXLS⁰_{λ, K}(δ_S(k))` (`B12-A⁰`), or
+3. Uncentered `(BC*)ᵃᵛᵍ_band(c₁, δ_BC)` (`B12-A`, with `v + 2η₀ ≤ 1/8`, `(N1)(N2)` shell
+   condition `k < k₀`, and `(T)`-admissible grouping on `BoundaryBlock`). -/
+def OneEighthHybridLeaf (P : OneEighthParams) (S : HybridAssemblySystem P) : Prop :=
+  ∀ ε : ℝ, 0 < ε → ∃ C_leaf : ℝ, 0 < C_leaf ∧ ∃ Y_leaf : ℕ, ∀ Y : ℕ, Y_leaf ≤ Y →
+    ∀ i : ℕ, (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ) →
+      ∀ m : Fin (S.typeIICount Y),
+        let Q := Real.sqrt (Y : ℝ)
+        let K := (2 : ℝ) ^ i
+        let k := Real.log K / Real.log Q
+        let δS := maxlsShellExp P.η₀ k
+        (S.typeIID4 Y i m ≤ C_leaf * (Y : ℝ) ^ (19 / 8 + ε)) ∨
+        (S.typeIID4 Y i m ≤
+          C_leaf * (Y : ℝ) ^ (4 * P.η₀ + ε) * Q ^ (5 : ℕ) * K⁻¹ * (Q / K) ^ (-δS)) ∨
+        (P.v + 2 * P.η₀ ≤ 1 / 8 ∧ k < P.k0 ∧
+          S.typeIID4 Y i m ≤ C_leaf * (Y : ℝ) ^ ε *
+            ((Y : ℝ) ^ (4 * P.η₀) * Q ^ (5 : ℕ) * K⁻¹ * (Q / K) ^ (-P.δ') +
+              (Y : ℝ) ^ (9 / 4 + P.v + 2 * P.η₀)))
+
+/-- Band-shell and hybrid-leaf assembly theorem:
+under `OneEighthHybridLeaf P S`, the circle fourth moment satisfies `D4(Y) ≤ C * Y^{19/8 + ε}`. -/
+theorem hybrid_shell_sum_le (P : OneEighthParams) (S : HybridAssemblySystem P)
+    (hLeaf : OneEighthHybridLeaf P S) :
+    ∀ ε : ℝ, 0 < ε → ∃ C : ℝ, 0 < C ∧ ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+      S.totalD4 Y ≤ C * (Y : ℝ) ^ (19 / 8 + ε) := by
+  intro ε hε
+  have hε2 : 0 < ε / 2 := half_pos hε
+  obtain ⟨C_TI, hC_TI, Y_TI, hTI⟩ := S.htypeIBound (ε / 2) hε2
+  obtain ⟨C_leaf, hC_leaf, Y_leaf, hL⟩ := hLeaf (ε / 2) hε2
+  obtain ⟨Z_log, hZ_log⟩ := log_pow_le_rpow 25 hε2
+  let C_cnt : ℝ := 1 + S.C_cntI + S.C_cntII
+  let C_band_cnt : ℝ := 2 + 1 / Real.log 2
+  let C_body : ℝ := C_cnt ^ 3 * (128 * S.C_main + S.C_cntI * C_TI + 2 * S.C_cntII * C_leaf)
+  let C_tot : ℝ := S.C_low + C_band_cnt * C_body
+  have hC_cnt_pos : 0 < C_cnt := by
+    dsimp [C_cnt]
+    linarith [S.hC_cntI, S.hC_cntII]
+  have hlog2_pos : 0 < Real.log 2 := Real.log_pos one_lt_two
+  have hC_band_pos : 0 < C_band_cnt := by
+    dsimp [C_band_cnt]
+    positivity
+  have hC_body_pos : 0 < C_body := by
+    dsimp [C_body]
+    have h1 : 0 < 128 * S.C_main := mul_pos (by norm_num) S.hC_main
+    have h2 : 0 < S.C_cntI * C_TI := mul_pos S.hC_cntI hC_TI
+    have h3 : 0 < 2 * S.C_cntII * C_leaf := mul_pos (mul_pos two_pos S.hC_cntII) hC_leaf
+    exact mul_pos (pow_pos hC_cnt_pos 3) (by linarith)
+  have hC_tot_pos : 0 < C_tot := by
+    dsimp [C_tot]
+    linarith [S.hC_low, mul_pos hC_band_pos hC_body_pos]
+  refine ⟨C_tot, hC_tot_pos, max (max S.Y₀_base Y_TI) (max Y_leaf ⌈Z_log⌉₊), fun Y hY => ?_⟩
+  have hY_base : S.Y₀_base ≤ Y :=
+    le_trans (le_trans (le_max_left _ _) (le_max_left _ _)) hY
+  have hY_TI : Y_TI ≤ Y :=
+    le_trans (le_trans (le_max_right _ _) (le_max_left _ _)) hY
+  have hY_leaf : Y_leaf ≤ Y :=
+    le_trans (le_trans (le_max_left _ _) (le_max_right _ _)) hY
+  have hY_Z : ⌈Z_log⌉₊ ≤ Y :=
+    le_trans (le_trans (le_max_right _ _) (le_max_right _ _)) hY
+  have hY256 : 256 ≤ Y := le_trans S.hY₀_base hY_base
+  have hYR : (256 : ℝ) ≤ (Y : ℝ) := by exact_mod_cast hY256
+  have hY1 : (1 : ℝ) ≤ (Y : ℝ) := by linarith
+  have hYpos : (0 : ℝ) < (Y : ℝ) := by linarith
+  have hlog_ge1 : 1 ≤ Real.log (Y : ℝ) := by
+    have he : Real.exp 1 ≤ (Y : ℝ) := by linarith [Real.exp_one_lt_d9]
+    have h := Real.log_le_log (Real.exp_pos 1) he
+    rwa [Real.log_exp] at h
+  have hlog_nonneg : 0 ≤ Real.log (Y : ℝ) := by linarith
+  have hZ_apply : Real.log (Y : ℝ) ^ 25 ≤ (Y : ℝ) ^ (ε / 2) := by
+    refine hZ_log (Y : ℝ) ?_
+    exact (Nat.le_ceil Z_log).trans (by exact_mod_cast hY_Z)
+  have hY_e2_ge1 : (1 : ℝ) ≤ (Y : ℝ) ^ (ε / 2) := Real.one_le_rpow hY1 hε2.le
+  have hY_198_ge1 : (1 : ℝ) ≤ (Y : ℝ) ^ (19 / 8 : ℝ) := Real.one_le_rpow hY1 (by norm_num)
+  have h_log7_le : Real.log (Y : ℝ) ^ 7 ≤ Real.log (Y : ℝ) ^ 25 :=
+    pow_le_pow_right₀ hlog_ge1 (by norm_num)
+  have h_log12_le : Real.log (Y : ℝ) ^ 12 ≤ Real.log (Y : ℝ) ^ 24 :=
+    pow_le_pow_right₀ hlog_ge1 (by norm_num)
+  have h_log18_le : Real.log (Y : ℝ) ^ 18 ≤ Real.log (Y : ℝ) ^ 18 := le_rfl
+  have h_log6_le : Real.log (Y : ℝ) ^ 6 ≤ Real.log (Y : ℝ) ^ 24 :=
+    pow_le_pow_right₀ hlog_ge1 (by norm_num)
+  have h_rpow_add : (Y : ℝ) ^ (19 / 8 + ε / 2) * (Y : ℝ) ^ (ε / 2) = (Y : ℝ) ^ (19 / 8 + ε) := by
+    rw [← Real.rpow_add hYpos]
+    congr 1
+    ring
+  have h_low_le : S.lowShellD4 Y ≤ S.C_low * (Y : ℝ) ^ (19 / 8 + ε) := by
+    have h1 := S.hlow_bound Y hY_base
+    have h2 : S.C_low * (Y : ℝ) ^ (19 / 8 : ℝ) * Real.log (Y : ℝ) ^ 7 ≤
+        S.C_low * (Y : ℝ) ^ (19 / 8 : ℝ) * (Y : ℝ) ^ (ε / 2) := by
+      exact mul_le_mul_of_nonneg_left (h_log7_le.trans hZ_apply)
+        (mul_nonneg S.hC_low.le (Real.rpow_nonneg hYpos.le _))
+    have h3 : (Y : ℝ) ^ (19 / 8 : ℝ) * (Y : ℝ) ^ (ε / 2) ≤ (Y : ℝ) ^ (19 / 8 + ε) := by
+      rw [← Real.rpow_add hYpos]
+      exact Real.rpow_le_rpow_of_exponent_le hY1 (by linarith)
+    calc S.lowShellD4 Y ≤ S.C_low * (Y : ℝ) ^ (19 / 8 : ℝ) * Real.log (Y : ℝ) ^ 7 := h1
+      _ ≤ S.C_low * ((Y : ℝ) ^ (19 / 8 : ℝ) * (Y : ℝ) ^ (ε / 2)) := by
+            linarith [h2]
+      _ ≤ S.C_low * (Y : ℝ) ^ (19 / 8 + ε) := mul_le_mul_of_nonneg_left h3 S.hC_low.le
+  let bandSetIdx := (Finset.range (Nat.log 2 (2 * Y) + 1)).filter
+    (fun i => (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ))
+  have hband_each : ∀ i ∈ bandSetIdx,
+      S.bandShellD4 Y i ≤ C_body * Real.log (Y : ℝ) ^ 24 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+    intro i hi
+    have hKi : (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ) := (Finset.mem_filter.mp hi).2
+    have hK_lo : (1 : ℝ) ≤ (2 : ℝ) ^ i := by
+      have : (1 : ℕ) ≤ 2 ^ i := Nat.one_le_pow i 2 (by norm_num)
+      exact_mod_cast this
+    have hMink := S.hminkowski_band Y hY_base i hKi
+    have hcnt_le : ((1 + S.typeICount Y + S.typeIICount Y : ℕ) : ℝ) ≤
+        C_cnt * Real.log (Y : ℝ) ^ 6 := by
+      have h1_le : (1 : ℝ) ≤ Real.log (Y : ℝ) ^ 6 := by
+        simpa using pow_le_pow_left₀ zero_le_one hlog_ge1 6
+      have hI := S.htypeICount_bound Y hY_base
+      have hII := S.htypeIICount_bound Y hY_base
+      push_cast
+      dsimp [C_cnt]
+      nlinarith
+    have hcnt3 : ((1 + S.typeICount Y + S.typeIICount Y : ℕ) : ℝ) ^ 3 ≤
+        C_cnt ^ 3 * Real.log (Y : ℝ) ^ 18 := by
+      have hnonneg : (0 : ℝ) ≤ ((1 + S.typeICount Y + S.typeIICount Y : ℕ) : ℝ) := by positivity
+      calc ((1 + S.typeICount Y + S.typeIICount Y : ℕ) : ℝ) ^ 3
+          ≤ (C_cnt * Real.log (Y : ℝ) ^ 6) ^ 3 := pow_le_pow_left₀ hnonneg hcnt_le 3
+        _ = C_cnt ^ 3 * Real.log (Y : ℝ) ^ 18 := by ring
+    have hmain_le : S.mainTermD4 Y i ≤
+        128 * S.C_main * Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+      have hm0 := S.hmain_bound Y i hY_base hKi
+      have hK7 : ((2 : ℝ) ^ i) ^ 7 ≤ 128 * (Y : ℝ) ^ (7 / 8 : ℝ) := by
+        calc ((2 : ℝ) ^ i) ^ 7
+            ≤ (2 * (Y : ℝ) ^ (1 / 8 : ℝ)) ^ 7 := pow_le_pow_left₀ (by linarith) hKi 7
+          _ = 128 * ((Y : ℝ) ^ (1 / 8 : ℝ)) ^ 7 := by ring
+          _ = 128 * (Y : ℝ) ^ (7 / 8 : ℝ) := by
+                rw [← Real.rpow_natCast ((Y : ℝ) ^ (1 / 8 : ℝ)) 7, ← Real.rpow_mul hYpos.le]
+                norm_num
+      have hY78 : (Y : ℝ) ^ (7 / 8 : ℝ) ≤ (Y : ℝ) ^ (19 / 8 + ε / 2) :=
+        Real.rpow_le_rpow_of_exponent_le hY1 (by linarith)
+      have h128_pos : 0 ≤ S.C_main := S.hC_main.le
+      have hm1 : S.mainTermD4 Y i ≤ S.C_main * (128 * (Y : ℝ) ^ (7 / 8 : ℝ)) * Real.log (Y : ℝ) ^ 12 := by
+        refine hm0.trans ?_
+        exact mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left hK7 h128_pos)
+          (pow_nonneg hlog_nonneg 12)
+      have h_eq1 : S.C_main * (128 * (Y : ℝ) ^ (7 / 8 : ℝ)) * Real.log (Y : ℝ) ^ 12 =
+          128 * S.C_main * (Y : ℝ) ^ (7 / 8 : ℝ) * Real.log (Y : ℝ) ^ 12 := by ring
+      have h_L12_le : Real.log (Y : ℝ) ^ 12 ≤ Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 - 7 / 8 + ε / 2) := by
+        have hL6_le_L12 : Real.log (Y : ℝ) ^ 12 = Real.log (Y : ℝ) ^ 6 * Real.log (Y : ℝ) ^ 6 := by ring
+        have hL6_Z : Real.log (Y : ℝ) ^ 6 ≤ (Y : ℝ) ^ (ε / 2) :=
+          (pow_le_pow_right₀ hlog_ge1 (by norm_num : 6 ≤ 25)).trans hZ_apply
+        have h_e2_le : (Y : ℝ) ^ (ε / 2) ≤ (Y : ℝ) ^ (19 / 8 - 7 / 8 + ε / 2) :=
+          Real.rpow_le_rpow_of_exponent_le hY1 (by linarith)
+        rw [hL6_le_L12]
+        exact mul_le_mul_of_nonneg_left (hL6_Z.trans h_e2_le) (pow_nonneg hlog_nonneg 6)
+      have h_prod : (Y : ℝ) ^ (7 / 8 : ℝ) * Real.log (Y : ℝ) ^ 12 ≤
+          Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+        calc (Y : ℝ) ^ (7 / 8 : ℝ) * Real.log (Y : ℝ) ^ 12
+            ≤ (Y : ℝ) ^ (7 / 8 : ℝ) * (Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 - 7 / 8 + ε / 2)) :=
+              mul_le_mul_of_nonneg_left h_L12_le (Real.rpow_nonneg hYpos.le _)
+          _ = Real.log (Y : ℝ) ^ 6 * ((Y : ℝ) ^ (7 / 8 : ℝ) * (Y : ℝ) ^ (19 / 8 - 7 / 8 + ε / 2)) := by ring
+          _ = Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+              rw [← Real.rpow_add hYpos]
+              congr 2
+              ring
+      calc S.mainTermD4 Y i ≤ 128 * S.C_main * ((Y : ℝ) ^ (7 / 8 : ℝ) * Real.log (Y : ℝ) ^ 12) := by
+            linarith [hm1, h_eq1]
+        _ ≤ 128 * S.C_main * (Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+            mul_le_mul_of_nonneg_left h_prod (by positivity)
+        _ = 128 * S.C_main * Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by ring
+    have hI_sum_le : ∑ j ∈ Finset.range (S.typeICount Y), S.typeID4 Y i j ≤
+        S.C_cntI * C_TI * Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+      have hterm : ∀ j ∈ Finset.range (S.typeICount Y),
+          S.typeID4 Y i j ≤ C_TI * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+        intro j hj
+        exact hTI Y hY_TI i hKi j (Finset.mem_range.mp hj)
+      calc ∑ j ∈ Finset.range (S.typeICount Y), S.typeID4 Y i j
+          ≤ ∑ _j ∈ Finset.range (S.typeICount Y), (C_TI * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+            Finset.sum_le_sum hterm
+        _ = (S.typeICount Y : ℝ) * (C_TI * (Y : ℝ) ^ (19 / 8 + ε / 2)) := by
+            rw [Finset.sum_const, Finset.card_range, nsmul_eq_mul]
+        _ ≤ (S.C_cntI * Real.log (Y : ℝ) ^ 6) * (C_TI * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+            mul_le_mul_of_nonneg_right (S.htypeICount_bound Y hY_base) (by positivity)
+        _ = S.C_cntI * C_TI * Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by ring
+    have hII_sum_le : ∑ m : Fin (S.typeIICount Y), S.typeIID4 Y i m ≤
+        2 * S.C_cntII * C_leaf * Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+      have hterm : ∀ m ∈ (Finset.univ : Finset (Fin (S.typeIICount Y))),
+          S.typeIID4 Y i m ≤ 2 * C_leaf * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+        intro m _
+        rcases hL Y hY_leaf i hKi m with h1 | h2 | ⟨h_unc, _, h3⟩
+        · have hnn : 0 ≤ C_leaf * (Y : ℝ) ^ (19 / 8 + ε / 2) := by positivity
+          linarith
+        · obtain ⟨_, _, hred⟩ := b12_A0_reduction_at_one_eighth P.hη₀_pos P.hη₀_lt hY256 hK_lo hKi
+          have h_split : (Y : ℝ) ^ (4 * P.η₀ + ε / 2) = (Y : ℝ) ^ (ε / 2) * (Y : ℝ) ^ (4 * P.η₀) := by
+            rw [← Real.rpow_add hYpos]
+            congr 1
+            ring
+          have h_prod : (Y : ℝ) ^ (4 * P.η₀ + ε / 2) * (Real.sqrt (Y : ℝ)) ^ (5 : ℕ) * ((2 : ℝ) ^ i)⁻¹ *
+              (Real.sqrt (Y : ℝ) / (2 : ℝ) ^ i) ^ (-maxlsShellExp P.η₀ (Real.log ((2 : ℝ) ^ i) / Real.log (Real.sqrt (Y : ℝ)))) ≤
+              2 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+            rw [h_split]
+            calc (Y : ℝ) ^ (ε / 2) * (Y : ℝ) ^ (4 * P.η₀) * (Real.sqrt (Y : ℝ)) ^ (5 : ℕ) * ((2 : ℝ) ^ i)⁻¹ *
+                  (Real.sqrt (Y : ℝ) / (2 : ℝ) ^ i) ^ (-maxlsShellExp P.η₀ (Real.log ((2 : ℝ) ^ i) / Real.log (Real.sqrt (Y : ℝ))))
+                = (Y : ℝ) ^ (ε / 2) * ((Y : ℝ) ^ (4 * P.η₀) * (Real.sqrt (Y : ℝ)) ^ (5 : ℕ) * ((2 : ℝ) ^ i)⁻¹ *
+                    (Real.sqrt (Y : ℝ) / (2 : ℝ) ^ i) ^ (-maxlsShellExp P.η₀ (Real.log ((2 : ℝ) ^ i) / Real.log (Real.sqrt (Y : ℝ))))) := by ring
+              _ ≤ (Y : ℝ) ^ (ε / 2) * (2 * (Y : ℝ) ^ (19 / 8 : ℝ)) :=
+                  mul_le_mul_of_nonneg_left hred (Real.rpow_nonneg hYpos.le _)
+              _ = 2 * ((Y : ℝ) ^ (19 / 8 : ℝ) * (Y : ℝ) ^ (ε / 2)) := by ring
+              _ = 2 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+                  rw [← Real.rpow_add hYpos]
+          calc S.typeIID4 Y i m
+              ≤ C_leaf * ((Y : ℝ) ^ (4 * P.η₀ + ε / 2) * (Real.sqrt (Y : ℝ)) ^ (5 : ℕ) * ((2 : ℝ) ^ i)⁻¹ *
+                  (Real.sqrt (Y : ℝ) / (2 : ℝ) ^ i) ^ (-maxlsShellExp P.η₀ (Real.log ((2 : ℝ) ^ i) / Real.log (Real.sqrt (Y : ℝ))))) := by
+                    linarith [h2]
+            _ ≤ C_leaf * (2 * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+                  mul_le_mul_of_nonneg_left h_prod hC_leaf.le
+            _ = 2 * C_leaf * (Y : ℝ) ^ (19 / 8 + ε / 2) := by ring
+        · have hred := b12_A_reduction_at_one_eighth P h_unc hY256 hK_lo hKi
+          calc S.typeIID4 Y i m
+              ≤ C_leaf * (Y : ℝ) ^ (ε / 2) *
+                  ((Y : ℝ) ^ (4 * P.η₀) * (Real.sqrt (Y : ℝ)) ^ (5 : ℕ) * ((2 : ℝ) ^ i)⁻¹ *
+                    (Real.sqrt (Y : ℝ) / (2 : ℝ) ^ i) ^ (-P.δ') + (Y : ℝ) ^ (9 / 4 + P.v + 2 * P.η₀)) := by
+                  linarith [h3]
+            _ ≤ C_leaf * (Y : ℝ) ^ (ε / 2) * (2 * (Y : ℝ) ^ (19 / 8 : ℝ)) :=
+                  mul_le_mul_of_nonneg_left hred (by positivity)
+            _ = 2 * C_leaf * ((Y : ℝ) ^ (19 / 8 : ℝ) * (Y : ℝ) ^ (ε / 2)) := by ring
+            _ = 2 * C_leaf * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+                  rw [← Real.rpow_add hYpos]
+      calc ∑ m : Fin (S.typeIICount Y), S.typeIID4 Y i m
+          ≤ ∑ _m : Fin (S.typeIICount Y), (2 * C_leaf * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+            Finset.sum_le_sum hterm
+        _ = (S.typeIICount Y : ℝ) * (2 * C_leaf * (Y : ℝ) ^ (19 / 8 + ε / 2)) := by
+            rw [Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+        _ ≤ (S.C_cntII * Real.log (Y : ℝ) ^ 6) * (2 * C_leaf * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+            mul_le_mul_of_nonneg_right (S.htypeIICount_bound Y hY_base) (by positivity)
+        _ = 2 * S.C_cntII * C_leaf * Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by ring
+    have hsum_nonneg : 0 ≤ S.mainTermD4 Y i +
+        (∑ j ∈ Finset.range (S.typeICount Y), S.typeID4 Y i j) +
+        (∑ m : Fin (S.typeIICount Y), S.typeIID4 Y i m) := by
+      have h1 := S.hmain_nonneg Y i
+      have h2 : 0 ≤ ∑ j ∈ Finset.range (S.typeICount Y), S.typeID4 Y i j :=
+        Finset.sum_nonneg fun j _ => S.htypeID4_nonneg Y i j
+      have h3 : 0 ≤ ∑ m : Fin (S.typeIICount Y), S.typeIID4 Y i m :=
+        Finset.sum_nonneg fun m _ => S.htypeIID4_nonneg Y i m
+      linarith
+    have hinner : S.mainTermD4 Y i +
+        (∑ j ∈ Finset.range (S.typeICount Y), S.typeID4 Y i j) +
+        (∑ m : Fin (S.typeIICount Y), S.typeIID4 Y i m) ≤
+        (128 * S.C_main + S.C_cntI * C_TI + 2 * S.C_cntII * C_leaf) *
+          Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+      linarith [hmain_le, hI_sum_le, hII_sum_le]
+    calc S.bandShellD4 Y i
+        ≤ ((1 + S.typeICount Y + S.typeIICount Y : ℕ) : ℝ) ^ 3 *
+            (S.mainTermD4 Y i +
+              (∑ j ∈ Finset.range (S.typeICount Y), S.typeID4 Y i j) +
+              (∑ m : Fin (S.typeIICount Y), S.typeIID4 Y i m)) := hMink
+      _ ≤ (C_cnt ^ 3 * Real.log (Y : ℝ) ^ 18) *
+            ((128 * S.C_main + S.C_cntI * C_TI + 2 * S.C_cntII * C_leaf) *
+              Real.log (Y : ℝ) ^ 6 * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+            mul_le_mul hcnt3 hinner hsum_nonneg (by positivity)
+      _ = C_body * Real.log (Y : ℝ) ^ 24 * (Y : ℝ) ^ (19 / 8 + ε / 2) := by
+            dsimp [C_body]
+            ring
+  have hcard_le : (bandSetIdx.card : ℝ) ≤ C_band_cnt * Real.log (Y : ℝ) := by
+    have hsub : bandSetIdx.card ≤ Nat.log 2 (2 * Y) + 1 := by
+      have h1 : bandSetIdx.card ≤ (Finset.range (Nat.log 2 (2 * Y) + 1)).card :=
+        Finset.card_filter_le _ _
+      simpa using h1
+    have hpow_le : (2 : ℝ) ^ (Nat.log 2 (2 * Y)) ≤ 2 * (Y : ℝ) := by
+      have hnat : 2 ^ Nat.log 2 (2 * Y) ≤ 2 * Y := Nat.pow_log_le_self 2 (by omega)
+      exact_mod_cast hnat
+    have hlog_nat : (Nat.log 2 (2 * Y) : ℝ) * Real.log 2 ≤ Real.log 2 + Real.log (Y : ℝ) := by
+      have h2pos : (0 : ℝ) < (2 : ℝ) ^ Nat.log 2 (2 * Y) := by positivity
+      have hl := Real.log_le_log h2pos hpow_le
+      rw [Real.log_pow, Real.log_mul (by norm_num) hYpos.ne'] at hl
+      exact hl
+    have hdiv : (Nat.log 2 (2 * Y) : ℝ) ≤ 1 + Real.log (Y : ℝ) / Real.log 2 := by
+      have h := (le_div_iff₀ hlog2_pos).2 hlog_nat
+      calc (Nat.log 2 (2 * Y) : ℝ) ≤ (Real.log 2 + Real.log (Y : ℝ)) / Real.log 2 := h
+        _ = 1 + Real.log (Y : ℝ) / Real.log 2 := by
+              rw [add_div, div_self hlog2_pos.ne']
+    have hcard_real : (bandSetIdx.card : ℝ) ≤ (Nat.log 2 (2 * Y) : ℝ) + 1 := by
+      exact_mod_cast hsub
+    calc (bandSetIdx.card : ℝ) ≤ 2 + Real.log (Y : ℝ) / Real.log 2 := by linarith
+      _ ≤ 2 * Real.log (Y : ℝ) + Real.log (Y : ℝ) / Real.log 2 := by linarith
+      _ = C_band_cnt * Real.log (Y : ℝ) := by
+            dsimp [C_band_cnt]
+            ring
+  have hbands_le : ∑ i ∈ bandSetIdx, S.bandShellD4 Y i ≤
+      C_band_cnt * C_body * (Y : ℝ) ^ (19 / 8 + ε) := by
+    calc ∑ i ∈ bandSetIdx, S.bandShellD4 Y i
+        ≤ ∑ _i ∈ bandSetIdx, (C_body * Real.log (Y : ℝ) ^ 24 * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+          Finset.sum_le_sum hband_each
+      _ = (bandSetIdx.card : ℝ) * (C_body * Real.log (Y : ℝ) ^ 24 * (Y : ℝ) ^ (19 / 8 + ε / 2)) := by
+          rw [Finset.sum_const, nsmul_eq_mul]
+      _ ≤ (C_band_cnt * Real.log (Y : ℝ)) * (C_body * Real.log (Y : ℝ) ^ 24 * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+          mul_le_mul_of_nonneg_right hcard_le (by positivity)
+      _ = C_band_cnt * C_body * (Real.log (Y : ℝ) ^ 25 * (Y : ℝ) ^ (19 / 8 + ε / 2)) := by ring
+      _ ≤ C_band_cnt * C_body * ((Y : ℝ) ^ (ε / 2) * (Y : ℝ) ^ (19 / 8 + ε / 2)) :=
+          mul_le_mul_of_nonneg_left (mul_le_mul_of_nonneg_right hZ_apply (by positivity)) (by positivity)
+      _ = C_band_cnt * C_body * (Y : ℝ) ^ (19 / 8 + ε) := by
+          rw [mul_comm ((Y : ℝ) ^ (ε / 2)), h_rpow_add]
+  have hsplit := S.hfarey_split Y hY_base
+  calc S.totalD4 Y ≤ S.lowShellD4 Y + ∑ i ∈ bandSetIdx, S.bandShellD4 Y i := hsplit
+    _ ≤ S.C_low * (Y : ℝ) ^ (19 / 8 + ε) + C_band_cnt * C_body * (Y : ℝ) ^ (19 / 8 + ε) := by
+        exact add_le_add h_low_le hbands_le
+    _ = C_tot * (Y : ℝ) ^ (19 / 8 + ε) := by
+        dsimp [C_tot]
+        ring
+
+end HybridLeafAndAssembly
+
+section SixStepAndCTMAlignment
+
+/-- Abstract `D4Bound` (`blueprint_CTM.lean:217-220`) at exponent `δ`: `D4(Y) ≤ C * Y^{5/2 - δ + ε}`. -/
+def D4BoundAt (D4 : ℕ → ℝ) (δ : ℝ) : Prop :=
+  ∀ ε : ℝ, 0 < ε → ∃ C : ℝ, 0 < C ∧ ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+    D4 Y ≤ C * (Y : ℝ) ^ (5 / 2 - δ + ε)
+
+/-- Abstract `MeanSquareBound` (`blueprint_CTM.lean:180-183`, `SixStepCurvatureBP.mean_square_of_H4`)
+at exponent `δ`: `MS(X) ≤ C * X^{5/2 - δ + ε}`. -/
+def MeanSquareBoundAt (MS : ℕ → ℝ) (δ : ℝ) : Prop :=
+  ∀ ε : ℝ, 0 < ε → ∃ C : ℝ, 0 < C ∧ ∃ X₀ : ℕ, ∀ X : ℕ, X₀ ≤ X →
+    MS X ≤ C * (X : ℝ) ^ (5 / 2 - δ + ε)
+
+/-- Signature-faithful mirror of `SixStepCurvatureBP.CircleL4Hyp`
+(`SixStepErrorCurvatureGrhUpper.lean:1259-1263`): fourth moment `≤ K * Y^2 * (log Y)^8` (`δ = 1/2`). -/
+def SixStepCircleL4Bound (D4 : ℕ → ℝ) : Prop :=
+  ∃ K : ℝ, 0 < K ∧ ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+    D4 Y ≤ K * (Y : ℝ) ^ 2 * Real.log (Y : ℝ) ^ 8
+
+/-- `SixStepErrorCurvatureGrhUpper.CircleL4Hyp` (`Y^2 (log Y)^8`, corresponding to `δ_M = 1/2`)
+strictly implies the `δ_M = 1/8` circle fourth-moment bound `D4BoundAt D4 (1/8)` (`Y^{19/8 + ε}`). -/
+theorem sixStep_circleL4_implies_one_eighth_D4 (D4 : ℕ → ℝ) (hH4 : SixStepCircleL4Bound D4) :
+    D4BoundAt D4 deltaOneEighth := by
+  obtain ⟨K, hK, Y₁, hD4⟩ := hH4
+  intro ε hε
+  obtain ⟨Z, hZ⟩ := log_pow_le_rpow 8 hε
+  refine ⟨K, hK, max Y₁ (max ⌈Z⌉₊ 1), fun Y hY => ?_⟩
+  have hY1 : Y₁ ≤ Y := le_trans (le_max_left _ _) hY
+  have hYZ : ⌈Z⌉₊ ≤ Y := le_trans (le_max_left _ _) (le_trans (le_max_right _ _) hY)
+  have hYpos1 : 1 ≤ Y := le_trans (le_max_right _ _) (le_trans (le_max_right _ _) hY)
+  have hYR1 : (1 : ℝ) ≤ (Y : ℝ) := by exact_mod_cast hYpos1
+  have hYpos : (0 : ℝ) < (Y : ℝ) := by linarith
+  have hlog : Real.log (Y : ℝ) ^ 8 ≤ (Y : ℝ) ^ ε :=
+    hZ (Y : ℝ) ((Nat.le_ceil Z).trans (by exact_mod_cast hYZ))
+  have h2_eq : (Y : ℝ) ^ 2 * (Y : ℝ) ^ ε = (Y : ℝ) ^ (2 + ε) := by
+    rw [Real.rpow_add hYpos, Real.rpow_two]
+  have hexp : (Y : ℝ) ^ (2 + ε) ≤ (Y : ℝ) ^ (5 / 2 - deltaOneEighth + ε) := by
+    refine Real.rpow_le_rpow_of_exponent_le hYR1 ?_
+    unfold deltaOneEighth
+    linarith
+  calc D4 Y ≤ K * (Y : ℝ) ^ 2 * Real.log (Y : ℝ) ^ 8 := hD4 Y hY1
+    _ ≤ K * (Y : ℝ) ^ 2 * (Y : ℝ) ^ ε :=
+        mul_le_mul_of_nonneg_left hlog (mul_nonneg hK.le (sq_nonneg _))
+    _ = K * ((Y : ℝ) ^ 2 * (Y : ℝ) ^ ε) := by ring
+    _ ≤ K * (Y : ℝ) ^ (5 / 2 - deltaOneEighth + ε) :=
+        mul_le_mul_of_nonneg_left (h2_eq ▸ hexp) hK.le
+
+/-- `blueprint_CTM.reduction_1_1` & `SixStepCurvatureBP.mean_square_of_H4` bridge at `δ_M = 1/8`:
+any `D4BoundAt D4 (1/8)` (`Y^{19/8 + ε}`), combined with the `Y^2 (log Y)^4` main-term error
+(`lemmaE1` / `E_bound_sharp`), `Y^2 (log Y)^6` GRH cross term (`lemma11_cross_grh` / `h4_cross_term`),
+and Bessel/square-split inequality, yields `MeanSquareBoundAt MS (1/8)` (`X^{19/8 + ε}`). -/
+theorem one_eighth_D4_implies_mean_square
+    (D4 Cross MainE MS : ℕ → ℝ)
+    (hD4 : D4BoundAt D4 deltaOneEighth)
+    (hE1 : ∃ C₁ : ℝ, 0 < C₁ ∧ ∃ X₁ : ℕ, ∀ X : ℕ, X₁ ≤ X →
+      MainE X ≤ C₁ * ((4 * X : ℕ) : ℝ) ^ 2 * Real.log ((4 * X : ℕ) : ℝ) ^ 4)
+    (hCross : ∃ C₂ : ℝ, 0 < C₂ ∧ ∃ Y₂ : ℕ, ∀ Y : ℕ, Y₂ ≤ Y →
+      Cross Y ≤ C₂ * (Y : ℝ) ^ 2 * Real.log (Y : ℝ) ^ 6)
+    (hSplit : ∃ X₃ : ℕ, ∀ X : ℕ, X₃ ≤ X →
+      MS X ≤ 3 * MainE X + 12 * Cross (4 * X) + 3 * D4 (4 * X)) :
+    MeanSquareBoundAt MS deltaOneEighth := by
+  obtain ⟨C₁, hC₁, X₁, hM⟩ := hE1
+  obtain ⟨C₂, hC₂, Y₂, hCr⟩ := hCross
+  obtain ⟨X₃, hSp⟩ := hSplit
+  intro ε hε
+  obtain ⟨C₃, hC₃, Y₃, hD⟩ := hD4 ε hε
+  obtain ⟨Z₄, hZ₄⟩ := log_pow_le_rpow 4 hε
+  obtain ⟨Z₆, hZ₆⟩ := log_pow_le_rpow 6 hε
+  let C_fin : ℝ := 3 * (C₁ + 4 * C₂ + C₃) * (4 : ℝ) ^ (5 / 2 - deltaOneEighth + ε)
+  have hC_fin_pos : 0 < C_fin := by
+    dsimp [C_fin]
+    positivity
+  refine ⟨C_fin, hC_fin_pos, max (max X₁ X₃) (max Y₂ (max Y₃ (max ⌈Z₄⌉₊ (max ⌈Z₆⌉₊ 1)))),
+    fun X hX => ?_⟩
+  have hX₁ : X₁ ≤ X := le_trans (le_trans (le_max_left _ _) (le_max_left _ _)) hX
+  have hX₃ : X₃ ≤ X := le_trans (le_trans (le_max_right _ _) (le_max_left _ _)) hX
+  have hY₂ : Y₂ ≤ 4 * X := by
+    have : Y₂ ≤ X := le_trans (le_max_left _ _) (le_trans (le_max_right _ _) hX)
+    omega
+  have hY₃ : Y₃ ≤ 4 * X := by
+    have : Y₃ ≤ X := le_trans (le_max_left _ _) (le_trans (le_max_right _ _)
+      (le_trans (le_max_right _ _) hX))
+    omega
+  have hZ₄_le : Z₄ ≤ ((4 * X : ℕ) : ℝ) := by
+    have hceil : ⌈Z₄⌉₊ ≤ X := le_trans (le_max_left _ _) (le_trans (le_max_right _ _)
+      (le_trans (le_max_right _ _) (le_trans (le_max_right _ _) hX)))
+    exact (Nat.le_ceil Z₄).trans (by exact_mod_cast (by omega : ⌈Z₄⌉₊ ≤ 4 * X))
+  have hZ₆_le : Z₆ ≤ ((4 * X : ℕ) : ℝ) := by
+    have hceil : ⌈Z₆⌉₊ ≤ X := le_trans (le_max_left _ _) (le_trans (le_max_right _ _)
+      (le_trans (le_max_right _ _) (le_trans (le_max_right _ _)
+        (le_trans (le_max_right _ _) hX))))
+    exact (Nat.le_ceil Z₆).trans (by exact_mod_cast (by omega : ⌈Z₆⌉₊ ≤ 4 * X))
+  have hXpos1 : 1 ≤ X := le_trans (le_max_right _ _) (le_trans (le_max_right _ _)
+    (le_trans (le_max_right _ _) (le_trans (le_max_right _ _)
+      (le_trans (le_max_right _ _) hX))))
+  have hYR : (1 : ℝ) ≤ ((4 * X : ℕ) : ℝ) := by exact_mod_cast (by omega : 1 ≤ 4 * X)
+  have hYpos : (0 : ℝ) < ((4 * X : ℕ) : ℝ) := by linarith
+  have hlog4 : Real.log ((4 * X : ℕ) : ℝ) ^ 4 ≤ ((4 * X : ℕ) : ℝ) ^ ε := hZ₄ _ hZ₄_le
+  have hlog6 : Real.log ((4 * X : ℕ) : ℝ) ^ 6 ≤ ((4 * X : ℕ) : ℝ) ^ ε := hZ₆ _ hZ₆_le
+  have hexp_2 : ((4 * X : ℕ) : ℝ) ^ 2 * ((4 * X : ℕ) : ℝ) ^ ε ≤
+      ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε) := by
+    rw [← Real.rpow_two ((4 * X : ℕ) : ℝ), ← Real.rpow_add hYpos]
+    refine Real.rpow_le_rpow_of_exponent_le hYR ?_
+    unfold deltaOneEighth
+    linarith
+  have hT1 : MainE X ≤ C₁ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε) := by
+    calc MainE X ≤ C₁ * ((4 * X : ℕ) : ℝ) ^ 2 * Real.log ((4 * X : ℕ) : ℝ) ^ 4 := hM X hX₁
+      _ ≤ C₁ * ((4 * X : ℕ) : ℝ) ^ 2 * ((4 * X : ℕ) : ℝ) ^ ε :=
+          mul_le_mul_of_nonneg_left hlog4 (mul_nonneg hC₁.le (sq_nonneg _))
+      _ = C₁ * (((4 * X : ℕ) : ℝ) ^ 2 * ((4 * X : ℕ) : ℝ) ^ ε) := by ring
+      _ ≤ C₁ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε) :=
+          mul_le_mul_of_nonneg_left hexp_2 hC₁.le
+  have hT2 : Cross (4 * X) ≤ C₂ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε) := by
+    calc Cross (4 * X) ≤ C₂ * ((4 * X : ℕ) : ℝ) ^ 2 * Real.log ((4 * X : ℕ) : ℝ) ^ 6 := hCr (4 * X) hY₂
+      _ ≤ C₂ * ((4 * X : ℕ) : ℝ) ^ 2 * ((4 * X : ℕ) : ℝ) ^ ε :=
+          mul_le_mul_of_nonneg_left hlog6 (mul_nonneg hC₂.le (sq_nonneg _))
+      _ = C₂ * (((4 * X : ℕ) : ℝ) ^ 2 * ((4 * X : ℕ) : ℝ) ^ ε) := by ring
+      _ ≤ C₂ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε) :=
+          mul_le_mul_of_nonneg_left hexp_2 hC₂.le
+  have hT3 : D4 (4 * X) ≤ C₃ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε) := hD (4 * X) hY₃
+  have hYσ : ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε) =
+      (4 : ℝ) ^ (5 / 2 - deltaOneEighth + ε) * (X : ℝ) ^ (5 / 2 - deltaOneEighth + ε) := by
+    push_cast
+    exact Real.mul_rpow (by norm_num) (Nat.cast_nonneg X)
+  have hMS := hSp X hX₃
+  calc MS X ≤ 3 * MainE X + 12 * Cross (4 * X) + 3 * D4 (4 * X) := hMS
+    _ ≤ 3 * (C₁ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε)) +
+          12 * (C₂ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε)) +
+          3 * (C₃ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε)) := by linarith [hT1, hT2, hT3]
+    _ = 3 * (C₁ + 4 * C₂ + C₃) * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - deltaOneEighth + ε) := by ring
+    _ = C_fin * (X : ℝ) ^ (5 / 2 - deltaOneEighth + ε) := by
+        rw [hYσ]
+        dsimp [C_fin]
+        ring
+
+/-- Full end-to-end conditional reduction from `OneEighthHybridLeaf P S` to `MeanSquareBoundAt MS (1/8)`
+(`X^{19/8 + ε}`), uniting `hybrid_shell_sum_le` and `one_eighth_D4_implies_mean_square`. -/
+theorem one_eighth_hybrid_assembly_to_mean_square
+    (P : OneEighthParams) (S : HybridAssemblySystem P) (hLeaf : OneEighthHybridLeaf P S)
+    (Cross MainE MS : ℕ → ℝ)
+    (hE1 : ∃ C₁ : ℝ, 0 < C₁ ∧ ∃ X₁ : ℕ, ∀ X : ℕ, X₁ ≤ X →
+      MainE X ≤ C₁ * ((4 * X : ℕ) : ℝ) ^ 2 * Real.log ((4 * X : ℕ) : ℝ) ^ 4)
+    (hCross : ∃ C₂ : ℝ, 0 < C₂ ∧ ∃ Y₂ : ℕ, ∀ Y : ℕ, Y₂ ≤ Y →
+      Cross Y ≤ C₂ * (Y : ℝ) ^ 2 * Real.log (Y : ℝ) ^ 6)
+    (hSplit : ∃ X₃ : ℕ, ∀ X : ℕ, X₃ ≤ X →
+      MS X ≤ 3 * MainE X + 12 * Cross (4 * X) + 3 * S.totalD4 (4 * X)) :
+    MeanSquareBoundAt MS deltaOneEighth := by
+  have hD4 : D4BoundAt S.totalD4 deltaOneEighth := by
+    intro ε hε
+    obtain ⟨C, hC, Y₀, hbd⟩ := hybrid_shell_sum_le P S hLeaf ε hε
+    refine ⟨C, hC, Y₀, fun Y hY => ?_⟩
+    have h198 : (5 : ℝ) / 2 - deltaOneEighth + ε = 19 / 8 + ε := by
+      unfold deltaOneEighth
+      ring
+    rw [h198]
+    exact hbd Y hY
+  exact one_eighth_D4_implies_mean_square S.totalD4 Cross MainE MS hD4 hE1 hCross hSplit
+
+end SixStepAndCTMAlignment
+
+end BCleafOneEighthBP
+
+
+#print BCleafOneEighthBP.OneEighthParams
+#print BCleafOneEighthBP.HybridAssemblySystem
+#print BCleafOneEighthBP.OneEighthHybridLeaf
+#print BCleafOneEighthBP.D4BoundAt
+#print BCleafOneEighthBP.MeanSquareBoundAt
+#print BCleafOneEighthBP.SixStepCircleL4Bound
+#check BCleafOneEighthBP.eta0_lt_one_32_necessary
+#print axioms BCleafOneEighthBP.eta0_lt_one_32_necessary
+#check BCleafOneEighthBP.deltaM_eq_one_eighth_valid
+#print axioms BCleafOneEighthBP.deltaM_eq_one_eighth_valid
+#check BCleafOneEighthBP.canonical_oneEighthParams_eq
+#print axioms BCleafOneEighthBP.canonical_oneEighthParams_eq
+#check BCleafOneEighthBP.strict_oneEighthParams_lt
+#print axioms BCleafOneEighthBP.strict_oneEighthParams_lt
+#check BCleafOneEighthBP.strict_oneEighthParams_uncentered_margin
+#print axioms BCleafOneEighthBP.strict_oneEighthParams_uncentered_margin
+#check BCleafOneEighthBP.nonBoundary_disjoint_boundary
+#print axioms BCleafOneEighthBP.nonBoundary_disjoint_boundary
+#check BCleafOneEighthBP.valid_typeII_sigma_gt_cutoff
+#print axioms BCleafOneEighthBP.valid_typeII_sigma_gt_cutoff
+#check BCleafOneEighthBP.wp_ti_threshold_covers_one_eighth
+#print axioms BCleafOneEighthBP.wp_ti_threshold_covers_one_eighth
+#check BCleafOneEighthBP.wp_ti_covers_D1_D2_at_one_eighth
+#print axioms BCleafOneEighthBP.wp_ti_covers_D1_D2_at_one_eighth
+#check BCleafOneEighthBP.wp_ti_d3_remainder_empty_at_one_eighth
+#print axioms BCleafOneEighthBP.wp_ti_d3_remainder_empty_at_one_eighth
+#check BCleafOneEighthBP.valid_typeII_diff_empty_at_one_eighth
+#print axioms BCleafOneEighthBP.valid_typeII_diff_empty_at_one_eighth
+#check BCleafOneEighthBP.wp_ti_nonempty_window_at_one_eighth
+#print axioms BCleafOneEighthBP.wp_ti_nonempty_window_at_one_eighth
+#check BCleafOneEighthBP.maxls_shell_exponent_eq_one_eighth
+#print axioms BCleafOneEighthBP.maxls_shell_exponent_eq_one_eighth
+#check BCleafOneEighthBP.b12_A0_reduction_at_one_eighth
+#print axioms BCleafOneEighthBP.b12_A0_reduction_at_one_eighth
+#check BCleafOneEighthBP.b12_A_reduction_at_one_eighth
+#print axioms BCleafOneEighthBP.b12_A_reduction_at_one_eighth
+#check BCleafOneEighthBP.log_pow_le_rpow
+#print axioms BCleafOneEighthBP.log_pow_le_rpow
+#check BCleafOneEighthBP.hybrid_shell_sum_le
+#print axioms BCleafOneEighthBP.hybrid_shell_sum_le
+#check BCleafOneEighthBP.sixStep_circleL4_implies_one_eighth_D4
+#print axioms BCleafOneEighthBP.sixStep_circleL4_implies_one_eighth_D4
+#check BCleafOneEighthBP.one_eighth_D4_implies_mean_square
+#print axioms BCleafOneEighthBP.one_eighth_D4_implies_mean_square
+#check BCleafOneEighthBP.one_eighth_hybrid_assembly_to_mean_square
+#print axioms BCleafOneEighthBP.one_eighth_hybrid_assembly_to_mean_square

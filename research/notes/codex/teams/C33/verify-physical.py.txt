@@ -1,0 +1,80 @@
+"""Exact checks for the exponent region and small drifting congruences."""
+from fractions import Fraction as F
+from itertools import product
+from math import gcd
+from random import Random
+
+def prices(k,x,sigma):
+    r = 1-k
+    W = max(0,x-r-1)
+    H = r-x+sigma
+    P = 2*r-sigma
+    L1 = x-8*r/3
+    L2 = W/3+x*F(2,3)-11*r/6
+    full = max(-H,(W+H-P)/2,-P,(W+x-3*r)/3,L1,L1/3,L2,
+               L2*F(3,8),F(-16,100),(W-P)/2,-H-P)
+    elementary = max(0,-H,(W+H-P)/2,-P,(W+x-3*r)/3,x-5*r/2)
+    prefactor = x+2*r+max(x-1,r)
+    return full+prefactor, elementary+prefactor
+
+def check():
+    delta=F(1,1024)
+    third=first=second=0
+    minthird=10
+    for k in (F(1,19)+delta,F(3,50),F(1,14),F(1,12),F(1,10),
+              F(1,8),F(3,20),F(1,5),F(11,50),F(1,4)):
+        for a in sorted(set([F(0),F(1,20), F(1,10),min(k,F(1,10))])):
+            j=a+min(a,k)
+            lo=max(1+delta,F(5,4)-k-a-j+delta)
+            hi=min(F(11,8),F(5,4)+k+j-max(0,a-k)/2-delta)
+            if lo<=hi:
+                for s in (lo,hi):
+                    price,_=prices(k,2-a,s)
+                    assert price<F(19,4),(k,a,s,price)
+                    minthird=min(minthird,F(19,4)-price)
+                    third += 1
+            if k>=F(1,8):
+                for s in (1+k,F(11,8)):
+                    _,price=prices(k,2-a,s)
+                    assert price<=F(39,8)-k,(k,a,s,price)
+                    second += 1
+                    if k>=F(1,5):
+                        assert price<=F(187,40)
+                        first += 1
+        # x <= 1.9, including before switching the short side
+        assert 1-k+F(19,10)+2*max(F(9,10),1-k)<F(19,4)
+    print("upper, intermediate, selected below 1/8 and regrouping tests",
+          first,second,third)
+    print("sample (III) margin, xi_0=1/1024",minthird)
+    print("example k=1/12, x=2, sigma=5/4",prices(F(1,12),F(2),F(5,4))[0])
+    print("upper maximum example k=1/5, x=2, sigma=11/8",
+          prices(F(1,5),F(2),F(11,8))[1])
+
+def minor_test():
+    rng=Random(335)
+    checked=degenerate=0
+    for R,A,Q,B in ((20,15,100,135),(26,32,180,225),(40,30,210,320)):
+        denominators=range(R//2+1,R+1)
+        a={p:rng.choice([j for j in range(1,p) if gcd(j,p)==1])
+           for p in denominators}
+        t={p:F(a[p],p)+F(rng.choice((-1,0,1)),p*Q) for p in denominators}
+        for p,q in product(denominators,repeat=2):
+            pts=[]
+            for m in range(A,2*A):
+                for n in range(A,2*A):
+                    y=m*t[p]-n*t[q]
+                    c=round(y)
+                    if abs(y-c)*B<=1:
+                        pts.append((m,n,c))
+            for (m,n,c),(u,v,e) in product(pts,repeat=2):
+                w=m*v-n*u
+                assert abs(w*t[p]-(c*v-e*n))*B <= 4*A
+                assert abs(w*t[q]-(c*u-e*m))*B <= 4*A
+                if w==0:
+                    assert m*e==u*c and n*e==v*c
+                    degenerate+=1
+                checked+=1
+    print("drifted minor identities tested including rank-one cases",checked,degenerate)
+if __name__=="__main__":
+    check()
+    minor_test()

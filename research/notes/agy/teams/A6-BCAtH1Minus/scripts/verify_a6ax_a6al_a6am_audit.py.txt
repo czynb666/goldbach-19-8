@@ -1,0 +1,313 @@
+"""
+Verification script for A6ax:
+  - Part 1: Hostile VRAGY10 S5 & SYNC-ae/af audit of A6al (P0/P1/P2 catches + valid core)
+  - Part 2: Hostile VRAGY10 S5 audit of A6am + static pre-flight of UncenteredDCBCStarR5Spec.lean (NO lake/lean!)
+  - Part 3: 6-Constraint Synthesis + Theorem 3.1 (unconditional l=5/8 MC_delta, Witness-II escape,
+            exact-fraction B_eff=5DR_1 C1 Plane/Line closures) + Theorem 3.2 (rigorous M2 MC_delta
+            closure on generalized major arcs M_ch(R^{1/4-delta/2}, R^{-1/2})).
+
+Pure Python stdlib (fractions, math, cmath, re, pathlib). Strictly Mertens-compliant:
+finite-scale numerical probes verify exact identities and finite-R bounds ONLY, never asymptotic claims.
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import pathlib
+import re
+
+AGY_ROOT = pathlib.Path("agy/teams/A6-BCAtH1Minus")
+LEAN_SPEC = AGY_ROOT / "scripts" / "UncenteredDCBCStarR5Spec.lean"
+
+
+def mobius_sieve(n_max: int):
+    mu = [1] * (n_max + 1)
+    mu[0] = 0
+    is_prime = [True] * (n_max + 1)
+    for p in range(2, n_max + 1):
+        if is_prime[p]:
+            for mult in range(p, n_max + 1, p):
+                is_prime[mult] = False
+                mu[mult] = -mu[mult]
+            p2 = p * p
+            if p2 <= n_max:
+                for mult in range(p2, n_max + 1, p2):
+                    mu[mult] = 0
+    return mu
+
+
+def test_part1_a6al_audit():
+    print("=== PART 1: A6al Hostile Audit (Exact Fractions) ===")
+    ell = Fraction(5, 8)
+    corners = [
+        ("C1", Fraction(3, 4), Fraction(5, 8)),
+        ("C23/codex", Fraction(7, 8), Fraction(1, 2)),
+        ("C4", Fraction(1, 1), Fraction(3, 8)),
+    ]
+    for name, sigma, m in corners:
+        b = sigma + ell
+        assert sigma + ell + m == 2
+        # (1) UNCOND-DIAG: G^w_{qq} << B * Q^{max(2-2l, m+2k)}
+        x_diag = 2 - 2 * ell
+        assert x_diag == Fraction(3, 4)
+        k_max_uncond = (Fraction(3, 4) - m) / 2
+        # Check k_max_uncond = 1/16, 1/8, 3/16 (all strictly below O-UP shell k in (1/5, 1/4])
+        assert k_max_uncond < Fraction(1, 5)
+        # (2) P1-2 Perron summed error B / T_0 at T_0 = Q^2
+        perron_single = b - 2
+        perron_sq = 2 * perron_single
+        assert perron_sq < b, f"{name}: Perron error must be << B"
+        # (3) P0-2 Schur-Horn + Schatten-2 kill on Path 3 Tr(E_beta^2)
+        # Tr(D_beta^2) << Q^6 vs target B^4 Q = Q^{4b + 1}
+        tr_D2_exp = Fraction(6, 1)
+        target_E2_exp = 4 * b + 1
+        assert tr_D2_exp < target_E2_exp, "Schatten-2 equivalence Tr(E^2) <-> Tr(M^2)"
+        # Unconditional A^2 B^4 = B^4 Q^{2m} vs B^4 Q^1
+        uncond_M2_excess = 2 * m - 1
+        # Necessary L^4 exponent from A * (E_2^{off})^2 << B^4 Q^1:
+        # E_2^{off} << B^2 Q^{(1 - m)/2}
+        req_L4_over_B2 = (Fraction(1, 1) - m) / 2
+        a6h_L4_over_B2 = sigma - ell
+        witness_gap = a6h_L4_over_B2 - req_L4_over_B2  # > 0 means strictly below A6h/Witness II!
+        print(
+            f"  {name:10s}: k_max_diag={k_max_uncond}, Perron_sq={perron_sq} < b={b}, "
+            f"Tr(E^2) uncond_excess={uncond_M2_excess}, L4_req={req_L4_over_B2} vs A6h={a6h_L4_over_B2} "
+            f"(gap_below_WitII={witness_gap})"
+        )
+        if name in ("C1", "C23/codex"):
+            assert uncond_M2_excess >= 0, "C1 & C23 fail Tr(E^2) unconditionally!"
+        if name == "C4":
+            assert witness_gap == Fraction(1, 16), "C4 Tr(E^2) forces L^4 1/16 below Witness II!"
+
+    # (4) P0-54 / P0-AL1 (VRCDX2 S4) & P1-AL1 (A6z Band Lemma general-ridge saving) exact check
+    old_c4_bound_max = Fraction(1, 5) * (1 + Fraction(1, 1))
+    assert old_c4_bound_max == Fraction(2, 5) < 1
+    for sigma_band, expected_save in [
+        (Fraction(3, 4), Fraction(1, 16)),
+        (Fraction(7, 8), Fraction(1, 8)),
+        (Fraction(15, 16), Fraction(3, 32)),
+        (Fraction(1, 1), Fraction(1, 16)),
+    ]:
+        true_save = min((sigma_band - Fraction(5, 8)) / 2, (Fraction(9, 8) - sigma_band) / 2, Fraction(1, 8))
+        assert true_save == expected_save, f"P1-AL1 mismatch at sigma={sigma_band}: {true_save} != {expected_save}"
+    print("  P0-54 (VRCDX2 S4) & P1-AL1 (A6z Band saving = 1/16, 1/8, 3/32, 1/16 at sigma=3/4, 7/8, 15/16, 1) verified!")
+
+
+def test_part2_a6am_and_lean_preflight():
+    print("\n=== PART 2: A6am Audit & Static Lean 4 Pre-Flight (NO lake/lean!) ===")
+    # A6am Lemma 1.1 explicit constants
+    # |X_m| <= 2 * (5/8) * 11 = 55/4 <= 14
+    assert Fraction(2) * Fraction(5, 8) * Fraction(11) == Fraction(55, 4) <= 14
+    # Optimal U_* at C1, C23, C4
+    for name, sigma, m, u_opt, entry_exp in [
+        ("C1", Fraction(3, 4), Fraction(5, 8), Fraction(1, 16), Fraction(11, 16)),
+        ("C23", Fraction(7, 8), Fraction(1, 2), Fraction(1, 8), Fraction(5, 8)),
+        ("C4", Fraction(1, 1), Fraction(3, 8), Fraction(3, 16), Fraction(9, 16)),
+    ]:
+        pm_margin = (Fraction(3, 4) - m) / 2
+        assert pm_margin == u_opt
+        assert Fraction(3, 4) - u_opt == entry_exp
+        if sigma < 1:
+            # drift margin L'/D * U_* = Q^{-(sigma - 5/8) + u_opt} = Q^{-u_opt}
+            assert (sigma - Fraction(5, 8)) - u_opt == u_opt
+
+    # C23 Plane N=1: Q^{11/8} vs C_thr = Q^{7/4}, margin 3/8
+    assert Fraction(7, 4) - Fraction(11, 8) == Fraction(3, 8)
+    # C1 Line N=1: 35/16 vs Lemma L 9/4 = 36/16, saving 1/16; trace 3/4 + 35/32 = 59/32 = 7/4 + 3/32
+    assert Fraction(9, 4) - Fraction(35, 16) == Fraction(1, 16)
+    assert Fraction(3, 4) + Fraction(35, 32) - Fraction(7, 4) == Fraction(3, 32)
+
+    # Static pre-flight review of UncenteredDCBCStarR5Spec.lean (NO lake/lean invoked!)
+    text = LEAN_SPEC.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    size_bytes = LEAN_SPEC.stat().st_size
+    assert size_bytes < 120 * 1024, f"File too large: {size_bytes} bytes"
+
+    # Strip Lean block comments /- ... -/ and line comments -- ... before scanning forbidden tokens
+    no_block = re.sub(r"/-.*?-/", "", text, flags=re.DOTALL)
+    no_comments = re.sub(r"--[^\n]*", "", no_block)
+
+    forbidden = ["sorry", "admit", "axiom", "unsafe", "opaque"]
+    for tok in forbidden:
+        hits = re.findall(rf"\b{tok}\b", no_comments)
+        assert len(hits) == 0, f"Forbidden token {tok} found in code: {hits}"
+
+    imports = re.findall(r"^import\s+(.+)$", no_comments, flags=re.MULTILINE)
+    assert imports == ["Mathlib"], f"Unexpected imports: {imports}"
+
+    defs = re.findall(r"^def\s+([A-Za-z0-9_']+)", no_comments, flags=re.MULTILINE)
+    thms = re.findall(r"^theorem\s+([A-Za-z0-9_']+)", no_comments, flags=re.MULTILINE)
+    sections_open = len(re.findall(r"^(?:noncomputable\s+)?section\b", no_comments, flags=re.MULTILINE))
+    namespaces_open = len(re.findall(r"^namespace\b", no_comments, flags=re.MULTILINE))
+    ends = len(re.findall(r"^end\b", no_comments, flags=re.MULTILINE))
+    assert sections_open + namespaces_open == ends, (
+        f"Unbalanced sections/namespaces: {sections_open}+{namespaces_open} != {ends}"
+    )
+
+    print(
+        f"  Lean spec static check PASS: {LEAN_SPEC.name} | {len(lines)} lines | "
+        f"{size_bytes} bytes (< 120 KiB) | imports={imports} | 0 sorry/admit/axiom | "
+        f"{len(defs)} defs + {len(thms)} theorems = {len(defs)+len(thms)} decls | "
+        f"sections+ns={sections_open}+{namespaces_open} == ends={ends}"
+    )
+
+
+def test_part3_theorems_31_32():
+    print("\n=== PART 3: Theorems 3.1 & 3.2 Exact Exponents + Finite-Scale Probes ===")
+    ell = Fraction(5, 8)
+    # Theorem 3.1(1): Unconditional (MC_delta) diagonal m=m' slice S_theta across l=5/8 ridge
+    for name, sigma, m in [
+        ("C1", Fraction(3, 4), Fraction(5, 8)),
+        ("C23", Fraction(7, 8), Fraction(1, 2)),
+        ("C4", Fraction(1, 1), Fraction(3, 8)),
+    ]:
+        b = sigma + ell
+        # S_theta^(X) << B^2 Q^{17/8 + sigma}; S_theta^(P) << B^2 Q^{2 + 2m}
+        sx_over_B2 = Fraction(17, 8) + sigma
+        sp_over_B2 = 2 + 2 * m
+        margin_mc = Fraction(7, 2) - max(sx_over_B2, sp_over_B2)
+        assert margin_mc > 0
+        # Witness-II p_2 min exponent: 5/8 - sigma/2
+        p2_min = Fraction(5, 8) - sigma / 2
+        j_max = sigma - Fraction(5, 8)
+        assert p2_min >= Fraction(1, 8)
+        print(
+            f"  Thm 3.1 {name:4s}: S_theta^(X)=B^2 Q^{sx_over_B2}, S_theta^(P)=B^2 Q^{sp_over_B2}, "
+            f"uncond MC_delta margin={margin_mc}; Wit-II p2_min=Q^{p2_min} (j_max=Q^{j_max})"
+        )
+
+    # Theorem 3.1(3): Exact-fraction B_eff = 5 D R_1 universal identity at C1/C23/C4
+    # (A Q^3 / (D R_1)) / (Q A) = Q^2 / (D R_1) == mu_max(R_1)
+    for name, sigma, m in [
+        ("C1", Fraction(3, 4), Fraction(5, 8)),
+        ("C23", Fraction(7, 8), Fraction(1, 2)),
+        ("C4", Fraction(1, 1), Fraction(3, 8)),
+    ]:
+        r1 = sigma  # test at R_1 = D
+        b_eff = sigma + r1
+        lemma_l_term = m + 3 - b_eff
+        qa_exp = 1 + m
+        mu_max_exp = 2 - sigma - r1
+        assert lemma_l_term - qa_exp == mu_max_exp
+
+    # C1 exact-fraction Plane & Line exponents (sigma=3/4, m=5/8, R_1 in [11/16, 3/4])
+    # Plane: Q^{7/4} + Q^{21/8}/(R_1 N^2) vs C_exact >= Q^{27/8}/R_1^2
+    assert Fraction(27, 8) - 2 * Fraction(3, 4) == Fraction(15, 8)
+    assert Fraction(21, 8) - Fraction(3, 4) == Fraction(15, 8)
+    assert Fraction(7, 4) < Fraction(15, 8)
+    # C1 Line at B_eff = 5 D R_1 (R_1 >= 11/16):
+    # Q^{5/2} R_1^{-1/2} <= Q^{69/32}; mu_0 Q^{13/8} = mu_0 Q^{52/32} > Q^{69/32} <=> mu_0 > Q^{17/32}
+    assert Fraction(5, 2) - Fraction(11, 32) == Fraction(69, 32)
+    assert Fraction(69, 32) - Fraction(13, 8) == Fraction(17, 32)
+    assert Fraction(17, 32) < Fraction(9, 16), "Window (17/32, 9/16] is non-empty at R_1 = Q^{11/16}!"
+
+    # Theorem 3.2: Rigorous M2 (MC_delta) on generalized major arcs M_ch(R_0, Delta_0 = R^{-1/2})
+    delta_0 = Fraction(-1, 2)
+    # L^2 sum_{a in U_{r0}} int_{|beta|<=Delta_0} |F_mu|^2 << r0 * Delta_0 * R
+    # L^4 sum_{r0<=R0} R^{3/2} * (r0 Delta_0 R) << R^{5/2} Delta_0 R_0^2 = R^2 R_0^2
+    # Dual large sieve * R^3 => S_theta^(ch) << R^5 R_0^2 << R^{11/2 - delta} <=> R_0 <= R^{1/4 - delta/2}
+    r0_max = Fraction(1, 4)
+    assert 3 + (Fraction(5, 2) + delta_0 + 2 * r0_max) == Fraction(11, 2)
+    # Disjointness: 1/R_0^2 >= R^{-1/2 + delta} >> 4 Delta_0 = 4 R^{-1/2}
+    assert -2 * r0_max == delta_0
+    print("  Thm 3.2 exact exponents PASS: M_ch(R^{1/4 - delta/2}, R^{-1/2}) gives S_theta^(ch) << R^{11/2 - delta} (disjoint arcs!).")
+
+    # Finite-scale Mertens-compliant verification of Thm 3.2 composite-r0 decomposition & Mellin kernel
+    R = 120
+    mu = mobius_sieve(2 * R)
+    print(f"  Finite-scale composite-r0 exact identity check (R={R}, log Y={2*math.log(R):.3f}; identity ONLY, non-asymptotic):")
+    max_decomp_err = 0.0
+    for r0 in (6, 12, 15, 20):
+        # Compute all Dirichlet characters mod r1 by brute-force group table for small r1 <= 20
+        beta = 0.37 / math.sqrt(R)
+        a_list = [a for a in range(1, r0 + 1) if math.gcd(a, r0) == 1]
+        for a in a_list[:3]:
+            # Direct F_mu(a/r0 + beta)
+            lhs = sum(
+                mu[n] * cmath.exp(2j * math.pi * n * (a / r0 + beta))
+                for n in range(R, 2 * R)
+            )
+            # Composite-r0 decomposition over g | r0 with (n1, r0) = 1
+            rhs = 0j
+            for g in range(1, r0 + 1):
+                if r0 % g != 0:
+                    continue
+                r1 = r0 // g
+                if mu[g] == 0:
+                    continue
+                inner = sum(
+                    mu[n1] * cmath.exp(2j * math.pi * n1 * (a / r1 + g * beta))
+                    for n1 in range(math.ceil(R / g), math.ceil(2 * R / g))
+                    if math.gcd(n1, r0) == 1
+                )
+                rhs += mu[g] * inner
+            err = abs(lhs - rhs) / max(1.0, abs(lhs))
+            max_decomp_err = max(max_decomp_err, err)
+        # Finite-scale L^2 average over a in U_{r0} and beta in [-Delta_0, Delta_0] (trapezoidal rule)
+        Delta0 = 1.0 / math.sqrt(R)
+        M_grid = 80
+        d_beta = 2 * Delta0 / M_grid
+        l2_sum = 0.0
+        for a in a_list:
+            for k in range(M_grid):
+                b_pt = -Delta0 + (k + 0.5) * d_beta
+                val = sum(
+                    mu[n] * cmath.exp(2j * math.pi * n * (a / r0 + b_pt))
+                    for n in range(R, 2 * R)
+                )
+                l2_sum += (abs(val) ** 2) * d_beta
+        ratio = l2_sum / (r0 * Delta0 * R)
+        print(f"    r0={r0:2d} (phi={len(a_list):2d}): L2/(r0*Delta0*R) = {ratio:.4f}")
+    assert max_decomp_err < 1e-12, f"Composite-r0 decomposition error too large: {max_decomp_err}"
+    print(f"  Max composite-r0 exact identity rel error = {max_decomp_err:.3e} < 1e-12 PASS!")
+
+    # Direct numerical check of Theorem 3.2 Mellin kernel K(t1, t2) decay ~ 1 / (N * (1 + |t1-t2|)^2)
+    N_test = 64.0
+    A0_test = 1.0 / math.sqrt(N_test)  # N A0 = 8
+    # Smooth bump Phi(v) = exp(-1 / ((v - 0.5)*(4 - v))) on (0.5, 4) normalized, and Gaussian eta(x) = exp(-x^2)
+    def bump_phi(v: float) -> float:
+        if v <= 0.5 or v >= 4.0:
+            return 0.0
+        return math.exp(-1.0 / ((v - 0.5) * (4.0 - v)))
+
+    # Compute K(t1, t2) directly via 2D quadrature in (u, v2) using exact Gaussian FT eta_hat(xi) = sqrt(pi)*exp(-pi^2 xi^2)
+    # Wait: eta(x) = exp(-pi x^2) has eta_hat(xi) = exp(-pi xi^2)
+    v2_grid = [0.55 + (3.40 * (i + 0.5) / 160) for i in range(160)]
+    dv2 = 3.40 / 160
+    u_grid = [-0.6 + (1.2 * (j + 0.5) / 160) for j in range(160)]
+    du = 1.2 / 160
+
+    def K_val(t1: float, t2: float) -> complex:
+        total = 0j
+        for u in u_grid:
+            eu = math.exp(u)
+            phase_u = cmath.exp(1j * t1 * u)
+            inner = 0j
+            for v2 in v2_grid:
+                v1 = v2 * eu
+                p1 = bump_phi(v1)
+                if p1 == 0.0:
+                    continue
+                p2 = bump_phi(v2)
+                xi = N_test * A0_test * v2 * (eu - 1.0)
+                eta_hat = math.exp(-math.pi * xi * xi)
+                inner += p1 * p2 * eta_hat * cmath.exp(1j * (t1 - t2) * math.log(v2)) / v2
+            total += phase_u * inner * dv2
+        return A0_test * total * du
+
+    k_ratios = []
+    for dt in (0.0, 2.0, 5.0, 10.0, 20.0):
+        kv = abs(K_val(3.0, 3.0 + dt))
+        scaled = kv * N_test * ((1.0 + dt) ** 2)
+        k_ratios.append((dt, kv, scaled))
+    print("  Thm 3.2 Mellin kernel K(t1, t2) finite-scale check (N=64, N*A0=8):")
+    for dt, kv, scaled in k_ratios:
+        print(f"    |t1-t2|={dt:4.1f}: |K|={kv:.4e}, N*(1+|dt|)^2*|K|={scaled:.4f}")
+    assert all(sc < 5.0 for _, _, sc in k_ratios), "Mellin kernel decay bound failed!"
+    print("  ALL CHECKS PASSED (exit 0)!")
+
+
+if __name__ == "__main__":
+    test_part1_a6al_audit()
+    test_part2_a6am_and_lean_preflight()
+    test_part3_theorems_31_32()

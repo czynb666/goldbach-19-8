@@ -1,0 +1,124 @@
+"""Finite checks of the signed shell identities, not estimates of GRH exponents."""
+
+import cmath
+from collections import defaultdict
+from fractions import Fraction
+from functools import cache
+from itertools import product
+from math import gcd, lcm, pi, prod, sin
+
+
+@cache
+def divisors(n):
+    return tuple(d for d in range(1, n + 1) if n % d == 0)
+
+
+@cache
+def mu(n):
+    return -sum(mu(d) for d in divisors(n)[:-1]) if n > 1 else 1
+
+
+@cache
+def ram(q, n):
+    return sum(d * mu(q // d) for d in divisors(q) if n % d == 0)
+
+
+def check_prices():
+    total = 0
+    for q in range(2, 37):
+        ds = divisors(q)
+        for t in range(1, 5):
+            for d, *es in product(ds, repeat=t + 1):
+                g, p = gcd(d, *es), prod(es)
+                assert d * p <= g * q**t
+                if t == 1:
+                    assert (d * p) ** 4 * q <= (g * q) ** 4 * lcm(d, p)
+                else:
+                    assert d**4 * p**3 * q <= g**4 * q ** (4 * t)
+                total += 1
+    return total
+
+
+def check_crt():
+    count = 0
+    for q in range(2, 33):
+        for d, e in product(divisors(q), repeat=2):
+            for n in range(-q, q + 1):
+                hits = [j for j in range(q) if j % e == 0 and (j - n) % d == 0]
+                assert bool(hits) == (n % gcd(d, e) == 0)
+                if hits:
+                    assert hits == list(range(hits[0], q, lcm(d, e)))
+                count += 1
+    return count
+
+
+def check_fibers():
+    # Small labelled slots deliberately include zero, opposite signs, nonunits
+    # and equal outputs from distinct carriers. Test integers, not Vaughan data.
+    slots = ((0, 0, 3), (-1, -6, 2), (1, 6, -3), (2, 6, 1), (3, 15, 2))
+    signs = (1, -1, 1, -1)
+    worst, tested = 0.0, 0
+    for q in (4, 6, 8, 9, 11, 12, 15, 18, 24, 30):
+        units = tuple(a for a in range(q) if gcd(a, q) == 1)
+        g = len(units)
+        value = {}
+        for _, n, _ in slots:
+            v = [cmath.exp(2j * pi * ((a * n) % q) / q) for a in units]
+            mean = sum(v) / g
+            value[n] = [x - mean for x in v]
+        direct, expanded = defaultdict(complex), defaultdict(int)
+        for row in product(slots, repeat=4):
+            ns = [x[1] for x in row]
+            signed = [s * n for s, n in zip(signs, ns)]
+            key = (sum(signed), sum(s * x[0] for s, x in zip(signs, row)))
+            coeff = prod(x[2] for x in row)
+            direct[key] += coeff * sum(
+                prod(value[n][i] if s > 0 else value[n][i].conjugate()
+                     for n, s in zip(ns, signs)) for i in range(g)
+            )
+            for bits in product((0, 1), repeat=4):
+                active = sum(bits)
+                ni = sum(b * n for b, n in zip(bits, signed))
+                correction = prod(ram(q, n) for b, n in zip(bits, ns) if not b)
+                expanded[key] += coeff * (-1)**(4-active) * g**active * ram(q, ni) * correction
+        assert direct.keys() == expanded.keys()
+        for key, x in direct.items():
+            y = float(Fraction(expanded[key], g**4))
+            err = abs(x - y) / max(1, abs(y))
+            assert err < 1e-10, (q, key, x, y)
+            worst = max(worst, err)
+            tested += 1
+        # k-sign sum is precisely j-h; Haar subtraction removes only key[1]=0.
+        for n in {key[0] for key in expanded}:
+            all_terms = sum(v for (m, _), v in expanded.items() if m == n)
+            off = sum(v for (m, h), v in expanded.items() if m == n and h != 0)
+            assert all_terms - expanded.get((n, 0), 0) == off
+    return tested, worst
+
+
+def check_shell():
+    total = 0
+    for r in (16, 23, 32, 51):
+        for n in (-2*r*r-1, -r, -1, 1, r//2, r+1, 2*r*r+1):
+            for drift in (False, True):
+                def weight(q):
+                    x = 2*pi*n/(q*r)
+                    return sin(x)/x if drift else Fraction(1)
+                lhs = sum(Fraction(ram(q, n), q) * weight(q) for q in range(r//2+1, r+1))
+                rhs = sum(Fraction(mu(j), j) * weight(d*j)
+                          for d in range(1, r+1) if n % d == 0
+                          for j in range(r//(2*d)+1, r//d+1))
+                if drift:
+                    assert abs(lhs - rhs) < 1e-12
+                else:
+                    assert lhs == rhs
+                total += 1
+    return total
+
+
+if __name__ == '__main__':
+    print('Divisor prices (exact):', check_prices())
+    print('One-slot CRT supports (exact):', check_crt())
+    nkeys, err = check_fibers()
+    print(f'Centered (defect, modulation) bins: {nkeys}; largest scaled error {err:.3g}')
+    print('Shell divisor switches (center and sinc):', check_shell())

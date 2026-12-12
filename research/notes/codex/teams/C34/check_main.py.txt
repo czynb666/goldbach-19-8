@@ -1,0 +1,128 @@
+"""Discrete and rational checks for SHORT-A and S8-MAIN, no Lean jobs."""
+from fractions import Fraction as F
+from itertools import product
+from math import gcd
+
+zero = F(0)
+def pos(x):
+    return max(zero, x)
+
+minima = {}
+def track(label, value, threshold=zero):
+    assert value > threshold, (label, value, threshold)
+    minima[label] = min(minima.get(label, value), value)
+
+count = 0
+for k in [F(0),F(1,32768),F(1,16384)]:
+    margin = F(3,16000)-3*k
+    track('All coordinates',margin,F(1,16384) if k<=F(1,32768) else F(1,500000))
+    for u,a in product([-2*k,zero,F(1,10)], [F(1,3)-F(2,3)*k,F(3,8)]):
+        w=pos(-u)
+        d=F('.258')-a/2
+        n=F('.668')
+        lam=n+a-1+2*d
+        assert lam==F('.184')
+        llo=1-u-a-2*k
+        lhi=F(2,3)*(1+k)
+        track('High cutoff, partner',n-lhi,F('.001'))
+        track('High cutoff, rank two',3*n-(2-u-a)-d-w,F('.1'))
+        track('High cutoff, rank one',n-(1+2*k-llo+d+w),F('.1'))
+        track('Bad rows',1-a-d-u-w-lam-2*pos(lam-u),F('.002'))
+        track('Smooth leg',1-d-F('.9')-4*k)
+        track('D-side lower',F(4,3)*(1+k)-a-F('.958'))
+        track('Subproduct lower',F('.367')-max(2*d+w,4*d+2*w-u))
+        track('Subproduct cost',1-a-2*d-2*pos(d-u)-pos(u),F('.19'))
+        for p in [F('.30'),F('.31'),F('.37')]:
+            h=a+p
+            t=2*h+u-1-lam
+            track('Full rank',1-h-lam)
+            track('Large lines, cap',t,F('.082'))
+            track('Large lines, first',p-2*d-2*w,F('.11'))
+            track('Large lines, second',p+u+t-4*d-2*w)
+            if p>=F('.31'):
+                track('Alternative, large lines',t-d)
+                track('Alternative, gcd term',p+u-d)
+            count+=1
+    for u,a in product([-2*k,zero,F(1,10)], [F(3,8),F('.516')]):
+        w=pos(-u)
+        d=F('.258')-a/2
+        h=1-a-d
+        r=max(2*d+w,4*d+2*w-u)
+        track('Long, upper r',F('.2824')-r)
+        track('Long, D minus 3r',2-u-a-F(2,3)*(1+k)-3*r,F('.011'))
+        track('Long, 2H minus 3r',2*h-3*r)
+        track('Long, residual',F('.76')-a-2*d-2*pos(d-u)-pos(u))
+        track('Long, residual lower',F('.516')-u-r)
+    track('Fourth, second',F(1,42)-F(20,7)*F('.008')-F(33,7)*k,F(1,2048))
+    track('Fourth, third',F(1,44)-F(29,11)*F('.008')-F(50,11)*k,F(1,2048))
+
+print('Short-end endpoint combinations',count)
+for name,val in sorted(minima.items()):
+    print(name,val,float(val))
+
+def centred(x, modulus):
+    return (x+modulus//2)%modulus-modulus//2
+
+# Enumerate actual whole positive rows. Build the primitive generator in
+# the congruence lattice, not in the ambient integer span. Verify that the
+# prescribed g divides every multiplier, and the auxiliary congruence.
+checks = common = nontrivial = nonprim = 0
+for q,q1 in product(range(13,26),repeat=2):
+    for a,a1 in product(range(1,q),range(1,q1)):
+        if gcd(a,q)!=1 or gcd(a1,q1)!=1 or (q==q1 and a!=a1):
+            continue
+        mod=q*q1
+        H,W=5,4
+        box=[]
+        for r,r1 in product(range(-H,H+1),repeat=2):
+            z=centred(a*q1*r-a1*q*r1,mod)
+            if abs(z)<=W and (r or r1 or z):
+                box.append((r,r1,z))
+        if not box:
+            continue
+        v=min(box,key=lambda pt:sum(x*x for x in pt))
+        r0,r10,z0=v
+        if r0==0 or r10==0:
+            continue
+        if not all(r*r10==r1*r0 and r*z0==z*r0 for r,r1,z in box):
+            continue
+        if r0<0:
+            r0,r10,z0=-r0,-r10,-z0
+        assert (a*q1*r0-a1*q*r10-z0)%mod==0
+        T=len(box)//2
+        for r,r1,z in box:
+            if r<=0 or r1<=0:
+                continue
+            t=r//r0
+            assert (r,r1,z)==(t*r0,t*r10,t*z0)
+            assert 1<=t<=T
+            for m in range(1,r+1):
+                if r%m:
+                    continue
+                g=m//gcd(m,r0)
+                m0=m//g
+                assert t%g==0 and r0%m0==0 and (r0//m0)*(t//g)==r//m
+                assert ((a*m0)*q1*(r0//m0)-a1*q*r10-z0)%mod==0
+                assert r0!=0 and ((a*q1*r0-z0)%q==0)
+                checks+=1
+                common+=gcd(q,q1)>1
+                nontrivial+=g>1
+                nonprim+=gcd(gcd(r0,r10),z0)>1
+
+assert min(checks,common,nontrivial,nonprim)>0
+print('Rank-one short coordinates',checks,'shared q factor',common,
+      'g>1',nontrivial,'nonprimitive ambient direction',nonprim)
+for k in (F(0),F(1,16384)):
+    assert F(3,16000)-k > F(1,16384)
+    assert F('.52')/2-F(33,128)-3*k > F('.002')
+    for a,u in product((F('.516'),F('.52')),(-2*k, F(0), F('.1'))):
+        d=F('.002')
+        h=1-a-d
+        w=pos(-u)
+        r=max(2*d+w,4*d+2*w-u)
+        assert r<F('.008367') and h>=F('.478')
+        assert a+2*d+2*pos(d-u)+pos(u)<F('.63')
+        assert a+(h+F('.1'))/2<F('.81')
+        assert 2+4*k-2*(a-r)<F('.985')
+        assert d+a/2-F(33,128)-k>F(1,16384)
+print('Upper endpoint, strengthened margin verified')

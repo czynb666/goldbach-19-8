@@ -1,6 +1,6 @@
 # What remains to prove in Lean
 
-**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [most restricted implication](Goldbach19.lean#L241) assumes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$ and [FlatCount](../verification/lean/scope.log#L863-L898) at $\delta=\varepsilon/2$. This last hypothesis is open. The bounds for all noncritical blocks follow from the proved estimates.
+**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [most restricted implication](Goldbach19.lean#L268) assumes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$ and [NarrowCount](../verification/lean/narrow.log#L1-L17) at $\delta=\varepsilon/2$. This last hypothesis is open. The bounds for all noncritical blocks follow from the proved estimates.
 
 ## The original implication and the unrestricted Fourier transfer
 
@@ -207,6 +207,14 @@ Since $2V>X^{11/16+\delta/2}$, the second term including $X^d$ is at most $WV/2$
 Take $\eta=\delta/16$. From $L<4X$ we get [the width restriction](Goldbach19/FlatCount.lean#L35) $W\le X^{5/16-\delta/4}$ for large $X$. There are $j$ zeta or log factors in total, including the single log. The $j$ Möbius factors each have width at most $X^{1/16}$ for $X\ge4$. If $j\le2$, multiplying the widths gives at most $X^{3/4}$, contradicting $L>X^{7/8+\delta/4}$.
 
 [FlatCount](Goldbach19/FlatCount.lean#L92) restricts the same bound on $|J|V^4$ to $3\le j\le40$ and both inequalities for every zeta or log factor. For a nonincreasing cutoff and positive loss, [products_iff_flat](Goldbach19/FlatCount.lean#L111) shows that this is equivalent to ProductCount. The [conditional theorem](../verification/lean/scope.log#L899-L911) and [two-sided deviations](../verification/lean/scope.log#L912-L926) still assume FlatCount. The [dependency list](../verification/lean/dependencies.log#L1475-L1692) includes the determinant bound and the factor estimates.
+
+## Narrow products
+
+The finite [orbit argument](Goldbach19/OrbitPairs.lean) bounds the number of pairs with small phase difference by a count of simultaneous returns. This works with repeated sample values. A [weighted bilinear estimate](Goldbach19/WeightedPair.lean) retains the same phases for every factor. Monotonicity of the cutoff reduces each inner sum to a prefix, and a dyadic decomposition bounds the energy of all chosen prefixes.
+
+For a zeta or log atom of width $W\ge X^{1/4}$, [quarter_eventually](Goldbach19/QuarterAtom.lean) proves the required fourth-power estimate on the whole block for sufficiently large $X$. Equality at the threshold is included. Each restricted Möbius width is at most $X^{1/24}$ for large $X$. Three pairs of factors below the thresholds give $L\le X^{7/8}$, contradicting the long-product condition. This leaves $4\le j\le40$.
+
+For the same cutoff and any positive loss, [flat_iff_narrow](Goldbach19/NarrowCount.lean) gives an equivalence between FlatCount and NarrowCount. [The last two implications](../verification/lean/narrow.log#L47-L73) still assume NarrowCount. See [the finite calculation](../research/guides/08.md), the [dependency traversal](../verification/lean/dependencies.log#L2079-L2340) and the [omission test](../verification/REPLAY.md#removing-the-narrow-count). No result here proves the count for all remaining products.
 
 ## A fixed smooth cutoff
 

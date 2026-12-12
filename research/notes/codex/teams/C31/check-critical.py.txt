@@ -1,0 +1,113 @@
+"""Finite checks for ROWPAIRS and HALFSTAR. No asymptotic estimates are tested."""
+from collections import Counter, defaultdict
+from fractions import Fraction as F
+from itertools import combinations, permutations
+from math import gcd
+
+
+def check_row_congruences():
+    num = Counter()
+    for q in (60, 63, 72, 85, 91, 99, 105, 117, 121, 128, 143):
+        c_list = [c for c in range(1, q) if gcd(c, q) == 1]
+        q_list = [k for k in range(q // 2 + 1, 2 * q) if k != q]
+        for g in {gcd(q, k) for k in q_list}:
+            r = q // g
+            c_count = Counter(c % r for c in c_list)
+            k_count = Counter(k // g % r for k in q_list if gcd(q, k) == g)
+            assert max(c_count.values()) <= g and max(k_count.values()) <= 2
+            for c in c_list:
+                for k in q_list:
+                    if gcd(q, k) != g:
+                        continue
+                    b = (k * c + q // 2) // q
+                    if gcd(k, b) != 1:
+                        continue
+                    j = k * c - q * b
+                    assert j and gcd(q, j) == g
+                    assert (k // g * c - j // g) % r == 0
+                    num["row pairs"] += 1
+                    num["noncoprime"] += g > 1
+                    for p, t in ((11, 13), (13, 17), (17, 19)):
+                        if gcd(q * k, p * t) != 1 or abs(j) * p * t * 2 >= q * k:
+                            continue
+                        x, y = t * c % q, p * c % q
+                        X, Y = t * b % k, p * b % k
+                        # Work with adjacent real lifts at the second row.
+                        X += k * round(F(x, q) - F(X, k))
+                        Y += k * round(F(y, q) - F(Y, k))
+                        assert (p * x - t * y) % q == 0
+                        m = (p * x - t * y) // q
+                        assert p * X - t * Y == k * m
+                        h = (-m * pow(p, -1, t)) % t
+                        assert (x + q * h) % t == (X + k * h) % t == 0
+                        assert (x + q * h) // t % q == c
+                        assert (X + k * h) // t % k == b
+                        num["common edges"] += 1
+    return num
+
+
+def check_stars():
+    num = Counter()
+    primes = [3, 5, 7, 11, 13]
+    for q in (180, 187, 189, 203, 220, 243, 251, 256, 267, 289, 297, 308, 327):
+        labels = [p for p in primes if gcd(q, p) == 1]
+        units = [x for x in range(q) if gcd(q, x) == 1]
+        stars = [{p * c % q for p in labels} for c in units]
+        for s, t in combinations(stars, 2):
+            assert len(s & t) <= 1
+            num["direct intersections"] += 1
+        for p, t in permutations(labels, 2):
+            for c in units:
+                x, y = t * c % q, p * c % q
+                assert p * x % q == t * y % q
+                assert (x * pow(t, -1, q)) % q == c
+                num["ordered ratios"] += 1
+    cells = defaultdict(list)
+    for q in range(181, 280):
+        for w in range(1, q):
+            if gcd(q, w) != 1:
+                continue
+            tags = set()
+            for p in primes:
+                if gcd(p, q) != 1:
+                    continue
+                x = w * pow(p, -1, q) % q
+                # The assigned original observation is rounded in a much finer grid.
+                tags.add((p, round(F(8192 * x, q))))
+            cells[w * 512 // q].append((q, w, tags))
+    for rows in cells.values():
+        for (q, w, tags), (k, z, tags2) in combinations(rows, 2):
+            j = w * k - z * q
+            assert j != 0
+            for p, _ in tags & tags2:
+                assert j % p == 0
+                num["common inverse witnesses"] += 1
+    return num
+
+
+def check_exponents():
+    # All exponents scaled by 1000. The equality locus in ROWPAIRS section 1.
+    feasible = []
+    for w in range(1300, 1501):
+        for h in range(1300, w + 1):
+            if 1200 <= 2300 - w + 2 * max(0, w + h - 2800):
+                feasible.append((w, h))
+    assert feasible == [(1500, 1500)]
+    assert [(c, h) for c in range(701) for h in range(801)
+            if min(h, c + 100 - h) >= 400] == [(700, 400)]
+    degrees = []
+    for rho in range(501):
+        lam = 1100 - 2 * rho
+        if lam <= 600 and lam + rho >= 800:
+            degrees.append(rho)
+            eta = lam + rho - 700
+            assert min(rho, eta) >= 100 and 2 * (rho + eta) > lam + 100
+    assert degrees == list(range(250, 301))
+    for delta in range(1, 250):
+        assert [rho for rho in range(501) if
+                1750 + 2 * delta - rho + 2 * rho >= 2250 + 2 * delta] == [500]
+    return Counter({"admissible row exponent pairs": len(feasible), "degree tests": len(degrees)})
+
+
+if __name__ == "__main__":
+    print(dict(check_row_congruences() + check_stars() + check_exponents()))

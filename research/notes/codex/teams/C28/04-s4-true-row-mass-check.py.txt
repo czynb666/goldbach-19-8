@@ -1,0 +1,161 @@
+"""Floating independent physical/shift checks, with no external dependencies."""
+
+from cmath import exp
+from math import cos, gcd, isqrt, log, pi, sin
+
+
+Q, L, S, P, LAM = 625, 25, 15625, 125, 4
+TAU, TAU1 = 1 / 3, -2 / 3
+DEG = 36
+TWO_PI = 2 * pi
+
+
+def mu(n):
+    sign = 1
+    for p in range(2, isqrt(n) + 1):
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            sign = -sign
+    return sign if n == 1 else -sign
+
+
+def fft(x, inverse=False):
+    n = len(x)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            x[i], x[j] = x[j], x[i]
+    width = 2
+    while width <= n:
+        step = exp((1 if inverse else -1) * TWO_PI * 1j / width)
+        for i in range(0, n, width):
+            w = 1
+            for k in range(i, i + width // 2):
+                a, b = x[k], x[k + width // 2] * w
+                x[k], x[k + width // 2] = a + b, a - b
+                w *= step
+        width *= 2
+    if inverse:
+        for i in range(n):
+            x[i] /= n
+
+
+def integral_square(p, lo, hi):
+    if hi <= lo:
+        return 0.0
+    # The argument is scaled drift relative to the panel center, |y| <= 1/2.
+    w = [(hi ** (k+1) - lo ** (k+1)) / ((k+1) * S) for k in range(2*DEG+1)]
+    ans = 0.0
+    for j, z in enumerate(p):
+        ans += abs(z)**2 * w[2*j]
+        ans += 2 * sum((z*p[k].conjugate()).real * w[j+k] for k in range(j))
+    return ans
+
+
+def test_row(q, coeff, corr):
+    units = [a for a in range(q) if gcd(a, q) == 1]
+    phi = len(units)
+    roots = [exp(TWO_PI * 1j * a / q) for a in range(q)]
+    ram = [round(sum(roots[a*r % q].real for a in units)) for r in range(q)]
+    lo = LAM - 1
+    inner = min(2*LAM-1, S / (q * (P+q)))
+    outer = min(2*LAM-1, S / (q * P))
+    ends = {}
+    for a in units:
+        for s in (-1, 1):
+            residue = (-s * pow(a, -1, q)) % q
+            neighbor = P - (P-residue) % q
+            ends[a, s] = min(2*LAM-1, S / (q * (q+neighbor)))
+    assert min(ends.values()) >= inner > lo and max(ends.values()) <= outer < 2*LAM-1
+
+    folded_diag = [0.0] * q
+    for n, cn in coeff.items():
+        folded_diag[n % q] += abs(cn)**2
+    diag = sum(sum(folded_diag[r] * abs(roots[a*r % q] - ram[r]/phi)**2 for r in range(q))
+               * sum(ends[a, s]-lo for s in (-1, 1)) / S for a in units)
+    common = [[0.0]*4 for _ in range(2)]  # all residues, raw units, centered units, principal
+    mass = raw_mass = 0.0
+    for s in (-1, 1):
+        for i in range(lo, int(outer) + 1):
+            if i >= outer:
+                break
+            mid = i + 0.5
+            pieces = [[0j] * (DEG+1) for _ in range(q)]
+            for n, cn in coeff.items():
+                v = s * TWO_PI * 1j * (n/S - 2.5)
+                z = cn * exp(v * mid)
+                row = pieces[n % q]
+                for j in range(DEG+1):
+                    row[j] += z
+                    z *= v / (j+1)
+            raw = [[sum(pieces[r][j]*roots[a*r % q] for r in range(q))
+                    for j in range(DEG+1)] for a in range(q)]
+            pr = [sum(raw[a][j] for a in units) / phi for j in range(DEG+1)]
+            cen = {a: [v-z for v, z in zip(raw[a], pr)] for a in units}
+            for a in units:
+                end = min(0.5, ends[a, s]-mid)
+                mass += integral_square(cen[a], -0.5, end)
+                raw_mass += integral_square(raw[a], -0.5, end)
+            for out, end in zip(common, (inner, outer)):
+                hi = min(0.5, end-mid)
+                vals = [integral_square(z, -0.5, hi) for z in raw]
+                out[0] += sum(vals)
+                out[1] += sum(vals[a] for a in units)
+                out[2] += sum(integral_square(cen[a], -0.5, hi) for a in units)
+                out[3] += phi * integral_square(pr, -0.5, hi)
+
+    assert common[0][2] <= mass <= common[1][2]
+    errors = []
+    for out, end in zip(common, (inner, outer)):
+        length = 2*(end-lo) / S
+        grid = q * length * corr[0].real
+        unit = phi * length * corr[0].real
+        for h in range(1, len(corr)):
+            kernel = (sin(TWO_PI*h*end/S)-sin(TWO_PI*h*lo/S))/(pi*h)
+            term = 2*corr[h].real*kernel
+            if h % q == 0:
+                grid += q*term
+            unit += ram[h % q]*term
+        errors.extend([abs(grid-out[0]), abs(unit-out[1]), abs(unit-out[3]-out[2])])
+    assert max(errors) < 2e-7
+    print(f'{q}  {min(ends.values()):.7f}..{max(ends.values()):.7f}  '
+          f'{mass:.8f}  {diag:.8f}  {mass/diag:.8f}  {raw_mass-mass:+.8f}  '
+          f'{common[0][2]:.8f}..{common[1][2]:.8f}  {max(errors):.3g}')
+
+
+def run():
+    coeff = {}
+    for d in range(Q, 2*Q):
+        long = mu(d) * exp(-1j*TAU1*log(d))
+        if long:
+            for ell in range(L, 2*L):
+                n = d*ell
+                coeff[n] = coeff.get(n, 0j) + long * exp(-1j*TAU*log(ell))
+    # Linear autocorrelation by zero-padded FFT; spot-check orientation with complex twists.
+    start, stop = min(coeff), max(coeff)
+    nfft = 1 << (2*(stop-start)+1).bit_length()
+    arr = [0j] * nfft
+    for n, c in coeff.items():
+        arr[n-start] = c
+    fft(arr)
+    arr = [abs(x)**2 for x in arr]
+    fft(arr, inverse=True)
+    corr = arr[:stop-start+1]
+    for h in (0, 1, 21, 22, 23, 1031):
+        exact = sum(coeff.get(n+h, 0j) * v.conjugate() for n, v in coeff.items())
+        assert abs(corr[h]-exact) < 2e-7
+    print('Q=625 L=25 P=125 lambda=4 tau=1/3 tau1=-2/3')
+    print('q  S|edge| range  M  B  M/B  Mraw-M  inner..outer centered  max identity error')
+    for q in (21, 22, 23):
+        test_row(q, coeff, corr)
+
+
+if __name__ == '__main__':
+    run()

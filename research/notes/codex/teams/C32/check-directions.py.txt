@@ -1,0 +1,164 @@
+"""Finite checks for C32's source Fourier sums, primitive directions and exponents."""
+from math import gcd, pi, isqrt
+from fractions import Fraction as F
+from itertools import product
+from collections import defaultdict
+from cmath import exp
+
+def primepowers(B):
+    bases = set()
+    for p in range(2, 2*B):
+        if any(p%d == 0 for d in range(2, isqrt(p)+1)):
+            continue
+        t = p
+        while t < B:
+            t *= p
+        if t < 2*B:
+            bases.add(t)
+    return sorted(bases)
+
+
+def nearest(a, b):
+    return (2*a+b)//(2*b)
+
+
+def norm(x):
+    x %= 1
+    return min(x, 1-x)
+
+
+def phase(x):
+    return exp(2j*pi*float(x%1))
+
+
+def budgets():
+    for r in [F(163,256), F(5121,8192), F(1263,2048)]:
+        if r == F(163,256):
+            k = F(47,256)
+            gamma = 2*r - 1 - k
+            excess = [4*r-2-F(3,8), 14*r/5-F(8,5), r-F(1,2),
+                      (19*r-11)/6, (23*r-13)/12, 2*r-1-gamma,
+                      F(-1,2)+r/2+F(1,2048)+4*gamma]
+            assert 3*gamma < F(1,3) and (1-r)/2 == F(93,512)
+            for i in range(2049):
+                d = gamma*i/2048
+                e = (gamma+5*d)/3
+                assert 3*(2*d-e)-d == -gamma and 2*d+e <= 4*gamma
+        elif r == F(5121,8192):
+            a, d, e = F(1,4096), F(17,256), F(5,32)
+            k = F(3067,16384)
+            excess = [4*r-2-F(21,64), 14*r/5-F(8,5), 4*a,
+                      F(-1,2)+r/2+F(1,2048)+2*a+3*d+e,
+                      2*r-1+8*a+max(-d,6*d-3*e), r-F(1,2),
+                      5*(1+r)/2+12*a-4, 7*r/2-2-3*a, 9*r/4-F(5,4)-3*a]
+        else:
+            k = F(95,512)
+            excess = [r-F(1,2), 7*r/2-2, 9*r/4-F(5,4), 4*r-2-F(9,32),
+                      3*r-F(5,3), 2*r-1-F(1,16), F(625,4096)]
+        assert max(excess) == k < F(3,16)
+        print('K exponent', (1-r)/2, 'max fourth excess', k, 'slack', F(3,16)-k)
+
+
+def source():
+    # Small-scale negative control with 4 B R >= q0.
+    B, q0, h, a0, R = 16, 224, 44, 11, 5
+    hits = [m for m in primepowers(B) if gcd(m,q0)==1
+            and norm(F(a0*h*m,q0)) <= F(R,B*B)]
+    assert hits == [25,31] and 4*B*R >= q0
+    assert [a0*h*m-q0*nearest(a0*h*m,q0) for m in hits] == [4,-4]
+    print('outside short range', hits)
+    worst = 0
+    triples = labels = collisions = 0
+    for B in (16, 24, 32):
+        Q = B*B
+        R = B//6
+        U = B*R//2
+        delta = F(R,Q)
+        for q0, a0 in [(Q-1,1),(Q-1,13),(7*Q//8,11)]:
+            if gcd(q0,a0) > 1:
+                continue
+            assert 4*B*R < q0
+            M = [m for m in primepowers(B) if gcd(m,q0)==1]
+            bound = int(delta*q0)
+            P = [sum(min((a0*m*h)%q0,(-a0*m*h)%q0) <= bound for m in M)
+                 for h in range(q0)]
+            assert max(P[U:2*U]) <= 1
+            roots = [phase(F(i,q0)) for i in range(q0)]
+            coeff = []
+            for k in range(q0):
+                v = sum(P[h]*roots[(-k*h)%q0] for h in range(q0))
+                w = sum(roots[(-k*j*pow(a0*m,-1,q0))%q0]
+                        for m in M for j in range(-bound,bound+1))
+                worst = max(worst, abs(v-w))
+                labels += 1
+                coeff.append(v/q0)
+            H = {t: [h//t for h in range(U,2*U) if P[h] and h%t==0]
+                 for t in range(1,8)}
+            for t in range(1,8):
+                collisions += int(gcd(t,q0)>1)
+                x = 3.71/29
+                v = sum(phase(b*x) for b in H[t])
+                w = sum(phase(x*h/t)*sum(coeff[k]*roots[(k*h)%q0] for k in range(q0))
+                        for h in range(U,2*U) if h%t==0)
+                worst = max(worst,abs(v-w))
+            for (t1,t2,t3), (a,b,c) in product(product((1,2,3), repeat=3),
+                                               [(1,-2,1),(2,-3,1),(3,-2,-1)]):
+                lhs = sum(a*u+b*v+c*w == 0 for u,v,w in product(H[t1],H[t2],H[t3]))
+                rhs = sum((-a*u-b*v)%c==0 and (-a*u-b*v)//c in H[t3]
+                          for u,v in product(H[t1],H[t2]))
+                assert lhs==rhs
+                triples += lhs
+    assert worst < 5e-10 and collisions and triples
+    print('source characters', labels, 'noncoprime t', collisions, 'triples', triples,
+          'max error', worst)
+
+
+def directions():
+    # Small powers are used for geometry checks only, with enlarged angular widths.
+    trials = checks = repeats = plural = wrap = qualified = 0
+    for U, T in product([12, 19, 34, 52], [1,2,4]):
+        delta = F(1,16)
+        H = range(U,2*U)
+        for l in (1, 2, 5, 6):
+            for w in range(-20,257,3):
+                y = F(w,257)
+                bydir = defaultdict(list)
+                for h in H:
+                    j = nearest(h*w,257)
+                    t = gcd(h,j)
+                    if abs(y*h-j) <= l*delta and T <= t < 2*T:
+                        bydir[F(j,h)].append((h//t,j//t,t))
+                trials += 1
+                if len(bydir)<3:
+                    continue
+                p = sum(map(len,bydir.values()))
+                k = len(bydir)
+                assert k*2*T >= p
+                reps = [bydir[z][0] for z in sorted(bydir)]
+                repeats += int(p>k)
+                wrap += int(y<0 or y<l*delta/U)
+                for first in range(k-2):
+                    tri = reps[first:first+3]
+                    h1,h2,h3 = (v[0] for v in tri)
+                    j1,j2,j3 = (v[1] for v in tri)
+                    a1,a2,a3 = h2*j3-h3*j2, h3*j1-h1*j3, h1*j2-h2*j1
+                    assert a1 and a2 and a3 and a1*h1+a2*h2+a3*h3==0
+                    g = gcd(h1,h2,h3)
+                    assert gcd(a1,a2,a3)%g==0
+                    if max(F(j2,h2)-F(j1,h1), F(j3,h3)-F(j2,h2)) <= 100*delta/(U*k):
+                        assert max(map(abs,(a1,a2,a3))) <= 1600*U*delta/(T*p)
+                        qualified += 1
+                    # Number of joint translates of these slopes in one period.
+                    offsets = [F(i,h1) for i in range(h1) if i*h2%h1==0 and i*h3%h1==0]
+                    assert offsets==[F(i,g) for i in range(g)]
+                    plural += int(g>1)
+                    checks += 1
+    assert min(checks,repeats,plural,wrap,qualified)>0
+    print('directions',trials,'consecutive triples',checks,'repeated lines',repeats,
+          'common divisors',plural,'wrap',wrap,'small gaps',qualified)
+
+
+if __name__ == '__main__':
+    budgets()
+    source()
+    directions()

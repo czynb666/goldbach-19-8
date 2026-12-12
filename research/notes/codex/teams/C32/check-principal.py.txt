@@ -1,0 +1,205 @@
+"""Finite checks for principal-row.md, in memory, standard library only."""
+from math import gcd, tau, log, pi, sin, exp
+from cmath import exp as cexp
+from fractions import Fraction as F
+from random import Random
+from functools import lru_cache
+
+rng = Random(32217)
+
+def e(x):
+    return cexp(1j*tau*float(x))
+
+@lru_cache(None)
+def units(q):
+    return tuple(x for x in range(q) if gcd(x, q) == 1)
+
+def mu(n):
+    v = 1
+    for i in range(2,n+1):
+        if n % i == 0:
+            n //= i
+            if n % i == 0: return 0
+            v *= -1
+        if n == 1: return v
+    return v
+
+def ram(q,r):
+    d = gcd(q,r)
+    return sum(b * mu(q//b) for b in range(1,d+1) if d%b == 0)
+
+@lru_cache(None)
+def chars(q):
+    # Extend every character across a nontrivial cyclic quotient.
+    cs = [{1 % q: 1+0j}]
+    for x in units(q):
+        if x in cs[0]:
+            continue
+        g = x
+        k = 1
+        while g not in cs[0]:
+            g = g*x % q
+            k += 1
+        new = []
+        for chi in cs:
+            for b in range(k):
+                z = (chi[g] ** (1/k))*e(b/k)
+                new.append({u*pow(x,t,q)%q: y*(z**t)
+                           for t in range(k) for u,y in chi.items()})
+        cs = new
+    assert len(cs) == len(units(q))
+    return cs
+
+def lam(n):
+    for p in range(2,n+1):
+        if n % p == 0:
+            while n % p == 0:
+                n //= p
+            return log(p) if n == 1 else 0
+    return 0
+
+def diff(a,b):
+    return abs(a-b)/max(1,abs(a),abs(b))
+
+def charcheck():
+    seen=nonunit=inactive=zero=wrong=0
+    err=0.
+    for j in range(1,55):
+        for r in range(1,31):
+            s=j//gcd(r,j)
+            t=r//gcd(r,j)
+            rs=F(ram(j,r),len(units(j)))
+            assert rs==F(mu(s),len(units(s)))
+            assert rs==F(sum(b*mu(j//b) for b in range(1,j+1) if j%b==r%b==0), len(units(j)))
+            # Negative control for an incorrect primitive-only coefficient.
+            wrong += (rs!=F(mu(j),len(units(j))))
+            z=[sum(e(b/s)*chi[b].conjugate() for b in units(s))/len(units(s))
+               for chi in chars(s)]
+            err=max(err,diff(z[0],float(rs)))
+            for a in units(j):
+                n=rng.choice(units(j))
+                got=sum(c*chi[(t*a*n)%s] for c,chi in zip(z,chars(s)))
+                err=max(err,diff(got,e(F(a*r*n,j)%1)))
+                seen+=1
+                nonunit+=s!=j
+                inactive+=s==1
+                zero+=rs==0
+    assert err<1e-11 and wrong>0
+    print("characters",seen,nonunit,inactive,zero,wrong,err)
+
+def cutcheck():
+    # One primary Mellin height chosen before characters on both sides.
+    B=27
+    R=10
+    m0=range(B,2*B)
+    m1=[m for m in m0 if lam(m)]
+    allcases=nonzero=nonunits=0
+    err=0.
+    for j in range(2,45):
+        U=units(j)
+        for z in (-4.1,.13,3.55):
+            t=-z+.57
+            h={r:e(r*r/19+z*r/83)*(r**(1j*t)) for r in range(6,16)}
+            vv={m:lam(m)*(m**(1j*z)) for m in m1}
+            integral=((2*B)**(1+1j*z)-B**(1+1j*z))/(1+1j*z)
+            main=sum(h[r]*float(F(ram(j,r),len(U))) for r in h)*integral
+            # Compare direct differences with exact f=(r,j) split.
+            brute={a:sum(h[r]*vv[m]*e(F(r*m*a,j)%1) for r in h
+                         for m in m1 if gcd(m,j)==1)-main for a in U}
+            ans={a:0j for a in U}
+            for f in range(1,j+1):
+                if j%f: continue
+                s=j//f
+                for k,chi in enumerate(chars(s)):
+                    c=sum(e(b/s)*chi[b].conjugate() for b in units(s))/len(units(s))
+                    rsum=sum(h[r]*chi[(r//f)%s] for r in h if gcd(r,j)==f)
+                    msum=sum(vv[m]*chi[m%s] for m in m1 if gcd(m,j)==1)
+                    if not k: msum-=integral
+                    for a in U: ans[a]+=c*rsum*msum*chi[a%s]
+            for a in U:
+                err=max(err,diff(ans[a],brute[a]))
+                allcases+=1
+                nonzero+=abs(main)>1e-6
+                nonunits+=any(gcd(m,j)>1 for m in m1)
+    assert err<1e-10
+    print("Mellin rows",allcases,nonzero,nonunits,err)
+
+def tensorcheck():
+    # Disjoint choice of j, real integration by midpoint rule for this
+    # algebraic check. Both sides use the same quadrature nodes.
+    X=5
+    B=12
+    js=range(2,14)
+    rs=range(3,10)
+    L=44
+    q0=36
+    g=4
+    q=q0//g
+    K=q*8
+    def row(t,flip,A,model):
+        val=[0j for r in rs]
+        args=[(j,a, (t-a/j+.5)%1-.5) for j in js for a in units(j)
+              if abs((t-a/j+.5)%1-.5)<=.94/(j*(j+X))]
+        for l,r in enumerate(rs):
+            j,a,beta=args[0] if args and model else (1,0,t)
+            u=( ((B+(i+.5)*B/32),B/32*ram(j,r)/len(units(j))) for i in range(32) ) if j>1 else (
+                (m,lam(m)) for m in range(B,2*B))
+            for m,y in u:
+                if not (50 <= r*m < 170): continue
+                val[l]+=y*(m**(.41j*flip))*(r**(.57j))*e(flip*beta*r*m+(r*m/(B*X)*.09 if A else 0))
+        return val,len(args)
+    def contract(a,b,h):
+        return sum(a[r]*b[d]*h[r][d] for r in range(len(rs)) for d in range(len(rs)))
+    V=13
+    lhs=rhs=0
+    err=0.
+    tests=both=over=0
+    for i in range(q):
+        s=i/q
+        a,_=row(s,-1,True,False); c,x=row(s,-1,True,True)
+        for l in range(V):
+            v=l/V+.021
+            b,_=row(v,1,False,False); d,y=row(v,1,False,True)
+            both+=int(x>0 and y>0)
+            over+=int(x>1 or y>1)
+            stream=[]
+            for u in range(8):
+                h=[[int((r+t+u)%7<=3 and (r-2*t)**2<u*11+14)*e((r*t+u)/23)
+                    for t in rs] for r in rs]
+                z=contract(a,b,h)-contract(c,d,h)
+                zz=contract([u-z for u,z in zip(a,c)],b,h)+contract(c,[u-z for u,z in zip(b,d)],h)
+                err=max(err,diff(z,zz))
+                tests+=1
+                stream.append(z)
+            rhs+=sum(abs(x)**2 for x in stream)
+            lhs+=sum(abs(sum(x*e(-k*u/K) for u,x in enumerate(stream)))**2
+                      for k in range(i,K,q))/8
+    assert both and over and err<1e-10 and diff(lhs,rhs)<1e-11
+    print("tensor and period",tests,both,over,err,diff(lhs,rhs))
+
+def powers():
+    mx=[F(-1)]*9
+    tests=0
+    for i in range(1025):
+        r=F(173,256)+F(3*i,256*1024)
+        E=5*r-F(865,256)
+        S=F(1,1024)
+        for C,D,L in [(0,0,0),(0,0,-E/2),(0,E/5,0),(E/3,E/3,0)]:
+            Z=E+2*L+2*C-5*D
+            assert C<=D and Z>=0 and D-L<=E/2
+            X=r+L-D
+            values=[Z-F(1,16),Z+F(13,16)-1,Z+F(5,8)-X,
+                    Z+2*S+(1-r)+D-L-F(3,8),
+                    2*Z+2*S+(1-r)+D-L-F(7,16),
+                    F(13,8)+D-2+F(1,16),1+X+D-2,
+                    F(5,4)+D-2+F(3,8),F(5,8)-X]
+            assert max(values)<0
+            mx=list(map(max,mx,values))
+            tests+=1
+    print("exponents",tests,*mx)
+
+if __name__=="__main__":
+    charcheck()
+    cutcheck()
+    tensorcheck()
+    powers()

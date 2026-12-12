@@ -1,0 +1,80 @@
+"""Checks of (385)-(395) on composite unit fibers and actual shifts."""
+from math import gcd,pi,log,isqrt
+from cmath import exp
+from fractions import Fraction as R
+from random import Random
+from collections import defaultdict,Counter
+rng=Random(390395)
+def pp(n):
+    for p in range(2,n+1):
+        if n%p==0:
+            while n%p==0:n//=p
+            return log(p) if n==1 else 0
+def character(t):return exp(2j*pi*float(t%1))
+ct=Counter()
+err=0.
+for B in [4,5,6,8,10]:
+    Q=B*B
+    for q in range(Q//2+1,Q+1):
+        units=[a for a in range(1,q) if gcd(a,q)==1]
+        f={a:complex(rng.uniform(-1,1),rng.uniform(-1,1)) for a in units}
+        avg=sum(f.values())/len(f)
+        f={a:v-avg for a,v in f.items()}
+        for g in {gcd(l,q) for l in range(B,2*B)}:
+            r=q//g
+            if r==1:continue
+            red=[v for v in range(1,r) if gcd(v,r)==1]
+            bg=len(units)//len(red)
+            assert bg<=g
+            lifts={u:[a for a in units if a%r==u] for u in red}
+            assert all(len(s)==bg for s in lifts.values())
+            F={u:sum(f[a] for a in s)/bg for u,s in lifts.items()}
+            assert abs(sum(F.values()))<1.e-11
+            if g>1:ct['g>1']+=1
+            if any(gcd(l//g,g)>1 for l in range(B,2*B) if gcd(l,q)==g): ct['v shares g']+=1
+            for theta in [R(-Q,q),R(0),R(Q,q)]:
+                for l in range(B,2*B):
+                    if gcd(l,q)!=g:continue
+                    for n in range(B,2*B):
+                        if gcd(n,q)!=1 or not pp(n):continue
+                        t=l*n
+                        h=l//g*n
+                        for c0 in red:
+                            s=lifts[c0*pow(h,-1,r)%r]
+                            b=theta/(Q*Q)
+                            y=(R(c0,r)+t*b)%1
+                            c0a=r*(y-t*b)
+                            assert c0a.denominator==1
+                            c=int(c0a)
+                            if c!=c0:ct['cross']+=1
+                            z=Q*(y-R(c,r))
+                            assert Q*z/t==theta
+                            assert all((t*(R(a,q)+b)-y)%1==0 for a in s)
+                            v1=character((Q-1)*y)*pp(n)*sum(f[a] for a in s)/t
+                            v2=character((Q-1)*(R(c,r)+z/Q))*pp(n)*bg*F[c0*pow(h,-1,r)%r]/t
+                            err=max(err,abs(v1-v2))
+                            ct['fiber']+=1
+            for w in (-1.2,.0,.73):
+                for l in range(B,2*B):
+                    if gcd(l,q)!=g:continue
+                    for n in range(B,2*B):
+                        if gcd(n,q)!=1 or not pp(n):continue
+                        t=l*n
+                        direct=bg/t*(t/Q)**(.5-1j*w)*l**(.23j)*n**(.68j)
+                        factor=bg*Q**(1j*w)*g**(1j*(.23-w))/(Q*g)**.5
+                        factor*=(l//g)**(-.5+1j*(.23-w))*n**(-.5+1j*(.68-w))
+                        err=max(err,abs(direct-factor))
+                        ct['mellin']+=1
+for i in range(4097):
+    v=-R(29,8)*i/4096
+    xi=R(97,512)+v/2
+    K=2+xi
+    C=R(929,1024)+v/4
+    assert K>=R(193,512)
+    assert K-C>=R(385,1024)
+    assert min(C,-xi)<=R(13,24)
+    assert 1-R(1,512)+(K+v)/2==2+R(95,1024)+3*v/4
+    assert 3-C+v==2+R(95,1024)+3*v/4
+    ct['powers']+=1
+assert err<1.e-11 and ct['cross']>0
+print(dict(ct),err)

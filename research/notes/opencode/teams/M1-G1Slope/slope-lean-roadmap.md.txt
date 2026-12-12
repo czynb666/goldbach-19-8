@@ -1,0 +1,126 @@
+# 斜率块实区间 `MAXLS⁰`（$a < 5/6 - 8\eta_0/3$）Lean 4 实例化路线图
+
+**定位**：`B1c Phase 2` 交付（对应 `report-B1c.md` §1, §5 与 `lean/IntervalPermAndDyadic.lean` M11 基础设施）。
+**目标声明**：在 Lean 4 中实例化 `BCleafOneEighth.MAXLSZeroHyp`（`lean/OneEighthInterface.lean:130`），即对斜率块（$K=1,\ D=B=Q,\ L'=\lfloor\sqrt{Q}\rfloor\le q,\ M\asymp Q^{a-1/2},\ A=ML'\asymp Q^a,\ X_\lambda=AB\asymp Q^{1+a},\ \beta=\mu\mathbf{1}_{[Q,2Q)},\ \alpha=G_\Lambda*1_{L'},\ |t|\ll Q^{2\varepsilon},\ \rho=\max(1,Q^2/X_\lambda)\asymp Q^{1-a}$）在 $a < 5/6 - \frac{8}{3}\eta_0$（一般目标 $a < 1 - \frac{4}{3}\delta_M - \frac{8}{3}\eta_0$）上给出无条件实区间 `MAXLS⁰` 证明，接入 `OneEighthHybridLeaf` 第 2 析取支（`lean/OneEighthBlueprint.lean:708-709`）。
+
+---
+
+## 1. 已有 Lean 4 组件签名、假设与 `sorry` 核查【源码】
+
+### 1.1 `intervalFourier_lone`（`Conjectures/Goldbach/FareyHyperbolaRectangles.lean:226-256`）
+- **定义**（`:54-56`，作用域 `variable {q : ℕ} [NeZero q]`）：
+  ```lean
+  def intervalFourier (q : ℕ) [NeZero q] (A : ℤ) (L : ℕ) (m : ZMod q) : ℂ :=
+    ∑ j ∈ range L, ZMod.stdAddChar (m * ((A : ZMod q) + (j : ZMod q)))
+  ```
+- **完整签名与假设**（`:226-229`）：
+  ```lean
+  theorem MathlibNt.AnalyticNumberTheory.LargeSieve.LiLiuPrereqFouvry.intervalFourier_lone
+      {q : ℕ} [NeZero q] (A : ℤ) (L : ℕ) (hL : L ≤ q) :
+      ∑ m : ZMod q, ‖intervalFourier q A L m‖ ≤ (q : ℝ) * (3 + 2 * Real.log q)
+  ```
+- **核查**：`--no-sorry` 通过（`:226-256` 无 `sorry`）。关键前提仅 `NeZero q` 与 `L ≤ q`（斜率块 $L'=\lfloor\sqrt Q\rfloor\le Q/2 < q$ 恒成立）。另有单频倒距界 `intervalFourier_norm_le_reciprocals`（`:189`）及 Mathlib `ZMod.stdAddChar_coe`（`CircleAddChar.lean:86`：`stdAddChar (j : ZMod N) = exp (2 * π * I * j / N)`）。
+
+### 1.2 `vanDerCorput_first_deriv_mod_one` 与 `vanDerCorput_second_deriv`
+（`Conjectures/Goldbach/HardyLittlewood1918RiemannZetaSecondMoment/ExponentialSums/VanDerCorputPart1.lean:546-565, 959-1007`）
+- **一阶导数模一界**（`:546-553`）：
+  ```lean
+  theorem AnalyticNumberTheory.ExponentialSums.vanDerCorput_first_deriv_mod_one
+      {f f' : ℝ → ℝ} {a b : ℕ} (hab : a ≤ b) {m : ℤ} {θ : ℝ}
+      (hθ0 : 0 < θ) (hθ1 : θ ≤ 1 / 2)
+      (hderiv : ∀ t ∈ Set.Icc (a : ℝ) (b : ℝ), HasDerivAt f (f' t) t)
+      (hmono : MonotoneOn f' (Set.Icc (a : ℝ) (b : ℝ)) ∨
+        AntitoneOn f' (Set.Icc (a : ℝ) (b : ℝ)))
+      (hbd : ∀ t ∈ Set.Icc (a : ℝ) (b : ℝ), (m : ℝ) + θ ≤ f' t ∧ f' t ≤ (m : ℝ) + 1 - θ) :
+      ‖∑ n ∈ Finset.Icc a b, Complex.exp (2 * Real.pi * (f (n : ℝ) : ℂ) * Complex.I)‖ ≤ 2 / θ
+  ```
+- **二阶导数界**（`:959-967`）：
+  ```lean
+  theorem AnalyticNumberTheory.ExponentialSums.vanDerCorput_second_deriv
+      {f f' f'' : ℝ → ℝ} {a b : ℕ} (hab : a + 1 ≤ b) {lam₂ c : ℝ}
+      (hlam0 : 0 < lam₂) (hc : 1 ≤ c)
+      (hf : ∀ t ∈ Set.Icc (a : ℝ) (b : ℝ), HasDerivAt f (f' t) t)
+      (hf' : ∀ t ∈ Set.Icc (a : ℝ) (b : ℝ), HasDerivAt f' (f'' t) t)
+      (hf''_cont : ContinuousOn f'' (Set.Icc (a : ℝ) (b : ℝ)))
+      (hbd : ∀ t ∈ Set.Icc (a : ℝ) (b : ℝ), lam₂ ≤ |f'' t| ∧ |f'' t| ≤ c * lam₂) :
+      ‖∑ n ∈ Finset.Ioc a b, Complex.exp (2 * Real.pi * (f (n : ℝ) : ℂ) * Complex.I)‖ ≤
+        (20 * c + 20) * (((b : ℝ) - a) * lam₂ ^ (1 / 2 : ℝ) + lam₂ ^ (-(1 / 2 : ℝ)))
+  ```
+- **核查**：`--no-sorry` 通过；本文件及所导入 `AnalyticTools/Summation/Poisson.lean` 均无 `sorry`。注：两式分别为 `Finset.Icc a b` 与 `Finset.Ioc a b`，均要求 $f$ 在闭实区间 `[a, b]` 上可微（二阶版另需 $f''$ 连续且 $\ge \lambda_2 > 0$）。
+
+### 1.3 `vinogradov_reciprocal_sum`（`Conjectures/Goldbach/KcDeviationSqrtLogExistenceV2/Weyl.lean:278-412`）
+- **定义**（`:79-81`）：`circleKernelMass δ := ∫ t, 1 / (δ + ‖t‖) ∂haarAddCircle`；引理 `circleKernelMass_le`（`:91`）给出 `circleKernelMass δ ≤ 2 * Real.log (1 + 1 / δ)`（$\delta>0$）。
+- **完整签名与假设**（`:278-284`）：
+  ```lean
+  theorem KcSqrtLogWeyl.vinogradov_reciprocal_sum
+      {x : ℝ} {a : ℤ} {q : ℕ} (hq : 0 < q)
+      (hcop : Nat.Coprime a.natAbs q) (hx : |x - (a : ℝ) / (q : ℝ)| ≤ 1 / (q : ℝ) ^ 2)
+      (R : ℕ) {δ : ℝ} (hδ : 0 < δ) :
+      ∑ m ∈ Icc 1 R, 1 / ((m : ℝ) * δ + ‖m • (x : AddCircle (1 : ℝ))‖) ≤
+        2 * (q : ℝ) + (2 / ((q : ℝ) * δ)) * ∑ s ∈ Icc 1 R, 1 / (s : ℝ) +
+          (2 * (R : ℝ) + (q : ℝ)) * 14 * circleKernelMass (1 / (2 * (q : ℝ)))
+  ```
+- **核查与适用边界**：`--no-sorry` 通过。**技术注意**：分母含 `m * δ` 而非常数 `1 / L*`（若设 $\delta = 1/(L_* R)$ 则可放缩 `m * δ ≤ 1/L*`，对 `WP-TI` 仍得 $(R L_*/q + R + q)\log q$ 级界；另有 `LinnikK3Outside.MinorScalar.RationalPhaseSpacing.sum_truncatedInv_fract_le`，`MinorScalarBounds.lean:264` 无 `sorry`，直接用常数截断 `truncatedInv Y`）。而在 `actual-maxls-interval.md` 离散 `MAXLS⁰` 路线上，**无需调用 `vinogradov_reciprocal_sum`**（直接通过模 $q$ 周期折叠把 $s\mapsto as\bmod q$ 转为 $[1,q)$ 求和，再用 `1.1–1.2`）。
+
+### 1.4 本地基础设施组件（均零 `sorry`）
+1. **`BCleafIntervalDyadic`（`lean/IntervalPermAndDyadic.lean:1-1454`）**：
+   - 模 $q$ 置换与区间上确界不变性：`sum_Ico_one_sup_interval_mul_mod`（`:233`）、`sum_unitResidues_sup_interval_mul_mod`（`:226`）、`sup'_Ico_one_mul_mod`（`:212`）。
+   - 整数区间不交二进分解：`dyadicNodes`（`:1019`）、`dyadicNodes_card_le`（`:1022`，$\le 2k$）、`dyadicNodes_level_card_le`（`:1027`，每层 $\le 2$ 个节点）、`dyadicNodes_pairwiseDisjoint`（`:1037`）、`dyadicNodes_biUnion`（`:1041`）、`norm_sum_Ico_le_two_sum_level_bound`（`:1093`）、`norm_sum_Ico_sq_le_dyadicNodes`（`:1117`）。
+   - 离散 Abel 分部求和与全变差：`abel_sum_Ico_norm_le_sup_tv`（`:1267`）、`tvIco_mul_le`（`:1333`）、`abel_sum_Ico_antitone_nonneg_le`（`:1431`）。
+2. **`BCleafOneEighth` 与辅助组件**：
+   - `lean/OneEighthInterface.lean:102-135`：`centeredBlockSum`、`maxlsZeroShellEnergy`、`MAXLSZeroHyp`；
+   - `lean/OneEighthExponents.lean:373-389`：`slope_maxls_full_rhs_iff`（$a < 5/6 - 8\eta_0/3$）、`slope_maxls_general_delta_iff`；
+   - `lean/OneEighthBlueprint.lean:628, 708-709`：`log_pow_le_rpow`、`OneEighthHybridLeaf`；
+   - `Conjectures/Goldbach/Zaharescu1995HeilbronnAlphaNSquared4over7/AppendixAndSquares.lean:1027`：`ZaharescuDivisors.card_divisors_subpower`（`(n.divisors.card : ℝ) ≤ C * n ^ ε`，零 `sorry`）。
+
+---
+
+## 2. 斜率块区间 `MAXLS⁰` 实例化精确路线图（分层组件 + 待封装胶水引理）
+
+```
+[Glue-1: stdAddChar ↔ circlePhase] ─┐
+[Glue-3A: |t|<1 Abel + intervalFourier_lone] ─┤
+[Glue-3B: 1≤|t|≤L' VanDerCorputPart1] ────────┼─▶ [Glue-3: 扭率区间和界 (2)] ─┐
+[Glue-3C: V>L' dyadicNodes + ZMod Parseval] ──┘                               ├─▶ [Glue-4: 壳平方和 → MAXLSZeroHyp]
+[Glue-2: HB元组聚合 + q∣s消去 + IntervalPerm] ───────────────────────────────┘
+```
+
+### Layer 1（`Glue-1`）：特征记号桥接与无扭率 `L¹` 适配器（~40 行）
+- **依赖（已证）**：`intervalFourier_lone`（`FareyHyperbolaRectangles.lean:226`）、`ZMod.stdAddChar_coe`（`CircleAddChar.lean:86`）、`circlePhase`（`OneEighthInterface.lean:22`）。
+- **待封装胶水引理**：
+  1. `stdAddChar_mul_nat_eq_circlePhase`：对 `q ≥ 1`、`r, ℓ : ℕ` 证 `ZMod.stdAddChar ((r : ZMod q) * (ℓ : ZMod q)) = circlePhase ((r : ℝ) * (ℓ : ℝ) / q)`。
+  2. `interval_circlePhase_lone_Ico`：对 `A < B`、`B - A ≤ q`（`q ≥ 1`），把 `∑ ℓ ∈ Ico A B, circlePhase (r * ℓ / q)` 重写成 `intervalFourier q A (B - A) (r : ZMod q)`，结合 `r ∈ Ico 1 q ⊆ range q` 得
+     $$\sum_{r \in \text{Ico } 1\ q} \left\|\sum_{\ell \in \text{Ico } A\ B} \text{circlePhase}\!\left(\frac{r \ell}{q}\right)\right\| \le q(3 + 2\log q).$$
+
+### Layer 2（`Glue-2`）：斜率块外层 `s` 聚合、中心化消去 `q∣s` 与模 `q` 折叠（~120 行）
+- **依赖（已证）**：`sum_Ico_one_sup_interval_mul_mod`（`IntervalPermAndDyadic.lean:233`）、`card_divisors_subpower`（`Zaharescu1995...AppendixAndSquares.lean:1027`）、`divisors_card_mul_le`（`ChowlaCore` / `Task3Boundary`）、`centeredBlockSum`（`OneEighthInterface.lean:102`）。
+- **待封装胶水引理**：
+  1. `tau_tuple_subpower`：由 `card_divisors_subpower` 与乘法归纳得 5 元组表示数 `#{ (d, m₁, m₂, n₁, n₂) : prod = s } ≤ C_ε * s^ε`（对应 `G_Λ` 最长 4 原子加 $d$，控制 `∑_{prod u = s} |w_u| ≪ Q^{o(1)}`）。
+  2. `centeredBlockSum_cancel_dvd_q`：当 `q ∣ s` 时对任意 `a ∈ unitResidues q` 有 `circlePhase (a * s * ℓ / q) = 1`，故整片在 `centeredBlockSum` 中精确抵消；对余下 `q ∤ s` 用三角不等式得 `‖centeredBlockSum ...‖ ≤ 2 * sup_{a ∈ U_q} ‖S_{q∤s}(a)‖`。
+  3. `slope_interval_fibers_to_mod_q`：把固定元组 $u$ 的有效 $\ell$ 条件（$[L', 2L')\cap\{p\ell\in[A,2A)\}$）写为子区间 `Ico (L_lo u) (L_hi u) ⊆ Ico L' (2 * L')`；按 `s ∈ [S₁, S₂)`（$S_2 \ll DM$）的模 $q$ 剩余类 `r = (a * s) % q ∈ Ico 1 q` 分纤维，计数 `#{s ∈ Ico S₁ S₂ : s % q = r} ≤ (S₂ - S₁) / q + 1`，最后调用 `sum_Ico_one_sup_interval_mul_mod` 消去 `a` 依赖，得
+     $$\max_{a \in U_q} |D^0_{q,t}(a)| \le 2 \cdot W_{\max} \cdot \left(\frac{S_2 - S_1}{q} + 1\right) \sum_{r \in \text{Ico } 1\ q} \sup_{I \subseteq [L', 2L')} \left\|\sum_{\ell \in I} (\ell : \mathbb C)^{it} \text{circlePhase}\!\left(\frac{r\ell}{q}\right)\right\|.$$
+
+### Layer 3（`Glue-3`）：扭率区间和界 `(2)`（`actual-maxls-interval.md:11-23`）（~220 行）
+核心目标：对所有 `L' ≤ q`、`V = 1 + |t|`、所有子区间家族 `ℐ ⊆ {Ico a b ⊆ Ico L' (2*L')}` 证：
+$$\sum_{r \in \text{Ico } 1\ q} \sup_{I \in \mathcal I} \left\|\sum_{\ell \in I} (\ell : \mathbb C)^{it} \text{circlePhase}\!\left(\frac{r\ell}{q}\right)\right\| \ll q \sqrt{\min(V, L')} \log(2q).$$
+按三种参数分段封装（**关键防坑**：$|t|\ge 1$ 时不可先用 Abel 抽离 $\ell^{it}$，否则全变差会损 $|t|$ 而非 $\sqrt{|t|}$！）：
+- **分支 A（`|t| < 1`，故 $V < 2$）**：
+  - *待封装* `tvIco_cpow_it_le`：由实微积分中值定理 `‖(ℓ+1)^{it} - ℓ^{it}‖ ≤ |t| / ℓ`，对 `I ⊆ [L', 2L')` 得 `tvIco (fun ℓ => (ℓ : ℂ)^{it}) ≤ 2 * |t| ≤ 2`。
+  - *调用* `abel_sum_Ico_norm_le_sup_tv`（`IntervalPermAndDyadic.lean:1267`）+ `Glue-1`（`interval_circlePhase_lone_Ico`），立得 `≤ 3 * q * (3 + 2 * log q)`。
+- **分支 B（`1 ≤ |t| ≤ L'`，故 $V \le L'$）**：
+  - *待封装* `vdc_slope_phase_derivs`：对 `f(x) = (r : ℝ)/q * x + (t / (2 * Real.pi)) * Real.log x` 在 `[L', 2L']` 上验证 `HasDerivAt f f'`、`HasDerivAt f' f''`、单调性及 `|f'' x| = |t| / (2π x²) ∈ [lam₂, 4 * lam₂]`（`lam₂ = |t| / (8π L'²)`）。
+  - *远频引理* `slope_far_residue_vdc`：对满足 `‖(r : ℝ)/q‖_ℝ/ℤ > C * V / L'`（`C = 1`）的 `r ∈ Ico 1 q`，验证 `f'(x)` 落在同一整数区间 `[m + θ, m + 1 - θ]`（`θ ≍ min(r, q-r)/q`），配合 `Ico ↔ Icc` 端点调整调用 `vanDerCorput_first_deriv_mod_one`（`VanDerCorputPart1.lean:546`）得 `O(q / min(r, q-r))`，再对 `r` 求和得 `O(q log q)`。
+  - *近频引理* `slope_near_residue_vdc`：对余下 `≤ O(q V / L')` 个近频 `r`，配合 `Ico ↔ Ioc` 端点调整调用 `vanDerCorput_second_deriv`（`VanDerCorputPart1.lean:959`，`c = 4`）得单频界 `O(L' / √V)`，乘近频个数得 `O(q √V)`。
+- **分支 C（`V > L'`）**：
+  - *已证直接复用* `norm_sum_Ico_le_two_sum_level_bound`（`IntervalPermAndDyadic.lean:1093`）与 `dyadicNodes_level_card_le`（`:1027`），取 `k = Nat.clog 2 (2 * L')` 使 `Ico L' (2*L') ⊆ range (2^k)`（注：此处需要微调 `IntervalPermAndDyadic` 的节点或将 `[L', 2L')` 内的所有 `I ⊆ Ico L' (2*L')` 视为 `range (2^k)` 子区间，`dyadicNodes k a b` 同样适用且每层 `j` 至多 2 个节点，整个 `Ico 0 (2^k)` 在第 `j` 层的节点总数为 `2^{k-j}` 互不相交）。
+  - *待封装* `mod_q_dyadic_level_parseval`：对任意固定层 `j ≤ k`，利用有限群 `ZMod q` 正交性对所有与 `[L', 2L')` 相交的不交节点 `I_h` 求和，因总点数 `≤ L' ≤ q` 故每剩余类重数 `≤ 2`，得 `∑_{r ∈ Ico 1 q} ∑_{node h at level j} ‖∑_{ℓ ∈ I_h} ℓ^{it} e(rℓ/q)‖² ≤ 2 * q * L'`；对 `r ∈ Ico 1 q` 用 Cauchy-Schwarz 得层和 `≤ √2 * q * √L'`，再对 `j ≤ k = O(log(2L'))` 求和。
+
+### Layer 4（`Glue-4`）：平方求和与 `MAXLSZeroHyp` 指数闭环（~80 行）
+- **依赖（已证）**：`slope_maxls_full_rhs_iff`（`OneEighthExponents.lean:374`）、`slope_maxls_general_delta_iff`（`:387`）、`log_pow_le_rpow`（`OneEighthBlueprint.lean:628`）、`MAXLSZeroHyp`（`OneEighthInterface.lean:130`）。
+- **待封装胶水引理**：
+  1. `slope_maxls_shell_sum_le`：对 `q ∈ Ioc (Q/2) Q`（`≤ Q/2` 个模）将 Layer 2–3 单模界平方相加，利用 `|t| ≤ C * Q^{2ε}` 吸收 `√min(V, L') ≤ C' * Q^ε` 与 `log(2q)^C`（`log_pow_le_rpow`），得 `maxlsZeroShellEnergy α β A B Q t ≤ C * Q^{2a + 2 + O(ε)}`。
+  2. `slope_block_instantiates_MAXLSZeroHyp`：在 `a < 5/6 - 8η₀/3`（含 `δ_S = 1/4 + 8η₀`、`ρ = max(1, Q²/X_λ) ≥ Q^{1-a}`）时，由 `slope_maxls_full_rhs_iff` 验证 `2a + 2 + O(ε) ≤ (1 - a)/2 + (1 + a) + (2 - δ_S) + 4η₀ + ε`，从而证明 `MAXLSZeroHyp` 成立并闭合斜率块 `a < 5/6 - 8η₀/3` 的 `OneEighthHybridLeaf` 第 2 析取支。
+
+---
+
+## 3. 工程落地建议（交 M5-LeanAudit）

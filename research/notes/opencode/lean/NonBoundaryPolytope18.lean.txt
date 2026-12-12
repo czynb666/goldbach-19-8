@@ -1,0 +1,437 @@
+import Mathlib
+
+/-!
+# Non-Boundary (II) Block Polytope Theorems at delta_M = 1/8 (`B2a-nonboundary-map.md:19-69`)
+
+Machine-checked polyhedral inequalities, criterion dominance, closed-form lower bound `x_low(k, eta_0)`,
+threshold equivalence `ell_thresh(x, k, eta_0)`, and counterexample witnesses for non-boundary `(II)`
+blocks (`1/16 < v < 1/12`, `0 <= k <= 1/4`, `0 <= eta_0 < 1/32`):
+1. `nonboundary_auto_D_gt_D0`: automatic `sigma > 1 - 4*v` (`D > D_0`) from `sigma + ell >= 3/2 - 2*v`,
+   `0 <= ell < 5/8`, `1/16 < v < 1/12` (`B2a-nonboundary-map.md:20`).
+2. `nonboundary_auto_k_lt_k0`: automatic `k < 1/2 - 2*v` with margin `> 1/12` (`B12-G` `(N1)(N2)`)
+   on `v < 1/12, 0 <= k <= 1/4` (`B2a-nonboundary-map.md:21`).
+3. `nonboundary_C4_C5_x_low`: exact closed-form `xLow k eta_0`, unconditional `C4` on `x < 19/10`,
+   exact equivalence `(c4Cond v c5Cond) <-> x < xLow k eta_0`, top-shell `k = 1/4` identity
+   `xLow (1/4) eta_0 = 2 - 8*eta_0/5`, intermediate `k >= 1/16 + 2*eta_0` `C5` bound, bottom-edge
+   `ellThresh (xLow k 0) k 0 = 1/2`, and explicit `README.md:39` counterexample witnesses.
+-/
+
+namespace BCleafOneEighth
+
+/-! ## 1. Automatic D > D_0 and k < k_0 = 1/2 - 2*v (`B2a-nonboundary-map.md:20-21`) -/
+
+/-- Non-boundary `(II)` polytope constraint `sigma + ell >= 3/2 - 2*v` together with
+`1/16 < v < 1/12` and `0 <= ell < 5/8` automatically forces `sigma > 1 - 4*v` (`D > D_0`, `[LP1]`). -/
+theorem nonboundary_auto_D_gt_D0 {v σ ℓ : ℝ}
+    (hv_lo : 1 / 16 < v) (_hv_hi : v < 1 / 12) (_hℓ_lo : 0 ≤ ℓ) (hℓ_hi : ℓ < 5 / 8)
+    (hσℓ : 3 / 2 - 2 * v ≤ σ + ℓ) :
+    1 - 4 * v < σ ∧ 0 < 2 * v + 1 / 2 - ℓ := by
+  exact ⟨by linarith, by linarith⟩
+
+/-- Closed-polytope `[LP1]` minimum `min(sigma - (1 - 4*v)) >= 0`, attained at `v = 1/16, ell = 5/8`. -/
+theorem nonboundary_auto_D_ge_D0_closed {v σ ℓ : ℝ}
+    (hv_lo : 1 / 16 ≤ v) (hℓ_hi : ℓ ≤ 5 / 8) (hσℓ : 3 / 2 - 2 * v ≤ σ + ℓ) :
+    0 ≤ σ - (1 - 4 * v) := by
+  linarith
+
+/-- Non-boundary `(II)` shell condition `0 <= k <= 1/4` and `v < 1/12` automatically forces
+`k < 1/2 - 2*v` (`B12-G` `(N1)(N2)`) with strict margin `> 1/12` (`[LP2]`). -/
+theorem nonboundary_auto_k_lt_k0 {v k : ℝ}
+    (hv : v < 1 / 12) (_hk0 : 0 ≤ k) (hk : k ≤ 1 / 4) :
+    k < 1 / 2 - 2 * v ∧ 1 / 12 < (1 / 2 - 2 * v) - k := by
+  exact ⟨by linarith, by linarith⟩
+
+/-- Closed-polytope `[LP2]` optimum `max(k - (1/2 - 2*v)) <= -1/12`, attained at `k = 1/4, v = 1/12`. -/
+theorem nonboundary_auto_k_le_k0_closed {v k : ℝ}
+    (hv : v ≤ 1 / 12) (hk : k ≤ 1 / 4) :
+    k - (1 / 2 - 2 * v) ≤ -(1 / 12 : ℝ) := by
+  linarith
+
+/-! ## 2. Exact C1..C5 Condition Evaluators and Closed-Form x_low(k, eta_0)
+(`B2a-nonboundary-map.md:30-69`, `nonboundary_polytope.py:234-304`) -/
+
+/-- `(C1)` full-circle `X^3` criterion `3*x < 19/4` (`x < 19/12`). -/
+def c1Cond (x : ℝ) : Prop :=
+  3 * x < 19 / 4
+
+/-- Shared `L^2` minimum `min(x, (1 - k) + max(x - 1, 1 - k) + 4*eta_0)` in `(C2)` and `(C4)`. -/
+noncomputable def l2Min (x k η₀ : ℝ) : ℝ :=
+  min x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀)
+
+/-- `(C2)` physical Type I criterion for smoothness exponent `ell_*`. -/
+noncomputable def c2Cond (x k ℓs η₀ : ℝ) : Prop :=
+  2 * max (x - ℓs) (max 1 (x - 1 + k)) + l2Min x k η₀ < 19 / 4
+
+/-- `(C4)` unconditional branch `2.5 * x < 19/4` (`x < 19/10`). -/
+def c4Uncond (x : ℝ) : Prop :=
+  (5 / 2 : ℝ) * x < 19 / 4
+
+/-- `(C4)` GRH branch `(3/2)*x + l2Min x k eta_0 < 19/4`. -/
+noncomputable def c4Grh (x k η₀ : ℝ) : Prop :=
+  (3 / 2 : ℝ) * x + l2Min x k η₀ < 19 / 4
+
+/-- Combined `(C4)` criterion (`c4Uncond x \/ c4Grh x k eta_0`). -/
+noncomputable def c4Cond (x k η₀ : ℝ) : Prop :=
+  c4Uncond x ∨ c4Grh x k η₀
+
+/-- `(C5)` short-product physical Fourier grid criterion (`vaughan-max-interval.md` (4)). -/
+noncomputable def c5Cond (x k η₀ : ℝ) : Prop :=
+  x + 3 * (1 - k) + 2 * max (x - 2 + k) 0 + 8 * η₀ < 19 / 4
+
+/-- GRH branch threshold `x_{C4,grh}(k, eta_0)` (`B2a-nonboundary-map.md:54`). -/
+noncomputable def xC4Grh (k η₀ : ℝ) : ℝ :=
+  if k ≤ 1 / 14 + 8 / 7 * η₀ then 11 / 6 + 4 / 3 * k - 8 / 3 * η₀
+  else (19 + 4 * k) / 10 - 8 / 5 * η₀
+
+/-- Full `(C4)` threshold `x_{C4}(k, eta_0) = max(19/10, x_{C4,grh}(k, eta_0))`. -/
+noncomputable def xC4 (k η₀ : ℝ) : ℝ :=
+  max (19 / 10) (xC4Grh k η₀)
+
+/-- Full `(C5)` threshold `x_{C5}(k, eta_0)` (`B2a-nonboundary-map.md:55`). -/
+noncomputable def xC5 (k η₀ : ℝ) : ℝ :=
+  if k ≤ 1 / 16 + 2 * η₀ then 7 / 4 + 3 * k - 8 * η₀
+  else (23 + 4 * k) / 12 - 8 / 3 * η₀
+
+/-- Closed-form `ell_*`-independent paid upper bound `x_low(k, eta_0) = max(x_{C4}, x_{C5})`
+(`B2a-nonboundary-map.md:53-55`). -/
+noncomputable def xLow (k η₀ : ℝ) : ℝ :=
+  max (xC4 k η₀) (xC5 k η₀)
+
+/-- `xC4Grh` equals `min` of its two linear branches everywhere. -/
+theorem xC4Grh_eq_min (k η₀ : ℝ) :
+    xC4Grh k η₀ = min (11 / 6 + 4 / 3 * k - 8 / 3 * η₀) ((19 + 4 * k) / 10 - 8 / 5 * η₀) := by
+  unfold xC4Grh
+  split_ifs with h
+  · exact (min_eq_left (by linarith)).symm
+  · exact (min_eq_right (by linarith)).symm
+
+/-- `xC5` equals `min` of its two linear branches everywhere. -/
+theorem xC5_eq_min (k η₀ : ℝ) :
+    xC5 k η₀ = min (7 / 4 + 3 * k - 8 * η₀) ((23 + 4 * k) / 12 - 8 / 3 * η₀) := by
+  unfold xC5
+  split_ifs with h
+  · exact (min_eq_left (by linarith)).symm
+  · exact (min_eq_right (by linarith)).symm
+
+/-- Unconditional `(C4)` equivalence `2.5 * x < 19/4 <-> x < 19/10`. -/
+theorem c4Uncond_iff (x : ℝ) : c4Uncond x ↔ x < 19 / 10 := by
+  unfold c4Uncond
+  constructor <;> intro h <;> linarith
+
+/-- Unconditional `(C4)` implies `c4Grh x k eta_0` for all `k, eta_0`. -/
+theorem c4Uncond_implies_c4Grh {x k η₀ : ℝ} (hx : x < 19 / 10) :
+    c4Uncond x ∧ c4Grh x k η₀ := by
+  have hc4u : c4Uncond x := (c4Uncond_iff x).mpr hx
+  have hle : l2Min x k η₀ ≤ x := min_le_left _ _
+  unfold c4Grh
+  exact ⟨hc4u, by linarith⟩
+
+/-- Exact equivalence `c4Grh x k eta_0 <-> x < xC4 k eta_0`. -/
+theorem c4Grh_iff_lt_xC4 (x k η₀ : ℝ) : c4Grh x k η₀ ↔ x < xC4 k η₀ := by
+  unfold c4Grh l2Min xC4
+  rw [xC4Grh_eq_min]
+  constructor
+  · intro h
+    rcases le_total x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀) with hmin | hmin
+    · rw [min_eq_left hmin] at h
+      exact lt_of_lt_of_le (by linarith : x < 19 / 10) (le_max_left _ _)
+    · rw [min_eq_right hmin] at h
+      rcases le_total (x - 1) (1 - k) with hm | hm
+      · rw [max_eq_right hm] at h
+        exact lt_of_lt_of_le (lt_min (by linarith) (by linarith)) (le_max_right _ _)
+      · rw [max_eq_left hm] at h
+        exact lt_of_lt_of_le (lt_min (by linarith) (by linarith)) (le_max_right _ _)
+  · intro h
+    rcases lt_max_iff.mp h with h1 | h2
+    · have hle : min x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀) ≤ x := min_le_left _ _
+      linarith
+    · have h2' := lt_min_iff.mp h2
+      have hmax : max (x - 1) (1 - k) < 19 / 4 - (3 / 2 : ℝ) * x - (1 - k) - 4 * η₀ :=
+        max_lt (by linarith) (by linarith)
+      have hle : min x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀) ≤
+          (1 - k) + max (x - 1) (1 - k) + 4 * η₀ := min_le_right _ _
+      linarith
+
+/-- Exact equivalence `c4Cond x k eta_0 <-> x < xC4 k eta_0`. -/
+theorem c4Cond_iff_lt_xC4 (x k η₀ : ℝ) : c4Cond x k η₀ ↔ x < xC4 k η₀ := by
+  unfold c4Cond
+  constructor
+  · rintro (h | h)
+    · exact (c4Grh_iff_lt_xC4 x k η₀).mp (c4Uncond_implies_c4Grh ((c4Uncond_iff x).mp h)).2
+    · exact (c4Grh_iff_lt_xC4 x k η₀).mp h
+  · intro h
+    exact Or.inr ((c4Grh_iff_lt_xC4 x k η₀).mpr h)
+
+/-- Exact equivalence `c5Cond x k eta_0 <-> x < xC5 k eta_0`. -/
+theorem c5Cond_iff_lt_xC5 (x k η₀ : ℝ) : c5Cond x k η₀ ↔ x < xC5 k η₀ := by
+  unfold c5Cond
+  rw [xC5_eq_min]
+  constructor
+  · intro h
+    rcases le_total (x - 2 + k) 0 with hm | hm
+    · rw [max_eq_right hm] at h
+      exact lt_min (by linarith) (by linarith)
+    · rw [max_eq_left hm] at h
+      exact lt_min (by linarith) (by linarith)
+  · intro h
+    have h' := lt_min_iff.mp h
+    rcases le_total (x - 2 + k) 0 with hm | hm
+    · rw [max_eq_right hm]
+      linarith
+    · rw [max_eq_left hm]
+      linarith
+
+/-- **Main `(C4)/(C5)` Covering Equivalence Theorem (`B2a-nonboundary-map.md:53-55`)**:
+`C4` or `C5` pays `(x, k, eta_0)` iff `x < xLow k eta_0`. Moreover `19/10 <= xLow k eta_0`,
+so `x < 19/10` gives unconditional `C4`; at `k = 1/4` (`0 <= eta_0 < 1/32`) `xLow (1/4) eta_0 = 2 - 8*eta_0/5`,
+and on `k >= 1/16 + 2*eta_0` `x < (23 + 4*k)/12 - 8*eta_0/3` implies `C5`. -/
+theorem nonboundary_C4_C5_x_low (x k η₀ : ℝ) :
+    ((c4Cond x k η₀ ∨ c5Cond x k η₀) ↔ x < xLow k η₀) ∧
+      (19 / 10 ≤ xLow k η₀) ∧
+      (x < 19 / 10 → c4Uncond x) := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold xLow
+    rw [c4Cond_iff_lt_xC4, c5Cond_iff_lt_xC5, lt_max_iff]
+  · unfold xLow xC4
+    exact le_trans (le_max_left _ _) (le_max_left _ _)
+  · intro hx
+    exact (c4Uncond_iff x).mpr hx
+
+/-- Exact top-shell formula `xLow (1/4) eta_0 = 2 - 8*eta_0/5` and covering at `k = 1/4`
+(`B2a-nonboundary-map.md:58`). -/
+theorem nonboundary_top_shell_xLow {x η₀ : ℝ} (hη0 : 0 ≤ η₀) (hη_hi : η₀ < 1 / 32) :
+    xLow (1 / 4) η₀ = 2 - 8 / 5 * η₀ ∧
+      (x < 2 - 8 / 5 * η₀ → c4Grh x (1 / 4) η₀) := by
+  have hx4 : xC4 (1 / 4) η₀ = 2 - 8 / 5 * η₀ := by
+    unfold xC4 xC4Grh
+    split_ifs with h
+    · exfalso
+      linarith
+    · have h1 : (19 + 4 * (1 / 4 : ℝ)) / 10 - 8 / 5 * η₀ = 2 - 8 / 5 * η₀ := by ring
+      rw [h1]
+      exact max_eq_right (by linarith)
+  have hx5 : xC5 (1 / 4) η₀ ≤ 2 - 8 / 5 * η₀ := by
+    rw [xC5_eq_min]
+    exact le_trans (min_le_right _ _) (by linarith)
+  have hlow : xLow (1 / 4) η₀ = 2 - 8 / 5 * η₀ := by
+    unfold xLow
+    rw [hx4]
+    exact max_eq_left hx5
+  refine ⟨hlow, fun hx => ?_⟩
+  exact (c4Grh_iff_lt_xC4 x (1 / 4) η₀).mpr (by linarith)
+
+/-- On `k >= 1/16 + 2*eta_0`, `C5` covers all `x < (23 + 4*k)/12 - 8*eta_0/3`
+(`PRELIM-AUDIT.md:21`, `B2a-nonboundary-map.md:55`), and for all `k >= 1/16, eta_0 >= 0`,
+`xLow k eta_0 >= max (19/10) (31/16 - 8*eta_0)`. -/
+theorem nonboundary_C5_of_ge_sixteenth {x k η₀ : ℝ}
+    (hk_hi : 1 / 16 + 2 * η₀ ≤ k) (hx : x < (23 + 4 * k) / 12 - 8 / 3 * η₀) :
+    c5Cond x k η₀ ∧ (23 + 4 * k) / 12 - 8 / 3 * η₀ ≤ xLow k η₀ := by
+  have h5 : xC5 k η₀ = (23 + 4 * k) / 12 - 8 / 3 * η₀ := by
+    rw [xC5_eq_min]
+    exact min_eq_right (by linarith)
+  have hc5 : c5Cond x k η₀ := (c5Cond_iff_lt_xC5 x k η₀).mpr (by linarith)
+  have hle : (23 + 4 * k) / 12 - 8 / 3 * η₀ ≤ xLow k η₀ := by
+    unfold xLow
+    rw [← h5]
+    exact le_max_right _ _
+  exact ⟨hc5, hle⟩
+
+/-- On `k >= 1/16` (`eta_0 >= 0`), `xLow k eta_0 >= max(19/10, 31/16 - 8*eta_0)`,
+covering all `x < max(19/10, 31/16 - 8*eta_0)`. -/
+theorem nonboundary_ge_sixteenth_lower_envelope {x k η₀ : ℝ}
+    (hk : 1 / 16 ≤ k) (hη0 : 0 ≤ η₀) (hx : x < max (19 / 10) (31 / 16 - 8 * η₀)) :
+    max (19 / 10) (31 / 16 - 8 * η₀) ≤ xLow k η₀ ∧ (c4Cond x k η₀ ∨ c5Cond x k η₀) := by
+  have hx5 : 31 / 16 - 8 * η₀ ≤ xC5 k η₀ := by
+    rw [xC5_eq_min]
+    exact le_min (by linarith) (by linarith)
+  have hle : max (19 / 10) (31 / 16 - 8 * η₀) ≤ xLow k η₀ := by
+    refine max_le ?_ ?_
+    · exact (nonboundary_C4_C5_x_low x k η₀).2.1
+    · exact le_trans hx5 (by unfold xLow; exact le_max_right _ _)
+  exact ⟨hle, ((nonboundary_C4_C5_x_low x k η₀).1).mpr (lt_of_lt_of_le hx hle)⟩
+
+/-- Boundary sharpness at `k = 1/16, eta_0 = 0, x = 1.95`: `x < 2 - 8*0/5` holds,
+yet BOTH `c4Grh` and `c5Cond` fail because `xLow (1/16) 0 = 31/16 < 39/20`
+(showing `2 - 8*eta_0/5` is attained at `k = 1/4`, not across all `k >= 1/16`). -/
+theorem nonboundary_sixteenth_not_two_witness :
+    xLow (1 / 16) 0 = 31 / 16 ∧
+      (39 / 20 : ℝ) < 2 - 8 / 5 * (0 : ℝ) ∧
+      ¬ c4Grh (39 / 20) (1 / 16) 0 ∧
+      ¬ c5Cond (39 / 20) (1 / 16) 0 := by
+  have hx4 : xC4 (1 / 16) 0 = 23 / 12 := by
+    unfold xC4
+    rw [xC4Grh_eq_min]
+    have hm : min (11 / 6 + 4 / 3 * (1 / 16 : ℝ) - 8 / 3 * 0)
+        ((19 + 4 * (1 / 16 : ℝ)) / 10 - 8 / 5 * 0) = 23 / 12 := by
+      norm_num
+    rw [hm]
+    norm_num
+  have hx5 : xC5 (1 / 16) 0 = 31 / 16 := by
+    rw [xC5_eq_min]
+    norm_num
+  have hlow : xLow (1 / 16) 0 = 31 / 16 := by
+    unfold xLow
+    rw [hx4, hx5]
+    norm_num
+  refine ⟨hlow, by norm_num, ?_, ?_⟩
+  · rw [c4Grh_iff_lt_xC4, hx4]
+    norm_num
+  · rw [c5Cond_iff_lt_xC5, hx5]
+    norm_num
+
+/-! ## 3. Exact ell_thresh Equivalence and README:39 Counterexamples (`B2a-nonboundary-map.md:47-69`) -/
+
+/-- Exact threshold function `ell_thresh(x, k, eta_0)` on `x >= x_low(k, eta_0)`
+(`B2a-nonboundary-map.md:61-65`). -/
+noncomputable def ellThresh (x k η₀ : ℝ) : ℝ :=
+  if k ≤ 4 * η₀ ∨ x ≤ 2 - 2 * k + 4 * η₀ then 3 * x / 2 - 19 / 8
+  else if x ≤ 2 - k then x - k - 11 / 8 + 2 * η₀
+  else 3 * x / 2 - k / 2 - 19 / 8 + 2 * η₀
+
+/-- On `19/10 <= x`, `k <= 1/4`, `ell_* <= 5/8`, `(C2)` is exactly equivalent to
+`ell_* > ellThresh x k eta_0` (`B2a-nonboundary-map.md:60-65`). -/
+theorem c2Cond_iff_ellThresh_lt {x k ℓs η₀ : ℝ}
+    (hx : 19 / 10 ≤ x) (hk : k ≤ 1 / 4) (hℓ : ℓs ≤ 5 / 8) :
+    c2Cond x k ℓs η₀ ↔ ellThresh x k η₀ < ℓs := by
+  unfold c2Cond l2Min ellThresh
+  have hm1 : max (1 : ℝ) (x - 1 + k) ≤ x - ℓs := max_le (by linarith) (by linarith)
+  rw [max_eq_left hm1]
+  split_ifs with h1 h2
+  · have hmin : min x ((1 - k) + max (x - 1) (1 - k) + 4 * η₀) = x := by
+      refine min_eq_left ?_
+      rcases h1 with hkη | hx2
+      · have hm : x - 1 ≤ max (x - 1) (1 - k) := le_max_left _ _
+        linarith
+      · have hm : 1 - k ≤ max (x - 1) (1 - k) := le_max_right _ _
+        linarith
+    rw [hmin]
+    constructor <;> intro h <;> linarith
+  · have hkη : 4 * η₀ < k := lt_of_not_ge (fun h => h1 (Or.inl h))
+    have hx2 : 2 - 2 * k + 4 * η₀ < x := lt_of_not_ge (fun h => h1 (Or.inr h))
+    have hmax : max (x - 1) (1 - k) = 1 - k := max_eq_right (by linarith)
+    rw [hmax]
+    have hmin : min x ((1 - k) + (1 - k) + 4 * η₀) = (1 - k) + (1 - k) + 4 * η₀ :=
+      min_eq_right (by linarith)
+    rw [hmin]
+    constructor <;> intro h <;> linarith
+  · have hkη : 4 * η₀ < k := lt_of_not_ge (fun h => h1 (Or.inl h))
+    have hx3 : 2 - k < x := lt_of_not_ge h2
+    have hmax : max (x - 1) (1 - k) = x - 1 := max_eq_left (by linarith)
+    rw [hmax]
+    have hmin : min x ((1 - k) + (x - 1) + 4 * η₀) = (1 - k) + (x - 1) + 4 * η₀ :=
+      min_eq_right (by linarith)
+    rw [hmin]
+    constructor <;> intro h <;> linarith
+
+/-- Along the `eta_0 = 0` bottom edge `k in [1/16, 1/4]`, `ellThresh (xLow k 0) k 0 = 1/2`
+identically (`B2a-nonboundary-map.md:69`). -/
+theorem ellThresh_bottom_edge_eq_half {k : ℝ} (hk_lo : 1 / 16 ≤ k) (hk_hi : k ≤ 1 / 4) :
+    xLow k 0 = (23 + 4 * k) / 12 ∧ ellThresh (xLow k 0) k 0 = 1 / 2 := by
+  have hx4 : xC4 k 0 ≤ (23 + 4 * k) / 12 := by
+    unfold xC4
+    rw [xC4Grh_eq_min]
+    refine max_le (by linarith) ?_
+    by_cases h : k ≤ 1 / 14
+    · exact le_trans (min_le_left _ _) (by linarith)
+    · exact le_trans (min_le_right _ _) (by linarith)
+  have hx5 : xC5 k 0 = (23 + 4 * k) / 12 := by
+    rw [xC5_eq_min, min_eq_right (by linarith)]
+    ring
+  have hlow : xLow k 0 = (23 + 4 * k) / 12 := by
+    unfold xLow
+    rw [hx5]
+    exact max_eq_right hx4
+  have hell : ellThresh ((23 + 4 * k) / 12) k 0 = 1 / 2 := by
+    unfold ellThresh
+    split_ifs with h1 h2
+    · rcases h1 with h1a | h1b
+      · exfalso; linarith
+      · exfalso; linarith
+    · have hk16 : k = 1 / 16 := by linarith
+      subst hk16
+      norm_num
+    · ring
+  exact ⟨hlow, by rw [hlow]; exact hell⟩
+
+/-- **Explicit Counterexample 1 (`B2a-nonboundary-map.md:48`, `PRELIM-AUDIT.md:26`)**:
+At `v = 3/40 = 0.075`, `k = 1/50 = 0.02`, `sigma = 27/20 = 1.35`, `ell = 1/100 = 0.01`,
+`m_1 = m_2 = 59/200 = 0.295`, `n_1 = n_2 = 0` (`x = 39/20 = 1.95 < 2 - 2*k = 1.96`),
+the point lies inside the non-boundary 8D polytope, yet BOTH `(C1)` and `(C2)` fail
+(as well as `(C4)` and `(C5)`), for every `eta_0 >= 0`. -/
+theorem readme_counterexample_k_one_fiftieth {η₀ : ℝ} (hη : 0 ≤ η₀) :
+    let v : ℝ := 3 / 40
+    let k : ℝ := 1 / 50
+    let σ : ℝ := 27 / 20
+    let ℓ : ℝ := 1 / 100
+    let m₁ : ℝ := 59 / 200
+    let m₂ : ℝ := 59 / 200
+    let x : ℝ := σ + ℓ + m₁ + m₂
+    (1 / 16 < v ∧ v < 1 / 12 ∧ 0 ≤ k ∧ k ≤ 1 / 4 ∧
+        σ ≤ 3 / 2 - 2 * v ∧ 3 / 2 - 2 * v ≤ σ + ℓ ∧ 0 ≤ ℓ ∧ ℓ < 5 / 8 ∧
+        m₁ ≤ 1 / 4 + v ∧ m₂ ≤ 1 / 4 + v ∧ x = 39 / 20 ∧ x < 2 - 2 * k) ∧
+      (¬ c1Cond x ∧ ¬ c2Cond x k ℓ η₀ ∧ ¬ c4Cond x k η₀ ∧ ¬ c5Cond x k η₀) := by
+  intro v k σ ℓ m₁ m₂ x
+  have hx : x = 39 / 20 := by
+    dsimp [x, σ, ℓ, m₁, m₂]
+    norm_num
+  refine ⟨?_, ?_⟩
+  · dsimp [v, k, σ, ℓ, m₁, m₂, x]
+    norm_num
+  · refine ⟨?_, ?_, ?_, ?_⟩
+    · unfold c1Cond
+      rw [hx]
+      norm_num
+    · unfold c2Cond l2Min
+      rw [hx]
+      have hm1 : max ((39 / 20 : ℝ) - 1 / 100) (max (1 : ℝ) (39 / 20 - 1 + 1 / 50)) = 97 / 50 := by
+        norm_num
+      have hm2 : min (39 / 20 : ℝ) ((1 - 1 / 50) + max ((39 / 20 : ℝ) - 1) (1 - 1 / 50) + 4 * η₀) =
+          39 / 20 := by
+        have hmax : max ((39 / 20 : ℝ) - 1) (1 - 1 / 50 : ℝ) = 49 / 50 := by norm_num
+        rw [hmax]
+        exact min_eq_left (by linarith)
+      dsimp [k, ℓ]
+      rw [hm1, hm2]
+      norm_num
+    · rw [c4Cond_iff_lt_xC4, hx]
+      have hx4 : xC4 (1 / 50) η₀ = 19 / 10 := by
+        unfold xC4
+        rw [xC4Grh_eq_min]
+        have hm : min (11 / 6 + 4 / 3 * (1 / 50 : ℝ) - 8 / 3 * η₀)
+            ((19 + 4 * (1 / 50 : ℝ)) / 10 - 8 / 5 * η₀) ≤ 19 / 10 :=
+          le_trans (min_le_left _ _) (by linarith)
+        exact max_eq_left hm
+      dsimp [k]
+      rw [hx4]
+      norm_num
+    · rw [c5Cond_iff_lt_xC5, hx]
+      have hx5 : xC5 (1 / 50) η₀ ≤ 19 / 10 := by
+        rw [xC5_eq_min]
+        exact le_trans (min_le_left _ _) (by linarith)
+      dsimp [k]
+      linarith
+
+/-- **Explicit Counterexample 2 (`B2a-nonboundary-map.md:49`)**:
+At `k = 1/10, x = 1.59 = 159/100 < 2 - 2*k = 1.80`, both `(C1)` and `(C2)` at `ell = 0` fail
+(even for `eta_0 = 0`), while unconditional `(C4)` pays it (`1.59 < 1.90`). -/
+theorem readme_counterexample_near_c1_paid_by_c4 {η₀ : ℝ} (hη : 0 ≤ η₀) :
+    let k : ℝ := 1 / 10
+    let x : ℝ := 159 / 100
+    (x < 2 - 2 * k) ∧ ¬ c1Cond x ∧ ¬ c2Cond x k 0 η₀ ∧ c4Uncond x := by
+  intro k x
+  refine ⟨by norm_num, ?_, ?_, ?_⟩
+  · unfold c1Cond; norm_num
+  · unfold c2Cond l2Min
+    have hm1 : max ((159 / 100 : ℝ) - 0) (max (1 : ℝ) (159 / 100 - 1 + 1 / 10)) = 159 / 100 := by
+      norm_num
+    have hm2 : min (159 / 100 : ℝ) ((1 - 1 / 10) + max ((159 / 100 : ℝ) - 1) (1 - 1 / 10) + 4 * η₀) =
+        159 / 100 := by
+      have hmax : max ((159 / 100 : ℝ) - 1) (1 - 1 / 10 : ℝ) = 9 / 10 := by norm_num
+      rw [hmax]
+      exact min_eq_left (by linarith)
+    dsimp [k, x]
+    rw [hm1, hm2]
+    norm_num
+  · unfold c4Uncond; norm_num
+
+end BCleafOneEighth

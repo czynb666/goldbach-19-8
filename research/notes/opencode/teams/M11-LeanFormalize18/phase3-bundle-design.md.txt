@@ -1,0 +1,73 @@
+# Phase 3 打包与精简路线：`OneEighthBundle` 结构设计（`< 128 KiB` 守卫兼容）
+
+维护者：`M11-LeanFormalize18` · 更新：
+对齐依据：`build-check:147-215`、`targets/M11-LeanFormalize18.md`、`refs/m11-lean18-dependency-map.md`
+
+---
+
+## 1. 现状体积审计与硬约束（`【实测】`）
+
+| 所属线 | 模块路径 | 实测字节数 | `< 128 KiB` 占比 | 非 `Mathlib` 导入 | 当前状态 |
+|---|---|---|---|---|---|
+| `M5` | `lean/UnitCenteringParseval.lean` | `24,146 B` | 18.4% | 无 | **闭合** (`dc38`/`6675`) |
+| `M5` | `lean/TopUnitCentering.lean` | `18,244 B` | 13.9% | `Conjectures.Goldbach.AlpogeWangRamanujanSumDivisorPhaseIdentity`（`.olean=YES`） | **闭合** (`00d3`) |
+| `M5` | `lean/OneEighthInterface.lean` | `7,164 B` | 5.5% | 无 | **闭合** (`b77b`/`846c`) |
+| `M11` (`B11c`) | `lean/OneEighthExponents.lean` | `26,564 B` | 20.3% | 无 | **闭合** (`b214`) |
+| `M11` (`B11b`) | `lean/GramFrobeniusIC.lean` | `48,534 B` | 37.0% | 无 | **闭合** (`bf28`) |
+| `M11` (`B11a`) | `lean/IntervalPermAndDyadic.lean` | `63,340 B` | 48.3% | 无 | **闭合** (`[omitted]`) |
+| `M11` (Phase 2) | `lean/OneEighthAdapters.lean` | `11,696 B` | 8.9% | `New.Main`（`.olean=YES`） | **已闭合** (`[omitted]`, `rc=0`, `2s`, `7.48 GiB`, `guard OK`) |
+| `M1` (`B1a`) | `lean/CompositeGcdVariance.lean` | `10,573 B` | 8.1% | 无 | **闭合** (`9e68`) |
+| `M6` (`B6c`) | `lean/OneEighthBlueprint.lean` | `62,904 B` | 48.0% | 无 | **闭合** (`d887`/`213c`) |
+| **合计** | **9 个文件** | **`273,165 B` (`~266.8 KiB`)** | **单个均 <50%，总和 > 2.08× 128 KiB** | — | **9/9 全绿闭合** |
+
+### 关键结论
+1. **单文件原样直拼必拒**：`131,072 B`（128 KiB）是 `build-check:78` 硬红线；而 `M5 + M11 + M6 + M1` 全量合计约 `273 KiB`（远超单文件上限，但远低于结构化打包上限 `16 MiB`）。
+2. **`build-check:147-215` 结构化打包规则**：
+   - **入口文件**：`lean/OneEighthBundle.lean`（或目标 `gap.file`）；必须含至少 1 个 `theorem`（`require_theorem=true`）。
+   - **辅助目录**：全部子模块置于 `lean/OneEighthBundle/<Name>.lean`，命名满足 `lean/(?:[A-Z][A-Za-z0-9]*/)*[A-Z][A-Za-z0-9]*\.lean`（纯大驼峰字母数字，**禁下划线/连字符**），子目录深度 `≤ 3`，文件数 `2..128`，每文件 `1..131072 B`。
+   - **图拓扑判据**（`:196-214`）：导入图必须为 DAG（无环），且 `lean/OneEighthBundle/*.lean` 下**每个**子模块必须从入口 `OneEighthBundle` **传递可达**（`unreachable = ∅`）。
+
+---
+
+## 2. `OneEighthBundle` 结构化打包拓扑（`goldbach-work` / `submit-gap` 标准形态）
+
+### 2.1 目录与有向无环图（DAG）
+```text
+lean/
+  OneEighthBundle.lean                    (~8–15 KiB)  -- 入口文件：汇总引理 + 统一组装定理
+  OneEighthBundle/
+    Adapters.lean                         (~11 KiB)    -- <- OneEighthAdapters.lean（基础底座：ePhase/unitResidues/GRH/参数）
+    Interface.lean                        (~6 KiB)     -- <- OneEighthInterface.lean（import Adapters，删重定义）
+    Exponents.lean                        (~26 KiB)    -- <- OneEighthExponents.lean（import Adapters，桥接 actualIntervalE）
+    UnitCentering.lean                    (~23 KiB)    -- <- UnitCenteringParseval.lean（import Adapters，删重定义）
+    TopCentering.lean                     (~18 KiB)    -- <- TopUnitCentering.lean（import Adapters + AlpogeWangRamanujan...）
+    GramFrobenius.lean                    (~48 KiB)    -- <- GramFrobeniusIC.lean（纯 Mathlib 或 import Adapters）
+    IntervalDyadic.lean                   (~62 KiB)    -- <- IntervalPermAndDyadic.lean（import Adapters，删重复 unitResidues）
+    CompositeGcd.lean                     (~10 KiB)    -- <- CompositeGcdVariance.lean（import Adapters）
+    Blueprint.lean                        (~60 KiB)    -- <- OneEighthBlueprint.lean（import Interface, Exponents, TopCentering, GramFrobenius, Adapters）
+```
+- **分层导入 DAG**（0 环，每文件 `≤ 63 KiB < 50%` 上限，深度 = 1 ≤ 3）：
+  - **Layer 0**：`OneEighthBundle.Adapters`（`import Mathlib` + `import New.Main`）
+  - **Layer 1**：`Interface`、`Exponents`、`UnitCentering`、`TopCentering`、`GramFrobenius`、`IntervalDyadic`、`CompositeGcd`（各自只 `import Mathlib` + `OneEighthBundle.Adapters` + 必要外部 `.olean=YES` 模块）
+  - **Layer 2**：`OneEighthBundle.Blueprint`（`import` Layer 0–1 所需核心模块，接入 `fourth_moment_minkowski_reduction`、`ic_frobenius_three_way_bound`、`wp_ti_covers_eighth_add_eta` 等）
+  - **Layer 3（入口）**：`OneEighthBundle`（`import` 全 9 个子模块，保证 `unreachable = ∅`，并暴露总定理 `one_eighth_bundle_ready` / `gap.module`）
+
+### 2.2 去重与零冲突重构清单
+移入 `OneEighthBundle/` 时仅需清理以下 5 处因早先 `drafts/` 隔离而产生的重复定义：
+1. `ePhase` / `circlePhase` / `eChar` / `e` → 统一删去各子文件副本，改 `open BCleafOneEighthAdapters (ePhase ...)`；
+2. `unitResidues`（`UnitCenteringParseval` 与 `IntervalPermAndDyadic` 两处同名定义）与 `unitSet`（`TopUnitCentering`）→ 统一由 `OneEighthBundle.Adapters.unitResidues` 导出；
+3. `unitResidues_nonempty`（`UnitCenteringParseval:78`、`IntervalPermAndDyadic:38`）与 `unit_filter_nonempty`（`OneEighthInterface:112`）→ 统一复用 `Adapters.unitResidues_nonempty`；
+4. `actualIntervalE`（`OneEighthInterface:43`）与 `actualMaxlsE`（`OneEighthExponents:346`）→ 保留单定义并由 `Adapters.actualIntervalE_eq_min` 桥接至 `min` 凹形式；
+5. `log_pow_le_rpow`（`OneEighthBlueprint:628` 与 `blueprint_CTM:612`）→ 仅在 `Blueprint` 保留一份。
+
+---
+
+1. **轨道 A（`drafts/` 隔离单文件快速核验，严守 `≤ 128 KiB`）**：
+   - 因 `leancheck.py check` 在 `drafts/` 下运行单文件、不识别本地 `OneEighthBundle.*` 目录，测试期做**两步验证**：
+     - **A1（分模块各自闭合）**：保证 `OneEighthBundle/` 下每个拆分前的对应源模块均独立 `import Mathlib`（或已预编译 `.olean`）通过 `leancheck.py check` 与 `guard`；
+     - **A2（单文件核心热拼 `OneEighthCoreTest.lean`, 目标 `~85–110 KiB < 128 KiB`）**：若需在 `drafts/` 跑全链端到端编译检查，按以下减重表裁剪非必要辅助块即可压入 `128 KiB`：
+       - 删除冗余注释、长 docstring（`/-- ... -/`）与历史示例（约省 `18–25 KiB`）；
+       - `GramFrobenius`（`48 KiB`）合并 `fintype` / 非加权重复包装，只保留加权 `ic_frobenius_weighted_bound`、`ic_frobenius_three_way_bound`、`l3_shell_exponent_bound`（省 `~22 KiB`）；
+       - 保留全部核心定理声明与证明，即可把单文件测试芯控制在 `≤ 110 KiB`。
+2. **轨道 B（`goldbach-work` 分支终局结构化打包）**：
+   - 按 §2.1 建立 `lean/OneEighthBundle.lean` + `lean/OneEighthBundle/*.lean`（**无需压缩或删减任何辅助定理**，每文件仅 `7–63 KiB`，合计 `~273 KiB`）；

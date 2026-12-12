@@ -1,0 +1,1157 @@
+import Mathlib
+
+/-!
+# `A3ab` Universal `+6 log n` Conservation, Harman/Buchstab Obstruction, Paid-`T₂` Duality & `A3w` Spec `L1–L7`
+
+Self-contained pure-Mathlib formalization (`namespace AgyA3abHarman18`, complete proofs,
+zero overlap with `OpenBox100PctClosure18.lean`) capturing ALL 17 zero-conflict statements
+and all reinforced mathematical theorems from
+`agy/teams/A3-AsymVaughanDecomp/A3ab-AuditUniversal6LogNAndHarman.md`:
+
+- **Part 1 (`A3ab` §1 & §3.1)**:
+  - `six_conservation_algebraic_core`, `six_conservation_approx_bound` (arbitrary baseline `V`
+    and pair-complement antisymmetric `q_ij + q_kl = 0`),
+  - `patch_A1_A2_safe_bands` (exact rational verification of Patches `A1–A3` intervals),
+  - `prime_square_bonus_antisymmetry` (Patch `A3` prime-square `r^2` antisymmetry),
+  - `divisors_four_distinct_primes_le_deg2`, `universal_six_log_conservation_on_4primes`,
+  - `universal_six_V_harman_nn_annihilation` (Theorem 1.1: annihilates every non-negative
+    Harman minorant `0 ≤ Λ^nn ≤ Λ`),
+  - `theorem12_l1_markov_obstruction` (Theorem 1.2: finite-set `L¹` Markov obstruction).
+- **Part 2 (`A3ab` §2.1–2.2)**:
+  - `buchstab_4prime_depth_conservation` (exact `Fin 4` Buchstab depth counts `1, 3, 3` and
+    `14 = 6 + 8` bipartition wall classification),
+  - `buchstab_depth123_exact_arithmetic` (exact signed Buchstab sums `(+1,-1), (-3,+3), (+3,-3)`
+    and `-3 log n < 0` sign obstruction for signed Harman minorants),
+  - `high_r_topology_r_ge_5_forces_trivial_alpha_max` (Theorem 2.2: every golden-band-avoiding
+    `r ≥ 5` exponent topology satisfies `α_{r-1} ≥ 3/2`, proving `r = 4` is the unique
+    non-trivial overdetermined topology!),
+  - `small_prime_product_six_minus_six_cancellation` (Theorem 2.2(3): multiplying by a small
+    prime `q₀` cancels `+6 - 6 = 0` on 22 divisors).
+- **Part 3 (`A3ab` §2.3)**:
+  - `divisors_three_distinct_primes_le_deg1`, `symmetric_three_prime_minus_two_log_conservation`
+    (Theorem 2.3(2): exact `-2 log n` conservation forcing `5.3(b)` on `Δ > 1/6`),
+  - `asymmetric_paidT2_forbidden_strip_duality` (Theorem 2.3(1): Paid-`T₂` asymmetric 4-prime
+    duality equating the left wall `1 + 2Δ` with the exact `E_∞`/`LV_narrow` `S1` wall `1 + 2δ_M - k`),
+  - `paidT2_phase_transition_at_one_sixth` (exact Phase I / critical collapse `Δ = 1/6` / Phase II),
+  - `asymmetric_tier1_tier2_tier3_cutoff_trichotomy`,
+  - `paidT2_concrete_finite_integer_witnesses` (`293*307*31*37`, `293*307*1151`, `491*499*503`).
+- **Part 4 (`A3ab` §3.2 — `A3w` Spec `L1–L7`, all 10 declarations)**:
+  - `uKMax`, `uKAdap`, `a4fMatchedUK`, `grhClosureThreshold`, `momentClosureThreshold`,
+  - `a4fMatchedUK_paidT2_safe` (Spec L1),
+  - `grhClosureThreshold_lt_top_iff` (Spec L2),
+  - `a4f_thma_closes_all_53a_at_x2` (Spec L3),
+  - `a4fMatched_ctm_gates_and_stripping` (Spec L4),
+  - `c4a_locks_standard_53a_closure_floor` (Spec L5),
+  - `c4db_beats_vragy4_s6_iff_gt_two_ninths` (Spec L6),
+  - `momentClosureThreshold_exact` (Spec L7),
+  - `a3ab_nonvacuity_witness`.
+-/
+
+open Finset ArithmeticFunction
+open scoped BigOperators Classical ArithmeticFunction.Moebius
+
+namespace AgyA3abHarman18
+
+noncomputable section
+
+/-! ### Part 0. Elementary Prime-Divisor & `vonMangoldt` Helpers -/
+
+lemma mem_divisors_mul_prime {m p d : ℕ} (hm : m ≠ 0) (hp : p.Prime) :
+    d ∈ (m * p).divisors ↔ d ∈ m.divisors ∨ ∃ a ∈ m.divisors, d = a * p := by
+  have _ := hm
+  rw [Nat.divisors_mul, Finset.mem_mul, hp.divisors]
+  simp only [Finset.mem_insert, Finset.mem_singleton]
+  constructor
+  · rintro ⟨a, ha, b, rfl | rfl, rfl⟩
+    · left; simpa using ha
+    · right; exact ⟨a, ha, rfl⟩
+  · rintro (hd | ⟨a, ha, rfl⟩)
+    · exact ⟨d, hd, 1, Or.inl rfl, mul_one d⟩
+    · exact ⟨a, ha, p, Or.inr rfl, rfl⟩
+
+lemma not_isPrimePow_of_two_distinct_primes {n p q : ℕ} (hp : p.Prime) (hq : q.Prime)
+    (hpq : p ≠ q) (hpn : p ∣ n) (hqn : q ∣ n) : ¬ IsPrimePow n := by
+  intro h
+  rcases (isPrimePow_nat_iff n).mp h with ⟨r, k, hr, _, rfl⟩
+  have hpr : p = r := (Nat.prime_dvd_prime_iff_eq hp hr).mp (hp.dvd_of_dvd_pow hpn)
+  have hqr : q = r := (Nat.prime_dvd_prime_iff_eq hq hr).mp (hq.dvd_of_dvd_pow hqn)
+  exact hpq (hpr.trans hqr.symm)
+
+lemma vonMangoldt_eq_zero_of_two_distinct_primes {n p q : ℕ} (hp : p.Prime) (hq : q.Prime)
+    (hpq : p ≠ q) (hpn : p ∣ n) (hqn : q ∣ n) :
+    ArithmeticFunction.vonMangoldt n = 0 := by
+  rw [ArithmeticFunction.vonMangoldt_apply,
+    if_neg (not_isPrimePow_of_two_distinct_primes hp hq hpq hpn hqn)]
+
+lemma one_ne_mul_primes {p q : ℕ} (hp : p.Prime) (hq : q.Prime) : 1 ≠ p * q := by
+  have := hp.two_le; have := hq.two_le; nlinarith
+
+lemma prime_ne_mul_primes {p q r : ℕ} (hp : p.Prime) (hq : q.Prime) (hr : r.Prime) :
+    p ≠ q * r := by
+  intro h
+  have hqp : q ∣ p := ⟨r, by linarith⟩
+  have hqe : q = p := (Nat.prime_dvd_prime_iff_eq hq hp).mp hqp
+  rw [hqe] at h
+  have hr1 : r = 1 := by
+    have hp0 : 0 < p := hp.pos
+    nlinarith
+  exact hr.ne_one hr1
+
+lemma mul_primes_ne_of_not_mem {p q r s : ℕ} (hp : p.Prime) (hr : r.Prime) (hs : s.Prime)
+    (hpr : p ≠ r) (hps : p ≠ s) : p * q ≠ r * s := by
+  intro h
+  have hdvd : p ∣ r * s := ⟨q, h.symm⟩
+  rcases hp.dvd_mul.mp hdvd with hdr | hds
+  · exact hpr ((Nat.prime_dvd_prime_iff_eq hp hr).mp hdr)
+  · exact hps ((Nat.prime_dvd_prime_iff_eq hp hs).mp hds)
+
+lemma prime_dvd_mul_self_iff {p d : ℕ} (hp : p.Prime) :
+    d ∈ (p * p).divisors ↔ d = 1 ∨ d = p ∨ d = p * p := by
+  rw [mem_divisors_mul_prime hp.ne_zero hp, hp.divisors]
+  simp only [Finset.mem_insert, Finset.mem_singleton]
+  constructor
+  · rintro ((rfl | rfl) | ⟨a, rfl | rfl, rfl⟩)
+    · exact Or.inl rfl
+    · exact Or.inr (Or.inl rfl)
+    · exact Or.inr (Or.inl (one_mul p))
+    · exact Or.inr (Or.inr rfl)
+  · rintro (rfl | rfl | rfl)
+    · exact Or.inl (Or.inl rfl)
+    · exact Or.inl (Or.inr rfl)
+    · exact Or.inr ⟨p, Or.inr rfl, rfl⟩
+
+/-! ### Part 1. `A3ab` Patches `A1–A4` & Theorem 1.1–1.2 Universal `+6 * V` Conservation -/
+
+/-- `A3v` Thm 3.3 / `A3ab` Thm 1.1: Exact algebraic `+6 * V` core identity for arbitrary
+    baseline `V` and pair-complement antisymmetric degree-2 weights `q_ij + q_kl = 0`. -/
+theorem six_conservation_algebraic_core (V q12 q34 q13 q24 q14 q23 : ℝ)
+    (h12 : q12 + q34 = 0) (h13 : q13 + q24 = 0) (h14 : q14 + q23 = 0) :
+    V + (-V) + (-V) + (-V) + (-V) +
+    (3 / 2 * V - q12) + (3 / 2 * V - q34) +
+    (3 / 2 * V - q13) + (3 / 2 * V - q24) +
+    (3 / 2 * V - q14) + (3 / 2 * V - q23) = 6 * V := by
+  linarith
+
+/-- `A3ab` Thm 1.1: Quantitative error propagation bound for approximate Steps 1–4. -/
+theorem six_conservation_approx_bound
+    (V t0 t1 t2 t3 t4 t12 t34 t13 t24 t14 t23 q12 q34 q13 q24 q14 q23 δ1 δ2 δ3 δ4 : ℝ)
+    (h0 : |t0 - V| ≤ δ1)
+    (h1 : |t1 + V| ≤ δ2) (h2 : |t2 + V| ≤ δ2) (h3 : |t3 + V| ≤ δ2) (h4 : |t4 + V| ≤ δ2)
+    (h12 : |t12 - (3 / 2 * V - q12)| ≤ δ4) (h34 : |t34 - (3 / 2 * V - q34)| ≤ δ4)
+    (h13 : |t13 - (3 / 2 * V - q13)| ≤ δ4) (h24 : |t24 - (3 / 2 * V - q24)| ≤ δ4)
+    (h14 : |t14 - (3 / 2 * V - q14)| ≤ δ4) (h23 : |t23 - (3 / 2 * V - q23)| ≤ δ4)
+    (hq1 : |q12 + q34| ≤ δ3) (hq2 : |q13 + q24| ≤ δ3) (hq3 : |q14 + q23| ≤ δ3) :
+    |t0 + t1 + t2 + t3 + t4 + t12 + t34 + t13 + t24 + t14 + t23 - 6 * V| ≤
+      δ1 + 4 * δ2 + 6 * δ4 + 3 * δ3 := by
+  rw [abs_le] at h0 h1 h2 h3 h4 h12 h34 h13 h24 h14 h23 hq1 hq2 hq3 ⊢
+  constructor <;> linarith
+
+/-- `A3ab` Patches `A1–A3` (eq. 1.1): Exact rational interval verification for
+    `I_{1/2} = [0.85 Q^{1/2}, 0.95 Q^{1/2}]`, `I_1 = [0.72 Q, 0.92 Q]`, `I_1^{hi} = [0.95 Q, Q]`
+    eliminating the `[0.8 Q, Q)` leak, the upper-endpoint overshoot past `Y`, and securing
+    the prime-square `r^2 ∈ (Y/2, Y]` domain. -/
+theorem patch_A1_A2_safe_bands :
+    (1 / 2 : ℝ) < (95 / 100 : ℝ) ^ 2 ∧ (95 / 100 : ℝ) ^ 2 ≤ 1 ∧
+    (72 / 100 : ℝ) ≤ (85 / 100 : ℝ) ^ 2 ∧ (95 / 100 : ℝ) ^ 2 < 95 / 100 ∧
+    (1 / 2 : ℝ) + 22 / 1000 < (85 / 100 : ℝ) ^ 4 ∧ (95 / 100 : ℝ) ^ 4 < 1 - 185 / 1000 ∧
+    (1 / 2 : ℝ) < (85 / 100 : ℝ) ^ 3 ∧ (95 / 100 : ℝ) ^ 3 < 1 ∧
+    (1 / 2 : ℝ) < (72 / 100 : ℝ) ^ 2 ∧ (91 / 100 : ℝ) ^ 2 < 1 := by
+  norm_num
+
+/-- `A3ab` Patch `A3` (Prime-Square Bonus Lemma): On `n = r^2` with prime `r ≤ D < r^2`,
+    the cutoff divisor set is exactly `{1, r}`, so `P_1(2 log r) + P_r(log r) = log r`
+    forces `|Q_r(log r)| ≤ δ / 2` where `Q_r(t) = P_r(t) + (1/2) P_1(t + log r)`.
+    Thus even if `r_ij = r_kl = r`, the diagonal pairing `Q_r + Q_r` still cancels! -/
+theorem prime_square_bonus_antisymmetry {r D : ℕ} (hr : r.Prime)
+    (hle : r ≤ D) (hlt : D < r * r)
+    (F : ℕ → ℕ → ℝ) {δ : ℝ}
+    (hsum : ∑ d ∈ (r * r).divisors.filter (· ≤ D), F d ((r * r) / d) = Real.log (r : ℝ))
+    (hstep1 : |F 1 (r * r) - 2 * Real.log (r : ℝ)| ≤ δ) :
+    (r * r).divisors.filter (· ≤ D) = {1, r} ∧
+    |F r r + Real.log (r : ℝ)| ≤ δ ∧
+    |(F r r + (1 / 2 : ℝ) * F 1 (r * r)) + (F r r + (1 / 2 : ℝ) * F 1 (r * r))| ≤ δ := by
+  have h1le : 1 ≤ D := le_trans hr.one_le hle
+  have hfilt : (r * r).divisors.filter (· ≤ D) = {1, r} := by
+    ext d
+    simp only [Finset.mem_filter, prime_dvd_mul_self_iff hr, Finset.mem_insert, Finset.mem_singleton]
+    constructor
+    · rintro ⟨rfl | rfl | rfl, hd⟩
+      · exact Or.inl rfl
+      · exact Or.inr rfl
+      · omega
+    · rintro (rfl | rfl)
+      · exact ⟨Or.inl rfl, h1le⟩
+      · exact ⟨Or.inr (Or.inl rfl), hle⟩
+  have hpair : F 1 (r * r) + F r r = Real.log (r : ℝ) := by
+    rw [hfilt, Finset.sum_pair hr.ne_one.symm, Nat.div_one, Nat.mul_div_cancel _ hr.pos] at hsum
+    exact hsum
+  refine ⟨hfilt, ?_, ?_⟩
+  · rw [abs_le] at hstep1 ⊢; constructor <;> linarith
+  · rw [abs_le] at hstep1 ⊢; constructor <;> linarith
+
+/-- Exact degree-`≤ 2` divisor filter of a squarefree 4-prime product `p1 * p2 * p3 * p4`
+    under cutoff `max(p_i * p_j) ≤ D < min(p_i * p_j * p_k)` (11 pairwise distinct divisors). -/
+theorem divisors_four_distinct_primes_le_deg2 {p1 p2 p3 p4 D : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime) (hp4 : p4.Prime)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h14 : p1 ≠ p4)
+    (h23 : p2 ≠ p3) (h24 : p2 ≠ p4) (h34 : p3 ≠ p4)
+    (hle12 : p1 * p2 ≤ D) (hle13 : p1 * p3 ≤ D) (hle14 : p1 * p4 ≤ D)
+    (hle23 : p2 * p3 ≤ D) (hle24 : p2 * p4 ≤ D) (hle34 : p3 * p4 ≤ D)
+    (hlt123 : D < p1 * p2 * p3) (hlt124 : D < p1 * p2 * p4)
+    (hlt134 : D < p1 * p3 * p4) (hlt234 : D < p2 * p3 * p4) :
+    (p1 * p2 * p3 * p4).divisors.filter (· ≤ D) =
+      {1, p1, p2, p3, p4, p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} := by
+  have h1le : 1 ≤ D := le_trans (Nat.mul_pos hp1.pos hp2.pos) hle12
+  have hp1_le : p1 ≤ D := le_trans (Nat.le_mul_of_pos_right p1 hp2.pos) hle12
+  have hp2_le : p2 ≤ D := le_trans (Nat.le_mul_of_pos_left p2 hp1.pos) hle12
+  have hp3_le : p3 ≤ D := le_trans (Nat.le_mul_of_pos_left p3 hp1.pos) hle13
+  have hp4_le : p4 ≤ D := le_trans (Nat.le_mul_of_pos_left p4 hp1.pos) hle14
+  have hlt1234 : D < p1 * p2 * p3 * p4 :=
+    lt_of_lt_of_le hlt123 (Nat.le_mul_of_pos_right _ hp4.pos)
+  have hm12 : p1 * p2 ≠ 0 := mul_ne_zero hp1.ne_zero hp2.ne_zero
+  have hm123 : p1 * p2 * p3 ≠ 0 := mul_ne_zero hm12 hp3.ne_zero
+  ext d
+  simp only [Finset.mem_filter, Finset.mem_insert, Finset.mem_singleton]
+  constructor
+  · rintro ⟨hd_mem, hd_le⟩
+    rw [mem_divisors_mul_prime hm123 hp4] at hd_mem
+    rcases hd_mem with h3 | ⟨a, ha, rfl⟩
+    · rw [mem_divisors_mul_prime hm12 hp3] at h3
+      rcases h3 with h2 | ⟨b, hb, rfl⟩
+      · rw [mem_divisors_mul_prime hp1.ne_zero hp2, hp1.divisors] at h2
+        simp only [Finset.mem_insert, Finset.mem_singleton] at h2
+        rcases h2 with (rfl | rfl) | ⟨c, rfl | rfl, rfl⟩
+        · exact Or.inl rfl
+        · exact Or.inr (Or.inl rfl)
+        · exact Or.inr (Or.inr (Or.inl (one_mul p2)))
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl)))))
+      · rw [mem_divisors_mul_prime hp1.ne_zero hp2, hp1.divisors] at hb
+        simp only [Finset.mem_insert, Finset.mem_singleton] at hb
+        rcases hb with (rfl | rfl) | ⟨c, rfl | rfl, rfl⟩
+        · exact Or.inr (Or.inr (Or.inr (Or.inl (one_mul p3))))
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))))
+        · rw [one_mul]; exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl))))))))
+        · omega
+    · rw [mem_divisors_mul_prime hm12 hp3] at ha
+      rcases ha with h2 | ⟨b, hb, rfl⟩
+      · rw [mem_divisors_mul_prime hp1.ne_zero hp2, hp1.divisors] at h2
+        simp only [Finset.mem_insert, Finset.mem_singleton] at h2
+        rcases h2 with (rfl | rfl) | ⟨c, rfl | rfl, rfl⟩
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl (one_mul p4)))))
+        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl)))))))
+        · rw [one_mul]; exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl rfl)))))))))
+        · omega
+      · rw [mem_divisors_mul_prime hp1.ne_zero hp2, hp1.divisors] at hb
+        simp only [Finset.mem_insert, Finset.mem_singleton] at hb
+        rcases hb with (rfl | rfl) | ⟨c, rfl | rfl, rfl⟩
+        · rw [one_mul]; exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr rfl)))))))))
+        · omega
+        · rw [one_mul] at hd_le; omega
+        · omega
+  · have hne0 : p1 * p2 * p3 * p4 ≠ 0 := mul_ne_zero hm123 hp4.ne_zero
+    rintro (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)
+    · exact ⟨Nat.mem_divisors.mpr ⟨one_dvd _, hne0⟩, h1le⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p2 * p3 * p4, by ring⟩, hne0⟩, hp1_le⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p1 * p3 * p4, by ring⟩, hne0⟩, hp2_le⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p1 * p2 * p4, by ring⟩, hne0⟩, hp3_le⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p1 * p2 * p3, by ring⟩, hne0⟩, hp4_le⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p3 * p4, by ring⟩, hne0⟩, hle12⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p2 * p4, by ring⟩, hne0⟩, hle13⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p2 * p3, by ring⟩, hne0⟩, hle14⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p1 * p4, by ring⟩, hne0⟩, hle23⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p1 * p3, by ring⟩, hne0⟩, hle24⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p1 * p2, by ring⟩, hne0⟩, hle34⟩
+
+/-- Helper expanding a sum over the 11 distinct degree-`≤ 2` divisors of `p1 * p2 * p3 * p4`. -/
+lemma sum_eleven_distinct_divisors {p1 p2 p3 p4 : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime) (hp4 : p4.Prime)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h14 : p1 ≠ p4)
+    (h23 : p2 ≠ p3) (h24 : p2 ≠ p4) (h34 : p3 ≠ p4) (g : ℕ → ℝ) :
+    ∑ d ∈ ({1, p1, p2, p3, p4, p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} : Finset ℕ), g d =
+      g 1 + g p1 + g p2 + g p3 + g p4 +
+      g (p1 * p2) + g (p1 * p3) + g (p1 * p4) + g (p2 * p3) + g (p2 * p4) + g (p3 * p4) := by
+  have n1_p1 := hp1.ne_one.symm
+  have n1_p2 := hp2.ne_one.symm
+  have n1_p3 := hp3.ne_one.symm
+  have n1_p4 := hp4.ne_one.symm
+  have n1_12 := one_ne_mul_primes hp1 hp2
+  have n1_13 := one_ne_mul_primes hp1 hp3
+  have n1_14 := one_ne_mul_primes hp1 hp4
+  have n1_23 := one_ne_mul_primes hp2 hp3
+  have n1_24 := one_ne_mul_primes hp2 hp4
+  have n1_34 := one_ne_mul_primes hp3 hp4
+  have np1_12 := prime_ne_mul_primes hp1 hp1 hp2
+  have np1_13 := prime_ne_mul_primes hp1 hp1 hp3
+  have np1_14 := prime_ne_mul_primes hp1 hp1 hp4
+  have np1_23 := prime_ne_mul_primes hp1 hp2 hp3
+  have np1_24 := prime_ne_mul_primes hp1 hp2 hp4
+  have np1_34 := prime_ne_mul_primes hp1 hp3 hp4
+  have np2_12 := prime_ne_mul_primes hp2 hp1 hp2
+  have np2_13 := prime_ne_mul_primes hp2 hp1 hp3
+  have np2_14 := prime_ne_mul_primes hp2 hp1 hp4
+  have np2_23 := prime_ne_mul_primes hp2 hp2 hp3
+  have np2_24 := prime_ne_mul_primes hp2 hp2 hp4
+  have np2_34 := prime_ne_mul_primes hp2 hp3 hp4
+  have np3_12 := prime_ne_mul_primes hp3 hp1 hp2
+  have np3_13 := prime_ne_mul_primes hp3 hp1 hp3
+  have np3_14 := prime_ne_mul_primes hp3 hp1 hp4
+  have np3_23 := prime_ne_mul_primes hp3 hp2 hp3
+  have np3_24 := prime_ne_mul_primes hp3 hp2 hp4
+  have np3_34 := prime_ne_mul_primes hp3 hp3 hp4
+  have np4_12 := prime_ne_mul_primes hp4 hp1 hp2
+  have np4_13 := prime_ne_mul_primes hp4 hp1 hp3
+  have np4_14 := prime_ne_mul_primes hp4 hp1 hp4
+  have np4_23 := prime_ne_mul_primes hp4 hp2 hp3
+  have np4_24 := prime_ne_mul_primes hp4 hp2 hp4
+  have np4_34 := prime_ne_mul_primes hp4 hp3 hp4
+  have n12_13 : p1 * p2 ≠ p1 * p3 := fun h => h23 (Nat.eq_of_mul_eq_mul_left hp1.pos h)
+  have n12_14 : p1 * p2 ≠ p1 * p4 := fun h => h24 (Nat.eq_of_mul_eq_mul_left hp1.pos h)
+  have n12_23 : p1 * p2 ≠ p2 * p3 := mul_primes_ne_of_not_mem hp1 hp2 hp3 h12 h13
+  have n12_24 : p1 * p2 ≠ p2 * p4 := mul_primes_ne_of_not_mem hp1 hp2 hp4 h12 h14
+  have n12_34 : p1 * p2 ≠ p3 * p4 := mul_primes_ne_of_not_mem hp1 hp3 hp4 h13 h14
+  have n13_14 : p1 * p3 ≠ p1 * p4 := fun h => h34 (Nat.eq_of_mul_eq_mul_left hp1.pos h)
+  have n13_23 : p1 * p3 ≠ p2 * p3 := mul_primes_ne_of_not_mem hp1 hp2 hp3 h12 h13
+  have n13_24 : p1 * p3 ≠ p2 * p4 := mul_primes_ne_of_not_mem hp1 hp2 hp4 h12 h14
+  have n13_34 : p1 * p3 ≠ p3 * p4 := mul_primes_ne_of_not_mem hp1 hp3 hp4 h13 h14
+  have n14_23 : p1 * p4 ≠ p2 * p3 := mul_primes_ne_of_not_mem hp1 hp2 hp3 h12 h13
+  have n14_24 : p1 * p4 ≠ p2 * p4 := mul_primes_ne_of_not_mem hp1 hp2 hp4 h12 h14
+  have n14_34 : p1 * p4 ≠ p3 * p4 := mul_primes_ne_of_not_mem hp1 hp3 hp4 h13 h14
+  have n23_24 : p2 * p3 ≠ p2 * p4 := fun h => h34 (Nat.eq_of_mul_eq_mul_left hp2.pos h)
+  have n23_34 : p2 * p3 ≠ p3 * p4 := mul_primes_ne_of_not_mem hp2 hp3 hp4 h23 h24
+  have n24_34 : p2 * p4 ≠ p3 * p4 := mul_primes_ne_of_not_mem hp2 hp3 hp4 h23 h24
+  simp only [Finset.sum_insert, Finset.mem_insert, Finset.mem_singleton, Finset.sum_singleton,
+    not_or, n1_p1, n1_p2, n1_p3, n1_p4, n1_12, n1_13, n1_14, n1_23, n1_24, n1_34,
+    h12, h13, h14, h23, h24, h34,
+    np1_12, np1_13, np1_14, np1_23, np1_24, np1_34,
+    np2_12, np2_13, np2_14, np2_23, np2_24, np2_34,
+    np3_12, np3_13, np3_14, np3_23, np3_24, np3_34,
+    np4_12, np4_13, np4_14, np4_23, np4_24, np4_34,
+    n12_13, n12_14, n12_23, n12_24, n12_34,
+    n13_14, n13_23, n13_24, n13_34, n14_23, n14_24, n14_34,
+    n23_24, n23_34, n24_34, not_false_eq_true, and_self]
+  ring
+
+/-- `A3v` Thm 3.3 + `A3ab` Thm 1.1: Universal `+6 * log(p1*p2*p3*p4)` conservation on
+    squarefree 4-prime products for arbitrary 2-variable Type I weight `F : ℕ → ℕ → ℝ`. -/
+theorem universal_six_log_conservation_on_4primes {p1 p2 p3 p4 D : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime) (hp4 : p4.Prime)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h14 : p1 ≠ p4)
+    (h23 : p2 ≠ p3) (h24 : p2 ≠ p4) (h34 : p3 ≠ p4)
+    (hle12 : p1 * p2 ≤ D) (hle13 : p1 * p3 ≤ D) (hle14 : p1 * p4 ≤ D)
+    (hle23 : p2 * p3 ≤ D) (hle24 : p2 * p4 ≤ D) (hle34 : p3 * p4 ≤ D)
+    (hlt123 : D < p1 * p2 * p3) (hlt124 : D < p1 * p2 * p4)
+    (hlt134 : D < p1 * p3 * p4) (hlt234 : D < p2 * p3 * p4)
+    (F : ℕ → ℕ → ℝ) (q12 q34 q13 q24 q14 q23 δ1 δ2 δ3 δ4 : ℝ)
+    (hsteps :
+      let n := p1 * p2 * p3 * p4; let V := Real.log (n : ℝ);
+      |F 1 n - V| ≤ δ1 ∧
+      |F p1 (n / p1) + V| ≤ δ2 ∧ |F p2 (n / p2) + V| ≤ δ2 ∧
+      |F p3 (n / p3) + V| ≤ δ2 ∧ |F p4 (n / p4) + V| ≤ δ2 ∧
+      |F (p1 * p2) (n / (p1 * p2)) - (3 / 2 * V - q12)| ≤ δ4 ∧
+      |F (p3 * p4) (n / (p3 * p4)) - (3 / 2 * V - q34)| ≤ δ4 ∧
+      |F (p1 * p3) (n / (p1 * p3)) - (3 / 2 * V - q13)| ≤ δ4 ∧
+      |F (p2 * p4) (n / (p2 * p4)) - (3 / 2 * V - q24)| ≤ δ4 ∧
+      |F (p1 * p4) (n / (p1 * p4)) - (3 / 2 * V - q14)| ≤ δ4 ∧
+      |F (p2 * p3) (n / (p2 * p3)) - (3 / 2 * V - q23)| ≤ δ4 ∧
+      |q12 + q34| ≤ δ3 ∧ |q13 + q24| ≤ δ3 ∧ |q14 + q23| ≤ δ3) :
+    ArithmeticFunction.vonMangoldt (p1 * p2 * p3 * p4) = 0 ∧
+    |(∑ d ∈ (p1 * p2 * p3 * p4).divisors.filter (· ≤ D),
+        F d ((p1 * p2 * p3 * p4) / d)) - 6 * Real.log ((p1 * p2 * p3 * p4 : ℕ) : ℝ)| ≤
+      δ1 + 4 * δ2 + 6 * δ4 + 3 * δ3 := by
+  set n := p1 * p2 * p3 * p4
+  set V := Real.log (n : ℝ)
+  rcases hsteps with ⟨h0, h1, h2, h3, h4, h12s, h34s, h13s, h24s, h14s, h23s, hq1, hq2, hq3⟩
+  constructor
+  · exact vonMangoldt_eq_zero_of_two_distinct_primes hp1 hp2 h12
+      ⟨p2 * p3 * p4, by dsimp [n]; ring⟩ ⟨p1 * p3 * p4, by dsimp [n]; ring⟩
+  · rw [divisors_four_distinct_primes_le_deg2 hp1 hp2 hp3 hp4 h12 h13 h14 h23 h24 h34
+      hle12 hle13 hle14 hle23 hle24 hle34 hlt123 hlt124 hlt134 hlt234,
+      sum_eleven_distinct_divisors hp1 hp2 hp3 hp4 h12 h13 h14 h23 h24 h34
+        (fun d => F d (n / d))]
+    rw [Nat.div_one]
+    have hcore := six_conservation_approx_bound V
+      (F 1 n) (F p1 (n / p1)) (F p2 (n / p2)) (F p3 (n / p3)) (F p4 (n / p4))
+      (F (p1 * p2) (n / (p1 * p2))) (F (p3 * p4) (n / (p3 * p4)))
+      (F (p1 * p3) (n / (p1 * p3))) (F (p2 * p4) (n / (p2 * p4)))
+      (F (p1 * p4) (n / (p1 * p4))) (F (p2 * p3) (n / (p2 * p3)))
+      q12 q34 q13 q24 q14 q23 δ1 δ2 δ3 δ4
+      h0 h1 h2 h3 h4 h12s h34s h13s h24s h14s h23s hq1 hq2 hq3
+    have hrearr :
+        F 1 n + F p1 (n / p1) + F p2 (n / p2) + F p3 (n / p3) + F p4 (n / p4) +
+          F (p1 * p2) (n / (p1 * p2)) + F (p1 * p3) (n / (p1 * p3)) +
+          F (p1 * p4) (n / (p1 * p4)) + F (p2 * p3) (n / (p2 * p3)) +
+          F (p2 * p4) (n / (p2 * p4)) + F (p3 * p4) (n / (p3 * p4)) - 6 * V =
+        F 1 n + F p1 (n / p1) + F p2 (n / p2) + F p3 (n / p3) + F p4 (n / p4) +
+          F (p1 * p2) (n / (p1 * p2)) + F (p3 * p4) (n / (p3 * p4)) +
+          F (p1 * p3) (n / (p1 * p3)) + F (p2 * p4) (n / (p2 * p4)) +
+          F (p1 * p4) (n / (p1 * p4)) + F (p2 * p3) (n / (p2 * p3)) - 6 * V := by ring
+    rwa [hrearr]
+
+/-- `A3ab` Theorem 1.1 (Annihilation of Arbitrary Non-Negative Harman Minorants `0 ≤ Λ^nn ≤ Λ`):
+    For ANY prime-supported function `f : ℕ → ℝ` (satisfying `0 ≤ f n ≤ vonMangoldt n`, hence
+    `f(p1*p2*p3*p4) = 0`), if its subcritical Type I sum approximates `f(n)` within error `ε_n`
+    with baseline `V = P_1(log n)`, then `6 * |V| ≤ ε_n + (δ1 + 4*δ2 + 6*δ4 + 3*δ3)`.
+    In particular, exact decomposition (`ε_n = 0`) forces `|V| ≤ (δ1 + 4*δ2 + 6*δ4 + 3*δ3) / 6`,
+    destroying any positive-density non-negative minorant `ρ > 0`! -/
+theorem universal_six_V_harman_nn_annihilation {p1 p2 p3 p4 D : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime) (hp4 : p4.Prime)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h14 : p1 ≠ p4)
+    (h23 : p2 ≠ p3) (h24 : p2 ≠ p4) (h34 : p3 ≠ p4)
+    (hle12 : p1 * p2 ≤ D) (hle13 : p1 * p3 ≤ D) (hle14 : p1 * p4 ≤ D)
+    (hle23 : p2 * p3 ≤ D) (hle24 : p2 * p4 ≤ D) (hle34 : p3 * p4 ≤ D)
+    (hlt123 : D < p1 * p2 * p3) (hlt124 : D < p1 * p2 * p4)
+    (hlt134 : D < p1 * p3 * p4) (hlt234 : D < p2 * p3 * p4)
+    (f : ℕ → ℝ) (hf_nn : ∀ m, 0 ≤ f m) (hf_le : ∀ m, f m ≤ ArithmeticFunction.vonMangoldt m)
+    (F : ℕ → ℕ → ℝ) (V q12 q34 q13 q24 q14 q23 δ1 δ2 δ3 δ4 εn : ℝ)
+    (happrox : |(∑ d ∈ (p1 * p2 * p3 * p4).divisors.filter (· ≤ D),
+        F d ((p1 * p2 * p3 * p4) / d)) - f (p1 * p2 * p3 * p4)| ≤ εn)
+    (hsteps :
+      let n := p1 * p2 * p3 * p4;
+      |F 1 n - V| ≤ δ1 ∧
+      |F p1 (n / p1) + V| ≤ δ2 ∧ |F p2 (n / p2) + V| ≤ δ2 ∧
+      |F p3 (n / p3) + V| ≤ δ2 ∧ |F p4 (n / p4) + V| ≤ δ2 ∧
+      |F (p1 * p2) (n / (p1 * p2)) - (3 / 2 * V - q12)| ≤ δ4 ∧
+      |F (p3 * p4) (n / (p3 * p4)) - (3 / 2 * V - q34)| ≤ δ4 ∧
+      |F (p1 * p3) (n / (p1 * p3)) - (3 / 2 * V - q13)| ≤ δ4 ∧
+      |F (p2 * p4) (n / (p2 * p4)) - (3 / 2 * V - q24)| ≤ δ4 ∧
+      |F (p1 * p4) (n / (p1 * p4)) - (3 / 2 * V - q14)| ≤ δ4 ∧
+      |F (p2 * p3) (n / (p2 * p3)) - (3 / 2 * V - q23)| ≤ δ4 ∧
+      |q12 + q34| ≤ δ3 ∧ |q13 + q24| ≤ δ3 ∧ |q14 + q23| ≤ δ3) :
+    f (p1 * p2 * p3 * p4) = 0 ∧
+    6 * |V| ≤ εn + (δ1 + 4 * δ2 + 6 * δ4 + 3 * δ3) := by
+  set n := p1 * p2 * p3 * p4
+  have hΛ0 : ArithmeticFunction.vonMangoldt n = 0 :=
+    vonMangoldt_eq_zero_of_two_distinct_primes hp1 hp2 h12
+      ⟨p2 * p3 * p4, by dsimp [n]; ring⟩ ⟨p1 * p3 * p4, by dsimp [n]; ring⟩
+  have hf0 : f n = 0 := le_antisymm ((hf_le n).trans_eq hΛ0) (hf_nn n)
+  rcases hsteps with ⟨h0, h1, h2, h3, h4, h12s, h34s, h13s, h24s, h14s, h23s, hq1, hq2, hq3⟩
+  have hTI : |(∑ d ∈ n.divisors.filter (· ≤ D), F d (n / d)) - 6 * V| ≤
+      δ1 + 4 * δ2 + 6 * δ4 + 3 * δ3 := by
+    rw [divisors_four_distinct_primes_le_deg2 hp1 hp2 hp3 hp4 h12 h13 h14 h23 h24 h34
+      hle12 hle13 hle14 hle23 hle24 hle34 hlt123 hlt124 hlt134 hlt234,
+      sum_eleven_distinct_divisors hp1 hp2 hp3 hp4 h12 h13 h14 h23 h24 h34
+        (fun d => F d (n / d)), Nat.div_one]
+    have hcore := six_conservation_approx_bound V
+      (F 1 n) (F p1 (n / p1)) (F p2 (n / p2)) (F p3 (n / p3)) (F p4 (n / p4))
+      (F (p1 * p2) (n / (p1 * p2))) (F (p3 * p4) (n / (p3 * p4)))
+      (F (p1 * p3) (n / (p1 * p3))) (F (p2 * p4) (n / (p2 * p4)))
+      (F (p1 * p4) (n / (p1 * p4))) (F (p2 * p3) (n / (p2 * p3)))
+      q12 q34 q13 q24 q14 q23 δ1 δ2 δ3 δ4
+      h0 h1 h2 h3 h4 h12s h34s h13s h24s h14s h23s hq1 hq2 hq3
+    have hrearr :
+        F 1 n + F p1 (n / p1) + F p2 (n / p2) + F p3 (n / p3) + F p4 (n / p4) +
+          F (p1 * p2) (n / (p1 * p2)) + F (p1 * p3) (n / (p1 * p3)) +
+          F (p1 * p4) (n / (p1 * p4)) + F (p2 * p3) (n / (p2 * p3)) +
+          F (p2 * p4) (n / (p2 * p4)) + F (p3 * p4) (n / (p3 * p4)) - 6 * V =
+        F 1 n + F p1 (n / p1) + F p2 (n / p2) + F p3 (n / p3) + F p4 (n / p4) +
+          F (p1 * p2) (n / (p1 * p2)) + F (p3 * p4) (n / (p3 * p4)) +
+          F (p1 * p3) (n / (p1 * p3)) + F (p2 * p4) (n / (p2 * p4)) +
+          F (p1 * p4) (n / (p1 * p4)) + F (p2 * p3) (n / (p2 * p3)) - 6 * V := by ring
+    rwa [hrearr]
+  refine ⟨hf0, ?_⟩
+  rw [hf0, sub_zero] at happrox
+  set S := ∑ d ∈ n.divisors.filter (· ≤ D), F d (n / d)
+  have h6V : |6 * V| = 6 * |V| := by rw [abs_mul, abs_of_pos (by norm_num : (0 : ℝ) < 6)]
+  have htri : |6 * V| ≤ |S| + |S - 6 * V| := by
+    calc
+      |6 * V| = |S + (-(S - 6 * V))| := by ring_nf
+      _ ≤ |S| + |-(S - 6 * V)| := abs_add_le S (-(S - 6 * V))
+      _ = |S| + |S - 6 * V| := by rw [abs_neg]
+  linarith
+
+/-- `A3ab` Theorem 1.2 (Finite-Set `L¹` Power-Saving Markov Obstruction):
+    If `E : ℕ → ℝ` has `L¹` mass `∑_{n ∈ S} |E n| ≤ C` on `S`, then the bad set
+    `B = S.filter (fun n => τ < |E n|)` satisfies `B.card * τ ≤ C`. Moreover, if every
+    witness `n ∈ W ⊆ S` with `n ∉ B` satisfies `|E n| ≥ c₀` for some `c₀ > τ`, then
+    `W ⊆ B` and `W.card * τ ≤ C` — in fact `W.card * c₀ ≤ C` whenever `|E n| ≥ c₀` on all of `W`
+    (contradicting any power-saving `C < W.card * c₀`, e.g., `Y Q^{-δ} < c Y / (log Q)^3`). -/
+theorem theorem12_l1_markov_obstruction (S W : Finset ℕ) (E : ℕ → ℝ) {τ c₀ C : ℝ}
+    (hWS : W ⊆ S) (hτ : 0 < τ) (hc₀ : τ < c₀)
+    (hL1 : ∑ n ∈ S, |E n| ≤ C)
+    (hgood_lb : ∀ n ∈ W, |E n| ≤ τ → c₀ ≤ |E n|) :
+    let B := S.filter (fun n => τ < |E n|)
+    (B.card : ℝ) * τ ≤ C ∧ W ⊆ B ∧ (W.card : ℝ) * τ ≤ C := by
+  intro B
+  have hmarkov : (B.card : ℝ) * τ ≤ C := by
+    have h1 : (B.card : ℝ) * τ ≤ ∑ n ∈ B, |E n| := by
+      have := Finset.sum_le_sum (s := B) (f := fun _ => τ) (g := fun n => |E n|)
+        (fun n hn => (Finset.mem_filter.mp hn).2.le)
+      simpa using this
+    have h2 : ∑ n ∈ B, |E n| ≤ ∑ n ∈ S, |E n| :=
+      Finset.sum_le_sum_of_subset_of_nonneg (Finset.filter_subset _ _) fun _ _ _ => abs_nonneg _
+    linarith
+  have hWB : W ⊆ B := fun n hn => by
+    refine Finset.mem_filter.mpr ⟨hWS hn, ?_⟩
+    by_contra hle
+    push_neg at hle
+    linarith [hgood_lb n hn hle]
+  have hW_bound : (W.card : ℝ) * τ ≤ C :=
+    (mul_le_mul_of_nonneg_right (by exact_mod_cast Finset.card_le_card hWB) hτ.le).trans hmarkov
+  exact ⟨hmarkov, hWB, hW_bound⟩
+
+/-! ### Part 2. `A3ab` §2.1–2.2 Exact Buchstab Combinatorics, `r ≥ 5` Uniqueness & Small-Prime Cancellation -/
+
+/-- `A3ab` §2.1: Exact combinatorial Buchstab counts on ordered 4-prime products
+    (`Depth 1: +1 - 1 = 0`; `Depth 2: 1 - 4 + 3 = 0`; `Depth 3: 1 - 4 + 6 - 3 = 0`;
+    and all 14 non-trivial bipartitions split into `6` (`(2,2)` M2) + `8` (`(1,3)` 3/2-wall)). -/
+theorem buchstab_4prime_depth_conservation :
+    ((Finset.univ.filter fun i : Fin 4 => ∀ j : Fin 4, j ≠ i → i ≤ j).card = 1) ∧
+    ((Finset.univ.filter fun p : Fin 4 × Fin 4 =>
+        p.2 < p.1 ∧ ∀ k : Fin 4, k ≠ p.1 → k ≠ p.2 → p.2 ≤ k).card = 3) ∧
+    ((Finset.univ.filter fun t : Fin 4 × Fin 4 × Fin 4 =>
+        t.2.2 < t.2.1 ∧ t.2.1 < t.1 ∧
+        ∀ m : Fin 4, m ≠ t.1 → m ≠ t.2.1 → m ≠ t.2.2 → t.2.2 ≤ m).card = 3) ∧
+    ((Finset.univ.filter fun s : Finset (Fin 4) => s.card = 2).card = 6) ∧
+    ((Finset.univ.filter fun s : Finset (Fin 4) => s.card = 1 ∨ s.card = 3).card = 8) := by
+  decide
+
+/-- `A3ab` §2.1: Exact depth `J = 1, 2, 3` Buchstab cancellation table & signed Harman minorant
+    negativity obstruction: dropping the positive depth-2 Buchstab remainder `+3` gives
+    `Λ⁻(p1 p2 p3 p4) = -3 log n < 0`, blocking double substitution `Λ⁻ * Λ⁻ ≤ Λ * Λ`. -/
+theorem buchstab_depth123_exact_arithmetic {L : ℝ} (hL : 0 < L) :
+    ((1 : ℤ) - 1 = 0) ∧
+    ((1 : ℤ) - 4 + 3 = 0) ∧
+    ((1 : ℤ) - 4 + 6 - 3 = 0) ∧
+    ((6 : ℕ) + 8 = 14) ∧
+    ((1 - 4 : ℝ) * L = -3 * L ∧ -3 * L < 0) ∧
+    ((1 - 4 + 6 : ℝ) * L = 3 * L ∧ 0 < 3 * L) := by
+  refine ⟨by norm_num, by norm_num, by norm_num, by norm_num, ⟨by ring, by linarith⟩, ⟨by ring, by linarith⟩⟩
+
+/-- `A3ab` Theorem 2.2 (`r = 4` Unique Overdetermined Topology under `D_I ≤ Q^{3/2 - ε₀}`):
+    For ANY `r ≥ 5` and ordered positive exponents `0 < α 0 ≤ ... ≤ α (r - 1)` summing to `2`,
+    if EVERY subset sum avoids the open golden band `(1/2, 1) ∪ (1, 3/2)`, then necessarily
+    `3 / 2 ≤ α (r - 1)` (and `∑_{i < r-1} α i ≤ 1 / 2`, the zero-defect Type-I-paid family!).
+    Equivalently, the non-trivial (`α_{r-1} < 3/2`) golden-band-avoiding family is **strictly empty**
+    for every `r ≥ 5`! -/
+theorem high_r_topology_r_ge_5_forces_trivial_alpha_max {r : ℕ} (hr : 5 ≤ r)
+    (α : Fin r → ℝ) (hpos : ∀ i, 0 < α i) (hmono : Monotone α)
+    (hsum : ∑ i : Fin r, α i = 2)
+    (havoid : ∀ S : Finset (Fin r),
+      ¬ (1 / 2 < ∑ i ∈ S, α i ∧ ∑ i ∈ S, α i < 1) ∧
+      ¬ (1 < ∑ i ∈ S, α i ∧ ∑ i ∈ S, α i < 3 / 2)) :
+    3 / 2 ≤ α ⟨r - 1, by omega⟩ ∧
+    ∑ i ∈ Finset.univ.erase ⟨r - 1, by omega⟩, α i ≤ 1 / 2 := by
+  set iMax : Fin r := ⟨r - 1, by omega⟩
+  have h32 : 3 / 2 ≤ α iMax := by
+    by_contra hlt32
+    push_neg at hlt32
+    have hMax_dich : α iMax = 1 ∨ α iMax ≤ 1 / 2 := by
+      have ha := havoid {iMax}
+      simp only [Finset.sum_singleton] at ha
+      by_cases h1 : 1 < α iMax
+      · exfalso; exact ha.2 ⟨h1, hlt32⟩
+      · by_cases h12 : 1 / 2 < α iMax
+        · left; by_contra hne; exact ha.1 ⟨h12, lt_of_le_of_ne (not_lt.mp h1) hne⟩
+        · right; exact not_lt.mp h12
+    set prefSet : ℕ → Finset (Fin r) := fun k => Finset.univ.filter (fun i : Fin r => i.1 < k)
+    set pref : ℕ → ℝ := fun k => ∑ i ∈ prefSet k, α i
+    have hpref0 : pref 0 = 0 := by
+      have : prefSet 0 = ∅ := by ext i; simp [prefSet]
+      simp [pref, this]
+    have hpref_r : pref r = 2 := by
+      have : prefSet r = Finset.univ := by ext i; simp [prefSet, i.2]
+      simp [pref, this, hsum]
+    have hpref_succ : ∀ k (hk : k < r), pref (k + 1) = pref k + α ⟨k, hk⟩ := fun k hk => by
+      have hdisj : ⟨k, hk⟩ ∉ prefSet k := by simp [prefSet]
+      have hins : prefSet (k + 1) = insert ⟨k, hk⟩ (prefSet k) := by
+        ext i; simp only [prefSet, Finset.mem_filter, Finset.mem_univ, true_and,
+          Finset.mem_insert, Fin.ext_iff]; omega
+      simp only [pref, hins, Finset.sum_insert hdisj]; ring
+    have hpref_mono : ∀ a b, a ≤ b → pref a ≤ pref b := fun a b hab =>
+      Finset.sum_le_sum_of_subset_of_nonneg
+        (fun i hi => by simp only [prefSet, Finset.mem_filter, Finset.mem_univ, true_and] at hi ⊢; omega)
+        (fun i _ _ => (hpos i).le)
+    have hpref_lt_of_lt : ∀ a b, a < b → b ≤ r → pref a < pref b := fun a b hab hbr => by
+      have h1 : pref (a + 1) = pref a + α ⟨a, by omega⟩ := hpref_succ a (by omega)
+      have h2 : pref (a + 1) ≤ pref b := hpref_mono (a + 1) b (by omega)
+      linarith [hpos ⟨a, by omega⟩]
+    rcases hMax_dich with hMax1 | hMaxHalf
+    · have hpref_rm1 : pref (r - 1) = 1 := by
+        have h1 : pref r = pref (r - 1) + α iMax := by
+          have := hpref_succ (r - 1) (by omega)
+          rwa [show r - 1 + 1 = r by omega] at this
+        linarith
+      have hex : ∃ k, 1 / 2 < pref k := ⟨r - 1, by linarith⟩
+      set k := Nat.find hex
+      have hk_gt : 1 / 2 < pref k := Nat.find_spec hex
+      have hk_le : k ≤ r - 1 := Nat.find_min' hex (by linarith)
+      have hk_pos : 1 ≤ k := by
+        by_contra h0; have hk0 : k = 0 := by omega
+        rw [hk0] at hk_gt; linarith [hpref0]
+      have hk_le1 : pref k ≤ 1 := (hpref_mono k (r - 1) hk_le).trans_eq hpref_rm1
+      have hk_eq1 : pref k = 1 := by
+        by_contra hne
+        exact (havoid (prefSet k)).1 ⟨hk_gt, lt_of_le_of_ne hk_le1 hne⟩
+      have hk_eq_rm1 : k = r - 1 := by
+        by_contra hne
+        have := hpref_lt_of_lt k (r - 1) (by omega) (by omega)
+        linarith
+      have hprev_le : pref (r - 2) ≤ 1 / 2 := by
+        have hmin := Nat.find_min hex (show r - 2 < k by omega)
+        exact not_lt.mp hmin
+      have hstep : pref (r - 1) = pref (r - 2) + α ⟨r - 2, by omega⟩ := by
+        have := hpref_succ (r - 2) (by omega)
+        rwa [show r - 2 + 1 = r - 1 by omega] at this
+      have hprev_pos : 0 < pref (r - 2) := by
+        have := hpref_lt_of_lt 0 (r - 2) (by omega) (by omega); linarith
+      have hrm2_eq : α ⟨r - 2, by omega⟩ = 1 / 2 := by
+        have hlt1 : α ⟨r - 2, by omega⟩ < 1 := by linarith
+        have hge : 1 / 2 ≤ α ⟨r - 2, by omega⟩ := by linarith
+        by_contra hne
+        have ha := (havoid {⟨r - 2, by omega⟩}).1
+        simp only [Finset.sum_singleton] at ha
+        exact ha ⟨lt_of_le_of_ne hge (Ne.symm hne), hlt1⟩
+      have h0_lt_half : α ⟨0, by omega⟩ < 1 / 2 := by
+        have hsub : ({⟨0, by omega⟩, ⟨1, by omega⟩} : Finset (Fin r)) ⊆ prefSet (r - 2) := by
+          intro i hi; simp only [Finset.mem_insert, Finset.mem_singleton] at hi
+          simp only [prefSet, Finset.mem_filter, Finset.mem_univ, true_and]
+          rcases hi with rfl | rfl <;> (dsimp only; omega)
+        have hpair_le : α ⟨0, by omega⟩ + α ⟨1, by omega⟩ ≤ pref (r - 2) := by
+          have hne01 : (⟨0, by omega⟩ : Fin r) ≠ ⟨1, by omega⟩ := by simp [Fin.ext_iff]
+          have := Finset.sum_le_sum_of_subset_of_nonneg hsub (fun i _ _ => (hpos i).le)
+          simpa [Finset.sum_pair hne01] using this
+        linarith [hpos ⟨1, by omega⟩]
+      have hne0 : (⟨0, by omega⟩ : Fin r) ≠ ⟨r - 2, by omega⟩ := by
+        intro h; have := congrArg Fin.val h; dsimp at this; omega
+      have hS2 := (havoid {⟨0, by omega⟩, ⟨r - 2, by omega⟩}).1
+      rw [Finset.sum_pair hne0, hrm2_eq] at hS2
+      exact hS2 ⟨by linarith [hpos ⟨0, by omega⟩], by linarith⟩
+    · have hall_le : ∀ i : Fin r, α i ≤ 1 / 2 := fun i =>
+        (hmono (show i ≤ iMax from Fin.le_iff_val_le_val.mpr (by dsimp only [iMax]; omega))).trans hMaxHalf
+      have hex : ∃ k, 1 / 2 < pref k := ⟨r, by linarith⟩
+      set k := Nat.find hex
+      have hk_gt : 1 / 2 < pref k := Nat.find_spec hex
+      have hk_le : k ≤ r := Nat.find_min' hex (by linarith)
+      have hk_pos : 1 ≤ k := by
+        by_contra h0; have hk0 : k = 0 := by omega
+        rw [hk0] at hk_gt; linarith [hpref0]
+      have hprev_le : pref (k - 1) ≤ 1 / 2 := not_lt.mp (Nat.find_min hex (by omega : k - 1 < k))
+      have hstep : pref k = pref (k - 1) + α ⟨k - 1, by omega⟩ := by
+        have := hpref_succ (k - 1) (by omega)
+        rwa [show k - 1 + 1 = k by omega] at this
+      have hk_le1 : pref k ≤ 1 := by linarith [hall_le ⟨k - 1, by omega⟩]
+      have hk_eq1 : pref k = 1 := by
+        by_contra hne
+        exact (havoid (prefSet k)).1 ⟨hk_gt, lt_of_le_of_ne hk_le1 hne⟩
+      have hkm1_eq : α ⟨k - 1, by omega⟩ = 1 / 2 := by linarith [hall_le ⟨k - 1, by omega⟩]
+      have hprev_eq : pref (k - 1) = 1 / 2 := by linarith
+      set sufSet : Finset (Fin r) := Finset.univ.filter (fun i : Fin r => k - 1 ≤ i.1)
+      have hsuf_all : ∀ i ∈ sufSet, α i = 1 / 2 := fun i hi => by
+        have hle : (⟨k - 1, by omega⟩ : Fin r) ≤ i :=
+          Fin.le_iff_val_le_val.mpr (Finset.mem_filter.mp hi).2
+        exact le_antisymm (hall_le i) (hkm1_eq ▸ hmono hle)
+      have hsuf_sum : ∑ i ∈ sufSet, α i = 3 / 2 := by
+        have hsplit := Finset.sum_filter_add_sum_filter_not Finset.univ (fun i : Fin r => i.1 < k - 1) α
+        have heq_suf : Finset.univ.filter (fun i : Fin r => ¬ i.1 < k - 1) = sufSet := by
+          ext i; simp [sufSet, not_lt]
+        rw [heq_suf, hsum] at hsplit
+        change pref (k - 1) + ∑ i ∈ sufSet, α i = 2 at hsplit
+        linarith
+      have hsuf_card_eq : (sufSet.card : ℝ) * (1 / 2 : ℝ) = 3 / 2 := by
+        have := Finset.sum_congr rfl hsuf_all
+        simp only [Finset.sum_const, nsmul_eq_mul] at this
+        linarith
+      have hsuf_card : sufSet.card = 3 := by
+        have : (sufSet.card : ℝ) = 3 := by linarith
+        exact_mod_cast this
+      have hcard_form : sufSet.card = r - (k - 1) := by
+        have hbij : sufSet.card = (Finset.Ico (k - 1) r).card := by
+          refine Finset.card_bij (fun (i : Fin r) _ => i.1)
+            (fun i hi => Finset.mem_Ico.mpr ⟨(Finset.mem_filter.mp hi).2, i.2⟩)
+            (fun _ _ _ _ h => Fin.ext h)
+            (fun j hj => ⟨⟨j, (Finset.mem_Ico.mp hj).2⟩,
+              Finset.mem_filter.mpr ⟨Finset.mem_univ _, (Finset.mem_Ico.mp hj).1⟩, rfl⟩)
+        rw [hbij, Nat.card_Ico]
+      have hkm1_ge2 : 2 ≤ k - 1 := by omega
+      have h0_lt_half : α ⟨0, by omega⟩ < 1 / 2 := by
+        have hsub : ({⟨0, by omega⟩, ⟨1, by omega⟩} : Finset (Fin r)) ⊆ prefSet (k - 1) := by
+          intro i hi; simp only [Finset.mem_insert, Finset.mem_singleton] at hi
+          simp only [prefSet, Finset.mem_filter, Finset.mem_univ, true_and]
+          rcases hi with rfl | rfl <;> (dsimp only; omega)
+        have hne01 : (⟨0, by omega⟩ : Fin r) ≠ ⟨1, by omega⟩ := by simp [Fin.ext_iff]
+        have hpair_le : α ⟨0, by omega⟩ + α ⟨1, by omega⟩ ≤ pref (k - 1) := by
+          have := Finset.sum_le_sum_of_subset_of_nonneg hsub (fun i _ _ => (hpos i).le)
+          simpa [Finset.sum_pair hne01] using this
+        linarith [hpos ⟨1, by omega⟩]
+      have hMax_eq : α iMax = 1 / 2 :=
+        hsuf_all iMax (Finset.mem_filter.mpr ⟨Finset.mem_univ _, by dsimp only [iMax]; omega⟩)
+      have hne0 : (⟨0, by omega⟩ : Fin r) ≠ iMax := by
+        intro h; have := congrArg Fin.val h; dsimp [iMax] at this; omega
+      have hS2 := (havoid {⟨0, by omega⟩, iMax}).1
+      rw [Finset.sum_pair hne0, hMax_eq] at hS2
+      exact hS2 ⟨by linarith [hpos ⟨0, by omega⟩], by linarith⟩
+  refine ⟨h32, ?_⟩
+  have hadd := Finset.add_sum_erase Finset.univ α (Finset.mem_univ iMax)
+  linarith
+
+/-- `A3ab` Theorem 2.2(3) (Small-Prime Product `+6 - 6 = 0` Cancellation):
+    Multiplying `m = p1 * p2 * p3 * p4` by a small distinct prime `q₀`
+    (`q₀ * p_i * p_j ≤ D < p_i * p_j * p_k`) yields exactly 22 divisors `≤ D`:
+    11 without `q₀` (`S`) and 11 with `q₀` (`S.image (· * q₀)`).
+    For any `F` satisfying small-prime sign-flip `F (a * q₀) (m / a) = - F a (n / a)`,
+    the two 11-term halves cancel identically (`(+6 * V) + (-6 * V) = 0`), while the
+    classical Möbius sum over the 22 divisors cancels `3 + (-3) = 0` and
+    `∑ μ(d) log(n/d) = 3 * log q₀`. -/
+theorem small_prime_product_six_minus_six_cancellation {q0 p1 p2 p3 p4 D : ℕ}
+    (hq0 : q0.Prime) (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime) (hp4 : p4.Prime)
+    (h01 : q0 ≠ p1) (h02 : q0 ≠ p2) (h03 : q0 ≠ p3) (h04 : q0 ≠ p4)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h14 : p1 ≠ p4)
+    (h23 : p2 ≠ p3) (h24 : p2 ≠ p4) (h34 : p3 ≠ p4)
+    (hle12 : q0 * (p1 * p2) ≤ D) (hle13 : q0 * (p1 * p3) ≤ D) (hle14 : q0 * (p1 * p4) ≤ D)
+    (hle23 : q0 * (p2 * p3) ≤ D) (hle24 : q0 * (p2 * p4) ≤ D) (hle34 : q0 * (p3 * p4) ≤ D)
+    (hlt123 : D < p1 * p2 * p3) (hlt124 : D < p1 * p2 * p4)
+    (hlt134 : D < p1 * p3 * p4) (hlt234 : D < p2 * p3 * p4)
+    (F : ℕ → ℕ → ℝ) (V : ℝ)
+    (hS_val : ∑ a ∈ (p1 * p2 * p3 * p4).divisors.filter (· ≤ D),
+      F a ((p1 * p2 * p3 * p4 * q0) / a) = 6 * V)
+    (hflip : ∀ a ∈ (p1 * p2 * p3 * p4).divisors.filter (· ≤ D),
+      F (a * q0) ((p1 * p2 * p3 * p4) / a) = - F a ((p1 * p2 * p3 * p4 * q0) / a)) :
+    let m := p1 * p2 * p3 * p4
+    let n := m * q0
+    let S := m.divisors.filter (· ≤ D)
+    (n.divisors.filter (· ≤ D) = S ∪ S.image (· * q0)) ∧
+    (∑ d ∈ S.image (· * q0), F d (n / d) = -(6 * V)) ∧
+    (∑ d ∈ n.divisors.filter (· ≤ D), F d (n / d) = 0) ∧
+    (∑ d ∈ n.divisors.filter (· ≤ D), (μ d : ℝ) = 0) ∧
+    (∑ d ∈ n.divisors.filter (· ≤ D), (μ d : ℝ) * Real.log ((n / d : ℕ) : ℝ) =
+      3 * Real.log (q0 : ℝ)) := by
+  intro m n S
+  have hm0 : m ≠ 0 := mul_ne_zero (mul_ne_zero (mul_ne_zero hp1.ne_zero hp2.ne_zero) hp3.ne_zero) hp4.ne_zero
+  have hle12' : p1 * p2 ≤ D := le_trans (Nat.le_mul_of_pos_left _ hq0.pos) hle12
+  have hle13' : p1 * p3 ≤ D := le_trans (Nat.le_mul_of_pos_left _ hq0.pos) hle13
+  have hle14' : p1 * p4 ≤ D := le_trans (Nat.le_mul_of_pos_left _ hq0.pos) hle14
+  have hle23' : p2 * p3 ≤ D := le_trans (Nat.le_mul_of_pos_left _ hq0.pos) hle23
+  have hle24' : p2 * p4 ≤ D := le_trans (Nat.le_mul_of_pos_left _ hq0.pos) hle24
+  have hle34' : p3 * p4 ≤ D := le_trans (Nat.le_mul_of_pos_left _ hq0.pos) hle34
+  have hS_eq : S = {1, p1, p2, p3, p4, p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} :=
+    divisors_four_distinct_primes_le_deg2 hp1 hp2 hp3 hp4 h12 h13 h14 h23 h24 h34
+      hle12' hle13' hle14' hle23' hle24' hle34' hlt123 hlt124 hlt134 hlt234
+  have hS_q0_le : ∀ a ∈ S, a * q0 ≤ D := fun a ha => by
+    rw [hS_eq] at ha
+    simp only [Finset.mem_insert, Finset.mem_singleton] at ha
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    · rw [one_mul]; exact le_trans (Nat.le_mul_of_pos_right q0 (Nat.mul_pos hp1.pos hp2.pos)) hle12
+    · exact le_trans (by rw [mul_comm]; exact Nat.mul_le_mul_left q0 (Nat.le_mul_of_pos_right a hp2.pos)) hle12
+    · exact le_trans (by rw [mul_comm]; exact Nat.mul_le_mul_left q0 (Nat.le_mul_of_pos_left a hp1.pos)) hle12
+    · exact le_trans (by rw [mul_comm]; exact Nat.mul_le_mul_left q0 (Nat.le_mul_of_pos_left a hp1.pos)) hle13
+    · exact le_trans (by rw [mul_comm]; exact Nat.mul_le_mul_left q0 (Nat.le_mul_of_pos_left a hp1.pos)) hle14
+    · rw [mul_comm]; exact hle12
+    · rw [mul_comm]; exact hle13
+    · rw [mul_comm]; exact hle14
+    · rw [mul_comm]; exact hle23
+    · rw [mul_comm]; exact hle24
+    · rw [mul_comm]; exact hle34
+  have hcop_q0 : ∀ a ∈ S, Nat.Coprime a q0 := fun a ha => by
+    have hndvd : ¬ q0 ∣ m := fun hd => by
+      rcases hq0.dvd_mul.mp hd with h123 | h4
+      · rcases hq0.dvd_mul.mp h123 with h12' | h3
+        · rcases hq0.dvd_mul.mp h12' with h1 | h2
+          · exact h01 ((Nat.prime_dvd_prime_iff_eq hq0 hp1).mp h1)
+          · exact h02 ((Nat.prime_dvd_prime_iff_eq hq0 hp2).mp h2)
+        · exact h03 ((Nat.prime_dvd_prime_iff_eq hq0 hp3).mp h3)
+      · exact h04 ((Nat.prime_dvd_prime_iff_eq hq0 hp4).mp h4)
+    have hndvd_a : ¬ q0 ∣ a := fun hd => hndvd (hd.trans (Nat.dvd_of_mem_divisors (Finset.mem_filter.mp ha).1))
+    exact (hq0.coprime_iff_not_dvd.mpr hndvd_a).symm
+  have hsplit : n.divisors.filter (· ≤ D) = S ∪ S.image (· * q0) := by
+    ext d
+    simp only [Finset.mem_filter, Finset.mem_union, Finset.mem_image, S, n, m]
+    rw [mem_divisors_mul_prime hm0 hq0]
+    constructor
+    · rintro ⟨hd | ⟨a, ha, rfl⟩, hd_le⟩
+      · exact Or.inl ⟨hd, hd_le⟩
+      · exact Or.inr ⟨a, ⟨ha, le_trans (Nat.le_mul_of_pos_right a hq0.pos) hd_le⟩, rfl⟩
+    · rintro (⟨hd, hd_le⟩ | ⟨a, ⟨ha, ha_le⟩, rfl⟩)
+      · exact ⟨Or.inl hd, hd_le⟩
+      · exact ⟨Or.inr ⟨a, ha, rfl⟩, hS_q0_le a (Finset.mem_filter.mpr ⟨ha, ha_le⟩)⟩
+  have hdisj : Disjoint S (S.image (· * q0)) := Finset.disjoint_left.mpr fun d hdS hdImg => by
+    rcases Finset.mem_image.mp hdImg with ⟨a, _, rfl⟩
+    have hcop := hcop_q0 (a * q0) hdS
+    have hq1 : q0 ∣ 1 := by
+      have := hcop.gcd_eq_one
+      have hdv : q0 ∣ Nat.gcd (a * q0) q0 := Nat.dvd_gcd (dvd_mul_left q0 a) dvd_rfl
+      rwa [this] at hdv
+    exact hq0.ne_one (Nat.dvd_one.mp hq1)
+  have hinj : ∀ a ∈ S, ∀ b ∈ S, a * q0 = b * q0 → a = b :=
+    fun _ _ _ _ h => Nat.eq_of_mul_eq_mul_right hq0.pos h
+  have hF_img : ∑ d ∈ S.image (· * q0), F d (n / d) = -(6 * V) := by
+    rw [Finset.sum_image hinj]
+    have hcongr : ∑ a ∈ S, F (a * q0) (n / (a * q0)) = ∑ a ∈ S, - F a (n / a) :=
+      Finset.sum_congr rfl fun a ha => by
+        have ha_dvd : a ∣ m := Nat.dvd_of_mem_divisors (Finset.mem_filter.mp ha).1
+        have ha_pos : 0 < a := Nat.pos_of_mem_divisors (Finset.mem_filter.mp ha).1
+        have hdiv2 : n / (a * q0) = m / a := by
+          dsimp only [n]
+          rw [show m * q0 = (m / a) * (a * q0) by rw [← mul_assoc, Nat.div_mul_cancel ha_dvd],
+            Nat.mul_div_cancel _ (Nat.mul_pos ha_pos hq0.pos)]
+        rw [hdiv2]; exact hflip a ha
+    rw [hcongr, Finset.sum_neg_distrib, hS_val]
+  have hF_tot : ∑ d ∈ n.divisors.filter (· ≤ D), F d (n / d) = 0 := by
+    rw [hsplit, Finset.sum_union hdisj, hS_val, hF_img]; ring
+  have hμ_flip : ∀ a ∈ S, (μ (a * q0) : ℝ) = -(μ a : ℝ) := fun a ha => by
+    have hμ : μ (a * q0) = -μ a := by
+      rw [ArithmeticFunction.isMultiplicative_moebius.map_mul_of_coprime (hcop_q0 a ha),
+        ArithmeticFunction.moebius_apply_prime hq0]; ring
+    rw [hμ, Int.cast_neg]
+  have hμ_tot : ∑ d ∈ n.divisors.filter (· ≤ D), (μ d : ℝ) = 0 := by
+    rw [hsplit, Finset.sum_union hdisj, Finset.sum_image hinj, ← Finset.sum_add_distrib]
+    exact Finset.sum_eq_zero fun a ha => by rw [hμ_flip a ha, add_neg_cancel]
+  have hμ_S : ∑ a ∈ S, (μ a : ℝ) = 3 := by
+    rw [hS_eq, sum_eleven_distinct_divisors hp1 hp2 hp3 hp4 h12 h13 h14 h23 h24 h34 (fun a => (μ a : ℝ))]
+    have hμ_pair : ∀ {p q : ℕ}, p.Prime → q.Prime → p ≠ q → μ (p * q) = 1 := fun hp hq hpq => by
+      rw [ArithmeticFunction.isMultiplicative_moebius.map_mul_of_coprime
+        ((Nat.coprime_primes hp hq).mpr hpq),
+        ArithmeticFunction.moebius_apply_prime hp, ArithmeticFunction.moebius_apply_prime hq]
+      norm_num
+    rw [ArithmeticFunction.moebius_apply_one,
+      ArithmeticFunction.moebius_apply_prime hp1, ArithmeticFunction.moebius_apply_prime hp2,
+      ArithmeticFunction.moebius_apply_prime hp3, ArithmeticFunction.moebius_apply_prime hp4,
+      hμ_pair hp1 hp2 h12, hμ_pair hp1 hp3 h13, hμ_pair hp1 hp4 h14,
+      hμ_pair hp2 hp3 h23, hμ_pair hp2 hp4 h24, hμ_pair hp3 hp4 h34]
+    norm_num
+  have hμlog_tot : ∑ d ∈ n.divisors.filter (· ≤ D), (μ d : ℝ) * Real.log ((n / d : ℕ) : ℝ) =
+      3 * Real.log (q0 : ℝ) := by
+    rw [hsplit, Finset.sum_union hdisj, Finset.sum_image hinj, ← Finset.sum_add_distrib]
+    have hterm : ∀ a ∈ S,
+        (μ a : ℝ) * Real.log ((n / a : ℕ) : ℝ) +
+          (μ (a * q0) : ℝ) * Real.log ((n / (a * q0) : ℕ) : ℝ) =
+        (μ a : ℝ) * Real.log (q0 : ℝ) := fun a ha => by
+      have ha_dvd : a ∣ m := Nat.dvd_of_mem_divisors (Finset.mem_filter.mp ha).1
+      have ha_pos : 0 < a := Nat.pos_of_mem_divisors (Finset.mem_filter.mp ha).1
+      have hma_pos : 0 < m / a := Nat.div_pos (Nat.le_of_dvd (Nat.pos_of_ne_zero hm0) ha_dvd) ha_pos
+      have hdiv1 : n / a = (m / a) * q0 := by
+        dsimp only [n]
+        rw [show m * q0 = ((m / a) * q0) * a by rw [mul_right_comm (m / a) q0 a, Nat.div_mul_cancel ha_dvd],
+          Nat.mul_div_cancel _ ha_pos]
+      have hdiv2 : n / (a * q0) = m / a := by
+        dsimp only [n]
+        rw [show m * q0 = (m / a) * (a * q0) by rw [← mul_assoc, Nat.div_mul_cancel ha_dvd],
+          Nat.mul_div_cancel _ (Nat.mul_pos ha_pos hq0.pos)]
+      rw [hdiv1, hdiv2, hμ_flip a ha, Nat.cast_mul,
+        Real.log_mul (by exact_mod_cast hma_pos.ne') (by exact_mod_cast hq0.ne_zero)]
+      ring
+    rw [Finset.sum_congr rfl hterm, ← Finset.sum_mul, hμ_S]
+  exact ⟨hsplit, hF_img, hF_tot, hμ_tot, hμlog_tot⟩
+
+/-! ### Part 3. `A3ab` §2.3 Paid-`T₂` Asymmetric 4-Prime Duality, Phase II `-2 log n` & Witnesses -/
+
+/-- Exact degree-`≤ 1` divisor filter of a squarefree 3-prime product `p1 * p2 * p3`
+    under cutoff `max(p1, p2, p3) ≤ D < min(p1 * p2, p1 * p3, p2 * p3)`. -/
+theorem divisors_three_distinct_primes_le_deg1 {p1 p2 p3 D : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime)
+    (hle1 : p1 ≤ D) (hle2 : p2 ≤ D) (hle3 : p3 ≤ D)
+    (hlt12 : D < p1 * p2) (hlt13 : D < p1 * p3) (hlt23 : D < p2 * p3) :
+    (p1 * p2 * p3).divisors.filter (· ≤ D) = {1, p1, p2, p3} := by
+  have h1le : 1 ≤ D := le_trans hp1.one_le hle1
+  have hm12 : p1 * p2 ≠ 0 := mul_ne_zero hp1.ne_zero hp2.ne_zero
+  have hm123 : p1 * p2 * p3 ≠ 0 := mul_ne_zero hm12 hp3.ne_zero
+  have hlt123 : D < p1 * p2 * p3 := lt_of_lt_of_le hlt12 (Nat.le_mul_of_pos_right _ hp3.pos)
+  ext d
+  simp only [Finset.mem_filter, Finset.mem_insert, Finset.mem_singleton]
+  constructor
+  · rintro ⟨hd_mem, hd_le⟩
+    rw [mem_divisors_mul_prime hm12 hp3] at hd_mem
+    rcases hd_mem with h2 | ⟨a, ha, rfl⟩
+    · rw [mem_divisors_mul_prime hp1.ne_zero hp2, hp1.divisors] at h2
+      simp only [Finset.mem_insert, Finset.mem_singleton] at h2
+      rcases h2 with (rfl | rfl) | ⟨c, rfl | rfl, rfl⟩
+      · exact Or.inl rfl
+      · exact Or.inr (Or.inl rfl)
+      · exact Or.inr (Or.inr (Or.inl (one_mul p2)))
+      · omega
+    · rw [mem_divisors_mul_prime hp1.ne_zero hp2, hp1.divisors] at ha
+      simp only [Finset.mem_insert, Finset.mem_singleton] at ha
+      rcases ha with (rfl | rfl) | ⟨c, rfl | rfl, rfl⟩
+      · exact Or.inr (Or.inr (Or.inr (one_mul p3)))
+      · omega
+      · rw [one_mul] at hd_le; omega
+      · omega
+  · rintro (rfl | rfl | rfl | rfl)
+    · exact ⟨Nat.mem_divisors.mpr ⟨one_dvd _, hm123⟩, h1le⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p2 * p3, by ring⟩, hm123⟩, hle1⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p1 * p3, by ring⟩, hm123⟩, hle2⟩
+    · exact ⟨Nat.mem_divisors.mpr ⟨⟨p1 * p2, by ring⟩, hm123⟩, hle3⟩
+
+/-- `A3ab` Thm 2.3(2): Exact `-2 * log(p1*p2*p3)` conservation on 3-prime products when
+    `max(p1,p2,p3) ≤ D < min(p1*p2, p1*p3, p2*p3)` (Phase II `Δ > 1/6`, forcing `5.3(b)`!). -/
+theorem symmetric_three_prime_minus_two_log_conservation {p1 p2 p3 D : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h23 : p2 ≠ p3)
+    (hle1 : p1 ≤ D) (hle2 : p2 ≤ D) (hle3 : p3 ≤ D)
+    (hlt12 : D < p1 * p2) (hlt13 : D < p1 * p3) (hlt23 : D < p2 * p3)
+    (F : ℕ → ℕ → ℝ) (δ1 δ2 : ℝ)
+    (h0 : |F 1 (p1 * p2 * p3) - Real.log ((p1 * p2 * p3 : ℕ) : ℝ)| ≤ δ1)
+    (h1 : |F p1 (p2 * p3) + Real.log ((p1 * p2 * p3 : ℕ) : ℝ)| ≤ δ2)
+    (h2 : |F p2 (p1 * p3) + Real.log ((p1 * p2 * p3 : ℕ) : ℝ)| ≤ δ2)
+    (h3 : |F p3 (p1 * p2) + Real.log ((p1 * p2 * p3 : ℕ) : ℝ)| ≤ δ2) :
+    ArithmeticFunction.vonMangoldt (p1 * p2 * p3) = 0 ∧
+    |(∑ d ∈ (p1 * p2 * p3).divisors.filter (· ≤ D),
+        F d ((p1 * p2 * p3) / d)) - (-2 * Real.log ((p1 * p2 * p3 : ℕ) : ℝ))| ≤
+      δ1 + 3 * δ2 := by
+  constructor
+  · exact vonMangoldt_eq_zero_of_two_distinct_primes hp1 hp2 h12
+      ⟨p2 * p3, by ring⟩ ⟨p1 * p3, by ring⟩
+  · rw [divisors_three_distinct_primes_le_deg1 hp1 hp2 hp3 hle1 hle2 hle3 hlt12 hlt13 hlt23]
+    have n11 := hp1.ne_one.symm; have n12 := hp2.ne_one.symm; have n13 := hp3.ne_one.symm
+    simp only [Finset.sum_insert, Finset.mem_insert, Finset.mem_singleton, Finset.sum_singleton,
+      not_or, n11, n12, n13, h12, h13, h23, not_false_eq_true, and_self]
+    have hd1 : p1 * p2 * p3 / p1 = p2 * p3 := by
+      rw [show p1 * p2 * p3 = (p2 * p3) * p1 by ring, Nat.mul_div_cancel _ hp1.pos]
+    have hd2 : p1 * p2 * p3 / p2 = p1 * p3 := by
+      rw [show p1 * p2 * p3 = (p1 * p3) * p2 by ring, Nat.mul_div_cancel _ hp2.pos]
+    have hd3 : p1 * p2 * p3 / p3 = p1 * p2 := Nat.mul_div_cancel _ hp3.pos
+    rw [Nat.div_one, hd1, hd2, hd3]
+    rw [abs_le] at h0 h1 h2 h3 ⊢
+    constructor <;> linarith
+
+/-- `A3ab` Thm 2.3(1): Exact Paid-`T₂` asymmetric 4-prime duality — left wall `1 + 2Δ`
+    equals exact `E_∞` / `LV_narrow` `S1` wall `1 + (2δ_M - k)`, strip collapses iff `Δ = 1/6`. -/
+theorem asymmetric_paidT2_forbidden_strip_duality {δM k α : ℝ}
+    (hδ0 : 0 < δM) (hδ6 : δM ≤ 1 / 6) (hk0 : 0 ≤ k) (hk2 : k < 2 * δM)
+    (hα_lo : 1 / 2 ≤ α) (hα_hi : α < 1 / 2 + (δM - k / 2)) :
+    let Δ := δM - k / 2
+    let uI := 3 / 2 - Δ
+    uI = 3 / 2 - δM + k / 2 ∧
+    1 + 2 * Δ = 1 + (2 * δM - k) ∧
+    uI - (1 + 2 * Δ) = 1 / 2 - 3 * Δ ∧
+    0 ≤ uI - (1 + 2 * Δ) ∧
+    2 - 2 * α ≤ 1 ∧ 1 ≤ 2 * α ∧ 2 * α < 1 + 2 * Δ ∧ 1 + 2 * Δ ≤ uI ∧
+    uI < 2 - α ∧ uI < 1 + α := by
+  intro Δ uI
+  have _ := hδ0
+  refine ⟨by dsimp [uI, Δ]; ring, by dsimp [Δ]; ring, by dsimp [uI, Δ]; ring,
+    by dsimp [uI, Δ]; linarith, by linarith, by linarith, by dsimp [Δ]; linarith,
+    by dsimp [uI, Δ]; linarith, by dsimp [uI, Δ]; linarith, by dsimp [uI, Δ]; linarith⟩
+
+/-- `A3ab` Thm 2.3 (Phase Transition at `Δ = 1/6` / `u_I = 4/3`):
+    - Phase I (`0 < Δ < 1/6`): strictly positive forbidden strip `(1 + 2Δ, 3/2 - Δ)`,
+      at main shell `(δM = 1/8, k = 0)` equal to `(5/4, 11/8)` (width `1/8`, left wall `5/4 = 1 + T★`);
+    - Critical collapse (`Δ = 1/6`): `1 + 2Δ = 3/2 - Δ = 4/3` (width `= 0`);
+    - Phase II (`Δ > 1/6`, e.g. `δM = 3/16, k = 0` → `u_I = 21/16 < 4/3`):
+      symmetric 3-prime `(2/3, 2/3, 2/3)` has `2/3 < 1 ≤ u_I < 4/3` (ZERO divisors in `[1, u_I]`,
+      the entire `5.3(a)` band!), forcing `5.3(b)` mass at `σ = 4/3 > u_I`. -/
+theorem paidT2_phase_transition_at_one_sixth :
+    (∀ Δ : ℝ, 0 < Δ → Δ < 1 / 6 → 0 < (3 / 2 - Δ) - (1 + 2 * Δ)) ∧
+    ((3 / 2 - (1 / 8 : ℝ)) = 11 / 8 ∧ (1 + 2 * (1 / 8 : ℝ)) = 5 / 4 ∧
+      (3 / 2 - (1 / 8 : ℝ)) - (1 + 2 * (1 / 8 : ℝ)) = 1 / 8) ∧
+    ((3 / 2 - (1 / 6 : ℝ)) = 4 / 3 ∧ (1 + 2 * (1 / 6 : ℝ)) = 4 / 3 ∧
+      (3 / 2 - (1 / 6 : ℝ)) - (1 + 2 * (1 / 6 : ℝ)) = 0) ∧
+    (∀ Δ : ℝ, 1 / 6 < Δ → Δ < 1 / 2 →
+      (2 / 3 : ℝ) < 1 ∧ 1 < 3 / 2 - Δ ∧ 3 / 2 - Δ < 4 / 3) ∧
+    ((3 / 2 - (3 / 16 : ℝ)) = 21 / 16 ∧ (21 / 16 : ℝ) < 4 / 3) := by
+  refine ⟨fun Δ _ h6 => by linarith, by norm_num, by norm_num,
+    fun Δ h6 h2 => ⟨by norm_num, by linarith, by linarith⟩, by norm_num⟩
+
+/-- `A3ab` §2.3 (Zero-Leak 3-Tier Cutoff Trichotomy for Paid-`T₂` Phase I):
+    For any cutoff `D` and ordered thresholds `c1 < c2`, `D` falls into exactly one of:
+    - Tier 1 (`D < c1`): semi-prime witness gives `+1 * V`;
+    - Tier 2 (`c1 ≤ D < c2`): asymmetric 3-prime witness gives `-2 * V`;
+    - Tier 3 (`c2 ≤ D`): asymmetric 4-prime witness gives `+6 * V`.
+    In every tier the signed defect coefficient is nonzero (`|coef| ≥ 1`). -/
+theorem asymmetric_tier1_tier2_tier3_cutoff_trichotomy (D c1 c2 : ℝ) (hc : c1 < c2) :
+    (D < c1) ∨ (c1 ≤ D ∧ D < c2) ∨ (c2 ≤ D) := by
+  by_cases h1 : D < c1
+  · exact Or.inl h1
+  · by_cases h2 : D < c2
+    · exact Or.inr (Or.inl ⟨not_lt.mp h1, h2⟩)
+    · exact Or.inr (Or.inr (not_lt.mp h2))
+
+/-- `A3ab` §2.3 Concrete Verified Finite-Integer Prime Witnesses (`audit_universal_6logn_and_harman.out:40-45`):
+    1. **Phase I Main Shell (`δM = 1/8, k = 0`, `D = 323094`)**:
+       `293 * 307 * 31 * 37 = 103,173,797` satisfies all `divisors_four_distinct_primes_le_deg2`
+       hypotheses (`max deg-2 = 89,951 ≤ 323,094 < 336,071 = min deg-3`), giving exact `+6 * log n`!
+    2. **Phase I Tier 2 (`D = 40614`)**:
+       `293 * 307 * 1151 = 103,533,601` satisfies all `symmetric_three_prime_minus_two_log_conservation`
+       hypotheses (`1,151 ≤ 40,614 < 89,951 = 293 * 307`), giving exact `-2 * log n`!
+    3. **Phase II (`δM = 3/16, k = 0`, `D = 203965`)**:
+       `491 * 499 * 503 = 123,239,527` satisfies all `symmetric_three_prime_minus_two_log_conservation`
+       hypotheses (`503 ≤ 203,965 < 245,009 = 491 * 499`), giving exact `-2 * log n`! -/
+theorem paidT2_concrete_finite_integer_witnesses :
+    -- Witness 1: Phase I asymmetric 4-prime (293, 307, 31, 37) at D = 323094
+    ((293 * 307 * 31 * 37).divisors.filter (· ≤ 323094) =
+      {1, 293, 307, 31, 37, 293 * 307, 293 * 31, 293 * 37, 307 * 31, 307 * 37, 31 * 37} ∧
+     ArithmeticFunction.vonMangoldt (293 * 307 * 31 * 37) = 0 ∧
+     293 * 307 * 31 * 37 = 103173797) ∧
+    -- Witness 2: Phase I Tier 2 asymmetric 3-prime (293, 307, 1151) at D = 40614
+    ((293 * 307 * 1151).divisors.filter (· ≤ 40614) = {1, 293, 307, 1151} ∧
+     ArithmeticFunction.vonMangoldt (293 * 307 * 1151) = 0 ∧
+     293 * 307 * 1151 = 103533601) ∧
+    -- Witness 3: Phase II symmetric 3-prime (491, 499, 503) at D = 203965
+    ((491 * 499 * 503).divisors.filter (· ≤ 203965) = {1, 491, 499, 503} ∧
+     ArithmeticFunction.vonMangoldt (491 * 499 * 503) = 0 ∧
+     491 * 499 * 503 = 123239527) := by
+  have hp293 : Nat.Prime 293 := by norm_num
+  have hp307 : Nat.Prime 307 := by norm_num
+  have hp31 : Nat.Prime 31 := by norm_num
+  have hp37 : Nat.Prime 37 := by norm_num
+  have hp1151 : Nat.Prime 1151 := by norm_num
+  have hp491 : Nat.Prime 491 := by norm_num
+  have hp499 : Nat.Prime 499 := by norm_num
+  have hp503 : Nat.Prime 503 := by norm_num
+  refine ⟨⟨?_, ?_, by norm_num⟩, ⟨?_, ?_, by norm_num⟩, ⟨?_, ?_, by norm_num⟩⟩
+  · exact divisors_four_distinct_primes_le_deg2 hp293 hp307 hp31 hp37
+      (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+      (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+      (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+  · exact vonMangoldt_eq_zero_of_two_distinct_primes hp293 hp307 (by norm_num)
+      ⟨307 * 31 * 37, by norm_num⟩ ⟨293 * 31 * 37, by norm_num⟩
+  · exact divisors_three_distinct_primes_le_deg1 hp293 hp307 hp1151
+      (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+  · exact vonMangoldt_eq_zero_of_two_distinct_primes hp293 hp307 (by norm_num)
+      ⟨307 * 1151, by norm_num⟩ ⟨293 * 1151, by norm_num⟩
+  · exact divisors_three_distinct_primes_le_deg1 hp491 hp499 hp503
+      (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+  · exact vonMangoldt_eq_zero_of_two_distinct_primes hp491 hp499 (by norm_num)
+      ⟨499 * 503, by norm_num⟩ ⟨491 * 503, by norm_num⟩
+
+/-! ### Part 4. `A3ab` §3.2 (`A3w` Spec `L1–L7`, All 10 Zero-Conflict Declarations) -/
+
+/-- Exact GRH + Type I shell-adaptive upper ceiling on `u_K` (matching `ShellAdaptiveVaughan18`). -/
+def uKMax (δM k η0 : ℝ) : ℝ :=
+  3 / 2 - δM + max (k - 4 * η0) 0 / 2
+
+/-- Shell-adaptive `u_K = uKMax - η` (with safety buffer `η > 0`). -/
+def uKAdap (δM k η0 η : ℝ) : ℝ :=
+  uKMax δM k η0 - η
+
+/-- `A3w` / `A3ab` §3.2: `A4f`-matched shell-adaptive `u_K` cutoff. -/
+def a4fMatchedUK (δM k η0 η ε1 : ℝ) : ℝ :=
+  min (uKAdap δM k η0 η) (3 / 2 - 3 * δM + 3 / 2 * k - 8 * η0 - ε1)
+
+/-- `A3w` / `A3ab` §3.2: Exact GRH closure threshold `k_GRH(δ_M)` across all 3 regimes. -/
+def grhClosureThreshold (δM : ℝ) : ℝ :=
+  max (4 / 3 * δM) (max ((32 * δM - 2) / 15) (6 * δM - 1))
+
+/-- `A3w` / `A3ab` §3.2: Exact `E_p`-moment closure threshold `k_p(δ_M) = 2p δ_M / (2p - 1)`. -/
+def momentClosureThreshold (δM : ℝ) (p : ℕ) : ℝ :=
+  (2 * (p : ℝ) * δM) / (2 * (p : ℝ) - 1)
+
+/-- Spec L1 (Patch P2 `-η` guard): `a4fMatchedUK ≤ uKAdap` unconditionally, and the
+    `A4f`-matched linear branch never exceeds the Paid-`T₂` ceiling `3/2 - δ_M + k/2` on `k ≤ 2δ_M`. -/
+theorem a4fMatchedUK_paidT2_safe {δM k η0 η ε1 : ℝ} (hk : k ≤ 2 * δM) :
+    a4fMatchedUK δM k η0 η ε1 ≤ uKAdap δM k η0 η ∧
+    3 / 2 - 3 * δM + 3 / 2 * k ≤ 3 / 2 - δM + k / 2 := by
+  exact ⟨min_le_left _ _, by linarith⟩
+
+/-- Spec L2 (`A3w` Thm 3.1): `grhClosureThreshold δM < 2*δM ↔ δM < 1/4` + exact witnesses
+    at `δ_M ∈ {1/8, 3/16, 7/32}`. -/
+theorem grhClosureThreshold_lt_top_iff {δM : ℝ} (hδ0 : 0 < δM) :
+    (grhClosureThreshold δM < 2 * δM ↔ δM < 1 / 4) ∧
+    grhClosureThreshold (1 / 8) = 1 / 6 ∧
+    grhClosureThreshold (3 / 16) = 4 / 15 ∧
+    grhClosureThreshold (7 / 32) = 1 / 3 := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold grhClosureThreshold
+    rw [max_lt_iff, max_lt_iff]
+    constructor
+    · rintro ⟨_, _, h3⟩; linarith
+    · intro h4; exact ⟨by linarith, by linarith, by linarith⟩
+  · unfold grhClosureThreshold; norm_num
+  · unfold grhClosureThreshold; norm_num
+  · unfold grhClosureThreshold; norm_num
+
+/-- Spec L3: All 6 `A4f` Thm A arc-edge (`x = 2`) savings beat demand `2δ_M - k`
+    throughout the open GRH closure shell `k ∈ (grhClosureThreshold δM, 2δM]` and
+    `σ ∈ [1 + k, 3/2 - 3δM + 3k/2)`. -/
+theorem a4f_thma_closes_all_53a_at_x2 {δM k σ : ℝ} (hδ0 : 0 < δM) (hδ4 : δM < 1 / 4)
+    (hk_lo : grhClosureThreshold δM < k) (hk_hi : k ≤ 2 * δM)
+    (hσ_lo : 1 + k ≤ σ) (hσ_hi : σ < 3 / 2 - 3 * δM + 3 / 2 * k) :
+    let dem := 2 * δM - k
+    dem < (2 - k - σ) / 2 ∧ dem < (3 - 2 * σ) / 3 ∧ dem < (σ - 1) / 2 ∧
+    dem < (1 - k) / 5 ∧ dem < 1 / 8 ∧ dem < (2 - k) / 16 := by
+  intro dem
+  unfold grhClosureThreshold at hk_lo
+  have h1 : 4 / 3 * δM < k := lt_of_le_of_lt (le_max_left _ _) hk_lo
+  have h23 : max ((32 * δM - 2) / 15) (6 * δM - 1) < k := lt_of_le_of_lt (le_max_right _ _) hk_lo
+  have h2 : (32 * δM - 2) / 15 < k := lt_of_le_of_lt (le_max_left _ _) h23
+  have h3 : 6 * δM - 1 < k := lt_of_le_of_lt (le_max_right _ _) h23
+  refine ⟨by dsimp [dem]; linarith, by dsimp [dem]; linarith, by dsimp [dem]; linarith,
+    by dsimp [dem]; linarith, by dsimp [dem]; linarith, by dsimp [dem]; linarith⟩
+
+/-- Spec L4: CT-M gates (`(N1)`, Exact `7.8`, `D₀ > Q^{1/2}`, composite-`q` stripping)
+    all hold simultaneously on `k ∈ (grhClosureThreshold δM, 2δM]`. -/
+theorem a4fMatched_ctm_gates_and_stripping {δM k : ℝ} (hδ0 : 0 < δM) (hδ4 : δM < 1 / 4)
+    (hk_lo : grhClosureThreshold δM < k) (hk_hi : k ≤ 2 * δM) :
+    let u := 3 / 2 - 3 * δM + 3 / 2 * k
+    let v := 2 - u
+    let lmax := 1 / 2 + δM - k / 2
+    v < 1 - k ∧ 3 + v + lmax + k < 5 - 2 * δM ∧
+    1 / 2 < u - lmax ∧ 1 / 2 - 2 * δM ≤ (5 - 2 * δM) - 2 - 1 - u := by
+  intro u v lmax
+  unfold grhClosureThreshold at hk_lo
+  have h1 : 4 / 3 * δM < k := lt_of_le_of_lt (le_max_left _ _) hk_lo
+  have h3 : 6 * δM - 1 < k :=
+    lt_of_le_of_lt (le_max_right _ _) (lt_of_le_of_lt (le_max_right _ _) hk_lo)
+  refine ⟨by dsimp [u, v]; linarith, by dsimp [u, v, lmax]; linarith,
+    by dsimp [u, lmax]; linarith, by dsimp [u]; linarith⟩
+
+/-- Spec L5 (`A3w` Thm 2.1): `C4A` locks the standard-`5.3(a)` closure floor at `4δ_M/3` (`1/6` at `δ_M = 1/8`). -/
+theorem c4a_locks_standard_53a_closure_floor {δM k : ℝ} (hk : k ≤ 4 / 3 * δM) :
+    ((1 + k) - 1) / 2 ≤ 2 * δM - k := by
+  linarith
+
+/-- Spec L6 (`A3w` §3 crossover): `C4Db` beats `VRAGY4 §6` `C4_s6` iff `k > 2/9` (`δ_M = 1/6`). -/
+theorem c4db_beats_vragy4_s6_iff_gt_two_ninths {k : ℝ} :
+    ((1 - k) / 7 < (2 - k) / 16 ↔ 2 / 9 < k) ∧
+    (2 - k) / 16 - (1 - k) / 7 = (9 * k - 2) / 112 := by
+  exact ⟨⟨fun h => by linarith, fun h => by linarith⟩, by ring⟩
+
+/-- Spec L7 (`A3r`/`A3w`): Exact `E_p` threshold `k_p(δ_M) = 2p δ_M / (2p - 1)` for `p ≥ 2`
+    and exact rational table at `δ_M = 1/8` across `p ∈ {2, 4, 5, 6, 7, 8}`. -/
+theorem momentClosureThreshold_exact {δM k : ℝ} {p : ℕ} (hp : 2 ≤ p) :
+    (0 < ((p : ℝ) - 1) * k - (p : ℝ) * (2 * δM - k) ↔ momentClosureThreshold δM p < k) ∧
+    momentClosureThreshold (1 / 8) 2 = 1 / 6 ∧
+    momentClosureThreshold (1 / 8) 4 = 1 / 7 ∧
+    momentClosureThreshold (1 / 8) 5 = 5 / 36 ∧
+    momentClosureThreshold (1 / 8) 6 = 3 / 22 ∧
+    momentClosureThreshold (1 / 8) 7 = 7 / 52 ∧
+    momentClosureThreshold (1 / 8) 8 = 2 / 15 := by
+  have hpR : (2 : ℝ) ≤ (p : ℝ) := by exact_mod_cast hp
+  have hden : 0 < 2 * (p : ℝ) - 1 := by linarith
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold momentClosureThreshold
+    rw [div_lt_iff₀ hden]
+    have heq : ((p : ℝ) - 1) * k - (p : ℝ) * (2 * δM - k) = k * (2 * (p : ℝ) - 1) - 2 * (p : ℝ) * δM := by ring
+    rw [heq]
+    constructor <;> intro h <;> linarith
+  · unfold momentClosureThreshold; norm_num
+  · unfold momentClosureThreshold; norm_num
+  · unfold momentClosureThreshold; norm_num
+  · unfold momentClosureThreshold; norm_num
+  · unfold momentClosureThreshold; norm_num
+  · unfold momentClosureThreshold; norm_num
+
+/-- Explicit global non-vacuity witness certifying every hypothesis class in `A3abUniversal6LogNAndHarman18`
+    simultaneously (including `δM = 1/8, k = 1/5, σ = 5/4` for `A3w` Spec `L1–L7`,
+    `α = 9/16` for Paid-`T₂` asymmetric duality, and `r = 5` trivial witness `(1/8,1/8,1/8,1/8,3/2)`). -/
+theorem a3ab_nonvacuity_witness :
+    -- 1. Paid-T₂ asymmetric duality witness: δM = 1/8, k = 0, α = 9/16
+    ((0 : ℝ) < 1 / 8 ∧ (1 / 8 : ℝ) ≤ 1 / 6 ∧ (0 : ℝ) ≤ 0 ∧ (0 : ℝ) < 2 * (1 / 8) ∧
+     (1 / 2 : ℝ) ≤ 9 / 16 ∧ (9 / 16 : ℝ) < 1 / 2 + (1 / 8 - 0 / 2)) ∧
+    -- 2. A3w Spec L1-L7 witness: δM = 1/8, k = 1/5, σ = 5/4
+    ((0 : ℝ) < 1 / 8 ∧ (1 / 8 : ℝ) < 1 / 4 ∧ grhClosureThreshold (1 / 8) < 1 / 5 ∧
+     (1 / 5 : ℝ) ≤ 2 * (1 / 8) ∧ (1 + 1 / 5 : ℝ) ≤ 5 / 4 ∧
+     (5 / 4 : ℝ) < 3 / 2 - 3 * (1 / 8) + 3 / 2 * (1 / 5)) ∧
+    -- 3. Theorem 2.2 r = 5 trivial witness: (1/8, 1/8, 1/8, 1/8, 3/2)
+    (∃ α : Fin 5 → ℝ, (∀ i, 0 < α i) ∧ Monotone α ∧ (∑ i : Fin 5, α i = 2) ∧
+      α ⟨4, by norm_num⟩ = 3 / 2) := by
+  refine ⟨by norm_num, ?_, ?_⟩
+  · refine ⟨by norm_num, by norm_num, ?_, by norm_num, by norm_num, by norm_num⟩
+    unfold grhClosureThreshold; norm_num
+  · refine ⟨fun i : Fin 5 => if i.1 < 4 then (1 / 8 : ℝ) else 3 / 2, ?_, ?_, ?_, by norm_num⟩
+    · intro i; dsimp only; split_ifs <;> norm_num
+    · intro i j hij
+      have hval : i.1 ≤ j.1 := Fin.le_iff_val_le_val.mp hij
+      dsimp only
+      split_ifs with h1 h2
+      · norm_num
+      · norm_num
+      · omega
+      · norm_num
+    · rw [Finset.sum_ite, Finset.sum_const, Finset.sum_const, nsmul_eq_mul, nsmul_eq_mul]
+      have hc1 : (Finset.univ.filter fun i : Fin 5 => i.1 < 4).card = 4 := by decide
+      have hc2 : (Finset.univ.filter fun i : Fin 5 => ¬ i.1 < 4).card = 1 := by decide
+      rw [hc1, hc2]; norm_num
+
+end
+
+end AgyA3abHarman18

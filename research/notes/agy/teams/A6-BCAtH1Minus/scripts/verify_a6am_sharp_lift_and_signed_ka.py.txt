@@ -1,0 +1,556 @@
+"""
+A6am Verification Suite:
+  Part 1: Literal Sharp-Cutoff Uncentered Lift of A6z Thm 1-2 + A6ai Thm A via Codex (X_m, P_m)
+          across ALL three ell = 5/8 corners: C1 (3/4, 5/8, 5/8), C23 (7/8, 5/8, 1/2), C4 (1, 5/8, 3/8)
+  Part 2: Exact Signed-K_A Analysis on Q_gen (C1, C23, C4): Minkowski II + (BPC) Anatomy,
+          C23 Plane-Pair Empty, C1 N=1 35/16 Win, Period-Zero / Out-of-Shell q_0 Orthogonality,
+          Signed vs Unsigned K_A Cancellation Probe (Mertens-compliant finite scales)
+  Part 3: Exact Rational Cross-Check of EVERY algebraic core in UncenteredDCBCStarR5Spec.lean
+
+Runs in < 5s under `python3` (pure stdlib, exit 0).
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import random
+import time
+
+F = Fraction
+
+
+def mobius(n: int) -> int:
+    if n == 1:
+        return 1
+    d = 2
+    cnt = 0
+    x = n
+    while d * d <= x:
+        if x % d == 0:
+            x //= d
+            if x % d == 0:
+                return 0
+            cnt += 1
+        d += 1
+    if x > 1:
+        cnt += 1
+    return -1 if (cnt % 2 == 1) else 1
+
+
+def best_dirichlet_approx(theta: float, max_r: int, exact_num: int, exact_den: int):
+    """
+    Deterministic Dirichlet approximation (b, r) with (b, r) = 1, 1 <= r <= max_r,
+    |theta - b/r| <= 1/(max_r * r), obeying canonical tie-breaker:
+    if reduced denominator r_exact <= max_r, return (u_exact, r_exact).
+    """
+    g = math.gcd(exact_num, exact_den)
+    r_ex = exact_den // g
+    u_ex = (exact_num // g) % r_ex
+    if r_ex <= max_r:
+        return u_ex, r_ex
+    # Find smallest r in [1, max_r] with ||r * theta|| <= 1 / max_r
+    best_r = None
+    best_b = None
+    best_err = 1e9
+    for r in range(1, max_r + 1):
+        b = round(r * theta)
+        err = abs(theta - b / r)
+        if err <= 1.0 / (max_r * r) + 1e-14:
+            if math.gcd(abs(b), r) == 1:
+                return b % r if b >= 0 else b, r
+            # Keep smallest err fallback
+            if err < best_err:
+                best_err = err
+                best_r = r
+                best_b = b
+    assert best_r is not None, f"Dirichlet failed for theta={theta}, max_r={max_r}"
+    g2 = math.gcd(abs(best_b), best_r)
+    return best_b // g2, best_r // g2
+
+
+def section1_exact_sharp_cutoff_exponents():
+    print("=== SECTION 1: Exact Fraction Verification of Part 1 Sharp-Cutoff (X_m, P_m) & G_rat ===")
+    corners = {
+        "C1": (F(3, 4), F(5, 8), F(5, 8)),
+        "C23": (F(7, 8), F(5, 8), F(1, 2)),
+        "C4": (F(1, 1), F(5, 8), F(3, 8)),
+    }
+    expected_H0 = {"C1": F(1, 4), "C23": F(1, 8), "C4": F(0, 1)}
+    expected_P_margin = {"C1": F(1, 8), "C23": F(1, 4), "C4": F(3, 8)}
+    expected_entry_margin = {"C1": F(1, 16), "C23": F(1, 8), "C4": F(3, 16)}
+    expected_Ustar = {"C1": F(1, 16), "C23": F(1, 8), "C4": F(3, 16)}
+
+    for name, (sig, ell, m) in corners.items():
+        x = sig + ell + m
+        b = sig + ell
+        assert x == 2, f"{name}: x={x} != 2"
+        assert ell == F(5, 8)
+        assert sig > ell
+
+        # Pointwise X_m: |X_m| << D => d_q^X << A D^2 = B Q^{3/4}
+        dq_X = m + 2 * sig
+        assert dq_X == b + F(3, 4), f"{name}: dq_X={dq_X} != b+3/4"
+        tr_X = 1 + dq_X
+        assert tr_X == b + F(7, 4)
+
+        # Pointwise P_m: d_q^P << B^2 A^2 / Q^2 + Q^2 + A B
+        t_v0 = 2 * b + 2 * m - 2
+        t_q2 = F(2, 1)
+        t_AB = m + b
+        assert t_v0 == 2 and t_q2 == 2 and t_AB == 2
+        dq_P = max(t_v0, t_q2, t_AB)
+        assert dq_P == b + m
+        tr_P = 1 + dq_P
+        assert tr_P == b + 1 + m
+
+        # Margins vs B Q^{7/4}, B^2 Q^{7/2}, B Q^{3/4}
+        p_margin = (b + F(7, 4)) - tr_P
+        assert p_margin == expected_P_margin[name] == F(3, 4) - m
+        frob_R = tr_X + tr_P  # Tr(G_X) * Tr(G_P)
+        frob_margin = (2 * b + F(7, 2)) - frob_R
+        assert frob_margin == expected_P_margin[name]
+        entry_R = (dq_X + dq_P) / 2
+        entry_margin = (b + F(3, 4)) - entry_R
+        assert entry_margin == expected_entry_margin[name] == (F(3, 4) - m) / 2
+
+        # Sharp-cutoff Bohr peeling (BPC)
+        H0 = m + ell - 1
+        assert H0 == expected_H0[name]
+        # Peeled Frobenius: (4*eta0) + Tr(G^w) + (B Q) + Q + alpha_Frob
+        # = (4*eta0) + (b+7/4) + (b+1) + 1 + (-1/4 - 20*eta0 - 3*eta) = 2b + 7/2 - 16*eta0 - 3*eta
+        peel_const = (b + F(7, 4)) + (b + 1) + 1 - F(1, 4)
+        assert peel_const == 2 * b + F(7, 2)
+        # Full-host kill: r_max = 7/4, K_tilde_max = 3/4
+        assert F(1, 4) + (F(7, 4) - 1) == 1
+        assert F(1, 4) + F(3, 4) == 1
+        # Margin over A2ab Thm 1.2 disk 5/4
+        assert F(7, 4) - F(5, 4) == F(1, 2)
+        # Multi-host kill H_max = 3/4 - H0
+        H_max = F(3, 4) - H0
+        assert H_max == (F(1, 2) if name == "C1" else (F(5, 8) if name == "C23" else F(3, 4)))
+
+        # Generalized Codex G_rat error across C1, C23, C4
+        ustar = expected_Ustar[name]
+        # Deleted coords: Q/D = A Q^{-3/8} << A/U_*, and v=0 has A D/Q (at C1, C23) or delta=0 (at C4)
+        assert (1 - sig) == m - F(3, 8)
+        assert m - F(3, 8) < m - ustar
+        if name != "C4":
+            # Drift error L'/r < L' U_* / D = Q^{ell - sig + ustar}
+            drift_loss = sig - ell - ustar
+            assert drift_loss == ustar, f"{name}: drift_loss={drift_loss}, ustar={ustar}"
+        else:
+            # At C4, 10 D > Q => v = 0 identically => drift = 0 identically!
+            assert sig == 1
+            drift_loss = F(99, 1)  # identically 0
+        grat_err_margin = min(ustar, drift_loss, entry_margin)
+        assert grat_err_margin == expected_entry_margin[name]
+
+        print(
+            f"  [PASS] {name} ({sig}, {ell}, {m}): d_q^X=B Q^(3/4), d_q^P=B Q^{m}, "
+            f"Tr(G_P) margin=Q^(-{p_margin}), |G^w-G_X| margin=Q^(-{entry_margin}), "
+            f"G_rat(U*=Q^{ustar}) margin=Q^(-{grat_err_margin}), H0=Q^{H0}, H_max=Q^{H_max}"
+        )
+
+    # Check A6ac Thm 5.1 honest O(eta0) boundary at C1 k=0
+    # E3 gives eta < 1/4 - (4/3)*eta0; Flat-Eigenvector Collapse needs eta = 1/4 + 5*delta0 > 1/4 + 40*eta0
+    eta_gap_coeff = F(40, 1) + F(4, 3)
+    assert eta_gap_coeff == F(124, 3)
+    print(f"  [PASS] A6ac Thm 5.1 honest boundary check at C1 k=0: gap = ({eta_gap_coeff})*eta0 + 2*eps > 0")
+
+
+def section2_hostile_finite_scale_xm_pm():
+    print("\n=== SECTION 2: Hostile Finite-Scale Sharp-Cutoff (X_m, P_m) Stress Test (Composite q, tau=1.7) ===")
+    # Test literal sharp-cutoff beta_n = 1_{[B, 2B)}(n) (mu_D * 1_{L'})(n) (n/B)^{i tau}
+    tau = 1.7
+    # Also test a second scale with 10*D < Q (C1/C23 regime) so BOTH v = 0 and v != 0 are stress-tested!
+    configs = [
+        ("C4-like (10D > Q)", 12, 10, 48, 7, [25, 28, 30, 32, 36, 40, 42, 45, 48]),
+        ("C1-like (10D < Q)", 6, 10, 100, 12, [60, 72, 80, 84, 90, 96, 100]),
+    ]
+    for label, D, L, Q, A, q_vals in configs:
+        B = D * L
+        m_vals = list(range(max(2, A // 2), 3 * A))
+        mu_map = {d: mobius(d) for d in range(D, 2 * D)}
+        max_id_err = 0.0
+        max_X_ratio = 0.0
+        max_P_ratio_v0 = 0.0
+        max_P_ratio_vneq = 0.0
+        max_dqP_norm = 0.0
+        total_pairs = 0
+        v0_count = 0
+        vneq_count = 0
+
+        X_const_bound = 14.0 * (1.0 + abs(tau) * math.log(2.0)) * (1.0 + math.log(10.0 * D)) * D
+        P_factor = 2.0 * (1.0 + abs(tau) * math.log(2.0))
+
+        rng = random.Random(20261211 + Q)
+        for q in q_vals:
+            units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+            test_as = [units[0], units[len(units) // 2], rng.choice(units)]
+            for a_q in test_as:
+                sum_P_sq = 0.0
+                for m in m_vals:
+                    total_pairs += 1
+                    theta = (m * a_q / q) % 1.0
+                    b_dir, r_dir = best_dirichlet_approx(theta, 10 * D, m * a_q, q)
+                    b_int = round(r_dir * (m * a_q) / q)
+                    v_int = r_dir * m * a_q - b_int * q
+
+                    F_val = 0j
+                    X_val = 0j
+                    P_val = 0j
+                    for d in range(D, 2 * D):
+                        md = mu_map[d]
+                        if md == 0:
+                            continue
+                        l_lo = max(L, (B + d - 1) // d)
+                        l_hi = min(2 * L - 1, (2 * B - 1) // d)
+                        if l_lo > l_hi:
+                            continue
+                        d_term = 0j
+                        for ell in range(l_lo, l_hi + 1):
+                            n = d * ell
+                            phase = cmath.exp(1j * (tau * math.log(n / B) + 2.0 * math.pi * n * theta))
+                            d_term += phase
+                        d_term *= md
+                        F_val += d_term
+                        if d % r_dir == 0:
+                            P_val += d_term
+                        else:
+                            X_val += d_term
+
+                    id_err = abs(F_val - (X_val + P_val))
+                    max_id_err = max(max_id_err, id_err)
+                    max_X_ratio = max(max_X_ratio, abs(X_val) / X_const_bound)
+
+                    if r_dir >= 2 * D:
+                        assert abs(P_val) < 1e-13
+                    else:
+                        if v_int == 0:
+                            v0_count += 1
+                            p_bnd = 2.0 * B / r_dir
+                            max_P_ratio_v0 = max(max_P_ratio_v0, abs(P_val) / p_bnd)
+                        else:
+                            vneq_count += 1
+                            p_bnd = P_factor * min(B / r_dir, q / abs(v_int))
+                            max_P_ratio_vneq = max(max_P_ratio_vneq, abs(P_val) / p_bnd)
+                    sum_P_sq += abs(P_val) ** 2
+
+                denom_ref = (B * B * A * A) / (Q * Q) + Q * Q + A * B
+                max_dqP_norm = max(max_dqP_norm, sum_P_sq / denom_ref)
+
+        assert max_id_err < 1e-12
+        assert max_X_ratio <= 1.0
+        assert max_P_ratio_v0 <= 1.0
+        assert max_P_ratio_vneq <= 1.0
+        if "10D < Q" in label:
+            assert vneq_count > 0, "Expected v != 0 cases in C1-like regime!"
+        print(
+            f"  [PASS] {label}: {total_pairs} triples (D={D}, L={L}, B={B}, Q={Q}, A={A}, tau={tau}; "
+            f"v=0: {v0_count}, v!=0: {vneq_count})"
+        )
+        print(
+            f"    id_err={max_id_err:.2e}, |X|/bnd={max_X_ratio:.4f}, "
+            f"|P|/(2B/r)={max_P_ratio_v0:.4f}, |P|/min_bnd[v!=0]={max_P_ratio_vneq:.4f}, "
+            f"sum|P|^2/ref={max_dqP_norm:.4f}"
+        )
+
+
+def section3_part2_exact_anatomy_and_orthogonality():
+    print("\n=== SECTION 3: Part 2 Exact Collision Anatomy (C1, C23, C4) & Period-Zero Orthogonality ===")
+    corners = {
+        "C1": (F(3, 4), F(5, 8), F(5, 8)),
+        "C23": (F(7, 8), F(5, 8), F(1, 2)),
+        "C4": (F(1, 1), F(5, 8), F(3, 8)),
+    }
+    for name, (sig, ell, m) in corners.items():
+        b = sig + ell
+        H0 = m + ell - 1
+        c_thr = F(7, 2) - 2 * sig
+        c_rand = 3 * m
+        qa = 1 + m
+        farey_cap = 1 + 2 * m
+        k_max = 2 * qa - c_thr
+        assert k_max == F(5, 4)  # Universal (L')^2 = Q^{5/4}!
+
+        # Case 3 (mu_3 <= 4): A^2 / B < 1
+        case3_exp = 2 * m - b
+        assert case3_exp < 0
+
+        # Case 2 (Plane pairs): |u1| << A Q / (B N)
+        u1_exp_N1 = m + 1 - b
+        if name == "C4":
+            assert u1_exp_N1 == -F(1, 4)  # Empty for ALL N >= 1
+        elif name == "C23":
+            assert u1_exp_N1 == 0  # Empty for ALL N >= C0; at N=1: (BPC) gives Q^{11/8} << Q^{7/4}
+            c23_plane_N1 = (F(1, 4) + H0) + 1  # max |N_k| * sum |N_k| = Q^{3/8} * Q^1 = Q^{11/8}
+            assert c23_plane_N1 == F(11, 8) < c_thr
+            assert c_thr - c23_plane_N1 == F(3, 8)
+        else:
+            assert u1_exp_N1 == F(1, 4)  # C1: paid for N >= Q^{20*eta0 + 4*eta}
+
+        # Case 1 (Line pairs): Lemma L = A Q^3 / (B N)
+        lemmaL_N1 = m + 3 - b
+        assert lemmaL_N1 - c_thr == F(1, 4)  # Universal N >= Q^{1/4 + delta}!
+
+        # Mahler-Line + (BPC) at N = Q^beta, beta in [0, 1/4]
+        kline_0 = m + b / 2
+        ktilde_0 = 1 - b / 2
+        assert kline_0 - 1 == ktilde_0  # Exact identity K_line / Q = K_tilde_line!
+        ml_bpc_N1 = qa + F(1, 4) + max(ktilde_0, H0)
+        ml_bpc_Nquarter = qa + F(1, 4) + max(ktilde_0 - F(1, 8), H0)
+        if name == "C1":
+            assert lemmaL_N1 == F(9, 4) and ml_bpc_N1 == F(35, 16)
+            assert lemmaL_N1 - ml_bpc_N1 == F(1, 16)  # Strict Q^{-1/16} improvement at N=1!
+            assert ml_bpc_Nquarter == F(17, 8)
+        elif name == "C23":
+            assert lemmaL_N1 == F(2, 1) and ml_bpc_N1 == F(2, 1)
+            assert ml_bpc_Nquarter == F(15, 8)
+        else:
+            assert lemmaL_N1 == F(7, 4) and ml_bpc_N1 == F(29, 16)
+            assert ml_bpc_Nquarter == F(27, 16)
+
+        # Dual signed-K_A target vs unsigned random floor & (BPC)xL1 ceiling
+        j_target_div_A2 = b + c_thr - 2 * m
+        j_unsign_rand = b + 2 * (b - 1)
+        j_bpc_L1 = (b - F(3, 4)) + (1 + b - m)
+        assert j_unsign_rand >= j_target_div_A2
+        assert j_bpc_L1 > j_target_div_A2
+
+        # Unpeeled single host r0 > Q^{7/4}: always r0 > Q A (forces m1 q2 = m2 q1)
+        assert F(7, 4) > qa
+        # Multi-host partition ceiling: max(Q^{1/4} A^2, Q^{1/4} H0 A^2)
+        mh_ceil = F(1, 4) + H0 + 2 * m
+        assert mh_ceil < c_thr
+        # d-GAP directions cap K/A^2 <= Q^{1/2} < Q
+        assert k_max - 2 * m <= F(1, 2)
+
+        print(
+            f"  [PASS] {name}: C_thr=Q^{c_thr}, C_rand=Q^{c_rand}, LemmaL(N=1)=Q^{lemmaL_N1}, "
+            f"ML+(BPC)(N=1)=Q^{ml_bpc_N1}, J_tgt/A^2=Q^{j_target_div_A2}, "
+            f"J_unsign_rand=Q^{j_unsign_rand} (gap +{(j_unsign_rand - j_target_div_A2)}), "
+            f"MH_ceil=Q^{mh_ceil} (< C_thr)"
+        )
+
+    # Exact finite verification of period-zero sum (S7) and out-of-shell q0 orthogonality (S8)
+    A_t = 6
+    # Smooth-like nonneg weight supported strictly on [A/2, 3A) = [3, 17]
+    w0 = {m: math.sin(math.pi * (m - 2.5) / 15.5) ** 2 for m in range(3, 18)}
+
+    def K_A(alpha: float) -> complex:
+        return sum(w * cmath.exp(2j * math.pi * m * alpha) for m, w in w0.items())
+
+    test_q = [37, 40, 42, 45, 48]  # all > 3A = 18
+    max_s7_err = 0.0
+    for q in test_q:
+        a_q = next(a for a in range(5, q) if math.gcd(a, q) == 1)
+        s7 = sum(K_A(h * a_q / q) for h in range(q))
+        max_s7_err = max(max_s7_err, abs(s7))
+    assert max_s7_err < 1e-11
+
+    # Out-of-shell q0 = lcm(q, q') orthogonality for pairs with gcd(q, q') < Q/(6A)
+    pairs = [(37, 40), (37, 42), (40, 45), (42, 45)]  # gcd = 1, 1, 5? Wait: check gcd < q/(3A)
+    # Exact condition for zero cross-correlation: no (m1, m2) in [3,17]^2 with m1 a_q / q = m2 a_{q'} / q' mod 1
+    # i.e. q / gcd(m1, q) = q' / gcd(m2, q') => r >= min(q, q') / 17 divides gcd(q, q') => gcd(q, q') >= min(q,q')/17
+    pairs_ortho = [(37, 40), (37, 42), (37, 48), (40, 42)]  # gcd <= 2 < 37/17 = 2.17
+    max_s8_err = 0.0
+    W_sum_t = sum(w0.values())
+    max_s8_rel = 0.0
+    for q1, q2 in pairs_ortho:
+        a1 = next(a for a in range(7, q1) if math.gcd(a, q1) == 1)
+        a2 = next(a for a in range(11, q2) if math.gcd(a, q2) == 1)
+        q0 = (q1 * q2) // math.gcd(q1, q2)
+        s8 = sum(K_A(h * a1 / q1) * K_A(h * a2 / q2).conjugate() for h in range(q0))
+        max_s8_err = max(max_s8_err, abs(s8))
+        max_s8_rel = max(max_s8_rel, abs(s8) / (q0 * W_sum_t * W_sum_t))
+    assert max_s8_rel < 1e-13 and max_s8_err < 1e-9
+    print(
+        f"  [PASS] Exact Period-Zero (S7) max err = {max_s7_err:.3e}; "
+        f"Out-of-Shell q0=lcm(q,q') Orthogonality (S8) max abs = {max_s8_err:.3e}, max rel = {max_s8_rel:.3e}"
+    )
+
+
+def section4_mertens_compliant_signed_ka_probe():
+    print("\n=== SECTION 4: Mertens-Compliant Finite-Scale Signed-K_A vs Unsigned-K_A Probe ===")
+    print("  (Finite structural verification ONLY; explicit Q & log Y; ZERO asymptotic extrapolation!)")
+    rng = random.Random(314159)
+
+    for Q in [32, 48, 64]:
+        logY = 2.0 * math.log(Q)
+        B = int(round(Q ** (11 / 8)))
+        A = max(4, int(round(Q ** (5 / 8))))
+        m_lo = max(1, A // 2)
+        m_hi = min(Q // 2 - 1, 3 * A)
+        w0 = {m: math.sin(math.pi * (m - m_lo + 0.5) / (m_hi - m_lo + 1.0)) ** 2 for m in range(m_lo, m_hi)}
+        W_sum = sum(w0.values())
+
+        Q1 = list(range(Q // 2 + 1, Q + 1))
+
+        # Construct 5 selectors
+        selectors = {}
+        # 1. Random unit selector
+        sel_rand = {}
+        for q in Q1:
+            us = [a for a in range(1, q) if math.gcd(a, q) == 1]
+            sel_rand[q] = rng.choice(us)
+        selectors["rand"] = sel_rand
+
+        # 2. Peeled r0 = 1 host (a_q = 1)
+        selectors["r0=1"] = {q: 1 for q in Q1}
+
+        # 3. Unpeeled r0 ~ Q^{7/4} inverse-mod-q host (prime r0 > Q^{7/4})
+        r0_big = int(round(Q ** 1.75)) + 1
+        while any(r0_big % d == 0 for d in range(2, int(r0_big ** 0.5) + 1)):
+            r0_big += 1
+        selectors["inv_r0_7/4"] = {q: pow(r0_big, -1, q) for q in Q1}
+
+        # 4. Light-H partition: partition Q1 into ~Q^{1/4} groups with distinct prime hosts ~Q
+        H = max(2, int(round(Q ** 0.25)))
+        hosts = []
+        cand = Q + 1
+        while len(hosts) < H:
+            if all(cand % d != 0 for d in range(2, int(cand ** 0.5) + 1)):
+                hosts.append(cand)
+            cand += 1
+        sel_lh = {}
+        for idx, q in enumerate(Q1):
+            r_h = hosts[idx % H]
+            sel_lh[q] = pow(r_h, -1, q)
+        selectors["light-H"] = sel_lh
+
+        # 5. Planted Farey selector: target golden ratio multiples
+        phi_g = (math.sqrt(5.0) - 1.0) / 2.0
+        K_c = max(1, Q // A)
+        targets = [(j * phi_g) % 1.0 for j in range(1, K_c + 1)]
+        sel_pf = {}
+        for q in Q1:
+            best_a = 1
+            best_d = 1e9
+            us = [a for a in range(1, q) if math.gcd(a, q) == 1]
+            for a in us:
+                u = (m_lo * a) % q
+                frac = u / q
+                dmin = min(min(abs(frac - t), 1.0 - abs(frac - t)) for t in targets)
+                if dmin < best_d:
+                    best_d = dmin
+                    best_a = a
+            sel_pf[q] = best_a
+        selectors["planted-F"] = sel_pf
+
+        # Fejer kernel phi(h/B) = 1 - |h|/B for 1 <= |h| < B
+        # Exact Parseval check on 'rand'
+        C_thr = Q * Q  # Corner 1 C_thr = Q^2
+        row_str = f"  Q={Q:2d} (logY={logY:.2f}, B={B:3d}, A={A:2d}):"
+        print(row_str)
+        for sname, sel in selectors.items():
+            # Precompute K_A(h a_q / q) summed over q for h = 1..B-1 (symmetric for -h)
+            J_signed = 0.0
+            J_unsigned = 0.0
+            for h in range(1, B):
+                wt = 1.0 - h / B
+                s_h = 0j
+                u_h = 0.0
+                for q in Q1:
+                    alpha = (h * sel[q]) / q
+                    ka = 0j
+                    for m, w in w0.items():
+                        ka += w * cmath.exp(2j * math.pi * m * alpha)
+                    s_h += ka
+                    u_h += abs(ka)
+                J_signed += 2.0 * wt * (abs(s_h) ** 2)
+                J_unsigned += 2.0 * wt * (u_h ** 2)
+
+            # Verify exact Parseval identity on 'rand' at Q=32
+            if Q == 32 and sname == "rand":
+                C_tilde_direct = 0.0
+                pts = []
+                for q in Q1:
+                    for m, w in w0.items():
+                        pts.append(((m * sel[q] / q) % 1.0, w))
+                for th1, w1 in pts:
+                    for th2, w2 in pts:
+                        diff = (th1 - th2) % 1.0
+                        if abs(diff) < 1e-12 or abs(diff - 1.0) < 1e-12:
+                            fejer = 1.0
+                        else:
+                            fejer = (math.sin(math.pi * B * diff) / math.sin(math.pi * diff)) ** 2 / (B * B)
+                        C_tilde_direct += w1 * w2 * fejer
+                C_tilde_parseval = ((len(Q1) * W_sum) ** 2 + J_signed) / B
+                perr = abs(C_tilde_direct - C_tilde_parseval) / max(1.0, C_tilde_direct)
+                assert perr < 1e-11, f"Parseval mismatch: {perr}"
+
+            norm_s = J_signed / (B * C_thr)
+            norm_u = J_unsigned / (B * C_thr)
+            ratio_su = J_signed / max(1e-12, J_unsigned)
+            print(
+                f"    {sname:10s}: J_signed/(B*Q^2)={norm_s:7.4f}, "
+                f"J_unsign/(B*Q^2)={norm_u:9.4f}, signed/unsign={ratio_su:.5f}"
+            )
+
+
+def section5_lean_spec_exact_checks():
+    print("\n=== SECTION 5: Exact Rational Verification of UncenteredDCBCStarR5Spec.lean Core ===")
+    # 1. A6ae Thm 1.1 polytope grid check (step 1/48)
+    min_fixed = F(99, 1)
+    min_adap = F(99, 1)
+    min_k0 = F(99, 1)
+    for ki in range(0, 13):  # k in [0, 1/4]
+        k = F(ki, 48)
+        for si in range(33, 49):  # sigma in (2/3, 1]
+            sig = F(si, 48)
+            # worst case m + ell = 2 - sigma
+            ml = F(2, 1) - sig
+            d_fix = F(7, 2) * (1 - k) - 2 * ml - min(F(0, 1), sig - (1 - k))
+            d_adap = (F(7, 2) - 2 * k) - 2 * ml - min(F(0, 1), sig - (1 - k))
+            min_fixed = min(min_fixed, d_fix)
+            min_adap = min(min_adap, d_adap)
+            if ki == 0:
+                min_k0 = min(min_k0, d_fix)
+    assert min_fixed > F(1, 24)
+    assert min_adap > F(5, 12)
+    assert min_k0 > F(7, 6)
+
+    # A6d Thm B root
+    d_root = 2.0 - math.sqrt(3.0)
+    assert abs(d_root * d_root - 4.0 * d_root + 1.0) < 1e-15
+    assert F(3, 11) - F(1, 4) == F(1, 44)
+
+    # 2. A6ag P31X-R1 exact formulas
+    def c_plus_r1(e, eta0):
+        return F(1, 4) - F(7, 12) * e - F(10, 3) * eta0
+
+    assert c_plus_r1(F(1, 8), F(0, 1)) == F(17, 96)
+    assert F(3, 16) - F(17, 96) == F(1, 96)
+    assert c_plus_r1(F(1, 8), F(1, 200)) == F(77, 480)
+    assert F(77, 480) > F(31, 200) > F(23, 150)
+    assert c_plus_r1(F(1, 8) - F(1, 56), F(0, 1)) == F(3, 16)
+
+    # Unified k-law match
+    for ki in range(0, 20):
+        k = F(ki, 300)
+        r = 1 - k
+        e_rig = F(1, 8) + F(5, 2) * k
+        c_from_elim = (8 * r + 3 - 4 * k - 8 - 7 * e_rig) / (12 * r)
+        c_shell = (17 - 236 * k) / (96 * (1 - k))
+        assert c_from_elim == c_shell
+        assert c_shell > 0
+
+    print(
+        f"  [PASS] A6ae polytope: min_fixed={float(min_fixed):.5f} (> 1/24={1/24:.5f}), "
+        f"min_adap={float(min_adap):.5f} (> 5/12={5/12:.5f}), min_k0={float(min_k0):.5f} (> 7/6={7/6:.5f})"
+    )
+    print("  [PASS] A6ag P31X-R1: 17/96, gap 1/96, finite-eta0 77/480, overlap eta > 1/56, unified k-law exact!")
+
+
+def main():
+    t0 = time.time()
+    section1_exact_sharp_cutoff_exponents()
+    section2_hostile_finite_scale_xm_pm()
+    section3_part2_exact_anatomy_and_orthogonality()
+    section4_mertens_compliant_signed_ka_probe()
+    section5_lean_spec_exact_checks()
+    print(f"\nALL A6am CHECKS PASSED! (elapsed: {time.time() - t0:.3f}s)")
+
+
+if __name__ == "__main__":
+    main()

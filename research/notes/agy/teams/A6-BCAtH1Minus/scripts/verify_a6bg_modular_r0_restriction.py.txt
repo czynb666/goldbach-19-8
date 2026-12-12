@@ -1,0 +1,837 @@
+"""
+Verification script for A6bg — Pure Modular Group (Z/r_0 Z)* Spectral Restriction
+Assault on Cubic-Balanced WIT_gen (M2, sigma = 1, r_0 ~ R^{4/3}).
+
+Mertens Rule Compliance:
+- Section 1 performs exact rational exponent arithmetic (fractions.Fraction).
+- Sections 2-3 perform exact finite algebraic identity audits (to machine precision < 1e-10)
+  for Theorem 1 (prime & composite r_0 character-basis PSD factorization) and Theorem 2
+  (exact h=0 character-basis diagonalization & R^{-1/3} vs R^{-5/3} audit).
+- Sections 4-5 perform finite-scale sanity probes for Witnesses 3A/3B, Theorem 4 (homogeneous AP),
+  Theorem 5 (BGK subgroup character vectors), and true Mobius mu(n) at R = 32..256 (log Y <= 11.1).
+  Finite numerical probes serve ONLY as algebraic/shape sanity checks, NEVER as asymptotic proof.
+"""
+
+import math
+import cmath
+import random
+from fractions import Fraction
+
+
+def gcd(a, b):
+    while b:
+        a, b = b, a % b
+    return abs(a)
+
+
+def is_prime(n):
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+
+
+def next_prime(n):
+    while not is_prime(n):
+        n += 1
+    return n
+
+
+def next_prime_cong1(n, mod_k):
+    cand = ((n + mod_k - 1) // mod_k) * mod_k + 1
+    while not is_prime(cand):
+        cand += mod_k
+    return cand
+
+
+def divisors(n):
+    ds = []
+    d = 1
+    while d * d <= n:
+        if n % d == 0:
+            ds.append(d)
+            if d * d != n:
+                ds.append(n // d)
+        d += 1
+    ds.sort()
+    return ds
+
+
+def mobius_sieve(N):
+    mu = [1] * (N + 1)
+    is_p = [True] * (N + 1)
+    for i in range(2, N + 1):
+        if is_p[i]:
+            for j in range(i, N + 1, i):
+                is_p[j] = False
+                mu[j] = -mu[j]
+            i2 = i * i
+            for j in range(i2, N + 1, i2):
+                mu[j] = 0
+    return mu
+
+
+def smooth_bump(x, a=1.0, b=2.0):
+    if x <= a or x >= b:
+        return 0.0
+    t = 2.0 * (x - 0.5 * (a + b)) / (b - a)
+    return math.exp(-1.0 / (1.0 - t * t) + 1.0)
+
+
+def factorize(n):
+    facs = {}
+    d = 2
+    t = n
+    while d * d <= t:
+        while t % d == 0:
+            facs[d] = facs.get(d, 0) + 1
+            t //= d
+        d += 1
+    if t > 1:
+        facs[t] = facs.get(t, 0) + 1
+    return facs
+
+
+def prim_root_prime_power(p, e):
+    # Returns generators & orders for (Z/p^e Z)*
+    # For odd prime p: cyclic of order p^{e-1}(p-1)
+    # For p=2: e=1 -> trivial; e=2 -> {-1}; e>=3 -> <-1> x <5>
+    pe = p ** e
+    if p == 2:
+        if e == 1:
+            return []
+        if e == 2:
+            return [(3, 2)]
+        return [(pe - 1, 2), (5, 2 ** (e - 2))]
+    phi = (p - 1) * (p ** (e - 1))
+    pfacs = list(factorize(phi).keys())
+    for g in range(2, pe):
+        if gcd(g, p) != 1:
+            continue
+        if all(pow(g, phi // f, pe) != 1 for f in pfacs):
+            return [(g, phi)]
+    raise RuntimeError("No primitive root found")
+
+
+def build_dirichlet_characters(r):
+    """
+    Build all phi(r) Dirichlet characters mod r (prime or composite),
+    returning list of dicts:
+      {'vals': list of length r with chi(x) for x in 0..r-1,
+       'conductor': f,
+       'prim_vals': list of length f with chi*(x) for x in 0..f-1,
+       'prim_gauss_bar': tau(bar{chi*})}
+    """
+    facs = factorize(r)
+    # Build CRT decomposition
+    comps = []  # list of (pe, g, order)
+    for p, e in sorted(facs.items()):
+        pe = p ** e
+        gens = prim_root_prime_power(p, e)
+        # build discrete log table mod pe for each unit
+        dlog = {}
+        if len(gens) == 0:
+            dlog[1] = ()
+            orders = ()
+        elif len(gens) == 1:
+            g, ord1 = gens[0]
+            cur = 1
+            for a in range(ord1):
+                dlog[cur] = (a,)
+                cur = (cur * g) % pe
+            orders = (ord1,)
+        else:
+            (g1, o1), (g2, o2) = gens
+            c1 = 1
+            for a1 in range(o1):
+                c2 = 1
+                for a2 in range(o2):
+                    dlog[(c1 * c2) % pe] = (a1, a2)
+                    c2 = (c2 * g2) % pe
+                c1 = (c1 * g1) % pe
+            orders = (o1, o2)
+        comps.append((pe, orders, dlog))
+
+    # Flatten all cyclic coordinates
+    all_orders = []
+    for _, orders, _ in comps:
+        all_orders.extend(orders)
+
+    # Enumerate character indices
+    char_indices = [()]
+    for o in all_orders:
+        char_indices = [idx + (k,) for idx in char_indices for k in range(o)]
+
+    units = [x for x in range(r) if gcd(x, r) == 1]
+    # Precompute coordinate vector for each unit x mod r
+    unit_coords = {}
+    for x in units:
+        vec = []
+        for pe, _, dlog in comps:
+            vec.extend(dlog[x % pe])
+        unit_coords[x] = tuple(vec)
+
+    divs_r = divisors(r)
+    chars = []
+    for idx in char_indices:
+        vals = [0j] * r
+        for x in units:
+            vec = unit_coords[x]
+            phase = 0.0
+            for k, v, o in zip(idx, vec, all_orders):
+                phase += (k * v) / o
+            vals[x] = cmath.exp(2j * math.pi * phase)
+        # Find exact conductor f | r: smallest f | r such that vals[x] == 1 for all x in U_r with x == 1 (mod f)
+        f_cond = r
+        for d in divs_r:
+            ok = True
+            for x in units:
+                if x % d == 1 and abs(vals[x] - 1.0) > 1e-8:
+                    ok = False
+                    break
+            if ok:
+                f_cond = d
+                break
+        # Build primitive character chi* mod f_cond
+        prim_vals = [0j] * f_cond
+        for a in range(f_cond):
+            if gcd(a, f_cond) != 1:
+                continue
+            # lift a to a unit mod r
+            lift = a
+            while gcd(lift, r) != 1:
+                lift += f_cond
+            prim_vals[a] = vals[lift % r]
+        # Compute primitive Gauss sum tau(bar{chi*}) = sum_{a mod f} bar{chi*(a)} e(a/f)
+        tau_bar = 0j
+        for a in range(f_cond):
+            if prim_vals[a] != 0j:
+                tau_bar += prim_vals[a].conjugate() * cmath.exp(2j * math.pi * a / f_cond)
+        chars.append({
+            'vals': vals,
+            'conductor': f_cond,
+            'prim_vals': prim_vals,
+            'prim_gauss_bar': tau_bar,
+        })
+    return chars, units
+
+
+# =============================================================================
+# SECTION 1: Exact Rational Exponent Audit (fractions.Fraction)
+# =============================================================================
+def section1_exact_exponents():
+    print("=" * 78)
+    print("SECTION 1: EXACT RATIONAL EXPONENT AUDIT (fractions.Fraction)")
+    print("=" * 78)
+
+    r0_exp = Fraction(4, 3)      # r_0 ~ R^{4/3}
+    B_exp = Fraction(1, 3)       # |B| ~ R^{1/3} = r_0^{1/4}
+    assert B_exp == r0_exp * Fraction(1, 4)
+
+    # Theorem 1: ||G^{(r0)}||_op <= ||D||_op * ||W_hat||_op
+    D_op_exp = Fraction(1, 1)            # GRH at r_0: |M(chi)|^2 << R^{1+eps}
+    W_op_exp = r0_exp                    # ||W_hat||_op ~ phi(r_0) ~ R^{4/3}
+    G_op_exp = D_op_exp + W_op_exp       # R^{7/3}
+    assert G_op_exp == Fraction(7, 3)
+
+    # Full-group Frobenius: ||G^{(r0)}||_F^2 <= ||D||_op^2 * Tr(W_hat^2)
+    Tr_W2_exp = 2 * r0_exp + 1           # phi(r_0)^2 * R ~ R^{11/3}
+    G_F2_full = 2 * D_op_exp + Tr_W2_exp # R^{17/3}
+    assert G_F2_full == Fraction(17, 3)
+
+    # Principal submatrix recovery of theta = 4
+    Tr_GB_exp = B_exp + 2                # |B| * R^2 = R^{7/3}
+    F2_GB_exp = G_op_exp + Tr_GB_exp     # R^{14/3}
+    global_sum = r0_exp + F2_GB_exp      # R^{4/3} * R^{14/3} = R^6 = B^2 R^4
+    assert Tr_GB_exp == Fraction(7, 3)
+    assert F2_GB_exp == Fraction(14, 3)
+    assert global_sum == Fraction(6, 1)
+
+    # Theorem 2: h=0 audit (exact saving R^{-1/3}, correcting brief's R^{-5/3})
+    h0_op_exp = 1 + D_op_exp             # R * R^{1+eps} = R^{2+eps}
+    h0_saving = G_op_exp - h0_op_exp     # R^{-1/3}
+    h0_F2_exp = h0_op_exp + Tr_GB_exp    # R^{13/3}
+    assert h0_op_exp == Fraction(2, 1)
+    assert h0_saving == Fraction(1, 3)
+    assert h0_F2_exp == Fraction(13, 3)
+
+    # Theorem 3: Witness 3A (|t_0| = R^{2/3}, |B| = 1) & Witness 3B (|t_0| = R, |B| = R^{1/3})
+    # Witness 3A:
+    t0_3A = 2 - r0_exp                   # R^2 / r_0 = R^{2/3}
+    Finf_3A = (2 - t0_3A) / 2            # (R^2 / t_0)^{1/2} = R^{2/3} < R^{3/4}
+    Gdiag_3A = 1 + 2 * Finf_3A           # R * R^{4/3} = R^{7/3}
+    assert t0_3A == Fraction(2, 3)
+    assert Finf_3A == Fraction(2, 3) < Fraction(3, 4)
+    assert Gdiag_3A == Fraction(7, 3)
+
+    # Witness 3B (gamma = 1/3, K = R^{1/3}):
+    gamma = Fraction(1, 3)
+    t0_3B = 2 + gamma - r0_exp           # R^{7/3} / r_0 = R^1
+    Finf_3B = (r0_exp - gamma) / 2       # (r_0 / K)^{1/2} = R^{1/2} << R^{3/4}
+    Gentry_3B = 1 + 2 * Finf_3B          # R * R = R^2 (VRFW L1 compliant!)
+    Gop_3B = gamma + Gentry_3B           # |B| * R^2 = R^{7/3}
+    Gfrob_off_3B = 2 * gamma + 2 * Gentry_3B # R^{14/3}
+    assert t0_3B == Fraction(1, 1)
+    assert Finf_3B == Fraction(1, 2) < Fraction(3, 4)
+    assert Gentry_3B == Fraction(2, 1)
+    assert Gop_3B == Fraction(7, 3)
+    assert Gfrob_off_3B == Fraction(14, 3)
+
+    # Theorem 4: Major-arc & arbitrary homogeneous AP B = d * [1, H]
+    # Bound: R^2 + C_0 R^{5/3} + q_1 R.
+    # For arbitrary d, Dirichlet with Q = H^{1/2} R gives |e_0| <= r_0/Q, C_0 = H r_0/Q.
+    H_exp = Fraction(1, 3)
+    Q_exp = H_exp / 2 + 1                # R^{7/6} < r_0 = R^{4/3}
+    e0_exp = r0_exp - Q_exp              # R^{1/6}
+    C0_exp = H_exp + e0_exp              # R^{1/2}
+    term1 = Fraction(2, 1)
+    term2 = C0_exp + Fraction(5, 3)      # R^{13/6}
+    term3 = Q_exp + 1                    # R^{13/6}
+    assert Q_exp < r0_exp
+    assert term2 == Fraction(13, 6) and term3 == Fraction(13, 6)
+    ap_op_saving = G_op_exp - term2      # 7/3 - 13/6 = 1/6
+    ap_frob2 = term2 + Tr_GB_exp         # 13/6 + 7/3 = 9/2 = 14/3 - 1/6
+    assert ap_op_saving == Fraction(1, 6)
+    assert ap_frob2 == Fraction(9, 2) == F2_GB_exp - Fraction(1, 6)
+
+    print(f"  [PASS] Thm 1: ||G^(r0)||_op = R^({G_op_exp}), ||G^(r0)||_F^2 = R^({G_F2_full}), "
+          f"global tie = R^({global_sum})")
+    print(f"  [PASS] Thm 2: ||G^(r0,h=0)||_op = R^({h0_op_exp}) (exact saving R^(-{h0_saving})), "
+          f"||G_B^(h=0)||_F^2 = R^({h0_F2_exp})")
+    print(f"  [PASS] Thm 3A: t_0 = R^({t0_3A}), ||F||_inf = R^({Finf_3A}), G_-1,-1 = R^({Gdiag_3A})")
+    print(f"  [PASS] Thm 3B: t_0 = R^({t0_3B}), ||F||_inf = R^({Finf_3B}), G_bb = R^({Gentry_3B}), "
+          f"||G_B||_op = R^({Gop_3B}), ||G_B,off||_F^2 = R^({Gfrob_off_3B})")
+    print(f"  [PASS] Thm 4: Arbitrary homogeneous AP H=R^(1/3): Q=R^({Q_exp}), C_0=R^({C0_exp}), "
+          f"||G_B||_op << R^({term2}) (saving kappa={ap_op_saving}), ||G_B||_F^2 << R^({ap_frob2})")
+
+
+# =============================================================================
+# SECTION 2 & 3: Exact Prime & Composite Character-Basis Factorization + h=0 Audit
+# =============================================================================
+def verify_exact_factorization_and_h0(R, r0, label):
+    mu = mobius_sieve(2 * R + 5)
+    ms = list(range(R, 2 * R))
+    w0 = [smooth_bump(m / R) for m in ms]
+    beta = [complex(mu[n]) for n in ms]
+
+    chars, units = build_dirichlet_characters(r0)
+    phi = len(units)
+    assert phi == len(chars)
+
+    # 1. Build physical Gram matrix G on U_{r0} x U_{r0}
+    F_vals = {}
+    for x in range(r0):
+        ang = 2.0 * math.pi * x / r0
+        z = cmath.exp(1j * ang)
+        p = cmath.exp(1j * ang * R)
+        s = 0j
+        for bn in beta:
+            s += bn * p
+            p *= z
+        F_vals[x] = s
+
+    G_phys = [[0j] * phi for _ in range(phi)]
+    for i, b1 in enumerate(units):
+        for j, b2 in enumerate(units):
+            s = 0j
+            for t, m in enumerate(ms):
+                s += w0[t] * F_vals[(m * b1) % r0] * F_vals[(m * b2) % r0].conjugate()
+            G_phys[i][j] = s
+
+    # Transform G_phys to character basis: G_hat[c1][c2] = (1/phi) sum_{b1,b2} bar{chi1(b1)} chi2(b2) G[b1][b2]
+    # Step 1: A[c1][j] = (1/sqrt(phi)) sum_i bar{chi1(b_i)} G[i][j]
+    inv_sqrt_phi = 1.0 / math.sqrt(phi)
+    tmp = [[0j] * phi for _ in range(phi)]
+    for c1 in range(phi):
+        v1 = chars[c1]['vals']
+        for j in range(phi):
+            s = 0j
+            for i, b1 in enumerate(units):
+                s += v1[b1].conjugate() * G_phys[i][j]
+            tmp[c1][j] = s * inv_sqrt_phi
+    G_hat_direct = [[0j] * phi for _ in range(phi)]
+    for c1 in range(phi):
+        for c2 in range(phi):
+            v2 = chars[c2]['vals']
+            s = 0j
+            for j, b2 in enumerate(units):
+                s += tmp[c1][j] * v2[b2]
+            G_hat_direct[c1][c2] = s * inv_sqrt_phi
+
+    # 2. Build Theorem 1 exact composite factorization: sum_{d | r0} Gamma^{(d)} W_hat^{(d)} (Gamma^{(d)})^*
+    divs_r0 = divisors(r0)
+    mu_r0 = mobius_sieve(r0 + 2)
+    phi_table = {}
+    for d in divs_r0:
+        phi_table[d] = sum(1 for x in range(1, d + 1) if gcd(x, d) == 1)
+
+    G_hat_fact = [[0j] * phi for _ in range(phi)]
+    for d in divs_r0:
+        rd = r0 // d
+        # Active m with gcd(m, r0) = d
+        m_slice = [(t, m // d) for t, m in enumerate(ms) if gcd(m, r0) == d]
+        if not m_slice:
+            continue
+        # Compute gamma_chi^{(d)} for each chi
+        gam = [0j] * phi
+        for c_idx, ch in enumerate(chars):
+            f = ch['conductor']
+            if rd % f != 0:
+                continue
+            pv = ch['prim_vals']
+            tau_bar = ch['prim_gauss_bar']
+            s_e = 0j
+            for e in divisors(rd // f):
+                h = rd // (e * f)
+                mh = mu_r0[h]
+                if mh == 0:
+                    continue
+                chi_h_bar = pv[h % f].conjugate()
+                if chi_h_bar == 0j:
+                    continue
+                r_de = rd // e
+                # M_beta^{(d,e)}(chi*) = sum_{n = e*n1 in [R,2R), (n1, r_de)=1} beta_n chi*(n1)
+                M_val = 0j
+                for idx_n, n in enumerate(ms):
+                    if n % e == 0:
+                        n1 = n // e
+                        if gcd(n1, r_de) == 1:
+                            M_val += beta[idx_n] * pv[n1 % f]
+                s_e += (mh * chi_h_bar / phi_table[r_de]) * M_val
+            gam[c_idx] = math.sqrt(phi) * tau_bar * s_e
+
+        # Compute W_hat^{(d)} contribution
+        # Active characters with f | rd
+        active = [c_idx for c_idx, ch in enumerate(chars) if rd % ch['conductor'] == 0]
+        # Precompute chi*(m1) for m1 in m_slice
+        chi_m = {}
+        for c_idx in active:
+            f = chars[c_idx]['conductor']
+            pv = chars[c_idx]['prim_vals']
+            chi_m[c_idx] = [pv[m1 % f] for _, m1 in m_slice]
+        for c1 in active:
+            g1 = gam[c1]
+            if g1 == 0j:
+                continue
+            cm1 = chi_m[c1]
+            for c2 in active:
+                g2 = gam[c2]
+                if g2 == 0j:
+                    continue
+                cm2 = chi_m[c2]
+                w_val = 0j
+                for u_idx, (t_orig, _) in enumerate(m_slice):
+                    w_val += w0[t_orig] * cm1[u_idx] * cm2[u_idx].conjugate()
+                G_hat_fact[c1][c2] += g1 * w_val * g2.conjugate()
+
+    max_err = max(
+        abs(G_hat_direct[c1][c2] - G_hat_fact[c1][c2])
+        for c1 in range(phi) for c2 in range(phi)
+    )
+    assert max_err < 1e-9, f"Factorization error {max_err} too large!"
+
+    # 3. Verify Theorem 2: Exact h=0 matrix G^{(r0, h=0)} on U_{r0}
+    # G^{(r0, h=0)}_{b1, b2} = R * w0_hat(0) * sum_{n1,n2: b1*n1 == b2*n2 (r0)} beta_{n1} bar{beta_{n2}}
+    # Note: discrete sum_{m} w0(m/R) = R * w0_hat(0) up to O(R^{-A}); use exact C_w = sum w0(m/R)
+    C_w = sum(w0)
+    G_h0_phys = [[0j] * phi for _ in range(phi)]
+    # Bucket n by (gcd(n, r0), n/g mod (r0/g))
+    for i, b1 in enumerate(units):
+        # map (b1 * n) % r0 -> sum beta_n
+        bucket1 = {}
+        for idx_n, n in enumerate(ms):
+            key = (b1 * n) % r0
+            bucket1[key] = bucket1.get(key, 0j) + beta[idx_n]
+        for j, b2 in enumerate(units):
+            s = 0j
+            for idx_n, n in enumerate(ms):
+                key = (b2 * n) % r0
+                if key in bucket1:
+                    s += bucket1[key] * beta[idx_n].conjugate()
+            G_h0_phys[i][j] = C_w * s
+
+    # Transform G_h0_phys to character basis
+    tmp0 = [[0j] * phi for _ in range(phi)]
+    for c1 in range(phi):
+        v1 = chars[c1]['vals']
+        for j in range(phi):
+            s = 0j
+            for i, b1 in enumerate(units):
+                s += v1[b1].conjugate() * G_h0_phys[i][j]
+            tmp0[c1][j] = s * inv_sqrt_phi
+    G_h0_hat = [[0j] * phi for _ in range(phi)]
+    for c1 in range(phi):
+        for c2 in range(phi):
+            v2 = chars[c2]['vals']
+            s = 0j
+            for j, b2 in enumerate(units):
+                s += tmp0[c1][j] * v2[b2]
+            G_h0_hat[c1][c2] = s * inv_sqrt_phi
+
+    max_offdiag_h0 = max(
+        (abs(G_h0_hat[c1][c2]) for c1 in range(phi) for c2 in range(phi) if c1 != c2),
+        default=0.0
+    )
+    # Check exact diagonal eigenvalue formula
+    max_eig_err_h0 = 0.0
+    max_eig_h0 = 0.0
+    for c_idx, ch in enumerate(chars):
+        f = ch['conductor']
+        pv = ch['prim_vals']
+        eig_formula = 0.0
+        for g in divisors(r0 // f):
+            rg = r0 // g
+            M_g = 0j
+            for idx_n, n in enumerate(ms):
+                if n % g == 0:
+                    n1 = n // g
+                    if gcd(n1, rg) == 1:
+                        M_g += beta[idx_n] * pv[n1 % f]
+            eig_formula += (phi / phi_table[rg]) * (abs(M_g) ** 2)
+        eig_formula *= C_w
+        err = abs(G_h0_hat[c_idx][c_idx] - eig_formula)
+        if err > max_eig_err_h0:
+            max_eig_err_h0 = err
+        if eig_formula > max_eig_h0:
+            max_eig_h0 = eig_formula
+    assert max_offdiag_h0 < 1e-9, f"h=0 off-diag err {max_offdiag_h0}"
+    assert max_eig_err_h0 < 1e-9, f"h=0 eig err {max_eig_err_h0}"
+
+    # 4. Also check PSD block inequality for mixed-gcd subset B subset Z/r0 Z
+    if not is_prime(r0):
+        # Pick subset B spanning multiple gcd classes
+        B_all = list(range(1, min(r0, 15)))
+        # Direct Frobenius^2 of G_B on Z/r0 Z
+        frob2_full = 0.0
+        for b1 in B_all:
+            for b2 in B_all:
+                ip = sum(w0[t] * F_vals[(m * b1) % r0] * F_vals[(m * b2) % r0].conjugate()
+                         for t, m in enumerate(ms))
+                frob2_full += abs(ip) ** 2
+        # Sum of block Frobenius^2 stratified by g = gcd(b, r0)
+        blocks = {}
+        for b in B_all:
+            g = gcd(b, r0)
+            blocks.setdefault(g, []).append(b)
+        sum_blocks = 0.0
+        for g, blist in blocks.items():
+            for b1 in blist:
+                for b2 in blist:
+                    ip = sum(w0[t] * F_vals[(m * b1) % r0] * F_vals[(m * b2) % r0].conjugate()
+                             for t, m in enumerate(ms))
+                    sum_blocks += abs(ip) ** 2
+        K_blocks = len(blocks)
+        assert frob2_full <= K_blocks * sum_blocks + 1e-7
+        block_msg = f"PSD_block_ratio={frob2_full / (K_blocks * sum_blocks):.3f}<=1"
+    else:
+        block_msg = "prime"
+
+    diag_h0_norm = G_h0_phys[0][0].real / (R * R)
+    print(f"  [PASS] {label:18s} R={R:2d} r0={r0:3d} phi={phi:2d} | "
+          f"Thm1_err={max_err:.2e} | h0_offdiag={max_offdiag_h0:.2e} h0_eig_err={max_eig_err_h0:.2e} | "
+          f"||G_h0||_op/R^2={max_eig_h0/(R*R):.3f} G_h0(1,1)/R^2={diag_h0_norm:.3f} | {block_msg}")
+
+
+def section2_and_3():
+    print("\n" + "=" * 78)
+    print("SECTIONS 2 & 3: EXACT THM 1 (PRIME & COMPOSITE) & THM 2 (h=0) MACHINE AUDIT")
+    print("=" * 78)
+    verify_exact_factorization_and_h0(16, 41, "Prime r0=41")
+    verify_exact_factorization_and_h0(16, 42, "Composite 2*3*7")
+    verify_exact_factorization_and_h0(16, 36, "Composite 2^2*3^2")
+    verify_exact_factorization_and_h0(16, 48, "Composite 2^4*3")
+    verify_exact_factorization_and_h0(32, 103, "Prime r0=103")
+    verify_exact_factorization_and_h0(32, 105, "Composite 3*5*7")
+    verify_exact_factorization_and_h0(32, 108, "Composite 2^2*3^3")
+
+
+# =============================================================================
+# SECTION 4: Exact Verification of Witnesses 3A & 3B (New 8th Mandatory Constraint)
+# =============================================================================
+def prim_root_prime(p):
+    phi = p - 1
+    facs = list(factorize(phi).keys())
+    for g in range(2, p):
+        if all(pow(g, phi // f, p) != 1 for f in facs):
+            return g
+    raise RuntimeError("No primitive root")
+
+
+def max_character_sum_prime(beta, ms, r0):
+    g = prim_root_prime(r0)
+    log_g = [0] * r0
+    cur = 1
+    for e in range(r0 - 1):
+        log_g[cur] = e
+        cur = (cur * g) % r0
+    exps = [log_g[n % r0] for n in ms]
+    phi = r0 - 1
+    step = 2.0 * math.pi / phi
+    max_M = 0.0
+    for a in range(phi):
+        ang = a * step
+        s = 0j
+        for j in range(len(ms)):
+            s += beta[j] * cmath.exp(1j * ang * exps[j])
+        v = abs(s)
+        if v > max_M:
+            max_M = v
+    return max_M
+
+
+def section4_witnesses():
+    print("\n" + "=" * 78)
+    print("SECTION 4: WITNESSES 3A (t_0~R^{2/3}, |B|=1) & 3B (t_0~R, OFF-DIAG R^{14/3})")
+    print("=" * 78)
+
+    print("  --- Witness 3A: beta_n = w_1(n/R) n^{i t_0}, t_0 = 4*pi*R^2/r_0 ~ R^{2/3}, B={-1} ---")
+    for R in [32, 64, 128, 256]:
+        r0 = next_prime(int(round(R ** (4 / 3))) + 1)
+        t0 = 4.0 * math.pi * (R ** 2) / r0
+        ms = list(range(R, 2 * R))
+        w1 = [smooth_bump(n / R, 1.0, 2.0) for n in ms]
+        w0 = [smooth_bump(m / R, 1.0, 2.0) for m in ms]
+        beta = [w1[j] * cmath.exp(1j * t0 * math.log(n)) for j, n in enumerate(ms)]
+        # Compute G_{-1, -1}
+        G_m1 = 0.0
+        F_max = 0.0
+        row_m = []
+        for j, m in enumerate(ms):
+            ang = 2.0 * math.pi * ((-m) % r0) / r0
+            z = cmath.exp(1j * ang)
+            p = cmath.exp(1j * ang * R)
+            s = 0j
+            for bn in beta:
+                s += bn * p
+                p *= z
+            if abs(s) > F_max:
+                F_max = abs(s)
+            val = math.sqrt(w0[j]) * s
+            row_m.append(val)
+            G_m1 += abs(val) ** 2
+        u_inf = max(abs(x) for x in row_m) / math.sqrt(G_m1)
+        maxM_str = f"{max_character_sum_prime(beta, ms, r0)/math.sqrt(R):.3f}" if R <= 128 else "skip"
+        print(f"    R={R:3d} r0={r0:4d} | max|M_r0|/R^.5={maxM_str:5s} | ||F||_inf/R^(2/3)={F_max/(R**(2/3)):.3f} | "
+              f"G_-1,-1/R^(7/3)={G_m1/(R**(7/3)):.4f} | u_inf*R^.5={u_inf*math.sqrt(R):.2f}")
+
+    print("\n  --- Witness 3B: beta_n = w_1(n/R) n^{i t_0}, t_0 = 4*pi*R^{7/3}/r_0 ~ R, |B| ~ R^{1/3} ---")
+    for R in [32, 64, 128, 256, 512]:
+        r0 = next_prime(int(round(6.0 * (R ** (4 / 3)))))
+        t0 = 4.0 * math.pi * (R ** (7 / 3)) / r0
+        ms = list(range(R, 2 * R))
+        w1 = [smooth_bump(n / R, 1.0, 2.0) for n in ms]
+        w0 = [smooth_bump(m / R, 1.35, 1.65) for m in ms]
+        beta = [w1[j] * cmath.exp(1j * t0 * math.log(n)) for j, n in enumerate(ms)]
+        # Choose b in [0.70*R^{1/3}, 1.05*R^{1/3}] so |B| grows ~ 0.35 R^{1/3}
+        b_lo = max(1, int(math.ceil(0.70 * (R ** (1 / 3)))))
+        b_hi = int(math.floor(1.05 * (R ** (1 / 3))))
+        if b_hi < b_lo + 1:
+            b_hi = b_lo + 1
+        B = [r0 - b for b in range(b_lo, b_hi + 1)]
+        k = len(B)
+        rows = []
+        F_max = 0.0
+        for b_res in B:
+            row = []
+            for j, m in enumerate(ms):
+                if w0[j] == 0.0:
+                    row.append(0j)
+                    continue
+                ang = 2.0 * math.pi * ((m * b_res) % r0) / r0
+                z = cmath.exp(1j * ang)
+                p = cmath.exp(1j * ang * R)
+                s = 0j
+                for bn in beta:
+                    s += bn * p
+                    p *= z
+                if abs(s) > F_max:
+                    F_max = abs(s)
+                row.append(math.sqrt(w0[j]) * s)
+            rows.append(row)
+        diags = [sum(abs(x) ** 2 for x in row) for row in rows]
+        off_frob2 = 0.0
+        min_corr = 1.0
+        for i in range(k):
+            for j in range(k):
+                if i == j:
+                    continue
+                ip = sum(rows[i][t] * rows[j][t].conjugate() for t in range(len(ms)))
+                off_frob2 += abs(ip) ** 2
+                c = abs(ip) / math.sqrt(diags[i] * diags[j])
+                if c < min_corr:
+                    min_corr = c
+        v = [cmath.exp(1j * t0 * math.log(r0 - b_res)) / math.sqrt(k) for b_res in B]
+        vec_m = [sum(v[i] * rows[i][t] for i in range(k)) for t in range(len(ms))]
+        rayleigh = sum(abs(x) ** 2 for x in vec_m)
+        u_inf = max(abs(x) for x in vec_m) / math.sqrt(rayleigh)
+        maxM_str = f"{max_character_sum_prime(beta, ms, r0)/math.sqrt(R):.3f}" if R <= 64 else "skip"
+        print(f"    R={R:3d} r0={r0:5d} |B|={k:2d} | max|M_r0|/R^.5={maxM_str:5s} | "
+              f"||F||_inf/R^.5={F_max/math.sqrt(R):.2f} | avg_G_bb/R^2={sum(diags)/(k*R*R):.3f} | "
+              f"op/(|B|R^2)={rayleigh/(k*R*R):.3f} | off_F2/(|B|(|B|-1)R^4)={off_frob2/(k*(k-1)*(R**4)):.4f} | "
+              f"min_corr={min_corr:.4f} | u_inf*R^.5={u_inf*math.sqrt(R):.2f}")
+        assert min_corr > 0.70, f"Expected high pairwise correlation on Witness 3B, got {min_corr}"
+
+
+# =============================================================================
+# SECTION 5: True Mobius Spectral Probe, Theorem 4 (Homog AP) & BGK Subgroup Probe
+# =============================================================================
+def section5_mobius_probe():
+    print("\n" + "=" * 78)
+    print("SECTION 5: TRUE MOBIUS SPECTRAL PROBE (FULL, GREEDY, HOMOG AP THM 4, BGK SUBGROUP)")
+    print("  [Mertens Rule: finite-scale sanity & shape probe ONLY, NEVER asymptotic proof!]")
+    print("=" * 78)
+
+    random.seed(20261212)
+    for R in [32, 64, 128, 256]:
+        k = max(3, int(round(R ** (1 / 3))))
+        # Pick prime r0 ~ R^{4/3} with r0 == 1 (mod k) so U_{r0} has exact subgroup H of order k!
+        r0 = next_prime_cong1(max(2 * R + 1, int(round(R ** (4 / 3)))), k)
+        mu = mobius_sieve(2 * R + 5)
+        ms = list(range(R, 2 * R))
+        ws = [math.sqrt(smooth_bump(m / R, 1.0, 2.0)) for m in ms]
+        beta = [complex(mu[n]) for n in ms]
+
+        # Precompute F(x/r0) for x = 0..r0-1
+        F = [0j] * r0
+        for x in range(1, r0):
+            ang = 2.0 * math.pi * x / r0
+            z = cmath.exp(1j * ang)
+            p = cmath.exp(1j * ang * R)
+            s = 0j
+            for bn in beta:
+                s += bn * p
+                p *= z
+            F[x] = s
+        F[0] = sum(beta)
+
+        def eval_submatrix_op_frob(B):
+            rows = [[ws[j] * F[(m * b) % r0] for j, m in enumerate(ms)] for b in B]
+            m_len = len(B)
+            G_sub = [[0j] * m_len for _ in range(m_len)]
+            tr = 0.0
+            frob2 = 0.0
+            for i in range(m_len):
+                for j in range(m_len):
+                    ip = sum(rows[i][t] * rows[j][t].conjugate() for t in range(len(ms)))
+                    G_sub[i][j] = ip
+                    if i == j:
+                        tr += ip.real
+                    frob2 += abs(ip) ** 2
+            # Power iteration for exact ||G_sub||_op
+            v = [complex(1.0 / math.sqrt(m_len)) for _ in range(m_len)]
+            lam = 0.0
+            for _ in range(25):
+                nv = [sum(G_sub[i][j] * v[j] for j in range(m_len)) for i in range(m_len)]
+                lam = math.sqrt(sum(abs(x) ** 2 for x in nv))
+                if lam == 0:
+                    break
+                v = [x / lam for x in nv]
+            return lam, tr, frob2
+
+        # 1. Full operator norm via power iteration on W
+        def matvec_W(u):
+            out = [0j] * (r0 - 1)
+            for b in range(1, r0):
+                s = 0j
+                for j, m in enumerate(ms):
+                    s += ws[j] * F[(m * b) % r0] * u[j]
+                out[b - 1] = s
+            return out
+
+        def matvec_Wh(y):
+            out = [0j] * len(ms)
+            for j, m in enumerate(ms):
+                s = 0j
+                for b in range(1, r0):
+                    s += F[(m * b) % r0].conjugate() * y[b - 1]
+                out[j] = ws[j] * s
+            return out
+
+        u = [complex(random.gauss(0, 1), random.gauss(0, 1)) for _ in ms]
+        nrm = math.sqrt(sum(abs(x) ** 2 for x in u))
+        u = [x / nrm for x in u]
+        lam_full = 0.0
+        for _ in range(10):
+            y = matvec_W(u)
+            lam_full = sum(abs(v) ** 2 for v in y)
+            u = matvec_Wh(y)
+            nrm = math.sqrt(sum(abs(x) ** 2 for x in u))
+            u = [x / nrm for x in u]
+
+        # 2. Alternating maximization greedy spectral subset B of size k
+        best_lam = 0.0
+        best_B = None
+        for trial in range(4):
+            u = [complex(random.gauss(0, 1), random.gauss(0, 1)) for _ in ms]
+            nrm = math.sqrt(sum(abs(x) ** 2 for x in u))
+            u = [x / nrm for x in u]
+            for _ in range(8):
+                y = matvec_W(u)
+                idx = sorted(range(r0 - 1), key=lambda i: abs(y[i]) ** 2, reverse=True)[:k]
+                u_new = [0j] * len(ms)
+                for i in idx:
+                    b = i + 1
+                    yi = y[i]
+                    for j, m in enumerate(ms):
+                        u_new[j] += ws[j] * F[(m * b) % r0].conjugate() * yi
+                nrm = math.sqrt(sum(abs(x) ** 2 for x in u_new))
+                if nrm == 0:
+                    break
+                u = [x / nrm for x in u_new]
+            y = matvec_W(u)
+            idx = sorted(range(r0 - 1), key=lambda i: abs(y[i]) ** 2, reverse=True)[:k]
+            val = sum(abs(y[i]) ** 2 for i in idx)
+            if val > best_lam:
+                best_lam = val
+                best_B = [i + 1 for i in idx]
+        lam_greedy, _, frob2_greedy = eval_submatrix_op_frob(best_B)
+
+        # 3. Theorem 4: Homogeneous AP B = {h*d : 1 <= h <= k} over 10 sample steps d (including d=1, -1)
+        sample_ds = [1, r0 - 1, 2, (r0 + 1) // 2] + random.sample(range(3, r0 - 2), 6)
+        max_ap_op = 0.0
+        for d_step in sample_ds:
+            B_ap = [(h * d_step) % r0 for h in range(1, k + 1)]
+            lam_ap, _, _ = eval_submatrix_op_frob(B_ap)
+            if lam_ap > max_ap_op:
+                max_ap_op = lam_ap
+
+        # 4. Theorem 5 (BGK): Exact multiplicative subgroup H of order k in U_{r0}
+        g_root = prim_root_prime(r0)
+        gen_H = pow(g_root, (r0 - 1) // k, r0)
+        H = [pow(gen_H, j, r0) for j in range(k)]
+        assert len(set(H)) == k
+        lam_H, _, _ = eval_submatrix_op_frob(H)
+        # Also compute max character-vector Rayleigh quotient e_psi^* G_H e_psi
+        rows_H = [[ws[j] * F[(m * b) % r0] for j, m in enumerate(ms)] for b in H]
+        max_char_ray = 0.0
+        for a in range(k):
+            vec_m = [0j] * len(ms)
+            for j in range(k):
+                coeff = cmath.exp(2j * math.pi * a * j / k) / math.sqrt(k)
+                for t in range(len(ms)):
+                    vec_m[t] += coeff * rows_H[j][t]
+            val = sum(abs(x) ** 2 for x in vec_m)
+            if val > max_char_ray:
+                max_char_ray = val
+
+        R73 = R ** (7 / 3)
+        R136 = R ** (13 / 6)
+        R143 = R ** (14 / 3)
+        R2 = R ** 2
+        print(f"  R={R:3d} r0={r0:4d} k={k:2d} | full/R^(7/3)={lam_full/R73:.3f} | "
+              f"greedy_op/R^(7/3)={lam_greedy/R73:.3f} (/R^2={lam_greedy/R2:.3f}) frob2/R^(14/3)={frob2_greedy/R143:.4f} | "
+              f"AP_op/R^(13/6)={max_ap_op/R136:.3f} | H_op/R^(7/3)={lam_H/R73:.3f} H_char/R^(7/3)={max_char_ray/R73:.3f}")
+
+
+if __name__ == "__main__":
+    section1_exact_exponents()
+    section2_and_3()
+    section4_witnesses()
+    section5_mobius_probe()
+    print("\nALL A6bg VERIFICATION CHECKS PASSED (exit 0).")

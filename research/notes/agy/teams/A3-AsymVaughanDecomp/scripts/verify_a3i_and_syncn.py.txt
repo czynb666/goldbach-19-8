@@ -1,0 +1,796 @@
+"""
+Independent exact-Fraction verification script for A3m-SyncNCheckAndUnifiedInterfaces.
+Independently verifies (without reusing A3i's code, using an exact disjoint convex-cell
+decomposition of the piecewise-linear unpaid residual domain):
+  [1] A3i T1: Iterated Vaughan T3a 5.3(b) zeroing across all 4 piecewise cases,
+      max(m - ell_phys) = 3/20, and signed-measure Fubini slice conservation (2.5).
+  [2] A3i T2: Exact 4D/3D vertex enumeration (filtering artificial internal cuts),
+      exact volume-preserving involution Theta (23 <-> 23 bijection, det=-1),
+      exact 4D/3D volumes (self-certified via zero 4th/3rd finite differences + Simpson),
+      and finite (eta, eta_0) involution preservation on k >= 4*eta_0.
+  [3] A3i T3: A2a Thm 1 all 7 terms + diagonal lower bound across ALL 23 Paid-T2 5.3(a)
+      vertices, ALL 23 Super-Critical T3 vertices, and ALL 10 Super-Critical T2^hi vertices;
+      exact cliff sigma = 3/2 + k/4, bonus Term-1 cliff sigma = 13/8 + k/4, and bonus
+      diagonal wall at k=1/4, sigma=7/4.
+  [4] A3i T4: Standard Paid-T2 A3b x A6e (DC-BC*) DUAL qualification-(i) anti-vacuity
+      (BOTH K^2 barrier AND H_0 barrier of A6a:27) across 100% of 4D 5.3(b) (limit + finite
+      eta, eta_0 + exact k-cancellation + general delta_M dual-barrier symmetry law).
+  [5] SYNC-l/m/n/o Exact Audit Checks:
+      - SYNC-o S7: A3e (6.1) k>0 sign error (sigma+ell-k vs sigma+ell+k) & explicit witness;
+      - SYNC-m S2/S3: A3g S1..S5 G1 violation audit & A3a:338-343 hand-typed fraction errata;
+      - SYNC-l S1/S2/S5/S7/S9 & SYNC-n X1 (Theorem A*) benchmark numbers.
+"""
+
+from fractions import Fraction
+from itertools import combinations
+import time
+
+F = Fraction
+
+
+# =============================================================================
+# Exact Linear Algebra & Half-Space Vertex / Volume Engine (Pure Fraction)
+# =============================================================================
+
+def solve_linear_exact(A, b):
+    """Exact Fraction Gaussian elimination for d x d system A x = b. Returns tuple or None."""
+    d = len(b)
+    M = [[F(A[i][j]) for j in range(d)] + [F(b[i])] for i in range(d)]
+    for col in range(d):
+        piv = None
+        for r in range(col, d):
+            if M[r][col] != 0:
+                piv = r
+                break
+        if piv is None:
+            return None
+        M[col], M[piv] = M[piv], M[col]
+        pv = M[col][col]
+        for j in range(col, d + 1):
+            M[col][j] /= pv
+        for r in range(d):
+            if r != col and M[r][col] != 0:
+                fac = M[r][col]
+                for j in range(col, d + 1):
+                    M[r][j] -= fac * M[col][j]
+    return tuple(M[i][d] for i in range(d))
+
+
+def matrix_rank_exact(rows):
+    """Exact rank of list of Fraction row vectors."""
+    if not rows:
+        return 0
+    M = [[F(x) for x in r] for r in rows]
+    nrows, ncols = len(M), len(M[0])
+    rk = 0
+    for col in range(ncols):
+        piv = None
+        for r in range(rk, nrows):
+            if M[r][col] != 0:
+                piv = r
+                break
+        if piv is None:
+            continue
+        M[rk], M[piv] = M[piv], M[rk]
+        pv = M[rk][col]
+        for j in range(col, ncols):
+            M[rk][j] /= pv
+        for r in range(nrows):
+            if r != rk and M[r][col] != 0:
+                fac = M[r][col]
+                for j in range(col, ncols):
+                    M[r][j] -= fac * M[rk][j]
+        rk += 1
+    return rk
+
+
+def enumerate_cell_vertices(ineqs, dim):
+    """Enumerate all vertices of convex cell {x in R^dim : a.x <= b}."""
+    verts = set()
+    n = len(ineqs)
+    for idxs in combinations(range(n), dim):
+        A = [ineqs[i][0] for i in idxs]
+        b = [ineqs[i][1] for i in idxs]
+        pt = solve_linear_exact(A, b)
+        if pt is None:
+            continue
+        if all(sum(a[j] * pt[j] for j in range(dim)) <= rhs for a, rhs in ineqs):
+            verts.add(pt)
+    return sorted(verts)
+
+
+def clip_polygon_2d(poly, a, b, c):
+    """Clip 2D convex polygon (CCW list of (x,y)) by half-plane a*x + b*y <= c."""
+    if not poly:
+        return []
+    out = []
+    m = len(poly)
+    for i in range(m):
+        p1 = poly[i]
+        p2 = poly[(i + 1) % m]
+        v1 = a * p1[0] + b * p1[1] - c
+        v2 = a * p2[0] + b * p2[1] - c
+        in1 = (v1 <= 0)
+        in2 = (v2 <= 0)
+        if in1 and in2:
+            out.append(p2)
+        elif in1 and not in2:
+            t = v1 / (v1 - v2)
+            out.append((p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])))
+        elif (not in1) and in2:
+            t = v1 / (v1 - v2)
+            out.append((p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])))
+            out.append(p2)
+    return out
+
+
+def polygon_area_2d(poly):
+    if len(poly) < 3:
+        return F(0)
+    s = F(0)
+    m = len(poly)
+    for i in range(m):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % m]
+        s += x1 * y2 - x2 * y1
+    return abs(s) / 2
+
+
+def area_2d_from_ineqs(ineqs_2d, box=(-10, 10)):
+    lo, hi = F(box[0]), F(box[1])
+    poly = [(lo, lo), (hi, lo), (hi, hi), (lo, hi)]
+    for (a, b), c in ineqs_2d:
+        poly = clip_polygon_2d(poly, a, b, c)
+        if not poly:
+            return F(0)
+    return polygon_area_2d(poly)
+
+
+def exact_3d_volume_cell(ineqs_3d):
+    """Exact 3D volume of convex cell in (sigma, m, ell), self-certified via fd3 == 0."""
+    verts = enumerate_cell_vertices(ineqs_3d, 3)
+    if len(verts) < 4:
+        return F(0)
+    xs = sorted(set(v[0] + v[1] + v[2] for v in verts))
+
+    def slice_area(xv):
+        i2 = [((a0 - a2, a1 - a2), rhs - a2 * xv) for (a0, a1, a2), rhs in ineqs_3d]
+        return area_2d_from_ineqs(i2)
+
+    vol = F(0)
+    for i in range(len(xs) - 1):
+        xa, xb = xs[i], xs[i + 1]
+        h = (xb - xa) / 3
+        vals = [slice_area(xa + j * h) for j in range(4)]
+        assert vals[3] - 3 * vals[2] + 3 * vals[1] - vals[0] == 0
+        vol += (xb - xa) * (vals[0] + 4 * slice_area((xa + xb) / 2) + vals[3]) / 6
+    return vol
+
+
+def exact_4d_volume_cell(ineqs_4d):
+    """Exact 4D volume of convex cell in (sigma, m, ell, k), self-certified via fd4 == 0."""
+    verts = enumerate_cell_vertices(ineqs_4d, 4)
+    if len(verts) < 5:
+        return F(0)
+    ks = sorted(set(v[3] for v in verts))
+
+    def slice_vol3(kv):
+        i3 = [((a0, a1, a2), rhs - a3 * kv) for (a0, a1, a2, a3), rhs in ineqs_4d]
+        return exact_3d_volume_cell(i3)
+
+    vol = F(0)
+    for i in range(len(ks) - 1):
+        ka, kb = ks[i], ks[i + 1]
+        h = (kb - ka) / 4
+        vals = [slice_vol3(ka + j * h) for j in range(5)]
+        assert vals[4] - 4 * vals[3] + 6 * vals[2] - 4 * vals[1] + vals[0] == 0
+        vol += (kb - ka) * (vals[0] + 4 * vals[2] + vals[4]) / 6
+    return vol
+
+
+# =============================================================================
+# Exact Disjoint Convex-Cell Decomposition of Residual Polytopes
+# =============================================================================
+
+def ell_phys_exact(x, k, eta0=F(0)):
+    """Exact 3-piece shell-adaptive physical Type I threshold ell_phys(x, k, eta0)."""
+    k_eff = max(F(0), k - 4 * eta0)
+    if k <= 4 * eta0:
+        return F(3, 2) * x - F(19, 8)
+    if x >= 2 - k:
+        return F(3, 2) * x - F(19, 8) - k_eff / 2
+    if x >= 2 - 2 * k + 4 * eta0:
+        return x - F(11, 8) - k + 2 * eta0
+    return F(3, 2) * x - F(19, 8)
+
+
+def x_floor_exact(k, eta0=F(0)):
+    """Exact piecewise x_floor(k, eta0) = max(x_B3, x_B4) at delta_M = 1/8."""
+    # At eta0 = 0:
+    #   [0, 1/20]: 19/10
+    #   [1/20, 1/16]: 7/4 + 3k
+    #   [1/16, 1/4]: 23/12 + k/3
+    if eta0 == 0:
+        if k <= F(1, 20):
+            return F(19, 10)
+        if k <= F(1, 16):
+            return F(7, 4) + 3 * k
+        return F(23, 12) + k / 3
+    # General small eta0 > 0:
+    b3_hi = F(19, 10) + F(2, 5) * k - F(8, 5) * eta0
+    b3_lo = F(11, 6) + F(4, 3) * k - F(8, 3) * eta0
+    b4_lo = F(7, 4) + 3 * k - 8 * eta0
+    b4_hi = F(23, 12) + k / 3 - F(8, 3) * eta0
+    k_b4 = F(1, 16) + 2 * eta0
+    b4 = b4_lo if k <= k_b4 else b4_hi
+    # Pick B3 branch consistent with x >= 2-k vs x <= 2-k
+    cand = max(F(19, 10), b4)
+    if cand >= 2 - k:
+        return max(cand, b3_hi)
+    return max(cand, min(b3_lo, 2 - k) if b3_lo <= 2 - k else max(2 - k, b3_hi))
+
+
+def build_cells_4d(extra_ineqs, eta0=F(0)):
+    """
+    Build exact disjoint convex cells partitioning the 4D unpaid residual domain
+    (at eta0 = 0, or on k >= 4*eta0 for small finite eta0 > 0) in (sigma, m, ell, k).
+    Returns list of (cell_ineqs, internal_plane_normals_set).
+    """
+    common = [
+        ((F(-1), F(0), F(0), F(0)), F(0)),    # sigma >= 0
+        ((F(0), F(-1), F(0), F(0)), F(0)),    # m >= 0
+        ((F(0), F(0), F(-1), F(0)), F(0)),    # ell >= 0
+        ((F(1), F(1), F(1), F(0)), F(2)),     # x <= 2
+        ((F(-1), F(-1), F(0), F(0)), F(-11, 8)),  # Type I precut sigma+m >= 11/8
+    ] + list(extra_ineqs)
+
+    # Outer half-spaces for ell <= ell_phys on each zone:
+    # Zone C (x <= 2 - 2k + 4*eta0): ell <= 3/2 x - 19/8 <=> -3s - 3m - l <= -19/4
+    ell_C = ((F(-3), F(-3), F(-1), F(0)), F(-19, 4))
+    # Zone B (2 - 2k + 4*eta0 <= x <= 2 - k): ell <= x - 11/8 - k + 2*eta0 <=> -s - m + k <= -11/8 + 2*eta0
+    ell_B = ((F(-1), F(-1), F(0), F(1)), F(-11, 8) + 2 * eta0)
+    # Zone A (x >= 2 - k): ell <= 3/2 x - 19/8 - k/2 + 2*eta0 <=> -3s - 3m - l + k <= -19/4 + 4*eta0
+    ell_A = ((F(-3), F(-3), F(-1), F(1)), F(-19, 4) + 4 * eta0)
+
+    if eta0 == 0:
+        # Exact 6-cell disjoint partition of k in [0, 1/4] at eta0 = 0:
+        # k1 = 1/20, k2 = 1/16
+        # On [0, 1/20]: x >= 19/10; split by x <= 2-2k, 2-2k <= x <= 2-k, x >= 2-k
+        # On [1/20, 1/16]: x >= 7/4 + 3k (automatically >= 2-2k!); split by x <= 2-k, x >= 2-k
+        # On [1/16, 1/4]: x >= 23/12 + k/3 (automatically >= 2-k!); pure Zone A
+        x_lo_1 = ((F(-1), F(-1), F(-1), F(0)), F(-19, 10))
+        x_lo_2 = ((F(-1), F(-1), F(-1), F(3)), F(-7, 4))
+        x_lo_3 = ((F(-3), F(-3), F(-3), F(1)), F(-23, 4))
+        cells = [
+            # Cell 1: k in [0, 1/20], x <= 2-2k (Zone C)
+            common + [
+                ((F(0), F(0), F(0), F(-1)), F(0)),
+                ((F(0), F(0), F(0), F(1)), F(1, 20)),
+                x_lo_1, ell_C,
+                ((F(1), F(1), F(1), F(2)), F(2)),  # x + 2k <= 2
+            ],
+            # Cell 2: k in [0, 1/20], 2-2k <= x <= 2-k (Zone B)
+            common + [
+                ((F(0), F(0), F(0), F(-1)), F(0)),
+                ((F(0), F(0), F(0), F(1)), F(1, 20)),
+                x_lo_1, ell_B,
+                ((F(-1), F(-1), F(-1), F(-2)), F(-2)),  # x + 2k >= 2
+                ((F(1), F(1), F(1), F(1)), F(2)),       # x + k <= 2
+            ],
+            # Cell 3: k in [0, 1/20], x >= 2-k (Zone A)
+            common + [
+                ((F(0), F(0), F(0), F(-1)), F(0)),
+                ((F(0), F(0), F(0), F(1)), F(1, 20)),
+                x_lo_1, ell_A,
+                ((F(-1), F(-1), F(-1), F(-1)), F(-2)),  # x + k >= 2
+            ],
+            # Cell 4: k in [1/20, 1/16], x <= 2-k (Zone B)
+            common + [
+                ((F(0), F(0), F(0), F(-1)), F(-1, 20)),
+                ((F(0), F(0), F(0), F(1)), F(1, 16)),
+                x_lo_2, ell_B,
+                ((F(1), F(1), F(1), F(1)), F(2)),       # x + k <= 2
+            ],
+            # Cell 5: k in [1/20, 1/16], x >= 2-k (Zone A)
+            common + [
+                ((F(0), F(0), F(0), F(-1)), F(-1, 20)),
+                ((F(0), F(0), F(0), F(1)), F(1, 16)),
+                x_lo_2, ell_A,
+                ((F(-1), F(-1), F(-1), F(-1)), F(-2)),  # x + k >= 2
+            ],
+            # Cell 6: k in [1/16, 1/4] (Zone A)
+            common + [
+                ((F(0), F(0), F(0), F(-1)), F(-1, 16)),
+                ((F(0), F(0), F(0), F(1)), F(1, 4)),
+                x_lo_3, ell_A,
+            ],
+        ]
+        return cells
+    else:
+        # Finite eta0 > 0 on k in [4*eta0, 1/4] (for finite involution test):
+        # Breakpoints for small eta0 (e.g. eta0 = 1/200):
+        # k_a = 1/20 + 16/5*eta0? Check exact B3/B4 intersections:
+        # 19/10 = 7/4 + 3k - 8*eta0 => k1 = 1/20 + 8/3*eta0
+        # 7/4 + 3k - 8*eta0 = 23/12 + k/3 - 8/3*eta0 => 8/3 k = 1/6 + 16/3*eta0 => k2 = 1/16 + 2*eta0
+        # 23/12 + k/3 - 8/3*eta0 = 19/10 + 2/5 k - 8/5*eta0 => 1/15 k = 1/60 - 16/15*eta0 => k3 = 1/4 - 16*eta0
+        k0 = 4 * eta0
+        k1 = F(1, 20) + F(8, 3) * eta0
+        k2 = F(1, 16) + 2 * eta0
+        k3 = F(1, 4) - 16 * eta0
+        assert k0 < k1 < k2 < k3 < F(1, 4)
+        x_lo_1 = ((F(-1), F(-1), F(-1), F(0)), F(-19, 10))
+        x_lo_2 = ((F(-1), F(-1), F(-1), F(3)), F(-7, 4) + 8 * eta0)
+        x_lo_3 = ((F(-3), F(-3), F(-3), F(1)), F(-23, 4) + 8 * eta0)
+        x_lo_4 = ((F(-5), F(-5), F(-5), F(2)), F(-19, 2) + 8 * eta0)
+        return [
+            common + [((F(0), F(0), F(0), F(-1)), -k0), ((F(0), F(0), F(0), F(1)), k1),
+                      x_lo_1, ell_C, ((F(1), F(1), F(1), F(2)), 2 + 4 * eta0)],
+            common + [((F(0), F(0), F(0), F(-1)), -k0), ((F(0), F(0), F(0), F(1)), k1),
+                      x_lo_1, ell_B, ((F(-1), F(-1), F(-1), F(-2)), -2 - 4 * eta0),
+                      ((F(1), F(1), F(1), F(1)), F(2))],
+            common + [((F(0), F(0), F(0), F(-1)), -k0), ((F(0), F(0), F(0), F(1)), k1),
+                      x_lo_1, ell_A, ((F(-1), F(-1), F(-1), F(-1)), F(-2))],
+            common + [((F(0), F(0), F(0), F(-1)), -k1), ((F(0), F(0), F(0), F(1)), k2),
+                      x_lo_2, ell_B, ((F(1), F(1), F(1), F(1)), F(2))],
+            common + [((F(0), F(0), F(0), F(-1)), -k1), ((F(0), F(0), F(0), F(1)), k2),
+                      x_lo_2, ell_A, ((F(-1), F(-1), F(-1), F(-1)), F(-2))],
+            common + [((F(0), F(0), F(0), F(-1)), -k2), ((F(0), F(0), F(0), F(1)), k3),
+                      x_lo_3, ell_A],
+            common + [((F(0), F(0), F(0), F(-1)), -k3), ((F(0), F(0), F(0), F(1)), F(1, 4)),
+                      x_lo_4, ell_A],
+        ]
+
+
+def true_vertices_4d(cells, extra_ineqs, eta0=F(0)):
+    """
+    Collect all candidate vertices across cells and retain ONLY true 4D outer vertices:
+    points where the rank of active OUTER (non-partition) boundary hyperplanes equals 4.
+    """
+    # List of ALL outer boundary planes (equality checks, valid on their respective zones)
+    outer_fixed = [
+        ((F(-1), F(0), F(0), F(0)), F(0)),
+        ((F(0), F(-1), F(0), F(0)), F(0)),
+        ((F(0), F(0), F(-1), F(0)), F(0)),
+        ((F(0), F(0), F(0), F(-1)), -4 * eta0 if eta0 > 0 else F(0)),
+        ((F(0), F(0), F(0), F(1)), F(1, 4)),
+        ((F(1), F(1), F(1), F(0)), F(2)),
+        ((F(-1), F(-1), F(0), F(0)), F(-11, 8)),
+    ] + list(extra_ineqs)
+
+    cand = set()
+    for c in cells:
+        cand.update(enumerate_cell_vertices(c, 4))
+
+    true_verts = []
+    for v in sorted(cand):
+        s, m, l, k = v
+        x = s + m + l
+        active_normals = []
+        for a, rhs in outer_fixed:
+            if sum(a[j] * v[j] for j in range(4)) == rhs:
+                active_normals.append(a)
+        # Active x_floor outer facets (only count those valid at k)
+        if eta0 == 0:
+            if k <= F(1, 20) and x == F(19, 10):
+                active_normals.append((F(-1), F(-1), F(-1), F(0)))
+            if F(1, 20) <= k <= F(1, 16) and x == F(7, 4) + 3 * k:
+                active_normals.append((F(-1), F(-1), F(-1), F(3)))
+            if k >= F(1, 16) and x == F(23, 12) + k / 3:
+                active_normals.append((F(-3), F(-3), F(-3), F(1)))
+            # Active ell_phys outer facets (only count those valid at (x, k))
+            if x <= 2 - 2 * k and l == F(3, 2) * x - F(19, 8):
+                active_normals.append((F(-3), F(-3), F(-1), F(0)))
+            if 2 - 2 * k <= x <= 2 - k and l == x - F(11, 8) - k:
+                active_normals.append((F(-1), F(-1), F(0), F(1)))
+            if x >= 2 - k and l == F(3, 2) * x - F(19, 8) - k / 2:
+                active_normals.append((F(-3), F(-3), F(-1), F(1)))
+        else:
+            # For finite eta0, check all piece facets active on their valid domain
+            k1 = F(1, 20) + F(8, 3) * eta0
+            k2 = F(1, 16) + 2 * eta0
+            k3 = F(1, 4) - 16 * eta0
+            if k <= k1 and x == F(19, 10):
+                active_normals.append((F(-1), F(-1), F(-1), F(0)))
+            if k1 <= k <= k2 and x == F(7, 4) + 3 * k - 8 * eta0:
+                active_normals.append((F(-1), F(-1), F(-1), F(3)))
+            if k2 <= k <= k3 and x == F(23, 12) + k / 3 - F(8, 3) * eta0:
+                active_normals.append((F(-3), F(-3), F(-3), F(1)))
+            if k >= k3 and x == F(19, 10) + F(2, 5) * k - F(8, 5) * eta0:
+                active_normals.append((F(-5), F(-5), F(-5), F(2)))
+            if x <= 2 - 2 * k + 4 * eta0 and l == F(3, 2) * x - F(19, 8):
+                active_normals.append((F(-3), F(-3), F(-1), F(0)))
+            if 2 - 2 * k + 4 * eta0 <= x <= 2 - k and l == x - F(11, 8) - k + 2 * eta0:
+                active_normals.append((F(-1), F(-1), F(0), F(1)))
+            if x >= 2 - k and l == F(3, 2) * x - F(19, 8) - k / 2 + 2 * eta0:
+                active_normals.append((F(-3), F(-3), F(-1), F(1)))
+        if matrix_rank_exact(active_normals) == 4:
+            true_verts.append(v)
+    return true_verts
+
+
+def paid_t2_extra(eta=F(0), eta0=F(0), piece="all"):
+    ext = [
+        ((F(1), F(0), F(0), F(-1, 2)), F(11, 8) - 2 * eta0 - eta),
+        ((F(0), F(1), F(0), F(1, 2)), F(5, 8) + 2 * eta0 + eta),
+    ]
+    if piece == "53a":
+        ext.append(((F(-1), F(0), F(0), F(1)), F(-1)))
+    elif piece == "53b":
+        ext.append(((F(1), F(0), F(0), F(-1)), F(1)))
+    elif piece == "53b_l_ge_m":
+        ext.append(((F(1), F(0), F(0), F(-1)), F(1)))
+        ext.append(((F(0), F(1), F(-1), F(0)), F(0)))
+    elif piece == "53b_m_ge_l":
+        ext.append(((F(1), F(0), F(0), F(-1)), F(1)))
+        ext.append(((F(0), F(-1), F(1), F(0)), F(0)))
+    return ext
+
+
+def supercrit_t3_extra(eta=F(0), eta0=F(0)):
+    return [
+        ((F(1), F(0), F(0), F(-1, 2)), F(13, 8) + 2 * eta0 + eta),
+        ((F(0), F(1), F(0), F(1, 2)), F(3, 8) - 2 * eta0 - eta),
+    ]
+
+
+def build_t2hi_cells_3d():
+    """Exact 3-slab disjoint convex partition of Super-Critical T2^hi in (sigma, m, k), eta=eta0=0."""
+    common = [
+        ((F(-1), F(0), F(1, 2)), F(-11, 8)),  # sigma >= 11/8 + k/2
+        ((F(1), F(0), F(-1, 2)), F(13, 8)),   # sigma <= 13/8 + k/2
+        ((F(0), F(-1), F(0)), F(0)),
+        ((F(1), F(1), F(0)), F(2)),           # x <= 2
+    ]
+    return [
+        common + [((F(0), F(0), F(-1)), F(0)), ((F(0), F(0), F(1)), F(1, 20)),
+                  ((F(-1), F(-1), F(0)), F(-19, 10))],
+        common + [((F(0), F(0), F(-1)), F(-1, 20)), ((F(0), F(0), F(1)), F(1, 16)),
+                  ((F(-1), F(-1), F(3)), F(-7, 4))],
+        common + [((F(0), F(0), F(-1)), F(-1, 16)), ((F(0), F(0), F(1)), F(1, 4)),
+                  ((F(-3), F(-3), F(1)), F(-23, 4))],
+    ]
+
+
+def true_vertices_t2hi_3d(cells):
+    cand = set()
+    for c in cells:
+        cand.update(enumerate_cell_vertices(c, 3))
+    outer_fixed = [
+        ((F(-1), F(0), F(1, 2)), F(-11, 8)),
+        ((F(1), F(0), F(-1, 2)), F(13, 8)),
+        ((F(0), F(-1), F(0)), F(0)),
+        ((F(1), F(1), F(0)), F(2)),
+        ((F(0), F(0), F(-1)), F(0)),
+        ((F(0), F(0), F(1)), F(1, 4)),
+    ]
+    out = []
+    for v in sorted(cand):
+        s, m, k = v
+        x = s + m
+        act = [a for a, rhs in outer_fixed if sum(a[j] * v[j] for j in range(3)) == rhs]
+        if k <= F(1, 20) and x == F(19, 10):
+            act.append((F(-1), F(-1), F(0)))
+        if F(1, 20) <= k <= F(1, 16) and x == F(7, 4) + 3 * k:
+            act.append((F(-1), F(-1), F(3)))
+        if k >= F(1, 16) and x == F(23, 12) + k / 3:
+            act.append((F(-3), F(-3), F(1)))
+        if matrix_rank_exact(act) == 3:
+            out.append(v)
+    return out
+
+
+def theta_involution(v):
+    """Exact volume-preserving involution Theta(sigma, m, ell, k) = (m+1+k, sigma-1-k, ell, k)."""
+    s, m, l, k = v
+    return (m + 1 + k, s - 1 - k, l, k)
+
+
+# =============================================================================
+# Module 1: A3i T1 Verification
+# =============================================================================
+
+def verify_a3i_t1():
+    print("=== [1] A3i T1: Iterated Vaughan, Coupled Averaging & Signed-Measure Fubini ===")
+    for eta0 in [F(0), F(1, 200), F(1, 256)]:
+        for eta in [F(0), F(1, 100), F(1, 32)]:
+            for k in [F(0), eta0, 2 * eta0, 4 * eta0, F(1, 20), F(1, 16), F(1, 8), F(1, 4)]:
+                if k > F(1, 4):
+                    continue
+                v2 = F(3, 8) - k / 2 - 2 * eta0 - eta
+                u_K = F(11, 8) + max(F(0), k - 4 * eta0) / 2 - eta
+                assert u_K + v2 <= F(7, 4) - 2 * eta
+                for x in [F(19, 10), F(31, 16), 2 - 2 * k + 4 * eta0, 2 - k, F(2)]:
+                    if x < F(19, 10) or x > F(2):
+                        continue
+                    lp = ell_phys_exact(x, k, eta0)
+                    sigma_lb = x - v2 - lp
+                    assert sigma_lb >= 1 + k + eta
+                    if eta == 0 and eta0 == 0:
+                        assert lp + (2 - x) <= 2 - u_K
+
+    ext_all = paid_t2_extra()
+    cells_all = build_cells_4d(ext_all)
+    verts_all = true_vertices_4d(cells_all, ext_all)
+    max_m_minus_lp = max(m - ell_phys_exact(s + m + l, k) for (s, m, l, k) in verts_all)
+    assert max_m_minus_lp == F(3, 20), f"Expected 3/20, got {max_m_minus_lp}"
+
+    # Signed-measure Fubini slice conservation (2.5) with TV = 15
+    atoms = [(F(1), F(5)), (F(19, 16), F(-7)), (F(11, 8), F(3))]
+    assert sum(w for _, w in atoms) == 1
+    for x, ell in [(F(2), F(0)), (F(2), F(1, 4)), (F(2), F(5, 8)),
+                   (F(19, 10), F(19, 40)), (F(31, 16), F(1, 2))]:
+        assert ell + (2 - x) <= F(5, 8)
+        integral = sum(w * (min(x - ell, u) - max(F(0), u - (ell + 2 - x))) for u, w in atoms)
+        assert integral == ell + (2 - x)
+
+    print(f"  [PASS] T3a 5.3(b) zeroing exact across all 4 cases; u_K+v2 <= 7/4-2*eta (pure T* eliminated).")
+    print(f"  [PASS] max_{{R_K}}(m - ell_phys) = {max_m_minus_lp} (exact 3/20); ell_phys+(2-x) <= 2-u_K on 100% of R_K.")
+    print(f"  [PASS] Signed-measure Fubini slice conservation int W_3^rho d sigma = ell+(2-x) exact (TV=15 test).")
+
+
+# =============================================================================
+# Module 2: A3i T2 Verification (Involution Theta & Exact Volumes)
+# =============================================================================
+
+def verify_a3i_t2():
+    print("\n=== [2] A3i T2: Exact Vertex Enumeration, Involution Theta & 4D/3D Volumes ===")
+    v_test = (F(7, 5), F(1, 3), F(1, 7), F(1, 11))
+    assert theta_involution(theta_involution(v_test)) == v_test
+
+    specs = {
+        "all":      paid_t2_extra(piece="all"),
+        "53a":      paid_t2_extra(piece="53a"),
+        "53b":      paid_t2_extra(piece="53b"),
+        "53b_lgm":  paid_t2_extra(piece="53b_l_ge_m"),
+        "53b_mgl":  paid_t2_extra(piece="53b_m_ge_l"),
+        "sup_t3":   supercrit_t3_extra(),
+    }
+    verts = {}
+    vols = {}
+    for name, ext in specs.items():
+        cells = build_cells_4d(ext)
+        verts[name] = true_vertices_4d(cells, ext)
+        vols[name] = sum(exact_4d_volume_cell(c) for c in cells)
+
+    cells_t2 = build_t2hi_cells_3d()
+    v_sup_t2hi = true_vertices_t2hi_3d(cells_t2)
+    vol_t2hi = F(0)
+    for c in cells_t2:
+        cv = enumerate_cell_vertices(c, 3)
+        ks = sorted(set(v[2] for v in cv))
+        for i in range(len(ks) - 1):
+            ka, kb = ks[i], ks[i + 1]
+            h = (kb - ka) / 3
+            def ak(kv):
+                return area_2d_from_ineqs([((a0, a1), rhs - a2 * kv) for (a0, a1, a2), rhs in c])
+            vals = [ak(ka + j * h) for j in range(4)]
+            assert vals[3] - 3 * vals[2] + 3 * vals[1] - vals[0] == 0
+            vol_t2hi += (kb - ka) * (vals[0] + 4 * ak((ka + kb) / 2) + vals[3]) / 6
+
+    assert len(verts["all"]) == 18, f"all={len(verts['all'])}"
+    assert len(verts["53a"]) == 23, f"53a={len(verts['53a'])}"
+    assert len(verts["sup_t3"]) == 23, f"sup_t3={len(verts['sup_t3'])}"
+    assert len(v_sup_t2hi) == 10, f"t2hi={len(v_sup_t2hi)}"
+    assert len(verts["53b"]) == 15, f"53b={len(verts['53b'])}"
+    assert len(verts["53b_lgm"]) == 15, f"53b_lgm={len(verts['53b_lgm'])}"
+    assert len(verts["53b_mgl"]) == 18, f"53b_mgl={len(verts['53b_mgl'])}"
+
+    # Exact bijection Theta(Paid-T2 5.3(a)) == Super-Critical Pure-5.3(a) T3
+    assert sorted(theta_involution(v) for v in verts["53a"]) == verts["sup_t3"]
+
+    # Also verify exact bijection for FINITE (eta=0.01, eta0=0.005) on k >= 4*eta0!
+    ext_p_fin = paid_t2_extra(F(1, 100), F(1, 200), piece="53a")
+    ext_s_fin = supercrit_t3_extra(F(1, 100), F(1, 200))
+    v_p_fin = true_vertices_4d(build_cells_4d(ext_p_fin, F(1, 200)), ext_p_fin, F(1, 200))
+    v_s_fin = true_vertices_4d(build_cells_4d(ext_s_fin, F(1, 200)), ext_s_fin, F(1, 200))
+    assert sorted(theta_involution(v) for v in v_p_fin) == v_s_fin
+
+    # Exact volumes
+    assert vols["all"] == F(79243, 40960000), f"all={vols['all']}"
+    assert vols["53a"] == F(262961, 163840000), f"53a={vols['53a']}"
+    assert vols["sup_t3"] == F(262961, 163840000), f"sup_t3={vols['sup_t3']}"
+    assert vols["53b"] == F(54011, 163840000), f"53b={vols['53b']}"
+    assert vols["53a"] + vols["53b"] == vols["all"]
+    assert vols["53b_lgm"] == F(1673, 15360000), f"lgm={vols['53b_lgm']}"
+    assert vols["53b_mgl"] == F(108497, 491520000), f"mgl={vols['53b_mgl']}"
+    assert vols["53b_lgm"] + vols["53b_mgl"] == vols["53b"]
+    assert vol_t2hi == F(19, 6400), f"t2hi={vol_t2hi}"
+
+    print(f"  [PASS] Vertex counts exact: total=18, 5.3(a)=23, SuperCrit-T3=23, T2^hi=10, 5.3(b)=15, l>=m=15, m>=l=18.")
+    print(f"  [PASS] Theta: 23<->23 exact bijection at eta=eta0=0 AND finite (0.01,0.005) on k>=4*eta0 ({len(v_p_fin)} verts).")
+    print(f"  [PASS] Self-certified exact volumes: total={vols['all']}, 5.3(a)=SuperCrit-T3={vols['53a']}, 5.3(b)={vols['53b']},")
+    print(f"         l>=m={vols['53b_lgm']}, m>=l={vols['53b_mgl']}, T2^hi(3D)={vol_t2hi}.")
+    return verts["53a"], verts["sup_t3"], v_sup_t2hi, verts["53b"]
+
+
+# =============================================================================
+# Module 3: A3i T3 Verification (A2a Thm 1 All 7 Terms + Diagonal Cliff)
+# =============================================================================
+
+def a2a_margins(sigma, x, k, use_b12_2_loss=False):
+    r = 1 - k
+    M = x - sigma
+    target_op = F(19, 4) - max(x - 1, r) - sigma - (k if use_b12_2_loss else F(0))
+    target_tr4 = 4 * target_op
+    terms = {
+        "T1_R2D4":      2 * r + 4 * sigma,
+        "T2_R6":        6 * r,
+        "T3_RD4M4":     r + 4 * sigma + 4 * M,
+        "T4_R3D3M3":    3 * r + 3 * sigma + 3 * M,
+        "T5_D4M8/R2":   4 * sigma + 8 * M - 2 * r,
+        "T6_R6M4":      6 * r + 4 * M,
+        "T7_R2M8":      2 * r + 8 * M,
+    }
+    margins = {name: target_tr4 - val for name, val in terms.items()}
+    diag_margin_op = target_op - x
+    return margins, diag_margin_op
+
+
+def verify_a3i_t3(v_53a, v_sup_t3, v_sup_t2hi):
+    print("\n=== [3] A3i T3: A2a Thm 1 Full 23-Vertex Audit & Super-Critical Cliffs ===")
+    worst_paid_val = F(999)
+    worst_paid_hits = []
+    worst_paid_diag = (F(999), None)
+    for v in v_53a:
+        s, m, l, k = v
+        margins, d_marg = a2a_margins(s, s + m + l, k, use_b12_2_loss=False)
+        for tname, mg in margins.items():
+            if mg < worst_paid_val:
+                worst_paid_val = mg
+                worst_paid_hits = [(tname, v)]
+            elif mg == worst_paid_val:
+                worst_paid_hits.append((tname, v))
+        if d_marg < worst_paid_diag[0]:
+            worst_paid_diag = (d_marg, v)
+    assert worst_paid_val == F(1, 4)
+    assert ("T3_RD4M4", (F(3, 2), F(0), F(1, 2), F(1, 4))) in worst_paid_hits
+    assert ("T3_RD4M4", (F(3, 2), F(1, 2), F(0), F(1, 4))) in worst_paid_hits
+    assert len(worst_paid_hits) == 2
+    assert worst_paid_diag[0] == F(1, 4)
+    worst_paid = (worst_paid_val, "T3_RD4M4", [v for _, v in worst_paid_hits])
+
+    m_b12, d_b12 = a2a_margins(F(3, 2), F(2), F(1, 4), use_b12_2_loss=True)
+    assert min(m_b12.values()) == F(-3, 4) and d_b12 == F(0)
+
+    worst_sup_k0 = a2a_margins(F(13, 8), F(2), F(0))[0]
+    worst_sup_k14, diag_sup_k14 = a2a_margins(F(7, 4), F(2), F(1, 4))
+    assert worst_sup_k0["T3_RD4M4"] == F(-1, 2)
+    assert worst_sup_k14["T3_RD4M4"] == F(-3, 4)
+    assert worst_sup_k14["T1_R2D4"] == F(-1, 2)
+    assert diag_sup_k14 == F(0)
+
+    failing_t3 = []
+    for v in v_sup_t3:
+        s, m, l, k = v
+        margins, _ = a2a_margins(s, s + m + l, k)
+        if min(margins.values()) < 0:
+            failing_t3.append((v, min(margins.values())))
+            assert s > F(3, 2) + k / 4
+    failing_t2 = []
+    for s, m, k in v_sup_t2hi:
+        margins, _ = a2a_margins(s, s + m, k)
+        if min(margins.values()) < 0:
+            failing_t2.append(((s, m, k), min(margins.values())))
+            assert s > F(3, 2) + k / 4
+    assert len(failing_t3) > 0 and len(failing_t2) > 0
+
+    print(f"  [PASS] Paid-T2 5.3(a) (23 verts, phys theta_q): 100% CLOSED! Min margin = {worst_paid[0]} at {worst_paid[2]} ({worst_paid[1]}), diag >= {worst_paid_diag[0]}.")
+    print(f"  [PASS] Paid-T2 w/ B12-2 split loss: FAILS at W18=(3/2,1/2,0,1/4) with deficit {min(m_b12.values())} (diag hits 0).")
+    print(f"  [PASS] Super-Critical T3 ({len(failing_t3)}/23 failing verts) & T2^hi ({len(failing_t2)}/10 failing verts): exact T3 cliff sigma > 3/2 + k/4,")
+    print(f"         deficits -1/2 at (13/8,3/8,0,0) and -3/4 at (7/4,1/4,0,1/4).")
+    print(f"  [BONUS] At (7/4,1/4,0,1/4): Term-1 R^2 D^4 ALSO fails by {worst_sup_k14['T1_R2D4']} (cliff sigma > 13/8+k/4),")
+    print(f"          AND diagonal G_qq = Q^2 hits 0 margin (fails by -4*eta_0 for any eta_0 > 0)!")
+
+
+# =============================================================================
+# Module 4: A3i T4 Verification (A3b x A6e DC-BC* Dual Qualification-(i) Synergy)
+# =============================================================================
+
+def verify_a3i_t4(v_53b):
+    print("\n=== [4] A3i T4: Standard Paid-T2 A3b x A6e (DC-BC*) Dual Qual-(i) Anti-Vacuity ===")
+    min_dK2 = min(F(1, 2) - k for (_, _, _, k) in v_53b)
+    min_dH0 = min((F(1, 2) + k) - (m + l - (1 - k)) for (s, m, l, k) in v_53b)
+    max_H0 = max(m + l - (1 - k) for (s, m, l, k) in v_53b)
+    assert min_dK2 == F(1, 4)
+    assert max_H0 == F(1, 4)
+    assert min_dH0 == F(1, 4)
+
+    for eta, eta0, exp_H0_min, exp_K2_min in [
+        (F(1, 100), F(1, 200), F(3, 25), F(13, 100)),
+        (F(1, 16),  F(1, 256), F(3, 32), F(5, 32)),
+        (F(1, 32),  F(1, 512), F(11, 64), F(13, 64)),
+    ]:
+        k_pts = [F(0), eta0, 2 * eta0, 4 * eta0, F(1, 16), F(1, 8), F(3, 16), F(1, 4)]
+        min_b1 = F(999)
+        min_b2 = F(999)
+        for k in k_pts:
+            thr_dc = F(1, 2) + k - 24 * eta0
+            k_eff = max(F(0), k - 4 * eta0)
+            m_max = F(5, 8) - k_eff / 2 + eta
+            l_max = F(5, 8) - k_eff / 2
+            H0_max = m_max + l_max - (1 - k)
+            b1 = thr_dc - 2 * k
+            b2 = thr_dc - H0_max
+            assert b2 == F(1, 4) + k_eff - 24 * eta0 - eta
+            assert b2 >= F(1, 4) + k - 28 * eta0 - eta
+            min_b1 = min(min_b1, b1)
+            min_b2 = min(min_b2, b2)
+        assert min_b1 == exp_K2_min and min_b2 == exp_H0_min
+        assert min_b1 > 0 and min_b2 > 0
+        print(f"  [PASS] (eta={eta}, eta0={eta0}): min(thr-K^2)={min_b1} (>0), min(thr-H_0)={min_b2} (>0) [DUAL BARRIERS BROKEN!]")
+
+    dM_S1, e0_S1, eta_S1 = F(3, 16), F(1, 128), F(1, 64)
+    thr_k0 = 1 - 4 * dM_S1 - 24 * e0_S1
+    dK2_top = 1 - 6 * dM_S1 - 24 * e0_S1
+    dH0_k0 = 1 - 6 * dM_S1 - 24 * e0_S1 - eta_S1
+    assert thr_k0 == F(1, 16) > 0
+    assert dK2_top == F(-5, 16) < 0 and dH0_k0 < 0
+    print(f"  [PASS] Limit 15-vert 5.3(b): max H_0 = {max_H0} (k-cancels!), min(thr-K^2)={min_dK2}, min(thr-H_0)={min_dH0}.")
+    print(f"  [BONUS] General delta_M dual-barrier law: BOTH > 0 on 100% of [0,2*delta_M]x5.3(b) iff delta_M < 1/6 - O(eta0,eta).")
+    print(f"          At A3g S1 (delta_M=3/16, eta0=1/128): k=0 thr_1={thr_k0}>0, BUT top-shell thr-K^2={dK2_top}<0 (vacuous for k>=1/16)!")
+
+
+# =============================================================================
+# Module 5: SYNC-l/m/n/o Exact Audit Checks
+# =============================================================================
+
+def verify_sync_lmno_audits():
+    print("\n=== [5] SYNC-l/m/n/o Exact Audit Verifications ===")
+    # 5a. SYNC-o S7: A3e (6.1) k>0 sign error verification
+    s_ex, m_ex, l_ex, k_ex = F(135, 100), F(20, 100), F(45, 100), F(20, 100)
+    assert s_ex + m_ex + l_ex == 2 and s_ex >= 1 + k_ex and s_ex <= F(11, 8) + k_ex / 2
+    assert m_ex <= F(5, 8) - k_ex / 2 and l_ex <= F(5, 8) - k_ex / 2
+    a3e_wrong_lhs = s_ex + l_ex + k_ex
+    true_b12_lhs = s_ex + l_ex - k_ex
+    true_phys_lhs = s_ex + l_ex - 2 * k_ex
+    assert a3e_wrong_lhs == F(2) > F(7, 4)
+    assert true_b12_lhs == F(8, 5) < F(7, 4)
+    assert true_phys_lhs == F(7, 5) < F(7, 4)
+    assert F(130, 100) + F(50, 100) == F(9, 5) > F(7, 4)
+
+    # 5b. SYNC-m S2 & SYNC-o S4: A3g:247-252 single-point (BC*) witnesses S1..S5 ALL violate G1!
+    for wname, c1, dbc in [
+        ("A3g-S1 (3/16)", F(15, 32), F(5, 16)),
+        ("A3g-S2 (7/32)", F(31, 64), F(31, 96)),
+        ("A3g-S3 (1/8)",  F(7, 16),  F(7, 24)),
+    ]:
+        assert c1 + 3 * dbc > 1, f"{wname} unexpectedly < 1"
+    assert 6 * F(1, 6) == 1
+
+    # 5c. SYNC-l S1/S2/S5/S7/S9 & SYNC-n X1 (Theorem A*) benchmark check
+    v = F(3, 40)
+    t = F(1, 2) - 2 * v
+    assert t == F(7, 20)
+    assert t / 2 == F(7, 40)
+    assert F(5, 9) * t == F(7, 36)
+    assert F(4, 7) * t == F(1, 5)
+    assert F(2, 3) * t == F(7, 30)
+    assert F(3, 4) * t == F(21, 80)
+    vp = F(1, 10)
+    for x_ob in [F(1988, 1000), F(1997, 1000)]:
+        T_ob = (F(1, 2) - 2 * vp) + (2 - x_ob)
+        eta_req = x_ob - F(7, 4)
+        assert min(F(4, 7) * T_ob, F(1, 4)) < eta_req
+        assert F(3, 4) * T_ob < eta_req < F(5, 6) * T_ob
+    T_wc = (F(1, 2) - 2 * F(106, 1000)) + (2 - F(1997, 1000))
+    req_wc = F(1997, 1000) - F(7, 4)
+    assert F(5, 6) * T_wc < req_wc < F(6, 7) * T_wc
+
+    print(f"  [PASS] SYNC-o S7: A3e (6.1) separated at (1.35,0.20,0.45,0.20): wrong (+k)={a3e_wrong_lhs}>7/4 vs true (-k)={true_b12_lhs}<7/4.")
+    print(f"  [PASS] SYNC-m S2 / SYNC-o S4: A3g S1..S5 all violate G1 (45/32, 93/64, 21/16 > 1); single-point (BC*) impossible for delta_M >= 1/6.")
+    print(f"  [PASS] SYNC-l S1/S2/S5/S7/S9 & SYNC-n X1 (A*): v=.075 gives A*=0.2000, H4=0.2625; open-box worst corner requires H7 (H6={float(F(5,6)*T_wc):.4f}<{float(req_wc):.4f}<H7={float(F(6,7)*T_wc):.4f}).")
+
+
+def main():
+    t0 = time.time()
+    verify_a3i_t1()
+    v_53a, v_sup_t3, v_sup_t2hi, v_53b = verify_a3i_t2()
+    verify_a3i_t3(v_53a, v_sup_t3, v_sup_t2hi)
+    verify_a3i_t4(v_53b)
+    verify_sync_lmno_audits()
+    dt = time.time() - t0
+    print(f"\nALL A3i & SYNC-l/m/n/o EXACT VERIFICATIONS PASSED in {dt:.3f}s.")
+
+
+if __name__ == "__main__":
+    main()

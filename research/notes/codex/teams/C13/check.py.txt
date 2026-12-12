@@ -1,0 +1,215 @@
+"""Independent algebra/exponent audit for C13, standard library only.
+
+Arithmetic/unit-projection fixture below has true mu*Lambda and a fixed interval;
+its deliberately finite test carrier is NOT the smooth annular transform. It checks
+identities and their ordering, not an exponent. See seat6_* for the physical test.
+"""
+from cmath import exp, pi
+from fractions import Fraction as F
+from math import gcd, log
+
+
+def e(x):
+    return exp(2j * pi * x)
+
+
+def check_equal(x, y, label, tol=3e-10):
+    d = abs(x - y) / max(1.0, abs(x), abs(y))
+    if d > tol:
+        raise AssertionError((label, x, y, d))
+    return d
+
+
+def check_leq(x, y, label):
+    if x > y + 2e-10 * max(1.0, abs(x), abs(y)):
+        raise AssertionError((label, x, y))
+
+
+def mean(seq):
+    seq = list(seq)
+    return sum(seq) / len(seq)
+
+
+def mu(n):
+    p, s = 2, 1
+    while p * p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            s = -s
+        p += 1
+    return -s if n > 1 else s
+
+
+def rs(n):
+    p = r = [1]
+    for _ in range(n):
+        p, r = p + r, p + [-u for u in r]
+    return p, r
+
+
+def audit_rs():
+    H = 128
+    p, r = rs(7)
+    assert len(p) == H and sum(p) == 16
+    larger = p.copy()
+    for j in [i for i, u in enumerate(p) if u < 0][:8]:
+        larger[j] = 1
+    assert sum(larger) == sum(p) + 16
+    for x in (i / 97 for i in range(97)):
+        y = [e(j * x) for j in range(H)]
+        P, R, B = [sum(a * b for a, b in zip(s, y)) for s in (p, r, larger)]
+        check_equal(abs(P)**2 + abs(R)**2, 2 * H, 'RS complement')
+        check_leq(abs(B), (2 * H)**.5 + 16, 'biased RS')
+    v, h = F(17, 4), F(3, 8)
+    assert v + h == F(37, 8)
+    assert v + 2 * F(7, 32) == F(75, 16)
+    assert v + F(1, 2) == F(19, 4)
+    assert F(9, 2) + F(3, 16) == F(75, 16)
+    assert v + h - F(75, 16) == -F(1, 16)
+
+
+def audit_collar():
+    # Compute the exact Fourier coefficients of (6), not sampled point values.
+    from math import comb
+    N, r = 48, 4
+    m = N//(2*r)
+    power = {0:F(1)}
+    for _ in range(r):
+        old, power = power, {}
+        for h, a in old.items():
+            for j in range(-m,m+1):
+                power[h+j] = power.get(h+j,F(0)) + a/(2*m+1)
+    b = N+r*m
+    base = {h:sum(a for j,a in power.items() if abs(h-j)<=b) for h in range(-b-r*m,b+r*m+1)}
+    sine = {4*N*i:F((-1 if i%2 else 1)*comb(2*r,r+i),comb(2*r,r)) for i in range(-r,r+1)}
+    assert all(sum(t*base.get(h-j,0) for j,t in sine.items()) == 1 for h in range(-N,N+1))
+    n = 16
+    # Eigenvalues of the separately labelled artificial coherent-grid model.
+    eig = [(n-abs(h))**2 for h in range(-n+1,n)]
+    assert n/4 < sum(t*t for t in eig)/max(eig)**2 < 2*n
+    assert F(9,2)-F(19,4) == -F(1,4)
+
+
+def audit_incidence():
+    # A composite cyclic unit group includes imprimitive nonprincipal characters.
+    # Use the *exact* finite spectral multiplier, not a numerical GRH assumption.
+    r, N, gen = 25, 6, 2
+    units = [pow(gen, t, r) for t in range(20)]
+    assert len(set(units)) == len(units) and 2*N < r
+    I = [j % r for j in range(-N, N+1) if j and gcd(j,r) == 1]
+    phi = len(units)
+    log_g = {u:i for i,u in enumerate(units)}
+    char_norm = max(abs(sum(e(m*log_g[j]/phi) for j in I)) for m in range(1,phi))
+    for f in ({u:(2 + (3*u % 7))**(4/3) for u in units},
+              {u:(1. if u in set(I) else 0.) for u in units},
+              {u:1. for u in units}):
+        af = [sum(f[a*j%r] for j in I) for a in units]
+        m = mean(f.values())
+        centered = [v-len(I)*m for v in af]
+        s4 = mean(v**1.5 for v in f.values())**2
+        check_leq(mean(abs(v)**3 for v in centered), phi*char_norm**2*s4, 'interpolated incidence norm')
+        check_leq(mean(v**3 for v in af), 4*(len(I)**3 + phi*char_norm**2)*s4, 'mean restored')
+    # Check the nonprincipal level variance separately from the constant mode.
+    rho, a_set = len(I)/phi, set(I)
+    d = [sum(a*j%r in a_set for j in I) for a in units]
+    ed, var = mean(d), mean((v-mean(d))**2 for v in d)
+    check_equal(ed, len(I)*rho, 'level mean')
+    check_leq(max(d), phi*rho, 'distinct labels')
+    check_leq(var, char_norm**2*rho, 'centered level variance')
+    check_leq(mean(v**3 for v in d), ed**3+4*phi*rho*var, 'level cube')
+    print(f'unit-incidence check: r={r}, signed labels={len(I)}, exact centered spectral norm={char_norm:.8g}')
+
+
+def audit_covariance():
+    # Finite with k=0 present before P, genuine multiplicative signs, a moving
+    # b-cell and a deliberately simple finite test row, not an annular claim.
+    K, B, q = 6, 2, 13
+    kk = tuple(range(-K, K + 1))
+    c = {k: {} for k in kk}
+    for d in range(4, 8):
+        for m, lm in ((2, log(2)), (3, log(3)), (4, log(2))):
+            for b in range(B, 2*B):
+                if not (8 <= d*b < 21):
+                    continue
+                s = d * m
+                for k in kk:
+                    test = (1 + 0.15j*(k-b)) / (1 + (k-b)**2)
+                    c[k][s] = c[k].get(s, 0) + mu(d) * lm * test
+    ko = [k for k in kk if k]
+    occ = {n: set() for n in (0,)}
+    cols = {}
+    for k in ko:
+        col = {}
+        for s, u in c[k].items():
+            for t, v in c[k].items():
+                n = k * (s-t)
+                col[n] = col.get(n, 0) + u*v.conjugate()
+                occ.setdefault(n, set()).add(k)
+        cols[k] = col
+    nonzero = [n for n in occ if n]
+    assert all(n % k == 0 for n in nonzero for k in occ[n])
+    zero = sum(col[0].real for col in cols.values())
+    energy = sum(abs(u)**2 for k in ko for u in c[k].values())
+    check_equal(zero, energy, 'unprojected constant separated')
+    R = {n: sum(col.get(n, 0) for col in cols.values()) for n in occ}
+    divisor_bound = sum(len(occ[n])*sum(abs(cols[k][n])**2 for k in occ[n]) for n in nonzero)
+    check_leq(sum(abs(R[n])**2 for n in nonzero), divisor_bound, 'nonzero shell Cauchy')
+    N = 2 * max(map(abs, occ)) + 1  # no alias in R^2
+    raw_variance = mean(sum(abs(sum(u*e(k*s*j/N) for s,u in c[k].items()))**2
+                                 for k in ko)**2 for j in range(N))
+    check_equal(raw_variance, sum(abs(v)**2 for v in R.values()), 'variance Parseval')
+
+    # Positive physical quadrature on a small prime fiber: mean in a at fixed
+    # beta first. J is an artificial nonconstant observation only in THIS audit.
+    aa = [a for a in range(1, q) if gcd(a, q) == 1]
+    rows = []
+    for t, qw in ((-1, .19), (0, .47), (1, .34)):
+        beta = t/(3*q*q)
+        raw = [[sum(u*e(k*s*(a/q+beta)) for s,u in c[k].items()) for k in kk] for a in aa]
+        center = [mean(v) for v in zip(*raw)]
+        for a, ar in zip(aa, raw):
+            vv = {k: ar[i]-center[i] for i,k in enumerate(kk)}
+            check_equal(vv[0], 0, 'P kills zero carrier')
+            rows.append((vv, float(a not in (1, q-1)), qw/(q*q)))  # count a; integrate beta
+    lags, xx = tuple(range(-2*K,2*K+1)), tuple(i/97 for i in range(97))
+    # Positive- and negative-lag asymmetry is tested by a complex fixed w.
+    w = {h: (1 + (h % 3)/4) * e(F(3*h*h+h,61)) for h in lags if -4 <= h <= 11}
+    W = [sum(u*e(h*x) for h,u in w.items()) for x in xx]
+    ts, energies, dens, err = [], [], [], 0.
+    for v,J,weight in rows:
+        T = {h:J*sum(v[k]*v[k+h].conjugate() for k in kk if k+h in v) for h in lags}
+        g = [abs(sum(u*e(k*x) for k,u in v.items()))**2 for x in xx]
+        V = sum(abs(u)**2 for u in v.values())
+        check_equal(V, mean(g), 'row mass')
+        check_leq(sum(abs(t)**2 for t in T.values()), J*sum(abs(u)**(4/3) for u in v.values())**3, 'full signed-lag Young')
+        for h in lags:
+            err = max(err,check_equal(T[h], J*mean(z*e(h*x) for x,z in zip(xx,g)), 'lag sign'))
+        scalar = sum(u*T[h] for h,u in w.items())
+        check_equal(scalar, J*mean(z*b for z,b in zip(g,W)), 'common polynomial')
+        check_leq(abs(scalar)**2, J*V*mean(z*abs(b)**2 for z,b in zip(g,W)), 'weighted row Cauchy')
+        ts.append((weight,T)); energies.append(weight*J*V**2)
+        dens.append([weight*J*V*z for z in g])
+    gram = {(h,j):sum(weight*T[h]*T[j].conjugate() for weight,T in ts) for h in lags for j in lags}
+    trace = sum(gram[h,h].real for h in lags)
+    full = sum(gram.values()).real
+    value = sum(w[h]*w[j].conjugate()*gram[h,j] for h in w for j in w).real
+    check_equal(value, sum(b*abs(sum(w[h]*T[h] for h in w))**2 for b,T in ts), 'Gram orientation')
+    check_leq(value, max(map(sum,zip(*dens))) * sum(abs(u)**2 for u in w.values()), 'PSD mixed density')
+    check_equal(full, sum(weight*J*abs(sum(v.values()))**4 for v,J,weight in rows), 'all-plus fourth power')
+    check_equal(trace, mean(sum(weight*abs(sum(T[h]*e(-h*x) for h in lags))**2 for weight,T in ts)
+                            for x in xx), 'trace = averaged common modulation')
+    check_equal(full-trace, 2*sum(gram[h,j].real for h in lags for j in lags if h<j), 'real off-diagonal')
+    print(f'finite algebra fixture: rows={len(rows)}, lags={len(lags)}, tr K={trace:.8g}, '
+          f'ones* K ones={full:.8g}, max Fourier error={err:.2g}')
+    print(f'unprojected shell check: energy={energy:.8g}, variance={raw_variance:.8g}, '
+          f'projected finite sum J V^2={sum(energies):.8g}')
+
+
+if __name__ == '__main__':
+    audit_rs()
+    audit_collar()
+    audit_incidence()
+    audit_covariance()
+    print('PASS: shell, covariance, projection order, trace, signed multiplier and exponents')

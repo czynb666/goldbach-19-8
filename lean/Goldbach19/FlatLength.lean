@@ -19,7 +19,7 @@ private theorem logCost_bound (hd : 0 < d) (hY : 0 < Y) :
   ring
 
 set_option maxRecDepth 4096 in
-private theorem flat_budget (hd : 0 < d) {C R : ℝ} (hC : 0 < C) (hR : 0 < R) :
+theorem flat_budget (hd : 0 < d) {C R : ℝ} (hC : 0 < C) (hR : 0 < R) :
     ∃ N : ℕ, ∀ X : ℕ, N ≤ X →
       loss (4*X) * (C * (↑(4*X:ℕ):ℝ)^(d/8) * logCost (4*X) * (depth (4*X):ℝ)) * R
         ≤ (X:ℝ)^d := by

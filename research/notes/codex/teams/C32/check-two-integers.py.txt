@@ -1,0 +1,105 @@
+"""Check the two moduli in (306)-(310) without continuous approximations."""
+from collections import Counter,defaultdict
+from cmath import exp
+from fractions import Fraction as F
+from math import gcd, isqrt, log, pi
+from random import Random
+rng=Random(32310)
+ct=Counter()
+def prime(n):
+    return n>=2 and all(n%j for j in range(2,isqrt(n)+1))
+def pp(B):
+    a={}
+    for p in range(2,2*B):
+        if not prime(p):continue
+        v=p
+        while v<2*B:
+            if v>=B:a[v]=log(p)
+            v*=p
+    return a
+def logs(p):
+    for a in range(1,p):
+        table={pow(a,h,p):h for h in range(p-1)}
+        if len(table)==p-1:return table
+    raise ValueError
+def run():
+    worst=0.
+    for B,p,r in [(50,5,7),(53,7,5),(56,5,7),(59,7,5),(62,5,7)]:
+        assert p**2<B and r**2<B and min(p,r)**3>2*B
+        P=pp(B)
+        Q=B*B
+        L=logs(r)
+        for _ in range(48):
+            y=F(rng.randrange(1,B**4),B**4)
+            Z=[]
+            for q in range(Q//2+1,Q+1):
+                c=round(y*q)
+                if gcd(c,q)>1 or abs(y-F(c,q))>F(1,B**3):continue
+                if q%r==0:ct["excluded_q"]+=1;continue
+                for n,a0 in P.items():
+                    assert n%r and n%p
+                    if gcd(n,q)!=1:continue
+                    a=c*pow(n,-1,q)%q
+                    if (a+q)%r==0:ct["excluded_a"]+=1;continue
+                    h=(n*(a+q)-c)//q
+                    beta=(y-F(c,q))/n
+                    assert n*(1+F(a,q)+beta)==y+h
+                    assert abs(beta)<=F(1,Q*q)
+                    z=a0/n*complex(rng.random()-.5,rng.random()-.5)
+                    label=None if q%p==0 else c*pow(q,-1,p)%p
+                    Z.append((q,c,h,n,a,beta,z,label))
+            ct["records"]+=len(Z)
+            T=Counter();J=defaultdict(Counter);K=defaultdict(Counter)
+            for q,c,h,n,a,beta,z,label in Z:
+                T[label,h%r]+=z
+                J[q][h%r]+=z
+                for u in range(r-1):
+                    K[q][u]+=z*exp(2j*pi*u*(L[n%r]+L[(a+q)%r])/(r-1))
+            for q,V in J.items():
+                err=abs(sum(abs(z)**2 for z in V.values())-sum(abs(z)**2 for z in K[q].values())/(r-1))
+                worst=max(worst,err)
+                ct["unit_transform"]+=1
+            lhs=abs(sum(z for *_,z,label in Z))**2
+            rhs=sum(abs(v)**2 for v in T.values())
+            assert lhs<=rhs*r*(p+1)+1e-10
+            full=0j
+            for q,c,h,n,a,beta,z,label in Z:
+                for v,d,h2,m,a2,beta2,w,ll in Z:
+                    D=c*v-d*q
+                    H=h2-h
+                    if D%p or H%r:continue
+                    assert label==ll
+                    full+=z*w.conjugate()
+                    if D==0:ct["zero_D"]+=1;continue
+                    if H==0:ct["zero_H"]+=1;continue
+                    if q%p==0:ct["projective_infinity"]+=1;continue
+                    ct["two_nonzero"]+=1
+                    if prime(n) and prime(m) and n!=m and gcd(n*m,q*v*D)==1:ct["prime_cross"]+=1
+                    ell,k=D//p,H//r
+                    assert v%q==p*ell*pow(c,-1,q)%q
+                    assert d==(c*v-p*ell)//q
+                    Y=(h+r*k)*v+d
+                    assert Y%m==0 and Y//m-v==a2
+                    assert n*(a+q)*v-m*(a2+v)*q==D-H*q*v
+                    assert (y-F(d,v))/m==beta2
+            worst=max(worst,abs(full-rhs))
+    print("largest finite error",worst)
+    assert worst<1e-10
+def scales():
+    for i in range(1025):
+        g=F(173,256)+F(25*i,768*1024)
+        E=5*g-F(865,256)
+        V=3*g-1
+        for d in [-E/4,0,E/4]:
+            nu=4*d-V
+            eps=2*d-E/2
+            for xi in [eps,eps/2,0]:
+                L=(1+xi)/2
+                assert 3*L>1
+                assert max(0,1+nu)-L<=xi
+                assert L+max(0,1+nu)<=1+xi
+                assert L>=F(643,1536) and 1-L<=F(893,1536)
+                ct["scales"]+=1
+run()
+scales()
+print(dict(ct))

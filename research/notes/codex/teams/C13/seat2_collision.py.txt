@@ -1,0 +1,51 @@
+"""Exact packet tests and one finite cross-lag physical collision, not full K."""
+from fractions import Fraction as F
+from math import cos, isqrt, pi, sin
+from cmath import exp
+
+
+def prime(n):
+    return n >= 2 and all(n % d for d in range(2, isqrt(n) + 1))
+
+
+def row(k, h, d, p, dt, pt):
+    assert all(map(prime, (d, p, dt, pt, q)))
+    assert 3*M/2 <= p <= F(25*M,16) and M <= pt <= F(17*M,16)
+    assert L+F(L,256) <= k <= L+F(L,128) and F(L,256) <= h <= F(L,128)
+    for x, c in ((d,k), (dt,k+h)):
+        assert 64*D <= 33*x and 65*x <= 128*D
+        count = (2*D*L+x-1)//x - L
+        center = L + F(count-1,2)
+        assert F(L,64) <= count <= F(L,32) and abs(c-center) <= F(L,64)
+    s, t = d*p, dt*pt
+    return s,t,k*s,(k+h)*t
+
+
+Q=1<<24; Y=Q*Q; q=12582917
+D=Q//2; L=isqrt(Q)//4; M=isqrt(Q)//8; S=D*M; X=S*L
+assert X*64==Y and Q//2 <= q <= Q and prime(q)
+A,B=F(64,33),F(128,65)
+kl,ku=1+F(1,256),1+F(1,128); tl,tu=kl+F(1,256),ku+F(1,128)
+lo=kl*A*F(3,2)-tu*B*F(17,16); hi=ku*B*F(25,16)-tl*A
+assert F(3,4)<lo<hi<F(5,4) and (hi-lo)/32 < F(1,64)
+s,t,n1,n2=row(1030,6,16268899,773,16268939,523)
+u,v,n3,n4=row(1029,4,16268929,773,16268899,521)
+assert len({z%q for z in (s,t,u,v)})==4
+assert all(n%q for n in (n1,n2,n3,n4))
+assert 3*X<4*(n1-n2)<5*X and 3*X<4*(n3-n4)<5*X
+delta=n1-n2-n3+n4
+assert delta and delta%q==0
+width=F(1,q*Q)
+assert abs(width*delta)<F(1,64)
+eta=F(1,q-1)
+# Product of projected prime-modulus phases differs from e(a*delta/q)=1 by at most (1+eta)^4-1, simultaneously in a.
+assert cos(2*pi/64) - float((1+eta)**4-1) > .99
+# As an independent numerical spot check, form the four projected factors rather than use their common leading phase.
+a=920719
+G=lambda n: exp(2j*pi*((a*n)%q)/q)+float(eta)
+C=G(n1)*G(n2).conjugate()*G(n3).conjugate()*G(n4)
+z=2*pi*float(width*delta)
+print('Q q h j:',Q,q,6,4,'n_h n_j:',n1-n2,n3-n4,'(n_h-n_j)/q:',delta//q)
+print('actual width times discrepancy:',width*delta,'analytic centered factor / length:',(C*(sin(z)/z)).real)
+print('packet n/X range:',lo,hi,'worst |width * discrepancy|:',(hi-lo)/32)
+print('Scope: witness and packet geometry only. Host exclusion is proved by counting; no numerical host test or assertion on full K.')

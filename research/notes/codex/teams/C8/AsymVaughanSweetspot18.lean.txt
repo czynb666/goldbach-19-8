@@ -1,0 +1,429 @@
+import Mathlib
+
+/-!
+# Asymmetric Vaughan Sweetspot (`UV = 2Y`) at `delta_M = 1/8`
+
+Formalizes `teams/M12-CrossAuditSync/B12a-hb2-at-18.md:108-126` and
+`teams/M3-BoundaryHB/asym-vaughan-sweetspot-audit.md`:
+1. Exact asymmetric Vaughan identity and discrete/real `T_4` vanishing under `u * v ≥ 2 * y`
+   (both smooth cutoff `m > v/2` and sharp cutoff `m > v`, empty supports, zero sums, and
+   exact 3-term reduction on `n ≤ y`).
+2. `AsymVaughanParams` (`u = 11/8 - η`, `v = 5/8 + η`, `0 < η < 1/8`): `u + v = 2` (`UV = 2Y`),
+   `T_1 / T_2` Type I exponents `< 19/8` (base `Y`) and `< 19/4` (base `Q`), `max u v = 11/8 - η < 11/8`,
+   `T_3` automatic bound `D ≥ Q^{3/4 - η}` with `(N1)/(N2)` admissibility and zero boundary `χ`
+   coupling, unique compatibility with `δ_M = 1/8 < 1/6`, and `δ_M ≥ 1/6` impossibility
+   (`U < Q^{4/3}, V < Q^{2/3} ⇒ U * V < Q^2 = Y`).
+-/
+
+namespace BCleafOneEighth
+
+open ArithmeticFunction
+
+/-! ## 1. Discrete/Real Asymmetric Vaughan `T_4` Vanishing & Identity -/
+
+/-- Smooth-cutoff contradiction: `u, v, y > 0`, `u*v ≥ 2*y`, `d > u`, `m > v/2`, `ℓ ≥ 1 ⇒ d*m*ℓ > y`. -/
+theorem t4_triple_gt_of_uv_ge_two_y_half {u v y d m ℓ : ℝ}
+    (hu : 0 < u) (hv : 0 < v) (_hy : 0 < y) (huv : 2 * y ≤ u * v)
+    (hd : u < d) (hm : v / 2 < m) (hℓ : 1 ≤ ℓ) :
+    y < d * m * ℓ := by
+  have hv2 : 0 < v / 2 := half_pos hv
+  have hdm : u * (v / 2) < d * m := mul_lt_mul'' hd hm hu.le hv2.le
+  have hdml : d * m ≤ d * m * ℓ := le_mul_of_one_le_right (lt_trans (mul_pos hu hv2) hdm).le hℓ
+  linarith
+
+/-- Sharp-cutoff contradiction: `u, v, y > 0`, `u*v ≥ 2*y`, `d > u`, `m > v`, `ℓ ≥ 1 ⇒ d*m*ℓ > 2*y > y`. -/
+theorem t4_triple_gt_two_y_of_uv_ge_two_y {u v y d m ℓ : ℝ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v)
+    (hd : u < d) (hm : v < m) (hℓ : 1 ≤ ℓ) :
+    2 * y < d * m * ℓ ∧ y < d * m * ℓ := by
+  have hdm : u * v < d * m := mul_lt_mul'' hd hm hu.le hv.le
+  have hdml : d * m ≤ d * m * ℓ := le_mul_of_one_le_right (lt_trans (mul_pos hu hv) hdm).le hℓ
+  exact ⟨by linarith, by linarith⟩
+
+/-- Discrete `ℕ` contradiction (smooth cutoff `m > v/2`) for `d*m*ℓ = n ≤ y`. -/
+theorem t4_nat_triple_absurd_smooth {u v y : ℝ} {n d m ℓ : ℕ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v)
+    (hn : (n : ℝ) ≤ y) (hmul : d * m * ℓ = n)
+    (hd : u < (d : ℝ)) (hm : v / 2 < (m : ℝ)) (hℓ : 1 ≤ ℓ) : False := by
+  have hℓreal : (1 : ℝ) ≤ (ℓ : ℝ) := by exact_mod_cast hℓ
+  have hgt := t4_triple_gt_of_uv_ge_two_y_half hu hv hy huv hd hm hℓreal
+  have hcast : (d : ℝ) * (m : ℝ) * (ℓ : ℝ) = (n : ℝ) := by exact_mod_cast hmul
+  rw [hcast] at hgt
+  exact (not_lt_of_ge hn) hgt
+
+/-- Discrete `ℕ` contradiction (sharp cutoff `m > v`) for `d*m*ℓ = n ≤ y`. -/
+theorem t4_nat_triple_absurd_sharp {u v y : ℝ} {n d m ℓ : ℕ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v)
+    (hn : (n : ℝ) ≤ y) (hmul : d * m * ℓ = n)
+    (hd : u < (d : ℝ)) (hm : v < (m : ℝ)) (hℓ : 1 ≤ ℓ) : False :=
+  t4_nat_triple_absurd_smooth hu hv hy huv hn hmul hd (by linarith) hℓ
+
+def t4SupportSmooth (u v : ℝ) (n : ℕ) : Set (ℕ × ℕ × ℕ) :=
+  {t | t.1 * t.2.1 * t.2.2 = n ∧ u < (t.1 : ℝ) ∧ v / 2 < (t.2.1 : ℝ) ∧ 1 ≤ t.2.2}
+
+def t4SupportSharp (u v : ℝ) (n : ℕ) : Set (ℕ × ℕ × ℕ) :=
+  {t | t.1 * t.2.1 * t.2.2 = n ∧ u < (t.1 : ℝ) ∧ v < (t.2.1 : ℝ) ∧ 1 ≤ t.2.2}
+
+theorem t4SupportSmooth_eq_empty {u v y : ℝ} {n : ℕ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v) (hn : (n : ℝ) ≤ y) :
+    t4SupportSmooth u v n = ∅ := by
+  ext ⟨d, m, ℓ⟩
+  simp only [t4SupportSmooth, Set.mem_setOf_eq, Set.mem_empty_iff_false, iff_false]
+  rintro ⟨hmul, hd, hm, hℓ⟩
+  exact t4_nat_triple_absurd_smooth hu hv hy huv hn hmul hd hm hℓ
+
+theorem t4SupportSharp_eq_empty {u v y : ℝ} {n : ℕ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v) (hn : (n : ℝ) ≤ y) :
+    t4SupportSharp u v n = ∅ := by
+  ext ⟨d, m, ℓ⟩
+  simp only [t4SupportSharp, Set.mem_setOf_eq, Set.mem_empty_iff_false, iff_false]
+  rintro ⟨hmul, hd, hm, hℓ⟩
+  exact t4_nat_triple_absurd_sharp hu hv hy huv hn hmul hd hm hℓ
+
+theorem t4FinsetSum_smooth_eq_zero {u v y : ℝ} {n : ℕ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v) (hn : (n : ℝ) ≤ y)
+    (S : Finset (ℕ × ℕ × ℕ)) (F : ℕ × ℕ × ℕ → ℝ) :
+    (∑ t ∈ S with t.1 * t.2.1 * t.2.2 = n ∧ u < (t.1 : ℝ) ∧ v / 2 < (t.2.1 : ℝ) ∧ 1 ≤ t.2.2,
+      F t) = 0 := by
+  refine Finset.sum_eq_zero fun t ht => ?_
+  rcases (Finset.mem_filter.mp ht).2 with ⟨hmul, hd, hm, hℓ⟩
+  exact False.elim (t4_nat_triple_absurd_smooth hu hv hy huv hn hmul hd hm hℓ)
+
+theorem t4FinsetSum_sharp_eq_zero {u v y : ℝ} {n : ℕ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v) (hn : (n : ℝ) ≤ y)
+    (S : Finset (ℕ × ℕ × ℕ)) (F : ℕ × ℕ × ℕ → ℝ) :
+    (∑ t ∈ S with t.1 * t.2.1 * t.2.2 = n ∧ u < (t.1 : ℝ) ∧ v < (t.2.1 : ℝ) ∧ 1 ≤ t.2.2,
+      F t) = 0 := by
+  refine Finset.sum_eq_zero fun t ht => ?_
+  rcases (Finset.mem_filter.mp ht).2 with ⟨hmul, hd, hm, hℓ⟩
+  exact False.elim (t4_nat_triple_absurd_sharp hu hv hy huv hn hmul hd hm hℓ)
+
+/-- Exact asymmetric Vaughan identity: `Λ = Λ_lo + μ_lo * log - μ_lo * Λ_lo * ζ + Λ_hi * (μ_hi * ζ)`. -/
+theorem asym_vaughan_identity {μLo μHi ΛLo ΛHi : ArithmeticFunction ℝ}
+    (hμ : μLo + μHi = (moebius : ArithmeticFunction ℝ))
+    (hΛ : ΛLo + ΛHi = vonMangoldt) :
+    ΛLo + μLo * ArithmeticFunction.log - μLo * ΛLo * (zeta : ArithmeticFunction ℝ) +
+        ΛHi * (μHi * (zeta : ArithmeticFunction ℝ)) = vonMangoldt := by
+  have hlog : ArithmeticFunction.log = vonMangoldt * (zeta : ArithmeticFunction ℝ) :=
+    vonMangoldt_mul_zeta.symm
+  have hinv : (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ) = 1 :=
+    coe_moebius_mul_coe_zeta
+  rw [hlog, ← hΛ]
+  have halg :
+      ΛLo + μLo * ((ΛLo + ΛHi) * (zeta : ArithmeticFunction ℝ)) -
+          μLo * ΛLo * (zeta : ArithmeticFunction ℝ) +
+          ΛHi * (μHi * (zeta : ArithmeticFunction ℝ)) =
+        ΛLo + ΛHi * ((μLo + μHi) * (zeta : ArithmeticFunction ℝ)) := by ring
+  rw [halg, hμ, hinv, mul_one]
+
+/-- Dirichlet-convolution `T_4` vanishing (smooth cutoff `m > v/2`, `d > u`) for all `n ≤ y`. -/
+theorem t4_dirichlet_eq_zero_smooth {u v y : ℝ} {n : ℕ} {μHi ΛHi h : ArithmeticFunction ℝ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v) (hn : (n : ℝ) ≤ y)
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ u → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ v / 2 → ΛHi m = 0) :
+    (ΛHi * (μHi * h)) n = 0 := by
+  rw [ArithmeticFunction.mul_apply]
+  refine Finset.sum_eq_zero fun x hx => ?_
+  rcases Nat.mem_divisorsAntidiagonal.mp hx with ⟨hmk, _⟩
+  by_cases hm0 : ΛHi x.1 = 0
+  · simp [hm0]
+  · have hm_gt : v / 2 < (x.1 : ℝ) := lt_of_not_ge fun hle => hm0 (hΛ x.1 hle)
+    have hinner : (μHi * h) x.2 = 0 := by
+      rw [ArithmeticFunction.mul_apply]
+      refine Finset.sum_eq_zero fun z hz => ?_
+      rcases Nat.mem_divisorsAntidiagonal.mp hz with ⟨hdℓ, hk0⟩
+      by_cases hd0 : μHi z.1 = 0
+      · simp [hd0]
+      · have hd_gt : u < (z.1 : ℝ) := lt_of_not_ge fun hle => hd0 (hμ z.1 hle)
+        have hℓ_ne : z.2 ≠ 0 := fun h0 => hk0 (by rw [← hdℓ, h0, mul_zero])
+        have hmul : z.1 * x.1 * z.2 = n := by
+          calc z.1 * x.1 * z.2 = x.1 * (z.1 * z.2) := by ring
+            _ = x.1 * x.2 := by rw [hdℓ]
+            _ = n := hmk
+        exact False.elim (t4_nat_triple_absurd_smooth hu hv hy huv hn hmul hd_gt hm_gt
+          (Nat.succ_le_of_lt (Nat.pos_of_ne_zero hℓ_ne)))
+    simp [hinner]
+
+/-- Dirichlet-convolution `T_4` vanishing (sharp cutoff `m > v`, `d > u`) for all `n ≤ y`. -/
+theorem t4_dirichlet_eq_zero_sharp {u v y : ℝ} {n : ℕ} {μHi ΛHi h : ArithmeticFunction ℝ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v) (hn : (n : ℝ) ≤ y)
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ u → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ v → ΛHi m = 0) :
+    (ΛHi * (μHi * h)) n = 0 :=
+  t4_dirichlet_eq_zero_smooth hu hv hy huv hn hμ fun m hm => hΛ m (by linarith)
+
+/-- Weighted `T_4` vanishing: `ψ(n) * T_4(n) = 0` for all `n : ℕ` when `ψ` is supported on `n ≤ y`. -/
+theorem t4_weighted_eq_zero_smooth {u v y : ℝ} {μHi ΛHi : ArithmeticFunction ℝ} {ψ : ℕ → ℝ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v)
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ u → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ v / 2 → ΛHi m = 0)
+    (hψ : ∀ n : ℕ, y < (n : ℝ) → ψ n = 0) :
+    ∀ n : ℕ, ψ n * (ΛHi * (μHi * (zeta : ArithmeticFunction ℝ))) n = 0 := fun n => by
+  by_cases hn : (n : ℝ) ≤ y
+  · rw [t4_dirichlet_eq_zero_smooth hu hv hy huv hn hμ hΛ, mul_zero]
+  · rw [hψ n (lt_of_not_ge hn), zero_mul]
+
+/-- Exact 3-term reduction on `n ≤ y`: `T_4 = 0` gives `Λ(n) = (T_1 + T_2 - T_3)(n)` (zero `χ` coupling). -/
+theorem asym_vaughan_three_term_of_le_y {u v y : ℝ} {n : ℕ}
+    {μLo μHi ΛLo ΛHi : ArithmeticFunction ℝ}
+    (hu : 0 < u) (hv : 0 < v) (hy : 0 < y) (huv : 2 * y ≤ u * v) (hn : (n : ℝ) ≤ y)
+    (hμ_split : μLo + μHi = (moebius : ArithmeticFunction ℝ))
+    (hΛ_split : ΛLo + ΛHi = vonMangoldt)
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ u → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ v / 2 → ΛHi m = 0) :
+    vonMangoldt n =
+      (ΛLo + μLo * ArithmeticFunction.log - μLo * ΛLo * (zeta : ArithmeticFunction ℝ)) n := by
+  have hval := congrArg (fun f : ArithmeticFunction ℝ => f n)
+    (asym_vaughan_identity hμ_split hΛ_split)
+  have hT4 : (ΛHi * (μHi * (zeta : ArithmeticFunction ℝ))) n = 0 :=
+    t4_dirichlet_eq_zero_smooth hu hv hy huv hn hμ hΛ
+  simpa only [ArithmeticFunction.add_apply, hT4, add_zero] using hval.symm
+
+/-! ## 2. `AsymVaughanParams` (`u = 11/8 - η`, `v = 5/8 + η`, `0 < η < 1/8`) & `T_1/T_2` Bounds -/
+
+structure AsymVaughanParams where
+  η : ℝ
+  hη_pos : 0 < η
+  hη_lt : η < 1 / 8
+
+namespace AsymVaughanParams
+
+noncomputable def u (p : AsymVaughanParams) : ℝ := 11 / 8 - p.η
+noncomputable def v (p : AsymVaughanParams) : ℝ := 5 / 8 + p.η
+noncomputable def margin (p : AsymVaughanParams) : ℝ := 1 / 8 - p.η
+noncomputable def t1ExpQ (p : AsymVaughanParams) : ℝ := 3 * p.v
+noncomputable def t1ExpY (p : AsymVaughanParams) : ℝ := 3 / 2 * p.v
+noncomputable def t1TypeIExpY (p : AsymVaughanParams) : ℝ := p.v + 1
+noncomputable def t2ExpQ (p : AsymVaughanParams) : ℝ := 2 * p.u + 2
+noncomputable def t2ExpY (p : AsymVaughanParams) : ℝ := p.u + 1
+
+/-- Critical match `u + v = 2` (`U * V = 2 * Y`). -/
+theorem u_add_v_eq_two (p : AsymVaughanParams) : p.u + p.v = 2 := by
+  unfold u v; ring
+
+theorem margin_bounds (p : AsymVaughanParams) : 0 < p.margin ∧ p.margin < 1 / 8 := by
+  unfold margin; exact ⟨by linarith [p.hη_lt], by linarith [p.hη_pos]⟩
+
+theorem u_bounds (p : AsymVaughanParams) : 5 / 4 < p.u ∧ p.u < 11 / 8 := by
+  unfold u; exact ⟨by linarith [p.hη_lt], by linarith [p.hη_pos]⟩
+
+theorem v_bounds (p : AsymVaughanParams) : 5 / 8 < p.v ∧ p.v < 3 / 4 := by
+  unfold v; exact ⟨by linarith [p.hη_pos], by linarith [p.hη_lt]⟩
+
+theorem v_lt_u (p : AsymVaughanParams) : p.v < p.u := by
+  unfold u v; linarith [p.hη_lt]
+
+/-- Sharp boundary `max u v = 11/8 - η < 11/8`. -/
+theorem max_u_v_eq (p : AsymVaughanParams) :
+    max p.u p.v = 11 / 8 - p.η ∧ max p.u p.v < 11 / 8 := by
+  rw [max_eq_left p.v_lt_u.le]; exact ⟨rfl, p.u_bounds.2⟩
+
+/-- Multiplicative match `Q^u * (2 * Q^v) = 2 * Q^2` for `Q > 0`. -/
+theorem critical_UV_eq_two_Y (p : AsymVaughanParams) {Q : ℝ} (hQ : 0 < Q) :
+    Q ^ p.u * (2 * Q ^ p.v) = 2 * Q ^ (2 : ℝ) := by
+  calc Q ^ p.u * (2 * Q ^ p.v) = 2 * (Q ^ p.u * Q ^ p.v) := by ring
+    _ = 2 * Q ^ (p.u + p.v) := by rw [← Real.rpow_add hQ]
+    _ = 2 * Q ^ (2 : ℝ) := by rw [p.u_add_v_eq_two]
+
+/-- Bridge to Part 1: at `U = Q^u, V = 2*Q^v, Y = Q^2`, `T_4` support is empty and `T_4(n) = 0`. -/
+theorem critical_UV_t4_vanishes (p : AsymVaughanParams) {Q : ℝ} (hQ : 0 < Q)
+    {μHi ΛHi : ArithmeticFunction ℝ}
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ Q ^ p.u → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ (2 * Q ^ p.v) / 2 → ΛHi m = 0) :
+    ∀ n : ℕ, (n : ℝ) ≤ Q ^ (2 : ℝ) →
+      t4SupportSmooth (Q ^ p.u) (2 * Q ^ p.v) n = ∅ ∧
+      (ΛHi * (μHi * (zeta : ArithmeticFunction ℝ))) n = 0 := fun n hn => by
+  have hU := Real.rpow_pos_of_pos hQ p.u
+  have hV := mul_pos two_pos (Real.rpow_pos_of_pos hQ p.v)
+  have hY := Real.rpow_pos_of_pos hQ 2
+  have hUV := (p.critical_UV_eq_two_Y hQ).ge
+  exact ⟨t4SupportSmooth_eq_empty hU hV hY hUV hn,
+    t4_dirichlet_eq_zero_smooth hU hV hY hUV hn hμ hΛ⟩
+
+/-- Exact Type I exponent identity `t2ExpY = 5/2 - (1/4 - margin) = 19/8 - η`. -/
+theorem t2Exp_exact_forms (p : AsymVaughanParams) :
+    p.t2ExpY = 5 / 2 - (1 / 4 - p.margin) ∧
+    p.t2ExpY = 19 / 8 - p.η ∧
+    p.t2ExpQ = 19 / 4 - 2 * p.η := by
+  unfold t2ExpY t2ExpQ u margin; exact ⟨by ring, by ring, by ring⟩
+
+/-- All `T_1, T_2` Type I exponents are strictly `< 19/8` (base `Y`) and `< 19/4` (base `Q`). -/
+theorem t1_t2_exponents_lt_target (p : AsymVaughanParams) :
+    p.t1ExpY < 9 / 8 ∧ p.t1ExpY < 19 / 8 ∧
+    p.t1TypeIExpY < 7 / 4 ∧ p.t1TypeIExpY < 19 / 8 ∧
+    p.t2ExpY < 19 / 8 ∧
+    p.t1ExpQ < 9 / 4 ∧ p.t1ExpQ < 19 / 4 ∧ p.t2ExpQ < 19 / 4 ∧
+    max p.u p.v + 1 = 19 / 8 - p.η ∧ max p.u p.v + 1 < 19 / 8 := by
+  have hu := p.u_bounds; have hv := p.v_bounds; have hmax := p.max_u_v_eq
+  unfold t1ExpY t1TypeIExpY t2ExpY t1ExpQ t2ExpQ
+  refine ⟨by linarith, by linarith, by linarith, by linarith, by linarith,
+    by linarith, by linarith, by linarith, ?_, by linarith [hmax.2]⟩
+  rw [hmax.1]; ring
+
+end AsymVaughanParams
+
+/-- Rounding-free `V = 2*Y/U` satisfies `U*V = 2*Y` and kills `T_4` on `n ≤ Y`. -/
+theorem exact_V_t4_vanishes {U Y : ℝ} (hU : 0 < U) (hY : 0 < Y) :
+    let V : ℝ := 2 * Y / U
+    U * V = 2 * Y ∧ ∀ n : ℕ, (n : ℝ) ≤ Y → t4SupportSmooth U V n = ∅ := by
+  dsimp only
+  have hUV : U * (2 * Y / U) = 2 * Y := mul_div_cancel₀ (2 * Y) hU.ne'
+  have hV : 0 < 2 * Y / U := div_pos (mul_pos two_pos hY) hU
+  exact ⟨hUV, fun n hn => t4SupportSmooth_eq_empty hU hV hY hUV.ge hn⟩
+
+/-! ## 3. `T_3` Type II Lower Bound `D ≥ Q^{3/4 - η}` & `(N1)/(N2)` Admissibility -/
+
+noncomputable def thetaK18 (x k : ℝ) : ℝ := x - 11 / 8 - k / 2
+
+def T3UnpaidBlock (p : AsymVaughanParams) (x k σ m ℓ : ℝ) : Prop :=
+  (0 ≤ k ∧ k ≤ 1 / 4) ∧ x ≤ 2 ∧ σ + m + ℓ = x ∧
+  (0 ≤ m ∧ m ≤ p.v) ∧ (0 ≤ ℓ ∧ ℓ ≤ thetaK18 x k) ∧ σ ≤ p.u
+
+/-- Unpaid `T_3` blocks automatically satisfy `σ ≥ 3/4 + k/2 - η ≥ 3/4 - η > 5/8 > 1/2`. -/
+theorem t3_sigma_lower_bound {p : AsymVaughanParams} {x k σ m ℓ : ℝ}
+    (h : T3UnpaidBlock p x k σ m ℓ) :
+    3 / 4 + k / 2 - p.η ≤ σ ∧ 3 / 4 - p.η ≤ σ ∧ 5 / 8 < σ ∧ 1 / 2 < σ := by
+  rcases h with ⟨⟨hk0, _⟩, _, hsum, ⟨_, hmv⟩, ⟨_, hℓ⟩, _⟩
+  unfold AsymVaughanParams.v at hmv; unfold thetaK18 at hℓ
+  exact ⟨by linarith, by linarith, by linarith [p.hη_lt], by linarith [p.hη_lt]⟩
+
+/-- Multiplicative `D = Q^σ ≥ Q^{3/4 + k/2 - η} ≥ Q^{3/4 - η}` for all `Q ≥ 1`. -/
+theorem t3_D_rpow_lower_bound {p : AsymVaughanParams} {x k σ m ℓ Q : ℝ}
+    (h : T3UnpaidBlock p x k σ m ℓ) (hQ : 1 ≤ Q) :
+    Q ^ (3 / 4 - p.η) ≤ Q ^ σ ∧ Q ^ (3 / 4 + k / 2 - p.η) ≤ Q ^ σ := by
+  have hσ := t3_sigma_lower_bound h
+  exact ⟨Real.rpow_le_rpow_of_exponent_le hQ hσ.2.1, Real.rpow_le_rpow_of_exponent_le hQ hσ.1⟩
+
+/-- With `WP-TI` buffer `ℓ ≤ θ_k(x) + η₁` (`η + η₁ < 1/12`), `σ ≥ 3/4 + k/2 - η - η₁ > 2/3`. -/
+theorem t3_sigma_lower_bound_with_buffer {p : AsymVaughanParams} {x k σ m ℓ η₁ : ℝ}
+    (hk0 : 0 ≤ k) (hsum : σ + m + ℓ = x) (hmv : m ≤ p.v)
+    (hℓ : ℓ ≤ thetaK18 x k + η₁) (hbuf : p.η + η₁ < 1 / 12) :
+    3 / 4 + k / 2 - p.η - η₁ ≤ σ ∧ 2 / 3 < σ := by
+  unfold AsymVaughanParams.v at hmv; unfold thetaK18 at hℓ
+  exact ⟨by linarith, by linarith⟩
+
+/-- `5.3(a)` branch (`σ ≥ 1 + k`): `a = m + ℓ ≤ 1 - k` and `x ≥ 1.90 ⇒ a ≥ 0.525 + η`. -/
+theorem t3_case_53a_admissible {p : AsymVaughanParams} {x k σ m ℓ : ℝ}
+    (h : T3UnpaidBlock p x k σ m ℓ) (hσ : 1 + k ≤ σ) :
+    m + ℓ ≤ 1 - k ∧ x - 11 / 8 + p.η ≤ m + ℓ ∧ (19 / 10 ≤ x → 21 / 40 + p.η ≤ m + ℓ) := by
+  rcases h with ⟨_, hx, hsum, _, _, hσu⟩
+  unfold AsymVaughanParams.u at hσu
+  exact ⟨by linarith, by linarith, fun hx19 => by linarith⟩
+
+/-- `5.3(b)` branch (`σ < 1 + k`): `ℓ ≤ 5/8 - k/2 < 1 - k` and `1/4 < m ≤ 5/8 + η < 1 - k`. -/
+theorem t3_case_53b_admissible {p : AsymVaughanParams} {x k σ m ℓ : ℝ}
+    (h : T3UnpaidBlock p x k σ m ℓ) (hσ : σ < 1 + k) :
+    ℓ ≤ 5 / 8 - k / 2 ∧ ℓ < 1 - k ∧ 3 / 8 - k / 2 < m ∧
+    1 / 4 < m ∧ m ≤ 5 / 8 + p.η ∧ m + (1 / 8 - p.η) ≤ 1 - k ∧ m < 1 - k := by
+  rcases h with ⟨⟨hk0, hk14⟩, hx, hsum, ⟨_, hmv⟩, ⟨_, hℓ⟩, _⟩
+  unfold AsymVaughanParams.v at hmv; unfold thetaK18 at hℓ
+  exact ⟨by linarith, by linarith, by linarith, by linarith, hmv, by linarith,
+    by linarith [p.hη_lt]⟩
+
+/-! ## 4. Exact `δ_M < 1/6` Compatibility & `δ_M ≥ 1/6` Impossibility -/
+
+def SweetspotAdmissible (δM u v : ℝ) : Prop :=
+  u < 3 / 2 - δM ∧ v < 1 - 2 * δM ∧ 2 ≤ u + v
+
+def SweetspotAdmissibleClosedV (δM u v : ℝ) : Prop :=
+  u < 3 / 2 - δM ∧ v ≤ 1 - 2 * δM ∧ 2 ≤ u + v
+
+theorem t2_budget_iff (δM u : ℝ) : 2 * u + 2 < 5 - 2 * δM ↔ u < 3 / 2 - δM :=
+  ⟨fun h => by linarith, fun h => by linarith⟩
+
+/-- A `UV ≥ 2Y` sweetspot exists iff `δ_M < 1/6`. -/
+theorem sweetspot_feasible_iff (δM : ℝ) :
+    (∃ u v : ℝ, SweetspotAdmissible δM u v) ↔ δM < 1 / 6 := by
+  constructor
+  · rintro ⟨u, v, hu, hv, huv⟩; linarith
+  · intro hδ
+    exact ⟨3 / 2 - δM - (1 / 2 - 3 * δM) / 2, 1 / 2 + δM + (1 / 2 - 3 * δM) / 2,
+      by linarith, by linarith, by linarith⟩
+
+theorem sweetspot_closedV_feasible_iff (δM : ℝ) :
+    (∃ u v : ℝ, SweetspotAdmissibleClosedV δM u v) ↔ δM < 1 / 6 := by
+  constructor
+  · rintro ⟨u, v, hu, hv, huv⟩; linarith
+  · intro hδ
+    obtain ⟨u, v, hu, hv, huv⟩ := (sweetspot_feasible_iff δM).mpr hδ
+    exact ⟨u, v, hu, hv.le, huv⟩
+
+/-- Exact `η`-window along `u = 3/2 - δ_M - η`, `v = 1/2 + δ_M + η`: `0 < η < 1/2 - 3δ_M`. -/
+theorem sweetspot_eta_window_iff (δM η : ℝ) :
+    SweetspotAdmissible δM (3 / 2 - δM - η) (1 / 2 + δM + η) ↔
+      0 < η ∧ η < 1 / 2 - 3 * δM := by
+  unfold SweetspotAdmissible
+  exact ⟨fun ⟨hu, hv, _⟩ => ⟨by linarith, by linarith⟩,
+    fun ⟨h1, h2⟩ => ⟨by linarith, by linarith, by linarith⟩⟩
+
+/-- Unique compatibility at `δ_M = 1/8`: `(11/8 - η, 5/8 + η)` is admissible iff `0 < η < 1/8`. -/
+theorem sweetspot_eighth_unique_window (η : ℝ) :
+    SweetspotAdmissible (1 / 8) (11 / 8 - η) (5 / 8 + η) ↔ 0 < η ∧ η < 1 / 8 := by
+  have h := sweetspot_eta_window_iff (1 / 8 : ℝ) η
+  norm_num at h ⊢
+  exact h
+
+theorem AsymVaughanParams.admissible_at_eighth (p : AsymVaughanParams) :
+    SweetspotAdmissible (1 / 8) p.u p.v :=
+  (sweetspot_eighth_unique_window p.η).mpr ⟨p.hη_pos, p.hη_lt⟩
+
+/-- For `δ_M ≥ 1/6`, `u < 3/2 - δ_M` and `v < 1 - 2δ_M` force `u < 4/3`, `v < 2/3`, `u + v < 2`. -/
+theorem sweetspot_impossible_of_ge_sixth {δM u v : ℝ}
+    (hδ : 1 / 6 ≤ δM) (hu : u < 3 / 2 - δM) (hv : v < 1 - 2 * δM) :
+    u < 4 / 3 ∧ v < 2 / 3 ∧ u + v < 2 ∧ ¬ SweetspotAdmissible δM u v :=
+  ⟨by linarith, by linarith, by linarith, fun ⟨_, _, huv⟩ => by linarith⟩
+
+/-- Multiplicative impossibility for `δ_M ≥ 1/6`: `U = Q^u < Q^{4/3}`, `V = Q^v < Q^{2/3}`
+implies `U * V < Q^2 = Y < 2Y` (no `UV ≥ 2Y` sweetspot). -/
+theorem sweetspot_UV_lt_Y_of_ge_sixth {Q δM u v : ℝ}
+    (hQ : 1 < Q) (hδ : 1 / 6 ≤ δM) (hu : u < 3 / 2 - δM) (hv : v < 1 - 2 * δM) :
+    Q ^ u < Q ^ (4 / 3 : ℝ) ∧ Q ^ v < Q ^ (2 / 3 : ℝ) ∧
+    Q ^ u * Q ^ v < Q ^ (2 : ℝ) ∧ Q ^ u * Q ^ v < 2 * Q ^ (2 : ℝ) := by
+  have hQpos : 0 < Q := lt_trans zero_lt_one hQ
+  have hexp := sweetspot_impossible_of_ge_sixth hδ hu hv
+  have hUV : Q ^ u * Q ^ v < Q ^ (2 : ℝ) := by
+    rw [← Real.rpow_add hQpos]
+    exact Real.rpow_lt_rpow_of_exponent_lt hQ hexp.2.2.1
+  have hYpos := Real.rpow_pos_of_pos hQpos 2
+  exact ⟨Real.rpow_lt_rpow_of_exponent_lt hQ hexp.1,
+    Real.rpow_lt_rpow_of_exponent_lt hQ hexp.2.1, hUV, by linarith⟩
+
+/-- Direct multiplicative form: `0 ≤ U < Q^{4/3}`, `0 ≤ V < Q^{2/3}` implies `U*V < Q^2 = Y`. -/
+theorem sweetspot_UV_lt_Y_of_bounds {Q U V : ℝ}
+    (hQ : 0 < Q) (hU0 : 0 ≤ U) (hU : U < Q ^ (4 / 3 : ℝ))
+    (hV0 : 0 ≤ V) (hV : V < Q ^ (2 / 3 : ℝ)) :
+    U * V < Q ^ (2 : ℝ) ∧ ¬ (2 * Q ^ (2 : ℝ) ≤ U * V) := by
+  have hmul : U * V < Q ^ (4 / 3 : ℝ) * Q ^ (2 / 3 : ℝ) := mul_lt_mul'' hU hV hU0 hV0
+  have hpow : Q ^ (4 / 3 : ℝ) * Q ^ (2 / 3 : ℝ) = Q ^ (2 : ℝ) := by
+    rw [← Real.rpow_add hQ]; norm_num
+  have hYpos := Real.rpow_pos_of_pos hQ 2
+  rw [hpow] at hmul
+  exact ⟨hmul, by linarith⟩
+
+/-! ## 5. Master Summary Theorem -/
+
+theorem asym_vaughan_sweetspot18_summary (p : AsymVaughanParams) {Q : ℝ} (hQ : 1 < Q) :
+    p.u + p.v = 2 ∧
+    Q ^ p.u * (2 * Q ^ p.v) = 2 * Q ^ (2 : ℝ) ∧
+    (max p.u p.v = 11 / 8 - p.η ∧ max p.u p.v < 11 / 8) ∧
+    (p.t1ExpY < 19 / 8 ∧ p.t1TypeIExpY < 19 / 8 ∧ p.t2ExpY < 19 / 8 ∧
+      p.t1ExpQ < 19 / 4 ∧ p.t2ExpQ < 19 / 4) ∧
+    SweetspotAdmissible (1 / 8) p.u p.v ∧
+    (∀ n : ℕ, (n : ℝ) ≤ Q ^ (2 : ℝ) → t4SupportSmooth (Q ^ p.u) (2 * Q ^ p.v) n = ∅) ∧
+    (∀ x k σ m ℓ : ℝ, T3UnpaidBlock p x k σ m ℓ →
+      3 / 4 - p.η ≤ σ ∧ Q ^ (3 / 4 - p.η) ≤ Q ^ σ) ∧
+    (∀ δM : ℝ, 1 / 6 ≤ δM → ¬ ∃ u v : ℝ, SweetspotAdmissible δM u v) := by
+  have hQpos : 0 < Q := lt_trans zero_lt_one hQ
+  have ht := p.t1_t2_exponents_lt_target
+  have hU := Real.rpow_pos_of_pos hQpos p.u
+  have hV := mul_pos two_pos (Real.rpow_pos_of_pos hQpos p.v)
+  have hY := Real.rpow_pos_of_pos hQpos 2
+  have hUV := (p.critical_UV_eq_two_Y hQpos).ge
+  refine ⟨p.u_add_v_eq_two, p.critical_UV_eq_two_Y hQpos, p.max_u_v_eq,
+    ⟨ht.2.1, ht.2.2.2.1, ht.2.2.2.2.1, ht.2.2.2.2.2.2.1, ht.2.2.2.2.2.2.2.1⟩,
+    p.admissible_at_eighth,
+    fun n hn => t4SupportSmooth_eq_empty hU hV hY hUV hn,
+    fun x k σ m ℓ h => ⟨(t3_sigma_lower_bound h).2.1, (t3_D_rpow_lower_bound h hQ.le).1⟩,
+    fun δM hδ hex => not_lt_of_ge hδ ((sweetspot_feasible_iff δM).mp hex)⟩
+
+end BCleafOneEighth

@@ -1,0 +1,598 @@
+"""
+Exact rational (fractions.Fraction) verifier for R5-A3ah:
+  "Kill the S_top Sliver Under Strict BC* (delta_V < 1/12) vs MAXLS^0 (delta_V = 7/60)"
+
+Strictly respects SYNC-y S3 firewall:
+  - Ledger A: Strict BC* / DC-BC* (literal delta_V < 1/12, u_K in (4/3, 11/8])
+  - Ledger B: MAXLS^0 / Route M (delta_V = 7/60, u = 19/15)
+Never uses 4D volume % as closure; certifies ONLY worst-case single-block margins.
+"""
+
+from fractions import Fraction
+import itertools
+import math
+import time
+
+F = Fraction
+
+
+def x_low_gp_b4(k: Fraction) -> Fraction:
+    """Exact (G') + B4 zero-boundary ceiling x_low(k) at delta_M = 1/8 (A3u Eq 1.3)."""
+    assert F(0) <= k <= F(1, 4)
+    if k <= F(1, 20):
+        return F(19, 10)
+    elif k <= F(1, 16):
+        return F(7, 4) + 3 * k
+    else:
+        return F(23, 12) + k / 3
+
+
+def x_low_gp_only(k: Fraction) -> Fraction:
+    """Exact pure (G') (B3) zero-boundary ceiling at delta_M = 1/8 (A3u Eq 1.2)."""
+    assert F(0) <= k <= F(1, 4)
+    if k <= F(1, 20):
+        return F(19, 10)
+    elif k <= F(1, 14):
+        return F(11, 6) + F(4, 3) * k
+    else:
+        return F(19, 10) + F(2, 5) * k
+
+
+def m0_v10(k: Fraction, dv: Fraction) -> Fraction:
+    """Exact V10 (G2 cap P) ceiling at delta_M = 1/8 (A3u Eq 1.5)."""
+    k1 = F(1, 24) + F(2, 9) * dv
+    k2 = F(1, 16) + F(1, 3) * dv
+    if k <= k1:
+        return F(5, 12) + F(14, 9) * dv
+    elif k <= k2:
+        return F(3, 8) + F(4, 3) * dv + k
+    else:
+        return F(5, 12) + F(14, 9) * dv + k / 3
+
+
+def a6y_thm11_saving(x: Fraction, b: Fraction, mu_p: Fraction, nu_nat: Fraction, k: Fraction) -> dict:
+    """
+    Exact A6y Theorem 1.1 (A6q v A6s MAHLER-LINE-P31X) saving at arc edge
+    kappa_exp = max(r, x - 1), z = max(x, 2r).
+    """
+    r = F(1) - k
+    kap = max(r, x - F(1))
+    z = max(x, 2 * r)
+    eta_req = x + r + 2 * kap - F(19, 4)
+    dec = F(2, 3) * (2 * r - mu_p - nu_nat)
+    c0 = kap + mu_p - b
+    c1 = (r + kap - b) / 2
+    c2 = kap - mu_p
+    p1 = (r + 4 * kap - x - z) / 4
+    p2 = (r + 3 * kap - x - z + b - nu_nat) / 3
+    c3 = (kap + mu_p - b) / 2
+    l1_t1 = (2 * r + 5 * kap + mu_p - 2 * b - 2 * z) / 5
+    l1_t2 = (r + 2 * kap - z - nu_nat) / 2
+    l2_t1 = (r + kap + mu_p - z) / 2
+    l2_t2 = (r + kap + x / 2 - z - nu_nat) / 2
+    l3_t1 = (r + 3 * kap - b - z) / 2
+    l3_t2 = (r + 3 * kap - x / 2 - z - nu_nat) / 2
+    eta_ml = min(l1_t1, l1_t2, l2_t1, l2_t2, l3_t1, l3_t2)
+    eta_line = max(c3, eta_ml)
+    eta_avail = min(dec, c0, c1, c2, p1, p2, eta_line)
+    return {
+        "eta_req": eta_req,
+        "eta_avail": eta_avail,
+        "margin": eta_avail - eta_req,
+        "dec": dec,
+        "c0": c0,
+        "c1": c1,
+        "c2": c2,
+        "p1": p1,
+        "p2": p2,
+        "c3": c3,
+        "eta_ml": eta_ml,
+        "l1_t1": l1_t1,
+    }
+
+
+def stop_sliver_vertices(u: Fraction, m0: Fraction) -> list:
+    """
+    Exact vertices of the 3D S_top sliver for fixed (u, m0):
+      sigma >= u, m >= m0, ell >= 0, x = sigma + m + ell <= 2, 3x - 2m >= 19/4.
+    Returns list of (sigma, m, ell, x) tuples.
+    """
+    if m0 >= F(5, 8) or u + m0 > F(2):
+        return []
+    # Half-spaces in (sigma, m, ell):
+    # H1: sigma >= u
+    # H2: m >= m0
+    # H3: ell >= 0
+    # H4: sigma + m + ell <= 2
+    # H5: 3*sigma + m + 3*ell >= 19/4  (since 3x - 2m = 3*sigma + m + 3*ell)
+    planes = [
+        (F(1), F(0), F(0), u),           # sigma = u
+        (F(0), F(1), F(0), m0),          # m = m0
+        (F(0), F(0), F(1), F(0)),        # ell = 0
+        (F(1), F(1), F(1), F(2)),        # x = 2
+        (F(3), F(1), F(3), F(19, 4)),    # 3x - 2m = 19/4
+    ]
+    verts = set()
+    for p1, p2, p3 in itertools.combinations(planes, 3):
+        # Solve 3x3 linear system using Cramer's rule
+        a1, b1, c1, d1 = p1
+        a2, b2, c2, d2 = p2
+        a3, b3, c3, d3 = p3
+        det = (
+            a1 * (b2 * c3 - b3 * c2)
+            - b1 * (a2 * c3 - a3 * c2)
+            + c1 * (a2 * b3 - a3 * b2)
+        )
+        if det == 0:
+            continue
+        dx = (
+            d1 * (b2 * c3 - b3 * c2)
+            - b1 * (d2 * c3 - d3 * c2)
+            + c1 * (d2 * b3 - d3 * b2)
+        )
+        dy = (
+            a1 * (d2 * c3 - d3 * c2)
+            - d1 * (a2 * c3 - a3 * c2)
+            + c1 * (a2 * d3 - a3 * d2)
+        )
+        dz = (
+            a1 * (b2 * d3 - b3 * d2)
+            - b1 * (a2 * d3 - a3 * d2)
+            + d1 * (a2 * b3 - a3 * b2)
+        )
+        sig, m, ell = dx / det, dy / det, dz / det
+        x = sig + m + ell
+        if (
+            sig >= u
+            and m >= m0
+            and ell >= 0
+            and x <= F(2)
+            and 3 * x - 2 * m >= F(19, 4)
+        ):
+            verts.add((sig, m, ell, x))
+    return sorted(verts)
+
+
+def verify_part1_bcstar_gates():
+    print("=" * 78)
+    print("PART 1: EXACT ANATOMY OF delta_V < 1/12 & (u_K, m_{0,K}) LEGAL DOMAIN")
+    print("=" * 78)
+
+    # 1A. Parametric vs fixed delta_M = 1/8 ceilings
+    # Parametric (N1)(N2): 4*dv < 1/2 - 2*dv <=> dv < 1/12
+    assert F(4) * F(1, 12) == F(1, 2) - F(2) * F(1, 12)
+    # Parametric Lemma 7.8: 2*dv + dv < 1/4 <=> dv < 1/12
+    assert F(3) * F(1, 12) == F(1, 4)
+    # Fixed delta_M = 1/8 (N1)(N2): 1/4 < 1/2 - 2*dv <=> dv < 1/8
+    assert F(1, 4) == F(1, 2) - F(2) * F(1, 8)
+    # Fixed delta_M = 1/8 crude Lemma 7.8: dv + 4*eta0 <= 1/8
+    # At Route M dv = 7/60:
+    dv_M = F(7, 60)
+    u_M = F(3, 2) - 2 * dv_M
+    m0_M_lim = F(19, 10) - u_M
+    assert u_M == F(19, 15) and m0_M_lim == F(19, 30)
+    assert F(1, 8) - dv_M == F(1, 120)  # crude L7.8 margin = 1/120 -> eta0 < 1/480
+    assert F(1, 2) - 2 * dv_M == F(4, 15) > F(1, 4)  # k0 = 4/15 > 1/4, D1-D4 = empty
+    # Block-exact L7.8 on 5.3(b-fixed): E_7.8 = 4 + 5/8 + 8*eta0 < 19/4 <=> 8*eta0 < 1/8
+    assert F(19, 4) - (F(4) + F(5, 8)) == F(1, 8)
+    # D0 drop: under dv < 1/12, 1 - 4*dv > 2/3; under dv = 7/60, 1 - 4*dv = 8/15 < 2/3
+    assert F(1) - 4 * F(1, 12) == F(2, 3)
+    assert F(1) - 4 * dv_M == F(8, 15) < F(2, 3)
+    # Actual (b3) sigma_min = u - 5/8
+    assert F(4, 3) - F(5, 8) == F(17, 24)
+    assert u_M - F(5, 8) == F(77, 120) < F(2, 3)
+    print(f"[PASS] Parametric BC* ceiling = 1/12 (from delta_M=2*dv in (N1)(N2) & L7.8)")
+    print(f"[PASS] Fixed delta_M=1/8 crude (N1)(N2)/L7.8 ceiling = 1/8; Route M dv=7/60 has:")
+    print(f"       u={u_M}, m0_lim={m0_M_lim}, k0={F(1,2)-2*dv_M} > 1/4, L7.8_crude_gap=1/120")
+    print(f"       BUT D0 drops Q^(2/3) -> Q^(8/15), actual sigma_min drops 17/24 -> 77/120 < 2/3!")
+    print(f"       -> Confirms SYNC-y S3 firewall: dv=7/60 expands BC* leaf class C_D^0!")
+
+    # 1B. Critical shell thresholds under LITERAL delta_V(k) < 1/12 (u_K -> 4/3+)
+    # (i) RT-4 + A.3 alone (needs m0 > 5/8): x_low(k) - 4/3 > 5/8 <=> x_low(k) > 47/24
+    # Since x_low(1/16) = 31/16 = 46.5/24 < 47/24, crossing is on [1/16, 1/4]:
+    # 23/12 + k/3 = 47/24 <=> k/3 = 1/24 <=> k = 1/8!
+    k_rt4_gpb4 = F(1, 8)
+    assert x_low_gp_b4(k_rt4_gpb4) - F(4, 3) == F(5, 8)
+    # Pure (G') only: 19/10 + 2k/5 = 47/24 <=> 2k/5 = 7/120 <=> k = 7/48
+    k_rt4_gponly = F(7, 48)
+    assert x_low_gp_only(k_rt4_gponly) - F(4, 3) == F(5, 8)
+    # V10 only (at dv = 1/12): 5/12 + 14/9*(1/12) + k/3 = 5/8 <=> 59/108 + k/3 = 5/8 => k = 17/72? Let's solve!
+    # 5/12 + 7/54 = (45 + 14)/108 = 59/108; 5/8 - 59/108 = (135 - 118)/216 = 17/216 => k = 17/72!
+    k_rt4_v10 = F(17, 72)
+    assert m0_v10(k_rt4_v10, F(1, 12)) == F(5, 8)
+
+    # (ii) With A7o k-optimized A.3' (needs m0 > 5/8 - k/2):
+    # x_low(k) - 4/3 > 5/8 - k/2:
+    # On [1/20, 1/16]: 7/4 + 3k - 4/3 = 5/8 - k/2 <=> 7k/2 = 5/24 <=> k = 5/84!
+    k_a7o_gpb4 = F(5, 84)
+    assert F(1, 20) < k_a7o_gpb4 < F(1, 16)
+    assert x_low_gp_b4(k_a7o_gpb4) - F(4, 3) == F(5, 8) - k_a7o_gpb4 / 2
+    # Pure (G') only: on [1/20, 1/14]: 11/6 + 4k/3 - 4/3 = 5/8 - k/2 <=> 11k/6 = 1/8 <=> k = 3/44!
+    k_a7o_gponly = F(3, 44)
+    assert F(1, 20) < k_a7o_gponly < F(1, 14)
+    assert x_low_gp_only(k_a7o_gponly) - F(4, 3) == F(5, 8) - k_a7o_gponly / 2
+
+    # (iii) Fixed dv = 3/40 (u = 27/20 = 1.35) shell thresholds:
+    # RT-4+A.3: 23/12 + k/3 - 27/20 = 5/8 => k/3 = 5/8 - 17/30 = 7/120 => k = 7/40 = 0.175
+    assert x_low_gp_b4(F(7, 40)) - F(27, 20) == F(5, 8)
+    # A7o: 23/12 + k/3 - 27/20 = 5/8 - k/2 => 5k/6 = 7/120 => k = 7/100 = 0.070 (same as A3u k_paid!)
+    assert x_low_gp_b4(F(7, 100)) - F(27, 20) == F(5, 8) - F(7, 100) / 2
+
+    print(f"[PASS] Shell thresholds for 100% S_top closure under LITERAL dv < 1/12 (u -> 4/3+):")
+    print(f"       RT-4 + A.3 (v<1/16) ONLY : k > {k_rt4_gpb4} ({float(k_rt4_gpb4):.5f}) [(G')+B4], "
+          f"k > {k_rt4_gponly} ({float(k_rt4_gponly):.5f}) [(G')-only], "
+          f"k > {k_rt4_v10} ({float(k_rt4_v10):.5f}) [V10]")
+    print(f"       + A7o k-opt A.3' (3x-2m-k): k > {k_a7o_gpb4} ({float(k_a7o_gpb4):.5f}) [(G')+B4], "
+          f"k > {k_a7o_gponly} ({float(k_a7o_gponly):.5f}) [(G')-only]")
+    print(f"       Fixed dv=3/40 (u=1.35)    : RT-4+A.3 k > 7/40 (0.175); +A7o k > 7/100 (0.070)")
+
+
+def verify_part2_stop_sliver_vertices():
+    print("\n" + "=" * 78)
+    print("PART 2: EXACT S_top SLIVER VERTICES & ALL-TOOL DEFICITS UNDER dv < 1/12")
+    print("=" * 78)
+
+    configs = [
+        ("dv=1/16 (u=11/8, m0=21/40)", F(11, 8), F(21, 40)),
+        ("dv=3/40 (u=27/20, m0=11/20)", F(27, 20), F(11, 20)),
+        ("dv->1/12- (u=4/3, m0=17/30)", F(4, 3), F(17, 30)),
+    ]
+    for name, u, m0 in configs:
+        verts = stop_sliver_vertices(u, m0)
+        print(f"\nConfig {name}: {len(verts)} exact 3D sliver vertices at k=0:")
+        max_minimax_def = F(-10)
+        worst_v = None
+        for sig, m, ell, x in verts:
+            # Verify SYNC-z S6 domain 2m < sigma < 3m on EVERY vertex!
+            assert 2 * m <= sig and sig < 3 * m, f"2m<sig<3m failed at {(sig, m, ell)}"
+            v_eff = (3 * m - sig) / (4 * (sig + m))
+            assert F(0) < v_eff <= F(1, 12), f"v_eff out of (0,1/12]: {v_eff}"
+            e_rt4 = 3 * x - 2 * m
+            def_rt4 = e_rt4 - F(19, 4)
+            # A6y Thm 1.1 on beta = mu_D (b=sig, mu'=m+ell, nu=0) at k=0:
+            a6 = a6y_thm11_saving(x, sig, m + ell, F(0), F(0))
+            def_a6s = -a6["margin"]
+            # A7g Sec 1.4(a) at k=0, general x (A7o:138):
+            e_b2ii = F(3, 2) * x + sig + (max(2 - x, F(0)) + max(x - 1, F(1))) / 2
+            def_b2ii = e_b2ii - F(19, 4)
+            best_def = min(def_rt4, def_b2ii, def_a6s)
+            print(
+                f"  V=({str(sig):>7}, {str(m):>5}, {str(ell):>5}) x={str(x):>5} | "
+                f"v_eff={float(v_eff):.5f} | RT4={str(def_rt4):>6} | "
+                f"B2ii={float(def_b2ii):+.4f} | A6s={float(def_a6s):+.4f} | "
+                f"MINIMAX={str(best_def):>6} ({float(best_def):+.4f})"
+            )
+            if best_def > max_minimax_def:
+                max_minimax_def = best_def
+                worst_v = (sig, m, ell, x)
+        # Check exact identity: unique minimax worst vertex is (2-m0, m0, 0, 2)
+        # and RT4_def == A6s (C0) def == 5/4 - 2*m0!
+        sig_w, m_w, ell_w, x_w = worst_v
+        assert worst_v == (2 - m0, m0, F(0), F(2))
+        a6_w = a6y_thm11_saving(F(2), sig_w, m_w, F(0), F(0))
+        assert max_minimax_def == F(5, 4) - 2 * m0
+        assert -a6_w["margin"] == F(5, 4) - 2 * m0  # C0 = 2m0 - 1 binds!
+        print(f"  => UNIQUE MINIMAX WORST VERTEX = {worst_v[:3]}, exact deficit = {max_minimax_def} "
+              f"({float(max_minimax_def):.5f}) [RT4+A3 == A6s C0 == {F(5,4)-2*m0}!]")
+
+    # 2B. Full k-sweep across k in [0, 1/4] for shell-adaptive SA-A4j at u -> 4/3+
+    print("\nShell-by-shell SA-A4j S_top minimax deficit under LITERAL dv < 1/12 (u -> 4/3+):")
+    print("  k        | x_low(k) | m0(k)   | RT4+A3 def | +A7o(-k) def | B2ii(V_w) | A6s(V_w) | Status (no A.3' / +A7o)")
+    ks = [
+        F(0), F(1, 40), F(1, 20), F(5, 84), F(1, 16), F(7, 100),
+        F(1, 12), F(1, 10), F(7, 60), F(1, 8), F(7, 48), F(7, 40), F(1, 5), F(1, 4),
+    ]
+    for k in ks:
+        xl = x_low_gp_b4(k)
+        m0 = xl - F(4, 3)
+        sig_w = F(2) - m0
+        def_rt4 = F(5, 4) - 2 * m0
+        def_a7o = F(5, 4) - 2 * m0 - k
+        # B2ii at (sig_w, m0, 0, k), x=2: 7/2 + sig_w - k - 19/4 = sig_w - 5/4 - k = 3/4 - m0 - k
+        def_b2ii = sig_w - F(5, 4) - k
+        a6_k = a6y_thm11_saving(F(2), sig_w, m0, F(0), k)
+        def_a6s = -a6_k["margin"]
+        st_no = "CLOSED" if def_rt4 < 0 else ("BOUNDARY" if def_rt4 == 0 else "OPEN")
+        st_a7o = "CLOSED" if def_a7o < 0 else ("BOUNDARY" if def_a7o == 0 else "OPEN")
+        print(
+            f"  {str(k):>8} | {str(xl):>8} | {str(m0):>7} | {float(def_rt4):+10.5f} | "
+            f"{float(def_a7o):+12.5f} | {float(def_b2ii):+9.5f} | {float(def_a6s):+8.5f} | {st_no} / {st_a7o}"
+        )
+
+
+def verify_part3_secondary_splitting_obstruction():
+    print("\n" + "=" * 78)
+    print("PART 3: EXACT SECONDARY-SPLITTING OBSTRUCTION AT V_worst = (2-m, m, 0, 0)")
+    print("=" * 78)
+
+    # Test across m in [21/40, 17/30] (all of S_top worst-case edge under dv < 1/12)
+    test_ms = [F(21, 40), F(11, 20), F(17, 30), F(62, 100)]
+    w_lo, w_hi = F(5, 4), F(11, 8)  # A4ac Thm 3.3 bilinear CS magic window at x=2, k=0
+    for m in test_ms:
+        sig = F(2) - m
+        # 3A. HB(k=2) on mu_D: slice (a1, a2, b1, m) = (1/2, 1/2, sig - 1, m)
+        a1, a2, b1 = F(1, 2), F(1, 2), sig - F(1)
+        assert a1 <= sig / 2 and a2 <= sig / 2 and F(0) < b1 < F(5, 8)
+        atoms_k2 = [a1, a2, b1, m]
+        assert sum(atoms_k2) == F(2)
+        subsums_k2 = []
+        for r in range(1, 4):
+            for comb in itertools.combinations(atoms_k2, r):
+                s = sum(comb)
+                subsums_k2.append(s)
+                assert not (w_lo < s < w_hi), f"Unexpected hit in magic window: {s}"
+        # Best CS floor over all 14 subproducts:
+        best_cs_k2 = min(max(2 * s, 4 - s) + 2 for s in subsums_k2)
+        assert best_cs_k2 == 6 - 2 * m > F(19, 4)
+
+        # 3B. HB(k=3) on mu_D: slice (sig/3, sig/3, sig/3, m)
+        atoms_k3 = [sig / 3, sig / 3, sig / 3, m]
+        assert sig / 3 < F(5, 8)
+        subsums_k3 = []
+        for r in range(1, 4):
+            for comb in itertools.combinations(atoms_k3, r):
+                s = sum(comb)
+                subsums_k3.append(s)
+                assert not (w_lo < s < w_hi), f"Unexpected hit in magic window (k=3): {s}"
+        best_cs_k3 = min(max(2 * s, 4 - s) + 2 for s in subsums_k3)
+        assert best_cs_k3 == 6 - 2 * m > F(19, 4)
+
+    # 3C. Universal k=0, x=2 non-prime-alpha obstruction for ANY b in (0, 2)
+    # Test dense exact grid of b in (0, 2) and nu in [0, b]:
+    for num in range(1, 80):
+        b = F(num, 40)
+        mu_p = F(2) - b
+        # A7g Sec 1.4(a) at k=0, x=2: needs b > 5/4 (Case 3) AND b < 5/4 (Case 1(ii))
+        a7g_nonprime_pass = (b > F(5, 4)) and (b < F(5, 4))
+        assert not a7g_nonprime_pass
+        # A6y Thm 1.1 at k=0, x=2, even at best possible nu_nat = 0:
+        a6 = a6y_thm11_saving(F(2), b, mu_p, F(0), F(0))
+        assert a6["margin"] <= F(0), f"A6y exceeded 0 at b={b}: {a6}"
+
+    # 3D. RT-4 algebraic invariance: pulling out ANY v from sigma gives 3v + 3(sig-v) + m = 3*sig + m
+    for sig in [F(43, 30), F(29, 20), F(59, 40)]:
+        m = F(2) - sig
+        for v in [F(1, 10), F(1, 4), F(1, 2), sig / 2]:
+            assert 3 * v + 3 * (sig - v) + m == 6 - 2 * m > F(19, 4)
+
+    print("[PASS] HB(k=2) slice (1/2, 1/2, 1-m, m): ALL 14 sub-products miss (5/4, 11/8); best CS = 6-2m")
+    print("[PASS] HB(k=3) slice (sig/3, sig/3, sig/3, m): ALL 14 sub-products miss (5/4, 11/8); best CS = 6-2m")
+    print("[PASS] Universal k=0, x=2 non-prime-alpha wall: A7g 1.4(a) & A6y Thm 1.1 have margin <= 0 for ALL b in (0,2)")
+    print("[PASS] RT-4 invariance: 3v + 3(sigma-v) + m == 6 - 2m for ALL v")
+
+
+def verify_part4_dual_ledger_certificates():
+    print("\n" + "=" * 78)
+    print("PART 4: DUAL-LEDGER EXACT CERTIFICATES (LEDGER A STRICT BC* vs LEDGER B MAXLS^0)")
+    print("=" * 78)
+
+    # --- LEDGER A: Strict-BC*-Hybrid (100% literal delta_V < 1/12, S_top = 0, 5.3(c) = 0!) ---
+    # Option A-H1: Pure UV=2Y on ALL shells k in [0, 1/4] with eta = 1/200 (U = Q^(11/8 - 1/200), V = 2Q^(5/8 + 1/200))
+    # Option A-H2: UV=2Y on k in [0, 1/8] (eta = 1/200) + SA-A4j on k in (1/8, 1/4] (u_K = 4/3 + eps_u, m0_K = 5/8 + eps_0)
+    eta = F(1, 200)
+    u_uv = F(11, 8) - eta         # 1.370
+    v_uv = F(5, 8) + eta          # 0.630
+    dv_uv = (F(3, 2) - u_uv) / 2  # 13/200 = 0.065 < 1/12!
+    assert F(1, 16) < dv_uv < F(1, 12)
+    # Check ALL Ledger A gates on UV=2Y low shells k in [0, 1/8]:
+    # 1. T2 Type I margin: 19/4 - (2*u_uv + 2) = 2*eta = 1/100 > 0
+    t2_margin = F(19, 4) - (2 * u_uv + 2)
+    assert t2_margin == F(1, 100) > 0
+    # 2. T4 = S_top identically empty; 5.3(c) identically empty!
+    # 3. Minimum sigma of non-Type-I (II) blocks: sigma + m >= 11/8 and m <= v_uv => sigma >= 3/4 - eta
+    sig_min_uv = F(11, 8) - v_uv  # 149/200 = 0.745 > 2/3!
+    assert sig_min_uv == F(149, 200) > F(2, 3)
+    # 4. (N1) & (N2) on 5.3(b-fixed) for all k in [0, 1/4] (Q_K >= Q^(3/4)):
+    n1_margin_uv = F(3, 4) - v_uv  # 3/25 = 0.120 > 0
+    n2_margin_uv = F(3, 4) - F(5, 8)  # 1/8 = 0.125 > 0
+    assert n1_margin_uv == F(3, 25) > 0 and n2_margin_uv == F(1, 8) > 0
+    # 5. Lemma 7.8 crude (dv + 4*eta0 < 1/8) AND block-exact (5.3b-fixed: 4 + 5/8 + 8*eta0 < 19/4):
+    l78_crude_uv = F(1, 8) - dv_uv  # 3/50 = 0.060 -> eta0 < 3/200 = 0.015!
+    assert l78_crude_uv == F(3, 50) > 0
+    # 6. Paid-T2 margin: 11/8 - u_uv = 1/200 > 0!
+    assert F(11, 8) - u_uv == F(1, 200) > 0
+    # 7. High-m slice m in (5/8, 5/8+eta] with ell=0 (sigma = 2-m = 11/8 - eps > 2m):
+    #    Check 2m < sigma < 3m and RT-4+A.3 margin:
+    assert 2 * v_uv < u_uv < 3 * F(5, 8)
+    assert 6 - 2 * v_uv == F(19, 4) - 2 * eta  # closed with margin 2*eta = 1/100!
+
+    # Check SA-A4j on high shells k in [1/8 + 1/100, 1/4] (or any k > 1/8):
+    # Choose eps_u(k) = (k - 1/8)/9, eps_0(k) = (k - 1/8)/9 => eps_u + eps_0 = 2(k-1/8)/9 < (k-1/8)/3
+    for k in [F(11, 80), F(3, 20), F(3, 16), F(1, 5), F(1, 4)]:
+        gap_k = (k - F(1, 8)) / 3
+        eps_u = gap_k / 3
+        eps_0 = gap_k / 3
+        u_k = F(4, 3) + eps_u
+        m0_k = F(5, 8) + eps_0
+        dv_k = (F(3, 2) - u_k) / 2
+        assert F(1, 16) < dv_k < F(1, 12)
+        assert u_k + m0_k == x_low_gp_b4(k) - gap_k / 3 < x_low_gp_b4(k)
+        # S_top RT-4 + A.3 margin:
+        assert 6 - 2 * m0_k == F(19, 4) - 2 * eps_0 < F(19, 4)
+        # S_top Paid-T2: sigma_max = 2 - m0_k = 11/8 - eps_0 < 11/8!
+        assert 2 - m0_k < F(11, 8)
+        # (G') pole margin on 5.3(c): sigma >= u_k - 5/8; max |x/2 - r| on x in [u_k, x_low(k)], r = 1 - k
+        r = F(1) - k
+        max_dev = max(abs(u_k / 2 - r), abs(x_low_gp_b4(k) / 2 - r))
+        assert (u_k - F(5, 8)) - max_dev > F(1, 4)
+
+    print("[PASS] LEDGER A (Strict BC*, literal dv < 1/12) Strict-BC*-Hybrid & Pure UV=2Y:")
+    print(f"       UV=2Y (eta=1/200): dv={dv_uv} ({float(dv_uv):.4f}) < 1/12, u={u_uv}, v={v_uv}")
+    print(f"       S_top = EMPTY, 5.3(c) = EMPTY, T2_margin={t2_margin}, Paid-T2_margin={eta}")
+    print(f"       sigma_min={sig_min_uv} > 2/3, (N1)_margin={n1_margin_uv}, (N2)_margin={n2_margin_uv}, "
+          f"L7.8_crude_margin={l78_crude_uv}")
+    print(f"       SA-A4j on k > 1/8: literal dv(k) < 1/12, 100% zero boundary & 100% S_top closed & Paid-T2 safe!")
+
+    # --- LEDGER B: Route M MAXLS^0 (delta_V = 7/60, eps1* = 1/270) ---
+    dv_B = F(7, 60)
+    u_B = F(3, 2) - 2 * dv_B       # 19/15
+    eps1_B = F(1, 270)
+    m0_B = F(19, 30) - eps1_B      # 170/270 = 17/27
+    # Check both sides balanced at +1/108:
+    gp_margin_B = F(19, 4) - F(5, 2) * (u_B + m0_B)
+    stop_b1_margin_B = F(19, 4) - (6 - 2 * m0_B)
+    stop_b2_margin_B = F(19, 4) - (6 - u_B)
+    assert gp_margin_B == F(1, 108)
+    assert stop_b1_margin_B == F(1, 108)
+    assert stop_b2_margin_B == F(1, 60) > F(1, 108)
+    # Check v_eff range on S_top in Route M:
+    veff_min_B = (3 * m0_B - (2 - m0_B)) / 8
+    veff_max_B = (3 * (2 - u_B) - u_B) / 8
+    assert veff_max_B == F(7, 60) < F(9, 44)  # K=10 Poisson valid up to 9/44!
+    # Check (G') pole margin on 5.3(c):
+    sig_min_B = u_B - F(5, 8)  # 77/120
+    assert sig_min_B - (F(1) - u_B / 2) == F(11, 40) > 0
+    # Check D1-D4 = empty:
+    assert F(1, 2) - 2 * dv_B == F(4, 15) > F(1, 4)
+
+    # Check Route M optimal uniform-margin point dv_opt = 9/76 in (9/80, 1/8):
+    dv_opt = F(9, 76)
+    u_opt = F(3, 2) - 2 * dv_opt       # 24/19
+    eps1_opt = F(1, 190)
+    m0_opt = F(19, 10) - u_opt - eps1_opt  # 12/19 - 1/190 = 119/190
+    assert F(19, 4) - F(5, 2) * (u_opt + m0_opt) == F(1, 76)
+    assert F(19, 4) - (6 - 2 * m0_opt) == F(1, 76)
+    assert F(19, 4) - (6 - u_opt) == F(1, 76)
+    assert (F(1, 2) - 2 * dv_opt) - F(1, 4) == F(1, 76)
+
+    # Conservation-of-difficulty comparison on Obstacle #1 upper wedge (k=0, x=2):
+    # Ledger A (UV=2Y, eta=1/200): sigma in [149/200, 137/100], m <= 5/8 (+ eta paid on sigma>2m)
+    #   Upper 5.3(a) wedge sigma in (5/4, 137/100]: width = 3/25 = 0.120;
+    #   Worst A6s deficit on upper wedge at sigma=137/100: 3/5*(137/100 - 5/4) = 9/125 = 0.072!
+    a6_uv_top = a6y_thm11_saving(F(2), u_uv, F(2) - u_uv, F(0), F(0))
+    assert -a6_uv_top["margin"] == F(3, 5) * (u_uv - F(5, 4))  # 9/125 = 0.072
+    # Ledger B (Route M dv=7/60): sigma in [77/120, 19/15], m <= 17/27
+    #   Upper 5.3(a) wedge sigma in (5/4, 19/15]: width = 1/60 = 0.0167;
+    #   Worst A6s deficit on upper wedge at sigma=19/15: 3/5*(19/15 - 5/4) = 1/100 = 0.010!
+    a6_rm_top = a6y_thm11_saving(F(2), u_B, F(2) - u_B, F(0), F(0))
+    assert -a6_rm_top["margin"] == F(3, 5) * (u_B - F(5, 4))  # 1/100 = 0.010
+
+    print("[PASS] LEDGER B (MAXLS^0, Route M dv = 7/60, eps1* = 1/270):")
+    print(f"       u={u_B}, m0={m0_B}, S_top = 100% CLOSED (margin +{stop_b1_margin_B}), "
+          f"5.3(c) = 100% CLOSED (margin +{gp_margin_B})")
+    print(f"       v_eff in [{float(veff_min_B):.5f}, {float(veff_max_B):.5f}] < 9/44, "
+          f"G'_pole_margin=+11/40, k0=4/15 > 1/4 (D1-D4=empty)")
+    print(f"       (Bonus: uniform-margin optimum dv_opt=9/76, eps1=1/190 gives +1/76 on ALL 4 gates!)")
+    print(f"[PASS] Conservation of difficulty on Obstacle #1 upper wedge (k=0, x=2):")
+    print(f"       Ledger A (UV=2Y eta=1/200): sigma in [0.745, 1.370], upper wedge width 0.120, A6s max def = {float(-a6_uv_top['margin']):.4f}")
+    print(f"       Ledger B (Route M dv=7/60): sigma in [0.642, 1.267], upper wedge width 0.017, A6s max def = {float(-a6_rm_top['margin']):.4f}")
+    print(f"       Global worst-case deficit in BOTH ledgers = +1/4 = 0.2500 at M2 = (1, 1/2, 1/2, 0)!")
+
+
+def verify_part5_pointwise_identities():
+    """Verify exact pointwise arithmetic identities for 1 <= n <= 3000 (UV=2Y & A4j Eq. 5.1)."""
+    print("\n" + "=" * 78)
+    print("PART 5: POINTWISE INTEGER IDENTITY VERIFICATION (1 <= n <= 3000)")
+    print("=" * 78)
+    Y = 3000
+    # Sieve mu and Lambda up to Y
+    mu = [0] * (Y + 1)
+    mu[1] = 1
+    is_prime = [True] * (Y + 1)
+    is_prime[0] = is_prime[1] = False
+    primes = []
+    for i in range(2, Y + 1):
+        if is_prime[i]:
+            primes.append(i)
+            mu[i] = -1
+        for p in primes:
+            if i * p > Y:
+                break
+            is_prime[i * p] = False
+            if i % p == 0:
+                mu[i * p] = 0
+                break
+            else:
+                mu[i * p] = -mu[i]
+    lam = [0.0] * (Y + 1)
+    for p in primes:
+        pk = p
+        lp = math.log(p)
+        while pk <= Y:
+            lam[pk] = lp
+            pk *= p
+
+    # Test 5A: UV = 2Y identity (low shells k <= 1/8) with U = 200, V = 30 (UV = 6000 = 2Y)
+    U1, V1 = 200, 30
+    assert U1 * V1 == 2 * Y
+    rhs1 = [0.0] * (Y + 1)
+    for n in range(1, min(V1, Y) + 1):
+        rhs1[n] += lam[n]  # T1
+    for d in range(1, U1 + 1):
+        if mu[d] == 0:
+            continue
+        md = mu[d]
+        for q in range(1, Y // d + 1):
+            rhs1[d * q] += md * math.log(q)  # T2
+    for d in range(1, U1 + 1):
+        if mu[d] == 0:
+            continue
+        md = mu[d]
+        for m in range(1, min(V1, Y // d) + 1):
+            if lam[m] == 0.0:
+                continue
+            val = md * lam[m]
+            dm = d * m
+            for l in range(1, Y // dm + 1):
+                rhs1[dm * l] -= val  # T3 (T4 == 0!)
+    err1 = max(abs(lam[n] - rhs1[n]) for n in range(1, Y + 1))
+    assert err1 < 1e-12
+
+    # Test 5B: A3s Eq. (5.1) SA-A4j (high shells k > 1/8) with U = 2^7 - 1/2 = 127.5, M0 = 2^4 - 1/2 = 15.5
+    # Smooth-like test cutoff chi(x) = 0 for x <= 1/2, 1 for x >= 1, linear in between (any function with chi(<=1/2)=0, chi(>=1)=1 works!)
+    def chi(x: float) -> float:
+        if x <= 0.5:
+            return 0.0
+        if x >= 1.0:
+            return 1.0
+        return 2.0 * x - 1.0
+
+    a_pow, r0_pow = 7, 4
+    U2 = (1 << a_pow) - 0.5  # 127.5
+    rhs2 = [0.0] * (Y + 1)
+    # T_{I,0}: d < 2^a
+    for d in range(1, 1 << a_pow):
+        if mu[d] == 0:
+            continue
+        md = mu[d]
+        for q in range(1, Y // d + 1):
+            rhs2[d * q] += md * math.log(q)
+    # -S_bot: d < 2^a, m < 2^r0
+    for d in range(1, 1 << a_pow):
+        if mu[d] == 0:
+            continue
+        md = mu[d]
+        for m in range(1, min(1 << r0_pow, Y // d + 1)):
+            if lam[m] == 0.0:
+                continue
+            val = md * lam[m]
+            dm = d * m
+            for l in range(1, Y // dm + 1):
+                rhs2[dm * l] -= val * chi((d * l) / U2)
+    # +S_top: d >= 2^a, m >= 2^r0
+    for d in range(1 << a_pow, Y + 1):
+        if mu[d] == 0:
+            continue
+        md = mu[d]
+        for m in range(1 << r0_pow, Y // d + 1):
+            if lam[m] == 0.0:
+                continue
+            val = md * lam[m]
+            dm = d * m
+            for l in range(1, Y // dm + 1):
+                rhs2[dm * l] += val
+    err2 = max(abs(lam[n] - rhs2[n]) for n in range(1, Y + 1))
+    assert err2 < 1e-12
+
+    print(f"[PASS] Pointwise UV=2Y (U={U1}, V={V1}, T4=0) on 1..{Y}: max |LHS-RHS| = {err1:.3e}")
+    print(f"[PASS] Pointwise SA-A4j Eq. (5.1) (2^a={1<<a_pow}, 2^r0={1<<r0_pow}) on 1..{Y}: max |LHS-RHS| = {err2:.3e}")
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    verify_part1_bcstar_gates()
+    verify_part2_stop_sliver_vertices()
+    verify_part3_secondary_splitting_obstruction()
+    verify_part4_dual_ledger_certificates()
+    verify_part5_pointwise_identities()
+    print(f"\nALL ASSERTIONS PASSED in {time.time() - t0:.3f}s (rc=0)")

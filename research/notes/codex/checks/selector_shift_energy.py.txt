@@ -1,0 +1,116 @@
+"""Check determinant counting and a common-selector construction on true mu*1 outputs."""
+
+import cmath
+from collections import Counter, defaultdict
+from fractions import Fraction as F
+from functools import cache
+from itertools import combinations
+from math import exp, gcd, isqrt, pi
+
+
+@cache
+def mu(n):
+    return 1 if n == 1 else -sum(mu(d) for d in range(1, n) if n % d == 0)
+
+
+def prime(n):
+    return n >= 2 and all(n % d for d in range(2, isqrt(n)+1))
+
+
+def check_exceptions():
+    r, a, b = 96, 12, 80
+    sel = {q: 1 for q in range(r//2+1, r+1)}
+    sel.update({58: 31, 87: 32})  # exact difference 1/6
+    assert all(gcd(q, x) == 1 for q, x in sel.items())
+    nz = exact = 0
+    for u in (1, 2, 3, 4):
+        hits = defaultdict(set)
+        for q, x in sel.items():
+            for p, y in sel.items():
+                if q == p:
+                    continue
+                num, den = x*p-y*q, q*p
+                for d in range(1, (a-1)//u+1):
+                    c = round(F(d*num, den))
+                    z = d*num-c*den
+                    if gcd(c, d) != 1 or abs(z)*b*u > den:
+                        continue
+                    if z:
+                        assert z % gcd(d, q) == 0 and (d*x*p-z) % q == 0
+                        hits[q, d].add(p)
+                        nz += 1
+                    else:
+                        assert d % (q*p//gcd(q, p)**2) == 0
+                        exact += 1
+        for (q, d), ps in hits.items():
+            g = gcd(q, d)
+            assert len(ps) <= 4*g*(r*r//(b*u*g))
+    assert nz and exact
+    return nz, exact
+
+
+def construction():
+    d0, l0, a0 = 16, 8, 4
+    b0 = 2*d0*l0
+    coeff = Counter()
+    for d in range(d0, 2*d0):
+        for l in range(l0, 2*l0):
+            if b0 <= d*l < 2*b0:
+                coeff[d*l] += mu(d)
+    outputs = {p*l for p in range(d0, 2*d0) if prime(p)
+               for l in range(l0, 2*l0) if prime(l) and b0 <= p*l < 2*b0}
+    assert len(outputs) >= 4 and all(coeff[n] == -1 for n in outputs)
+    qs = (37, 41, 43, 47)
+
+    def pairs(q, p, x, y):
+        den = q*p
+        for n in outputs:
+            for k in outputs:
+                if k == n:
+                    continue
+                t = (n*x*p-k*y*q) % den
+                if min(t, den-t) * 20*a0 <= den:
+                    yield n, k, t
+
+    @cache
+    def potential(q, p, x, y):
+        # x=0 or y=0 denotes averaging this unassigned nonzero numerator.
+        if x == 0:
+            return sum(potential(q, p, a, y) for a in range(1, q)) / F(q-1)
+        if y == 0:
+            return sum(potential(q, p, x, b) for b in range(1, p)) / F(p-1)
+        return sum(1 for _ in pairs(q, p, x, y))
+
+    def score(sel):
+        return sum(potential(q, p, sel.get(q, 0), sel.get(p, 0)) for q, p in combinations(qs, 2))
+
+    sel = {}
+    uniform = score(sel)
+    for q in qs:
+        before = score(sel)
+        sel[q] = max(range(1, q), key=lambda a: score({**sel, q: a}))
+        assert score(sel) >= before
+    full = score(sel)
+    marked = 0
+    min_re = None
+    wm = {m: exp(2-1/((m/a0-.5)*(3-m/a0))) for m in range(a0//2+1, 3*a0)}
+    for q, p in combinations(qs, 2):
+        near = list(pairs(q, p, sel[q], sel[p]))
+        bins = Counter(k-n for n, k, _ in near)
+        hs = {h for h, _ in bins.most_common(2)}
+        for n, k, t in near:
+            if k-n in hs:
+                w = sum(v*cmath.exp(2j*pi*((m*t) % (q*p))/(q*p)) for m, v in wm.items())
+                val = (coeff[n]*coeff[k]*w).real
+                assert val > a0/2
+                min_re = val if min_re is None else min(min_re, val)
+                marked += 1
+    assert full >= uniform > 0 and marked > 0
+    return sorted(outputs), sel, uniform, full, marked, min_re
+
+
+if __name__ == '__main__':
+    print('Exceptional witnesses tested (nonzero determinant, exact):', check_exceptions())
+    s, a, uniform, total, kept, re = construction()
+    print(f'Actual long outputs {s}; common selectors {a}')
+    print(f'Uniform expected hits {uniform}; deterministic {total}; selected {kept}; min real part {re:.6g}')

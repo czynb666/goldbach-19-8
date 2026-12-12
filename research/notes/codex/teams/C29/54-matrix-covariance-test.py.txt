@@ -1,0 +1,113 @@
+"""Exact ten-coordinate certificate for 54-matrix-covariance.md (no RNG)."""
+
+from fractions import Fraction
+from math import factorial, gcd
+
+
+R, A, P = 65536, 2048, 71
+F = P**2
+Q, V, a, b = 7 * F, 9 * F, 19604, 20884
+labels = range(33, 43)
+
+
+def geometry():
+    assert R // 2 < Q < V <= R and gcd(Q, V) == F
+    assert gcd(a, Q) == gcd(b, V) == 1 and (9 * a + 7 * b) % (63 * F) == F
+    basis = ((63, -63, 0), (28, 5013, 0), (29, -28, F))
+    assert 63 * (5013 + 28) * F == Q * V
+    for n, l, h in basis:
+        assert (a * V * n - b * Q * l - h) % (Q * V) == 0
+        assert n*n + l*l + h*h < (2**14)**2  # R^(7/8) squared
+    assert (2 * F)**2 < 2**27
+    for n in range(-5, 6):
+        for l in range(-5, 6):
+            for h in range(-5, 6):
+                if n or l or h:
+                    assert (9*a*n - 7*b*l - h) % (63 * F) != 0
+    for k in labels:
+        m = 63*k
+        assert A <= m < 2*A and 8*A*R <= R*R//2
+        assert 256 <= 9*k < 512 and 64 <= 3*k < 128 and m == 7*(9*k) == 21*(3*k)
+        assert (9*a*k - k) % F == (7*b*k + k) % F == 0
+
+
+def squarefree_classes():
+    mu, composite = [1] * (2*R), bytearray(2*R)
+    for p in range(2, 2*R):
+        if composite[p]:
+            continue
+        for n in range(p, 2*R, p):
+            composite[n] = 1
+            mu[n] = -mu[n]
+        for n in range(p*p, 2*R, p*p):
+            mu[n] = 0
+    tab = [0] * F
+    for n in range(R, 2*R):
+        tab[n % F] += mu[n]**2
+    return tab
+
+
+def distinct_sums(tab):
+    # Exact linear convolution in base 2^32, then fold modulo X^F-1.
+    assert sum(tab)**2 < 2**32
+    packed = int.from_bytes(b''.join(n.to_bytes(4, 'little') for n in tab), 'little')
+    digits = (packed**2).to_bytes(8*F, 'little')
+    out = [int.from_bytes(digits[4*k:4*k+4], 'little') +
+           int.from_bytes(digits[4*(F+k):4*(F+k)+4], 'little') for k in range(F)]
+    for k, n in enumerate(tab):
+        out[(2*k) % F] -= n
+    assert min(out) >= 0 and sum(out) == sum(tab)*(sum(tab)-1)
+    return out
+
+
+def cosines():
+    # Scaled cosines with absolute errors < 10*F units each.
+    scale = 10**26
+
+    def atan_interval(q):
+        lo = sum(Fraction((-1)**j, (2*j+1)*q**(2*j+1)) for j in range(24))
+        return lo, lo + Fraction(1, 49*q**49)
+
+    l5, h5 = atan_interval(5)
+    l239, h239 = atan_interval(239)
+    lo, hi = 2*(16*l5-4*h239)/F, 2*(16*h5-4*l239)/F
+    assert 0 < lo < hi < 1 and hi - lo + lo**14/factorial(14) < Fraction(1, scale)
+    c = int(scale * sum((-1)**j * lo**(2*j)/factorial(2*j) for j in range(7)))
+    s = int(scale * sum((-1)**j * lo**(2*j+1)/factorial(2*j+1) for j in range(7)))
+    out, x, y = [], scale, 0
+    for _ in range(F):
+        out.append(x)
+        x, y = (x*c-y*s)//scale, (x*s+y*c)//scale
+    return scale, out
+
+
+def covariance():
+    tab = squarefree_classes()
+    M, d = sum(tab), len(labels)
+    assert M == 39844
+    counts = distinct_sums(tab)
+    poly = [0] * F
+    for h in range(1, d):
+        for j, c in enumerate(counts):
+            k = h*j % F
+            poly[k] += 2*(d-h)*c
+            poly[-k % F] += 2*(d-h)*c
+    # Canonical remainder modulo Phi_(P^2) = 1+X^P+...+X^((P-1)P).
+    rem = [poly[k] - poly[(P-1)*P + k % P] for k in range((P-1)*P)]
+    first = next((i, c) for i, c in enumerate(rem) if c)
+    scale, cos = cosines()
+    mid = sum(c*x for c, x in zip(poly, cos))
+    rad = 10*F*sum(map(abs, poly))
+    lo, hi = (mid - rad)//scale, -((rad - mid)//scale)
+    assert lo*scale < mid-rad <= mid+rad < hi*scale and hi-lo == 1
+    print('q, r, gcd; short m; squarefree count:', (Q, V, F), [63*k for k in labels], M)
+    print('quadratic covariance: exact null skew directions / dimension:', d*(d-1)//2, d*d)
+    print('off-diagonal equal-column sum / rho^2: first remainder coefficient, real enclosure:',
+          first, (lo, hi))
+    print('individual-variance sum / rho^2 (excludes the preceding signed excess):',
+          2*d*M*(M-1))
+
+
+if __name__ == '__main__':
+    geometry()
+    covariance()

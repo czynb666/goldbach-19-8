@@ -1,0 +1,60 @@
+"""Small checks of the two-coordinate center gate and the full auxiliary grid."""
+
+from fractions import Fraction as F
+from math import gcd, isqrt
+
+from director_divisor_check import output_weights
+from director_grid_check import phase
+
+
+def distance(x):
+    return abs(x - round(x))
+
+
+def check_gate(q0, A, y, z):
+    N, delta = 4, F(1, 40)
+    choices = ((distance(u*y + v*z), abs(u) + abs(v), u, v)
+               for u in range(-N, N+1) for v in range(-N, N+1) if u or v)
+    gap, size, u, v = min(choices)
+    s = abs(u + A*v)
+    assert s and gap <= F(1, N*N)
+    width = size*delta + gap
+    hits = even_hits = 0
+    for q in range(q0//2 + 1, q0 + 1):
+        for a in range(1, q):
+            if gcd(a, q) != 1:
+                continue
+            x = F(a, q)
+            if distance(x-y) > delta or distance(A*x-z) > delta:
+                continue
+            hits += 1
+            even_hits += q % 2 == 0
+            assert distance(s*x) <= width
+            for sign in (-1, 1):
+                assert distance(s*(x + F(sign, q*q0))) <= width + F(2*s, q0*q0)
+    assert even_hits
+    print(f"phases {y},{z}: vector ({u},{v}), {hits} center and both-drift checks, {even_hits} even rows' labels")
+
+
+def check_grid():
+    s = 1056  # Beyond the original Q=1024; includes many nonunit gcd slices.
+    roots = [phase(j/s) for j in range(s)]
+    weights = output_weights()
+    for lam in (0, F(1, 7*s), -F(1, 17*s)):
+        folded = [0j]*s
+        for n, w in weights.items():
+            folded[n % s] += w*phase(float(n*lam))
+        all_b = sum(abs(sum(c*roots[(b*j) % s] for j, c in enumerate(folded)))**2
+                    for b in range(s))
+        reference = s*sum(abs(c)**2 for c in folded)
+        error = abs(all_b-reference)/reference
+        assert error < 1e-11
+        print(f"s={s}, lambda={lam}: full-grid relative error {error:.2g}")
+
+
+if __name__ == "__main__":
+    Q, A = 256, 4099
+    assert all(A % p for p in range(2, isqrt(A)+1))
+    for y1, y2 in ((F(0), F(89, 233)), (F(47, 113), F(97, 211)), (F(2, 7), F(3, 11))):
+        check_gate(Q, A, y1, y2)
+    check_grid()

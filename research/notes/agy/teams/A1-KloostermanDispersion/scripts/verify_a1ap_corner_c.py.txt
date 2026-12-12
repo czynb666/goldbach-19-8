@@ -1,0 +1,520 @@
+"""
+Verification script for A1ap-O1-CornerC-BI-CZ-KloostermanDispersion.
+Pure Python 3 standard library only. Runtime target <= 10s.
+Obeys Mertens rule: finite-Q checks are exact-identity & structural diagnostics ONLY,
+never asymptotic power-saving extrapolations.
+"""
+
+import cmath
+import math
+import time
+from fractions import Fraction
+
+
+def smooth_bump(x: float) -> float:
+    """C_c^infty bump supported on (1, 2), positive on (1, 2)."""
+    if x <= 1.0 or x >= 2.0:
+        return 0.0
+    t = 2.0 * (x - 1.5)  # in (-1, 1)
+    return math.exp(-1.0 / (1.0 - t * t))
+
+
+def gcd(a: int, b: int) -> int:
+    while b:
+        a, b = b, a % b
+    return abs(a)
+
+
+def modinv(a: int, m: int) -> int:
+    return pow(a % m, -1, m)
+
+
+def is_prime(n: int) -> bool:
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+
+
+def primitive_root(p: int) -> int:
+    """Find a primitive root modulo an odd prime p."""
+    phi = p - 1
+    factors = []
+    n = phi
+    d = 2
+    while d * d <= n:
+        if n % d == 0:
+            factors.append(d)
+            while n % d == 0:
+                n //= d
+        d += 1
+    if n > 1:
+        factors.append(n)
+    for g in range(2, p):
+        if all(pow(g, phi // f, p) != 1 for f in factors):
+            return g
+    raise ValueError(f"No primitive root for {p}")
+
+
+def build_primitive_char(r: int):
+    """Return a primitive Dirichlet character chi(n) modulo r (r >= 3, r != 2 mod 4)."""
+    assert r >= 3 and r % 4 != 2
+    # Factor r into prime powers
+    n = r
+    pp = []
+    d = 2
+    while d * d <= n:
+        if n % d == 0:
+            pk = 1
+            while n % d == 0:
+                n //= d
+                pk *= d
+            pp.append((d, pk))
+        d += 1
+    if n > 1:
+        pp.append((n, n))
+
+    # For each prime power p^k, build a primitive character table
+    tables = []
+    for p, pk in pp:
+        tab = [0j] * pk
+        if p == 2:
+            if pk == 4:
+                tab[1] = 1.0
+                tab[3] = -1.0
+            else:
+                # 5 generates (Z/2^k Z)^* / {+-1}, order 2^{k-2}
+                ord5 = pk // 4
+                ang = 2.0 * math.pi / ord5
+                val = 1
+                for e in range(ord5):
+                    tab[val] = cmath.exp(1j * ang * e)
+                    tab[(pk - val) % pk] = tab[val]  # even primitive char
+                    val = (val * 5) % pk
+        else:
+            # Find generator of (Z/p^k Z)^*
+            g = primitive_root(p)
+            if pk > p and pow(g, p - 1, p * p) == 1:
+                g += p
+            phi = pk - pk // p
+            ang = 2.0 * math.pi / phi
+            val = 1
+            for e in range(phi):
+                tab[val] = cmath.exp(1j * ang * e)
+                val = (val * g) % pk
+        tables.append((pk, tab))
+
+    def chi(x: int) -> complex:
+        res = 1.0 + 0j
+        for pk, tab in tables:
+            v = tab[x % pk]
+            if v == 0j:
+                return 0j
+            res *= v
+        return res
+
+    return chi
+
+
+def cf_convergents(alpha: float, q_limit: int):
+    """Return continued fraction convergents (p_k, q_k) up to q_k > q_limit."""
+    x = alpha
+    p_prev, p_curr = 0, 1
+    q_prev, q_curr = 1, 0
+    convs = []
+    for _ in range(80):
+        a = math.floor(x)
+        p_next = a * p_curr + p_prev
+        q_next = a * q_curr + q_prev
+        convs.append((p_next, q_next))
+        if q_next > q_limit:
+            break
+        frac = x - a
+        if frac < 1e-14:
+            break
+        x = 1.0 / frac
+        p_prev, p_curr = p_curr, p_next
+        q_prev, q_curr = q_curr, q_next
+    return convs
+
+
+def part1_exact_exponents():
+    print("=== PART 1: Exact Rational Exponents (fractions.Fraction) ===")
+    target = Fraction(13, 4)
+
+    # Corner C vertices: (s0, kappa0)
+    vertices = {
+        "Endpoint (1/2, 3/4)": (Fraction(1, 2), Fraction(3, 4)),
+        "Peak (5/8, 3/4)": (Fraction(5, 8), Fraction(3, 4)),
+        "Bottom-Right (5/8, 5/8)": (Fraction(5, 8), Fraction(5, 8)),
+        "Mid-Top (9/16, 3/4)": (Fraction(9, 16), Fraction(3, 4)),
+        "Cube-Cut (7/12, 2/3)": (Fraction(7, 12), Fraction(2, 3)),
+    }
+
+    for name, (s0, k0) in vertices.items():
+        lam0 = k0 - s0
+        e2_base = Fraction(2) + s0 + k0
+        alpha_min = Fraction(9, 4) - s0 - 2 * k0
+        j_max_our = 2 * alpha_min  # log_Q J_max
+        j_max_codex = Fraction(9, 4) - s0 - 2 * k0  # log_Q J_max in codex-af-middle-rows
+        maj_e2 = Fraction(9, 2) - 2 * s0 - k0
+        nu_type1_c = Fraction(9, 8) - (s0 + k0) / 2
+        cube_e2 = s0 + 4 * k0
+        print(
+            f"  {name:24s} | lam0={str(lam0):4s} | sup2*L2={str(e2_base):5s} | "
+            f"alpha_min={str(alpha_min):4s} | J_our=Q^{str(j_max_our):4s} (Codex Q^{str(j_max_codex):4s}) | "
+            f"Maj={str(maj_e2):5s} | nu_I<{str(nu_type1_c):5s} | Cube={str(cube_e2):5s}"
+        )
+
+    # Assertions on key theorems
+    # Thm 1: Incidence-Parseval
+    assert Fraction(9, 4) - Fraction(5, 8) - 2 * Fraction(3, 4) == Fraction(1, 8)
+    assert Fraction(9, 4) - Fraction(1, 2) - 2 * Fraction(3, 4) == Fraction(1, 4)
+    assert Fraction(9, 2) - 2 * Fraction(5, 8) - 4 * Fraction(3, 4) == Fraction(1, 4)
+    assert Fraction(9, 2) - 2 * Fraction(1, 2) - 4 * Fraction(3, 4) == Fraction(1, 2)
+
+    # Thm 2: Major-arc exceptional set M_exc
+    for s0, k0 in [(Fraction(1, 2), Fraction(3, 4)), (Fraction(5, 8), Fraction(3, 4)), (Fraction(5, 8), Fraction(5, 8))]:
+        assert Fraction(9, 2) - 2 * s0 - k0 <= Fraction(11, 4)
+        assert target - (Fraction(9, 2) - 2 * s0 - k0) >= Fraction(1, 2)
+
+    # Thm 3: Corner C Type I expansion via Big Composite Large Sieve + GRH
+    # Branch 1: s0 + 3*k0 <= 23/8 < 13/4
+    assert Fraction(5, 8) + 3 * Fraction(3, 4) == Fraction(23, 8) < target
+    # Branch 2: 1 + s0 + k0 + 2*nu < 13/4 <=> nu < 9/8 - (s0 + k0)/2
+    assert Fraction(9, 8) - (Fraction(5, 8) + Fraction(3, 4)) / 2 == Fraction(7, 16)
+    assert Fraction(9, 8) - (Fraction(1, 2) + Fraction(3, 4)) / 2 == Fraction(1, 2)
+    assert Fraction(7, 16) - Fraction(3, 8) == Fraction(1, 16)  # beats A1aj Thm 1.2 globally on C
+
+    # Thm 4: Balanced Type I_2 cube c_cube 2D-Poisson + Weil sub-triangle
+    # s0 + 4*k0 < 13/4 <=> k0 < 13/16 - s0/4; intersects C (k0 >= 5/4 - s0) iff s0 > 7/12
+    s_cut = Fraction(7, 12)
+    k_cut = Fraction(5, 4) - s_cut
+    assert k_cut == Fraction(13, 16) - s_cut / 4 == Fraction(2, 3)
+    assert Fraction(5, 8) + 4 * Fraction(5, 8) == Fraction(25, 8) < target
+    assert Fraction(13, 16) - Fraction(5, 8) / 4 == Fraction(21, 32) > Fraction(5, 8)
+
+    # Audit check: O1-CZ Lemma F error at s=1, |eta| = 1/sqrt(M_A)
+    # Partial summation gives sqrt(s*M_A)*(1 + |eta|*M_A) = M_A^1 (FAILS!),
+    # Explicit formula + stationary phase gives sqrt(s*M_A*(1 + |eta|*M_A)) = M_A^(3/4) (PASSES!)
+    s_exp = Fraction(0)
+    eta_exp = Fraction(-1, 2)
+    err_partial_sum = (s_exp + 1) / 2 + max(Fraction(0), eta_exp + 1)
+    err_explicit = (s_exp + 1 + max(Fraction(0), eta_exp + 1)) / 2
+    assert err_partial_sum == Fraction(1)
+    assert err_explicit == Fraction(3, 4)
+    print("  [PASS] All exact rational inequalities and audit exponents verified!")
+
+
+def part2a_character_parseval_identity():
+    print("\n=== PART 2A: Exact Per-Modulus Character Parseval Identity (Prime q=37) ===")
+    q = 37
+    Q = 120
+    L = 16
+    gamma = 0.00137
+    # Arbitrary complex 1-bounded sequence b_d on [Q, 2Q)
+    b = {d: cmath.exp(1j * (0.713 * d + 0.019 * d * d)) for d in range(Q, 2 * Q)}
+    f = {l: smooth_bump(l / L) for l in range(L, 2 * L)}
+
+    # Compute D_q^0 directly in a-space
+    units = [a for a in range(1, q) if gcd(a, q) == 1]
+    F_a = {}
+    for a in units:
+        theta = a / q + gamma
+        s = 0j
+        for d, bd in b.items():
+            inner = 0j
+            for l, fl in f.items():
+                if fl != 0.0:
+                    inner += fl * cmath.exp(2j * math.pi * d * l * theta)
+            s += bd * inner
+        F_a[a] = s
+    mean_F = sum(F_a.values()) / len(units)
+    lhs = sum(abs(F_a[a] - mean_F) ** 2 for a in units)
+
+    # Compute RHS via non-principal Dirichlet characters mod q
+    g = primitive_root(q)
+    phi = q - 1
+    dlog = {}
+    val = 1
+    for e in range(phi):
+        dlog[val] = e
+        val = (val * g) % q
+
+    rhs = 0.0
+    for k in range(1, phi):  # non-principal characters chi_k
+        # Gauss sum tau(bar chi_k)
+        ang = 2.0 * math.pi * k / phi
+        W = 0j
+        for d, bd in b.items():
+            if d % q == 0:
+                continue
+            chi_d = cmath.exp(1j * ang * dlog[d % q])
+            inner = 0j
+            for l, fl in f.items():
+                if fl == 0.0 or l % q == 0:
+                    continue
+                chi_l = cmath.exp(1j * ang * dlog[l % q])
+                inner += fl * chi_l * cmath.exp(2j * math.pi * d * l * gamma)
+            W += bd * chi_d * inner
+        rhs += (q / phi) * (abs(W) ** 2)
+
+    rel_err = abs(lhs - rhs) / max(1.0, abs(lhs))
+    print(f"  q={q}, Q={Q}, L={L}: LHS={lhs:.6f}, RHS={rhs:.6f}, rel_err={rel_err:.3e}")
+    assert rel_err < 1e-11
+    print("  [PASS] Exact character Parseval identity verified to machine precision!")
+
+
+def part2b_universal_grh_violation():
+    print("\n=== PART 2B: Universal Linear-Phase GRH Violation Lemma (Q=4000, Mertens-safe exact test) ===")
+    Q = 4000
+    sqrtQ = int(math.isqrt(Q))
+    w_vals = [smooth_bump(d / Q) for d in range(Q, 2 * Q)]
+    w_sum = sum(w_vals)
+
+    # Test diverse alphas, including ones with large partial quotients & q_k = 2 mod 4
+    test_alphas = [
+        ("golden (sqrt5-1)/2", (math.sqrt(5) - 1.0) / 2.0),
+        ("sqrt(2)-1", math.sqrt(2) - 1.0),
+        ("pi-3", math.pi - 3.0),
+        ("e-2", math.e - 2.0),
+        ("1/17 + 1/(17*250) [e_k+e_{k+1}<1]", 1.0 / 17.0 + 1.0 / (17.0 * 250.0)),
+        ("3/26 + 1/(26*180) [q_k=26=2 mod 4]", 3.0 / 26.0 + 1.0 / (26.0 * 180.0)),
+        ("5/38 + 1/(38*500) [q_k=38=2 mod 4]", 5.0 / 38.0 + 1.0 / (38.0 * 500.0)),
+        ("7/41 + 1/(41*120) [e_k+e_{k+1}<1]", 7.0 / 41.0 + 1.0 / (41.0 * 120.0)),
+    ]
+
+    for label, alpha in test_alphas:
+        convs = cf_convergents(alpha, sqrtQ)
+        # Find unique k with q_k <= sqrtQ < q_{k+1}
+        idx = 0
+        for i in range(len(convs) - 1):
+            if convs[i][1] <= sqrtQ < convs[i + 1][1]:
+                idx = i
+                break
+        pk, qk = convs[idx]
+        _, qnext = convs[idx + 1]
+        delta = alpha - pk / qk
+        ek = math.log(max(qk, 1)) / math.log(Q)
+        ek1 = math.log(qnext) / math.log(Q)
+
+        # Choose g2 in {1, 2} so r = qk/g2 != 2 mod 4
+        if qk % 4 == 2:
+            g2 = 2
+            r = qk // 2
+        else:
+            g2 = 1
+            r = qk
+
+        # Optimal archimedean twist t = 2*pi * delta * (1.5 * Q)
+        # (stationary point at x0 = 1.5*Q inside [Q, 2Q))
+        t_opt = 2.0 * math.pi * delta * (1.5 * Q)
+
+        if r == 1:
+            chi = lambda x: 1.0 + 0j
+        elif r == 2:
+            # Should not happen since qk%4==2 sets r=qk//2 odd
+            raise AssertionError("r==2 unexpected")
+        else:
+            chi = build_primitive_char(r)
+
+        # Evaluate twisted sum at t = 0 and t = t_opt
+        s_t0 = 0j
+        s_topt = 0j
+        for d in range(Q, 2 * Q):
+            if d % g2 != 0:
+                continue
+            wd = w_vals[d - Q]
+            if wd == 0.0:
+                continue
+            ch = chi(d // g2)
+            if ch == 0j:
+                continue
+            base = wd * cmath.exp(2j * math.pi * alpha * d) * ch
+            s_t0 += base
+            s_topt += base * cmath.exp(-1j * t_opt * math.log(d))
+
+        ratio_opt = abs(s_topt) / (Q ** 0.75)
+        ratio_t0 = abs(s_t0) / (Q ** 0.75)
+        print(
+            f"  {label:36s} | qk={qk:2d} (g2={g2},r={r:2d}), qk+1={qnext:4d} | "
+            f"ek+ek1={ek+ek1:.3f} | |S(t0)|/Q^(3/4)={ratio_t0:.4f} | |S(t_opt)|/Q^(3/4)={ratio_opt:.4f}"
+        )
+        assert ratio_opt > 0.08, f"Expected violation >= 0.08*Q^(3/4), got {ratio_opt}"
+        # Confirm audit finding: when ek + ek1 < 0.85, smooth t=0 decays sharply!
+        if ek + ek1 < 0.82:
+            assert ratio_t0 < 1e-2, f"Expected smooth t=0 decay when ek+ek1={ek+ek1}"
+    print("  [PASS] Universal linear-phase GRH violation & O1-MID:155 audit verified!")
+
+
+def part2c_multiphase_per_modulus_test():
+    print("\n=== PART 2C: Single-Phase C1 vs J-Phase Per-Modulus T_{2,q} Diagnostic (Q=900) ===")
+    # Finite-Q structural diagnostic (Mertens rule: fixed Q=900, L=30, primes q in [37, 59],
+    # illustrating per-modulus T_{2,q} drop by 1/J and E_2^0 drop by 1/J).
+    Q = 900
+    L = 30
+    S = Q * L
+    primes_q = [q for q in range(37, 62) if is_prime(q)]
+    # Smooth weights
+    w_d = [smooth_bump(d / Q) for d in range(Q, 2 * Q)]
+    f_l = [smooth_bump(l / L) for l in range(L, 2 * L)]
+    # Use small grid of gamma in [0.5/S, 2.5/S] (lambda_0 ~ 1..2)
+    n_gam = 8
+    g_lo, g_hi = 0.4 / S, 2.4 / S
+    dg = (g_hi - g_lo) / n_gam
+    gammas = [g_lo + (i + 0.5) * dg for i in range(n_gam)]
+
+    # Pick 4 well-separated irrational phases
+    alphas = [
+        (math.sqrt(5) - 1.0) / 2.0,
+        math.sqrt(2) - 1.0,
+        math.sqrt(3) - 1.0,
+        math.sqrt(7) - 2.0,
+    ]
+
+    # Precompute M_b(t) via direct sum? Faster: directly evaluate D_q^0 for J=1 vs J=4
+    def eval_shell(J: int):
+        inv_sqrtJ = 1.0 / math.sqrt(J)
+        b = [
+            w_d[d - Q] * inv_sqrtJ * sum(cmath.exp(2j * math.pi * alphas[j] * d) for j in range(J))
+            for d in range(Q, 2 * Q)
+        ]
+        T2_list = []
+        E2_total = 0.0
+        for q in primes_q:
+            # For each gamma, compute hat_c(a/q+gamma) = sum_l f_l * sum_d b_d e(d l (a/q+gamma))
+            # Using FFT-like residue grouping mod q!
+            T2_q = 0.0
+            E2_q = 0.0
+            for gam in gammas:
+                # Precompute B_r(l) = sum_{d=r mod q} b_d e(d l gam) -- even faster:
+                # Group by residue u = (d*l) mod q? No, group d mod q for each l is O(L*Q),
+                # better: compute for each r mod q: sum_{l} f_l * sum_{d} b_d e(d l gam) 1_{dl=r (q)}
+                #Wait: just compute M_b(l*(a/q+gam))? For fixed gam, sum_{l} f_l e(d l gam) = F(d gam) NO, depends on a!
+                # Fast exact method: for fixed gam, for each l (only ~28 nonzero), compute M_r = sum_{d=r mod q} b_d e(d l gam)
+                # That's 28 * 900 = 25k ops per (q, gam), wait 6 primes * 8 gam * 25k = 1.2M ops (<0.5s)!
+                # Actually even faster: sum_a |D_q^0|^2 and sum_a |D_q^0|^4 via direct residue accumulation:
+                # hat_c(a/q+gam) = sum_{m mod q} C_m(gam) e(a m / q), where C_m(gam) = sum_{d*l = m mod q} b_d f_l e(d l gam)!
+                # Wait: compute C_m by first summing over l for each d? No, d*l varies!
+                # Even faster: for each l with f_l > 0, compute S_{l,r} = sum_{d=r mod q} b_d e(d l gam),
+                # then C_{(r*l)%q} += f_l * S_{l,r}! Total ops per (q, gam): L*Q = 25k.
+                # Total over 6 primes, 8 gammas: 1.2M ops in Python ~ 0.6s.
+                C = [0j] * q
+                for idx_l in range(L):
+                    fl = f_l[idx_l]
+                    if fl == 0.0:
+                        continue
+                    l = L + idx_l
+                    step = cmath.exp(2j * math.pi * l * gam)
+                    cur = cmath.exp(2j * math.pi * Q * l * gam)
+                    # Accumulate into C[(d*l) % q]
+                    r_mod = (Q * l) % q
+                    l_mod = l % q
+                    for idx_d in range(Q):
+                        C[r_mod] += fl * b[idx_d] * cur
+                        cur *= step
+                        r_mod += l_mod
+                        if r_mod >= q:
+                            r_mod -= q
+                # Evaluate hat_c(a/q+gam) for a=1..q-1
+                vals = []
+                for a in range(1, q):
+                    z = 0j
+                    w_a = cmath.exp(2j * math.pi * a / q)
+                    pw = 1.0 + 0j
+                    for m in range(q):
+                        z += C[m] * pw
+                        pw *= w_a
+                    vals.append(z)
+                mean_v = sum(vals) / (q - 1)
+                for z in vals:
+                    dz = abs(z - mean_v)
+                    T2_q += dz * dz * dg
+                    E2_q += (dz ** 4) * dg
+            T2_list.append((q, T2_q))
+            E2_total += E2_q
+        max_T2 = max(t for _, t in T2_list)
+        sum_T2 = sum(t for _, t in T2_list)
+        return max_T2, sum_T2, E2_total, T2_list
+
+    max1, sum1, e2_1, _ = eval_shell(1)
+    max4, sum4, e2_4, _ = eval_shell(4)
+    print(f"  Primes q in {primes_q} (count={len(primes_q)}), Q={Q}, L={L}, gam in [{g_lo:.2e}, {g_hi:.2e}]")
+    print(f"  J=1: max_q T2_q = {max1:.3f}, sum_q T2_q = {sum1:.3f}, E2^0 = {e2_1:.3e}")
+    print(f"  J=4: max_q T2_q = {max4:.3f}, sum_q T2_q = {sum4:.3f}, E2^0 = {e2_4:.3e}")
+    print(f"  Ratios (J=4 / J=1): max_q T2 = {max4/max1:.3f} (theory ~0.25), E2^0 = {e2_4/e2_1:.3f} (theory ~0.25)")
+    assert max4 < 0.65 * max1 and e2_4 < 0.55 * e2_1
+    print("  [PASS] Multi-phase superposition drops BOTH max_q T_{2,q} and E_2^0!")
+
+
+def part2d_2d_poisson_cube_identity():
+    print("\n=== PART 2D: Exact 2D Poisson Identity for Balanced Cube c_cube with Drift gamma != 0 ===")
+    q = 19
+    V = 12
+    a_ell = 7  # coprime to q
+    xi = 0.0041  # ell * gamma
+    inv_aell = modinv(a_ell, q)
+
+    def gauss_w(x: float) -> float:
+        # Smooth Gaussian weight centered at 1.5, < 1e-16 outside [0.5, 2.5]
+        return math.exp(-40.0 * (x - 1.5) ** 2)
+
+    # LHS: direct double sum over v1, v2 in [0, 3*V]
+    lhs = 0j
+    for v1 in range(0, 3 * V + 1):
+        w1 = gauss_w(v1 / V)
+        if w1 < 1e-16:
+            continue
+        for v2 in range(0, 3 * V + 1):
+            w2 = gauss_w(v2 / V)
+            if w2 < 1e-16:
+                continue
+            lhs += w1 * w2 * cmath.exp(2j * math.pi * v1 * v2 * (a_ell / q + xi))
+
+    # RHS: (1/q) sum_{h1, h2} e(-inv_aell * h1 * h2 / q) * J(h1, h2; xi)
+    # Compute J(h1, h2; xi) on [0.5*V, 2.5*V]^2 via midpoint rule (super-exponential accuracy)
+    M_quad = 120
+    lo, hi = 0.5 * V, 2.5 * V
+    du = (hi - lo) / M_quad
+    xs = [lo + (i + 0.5) * du for i in range(M_quad)]
+    ws = [gauss_w(x / V) for x in xs]
+    H_cut = 30
+    rhs = 0j
+    for h2 in range(-H_cut, H_cut + 1):
+        G = []
+        for i in range(M_quad):
+            freq = xi * xs[i] - h2 / q
+            s_j = 0j
+            for j in range(M_quad):
+                if ws[j] > 1e-16:
+                    s_j += ws[j] * cmath.exp(2j * math.pi * freq * xs[j])
+            G.append(ws[i] * s_j * du * du)
+        for h1 in range(-H_cut, H_cut + 1):
+            J_val = 0j
+            for i in range(M_quad):
+                if abs(G[i]) > 1e-18:
+                    J_val += G[i] * cmath.exp(-2j * math.pi * h1 * xs[i] / q)
+            rhs += cmath.exp(-2j * math.pi * ((inv_aell * h1 * h2) % q) / q) * J_val
+    rhs /= q
+
+    rel_err = abs(lhs - rhs) / max(1e-12, abs(lhs))
+    print(f"  q={q}, V={V}, a*ell={a_ell}, xi={xi}: LHS={lhs:.8f}, RHS={rhs:.8f}, rel_err={rel_err:.3e}")
+    assert rel_err < 1e-11
+    print("  [PASS] Exact 2D Poisson identity with drift verified to machine precision!")
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    part1_exact_exponents()
+    part2a_character_parseval_identity()
+    part2b_universal_grh_violation()
+    part2c_multiphase_per_modulus_test()
+    part2d_2d_poisson_cube_identity()
+    dt = time.time() - t0
+    print(f"\nALL CHECKS PASSED in {dt:.3f}s.")

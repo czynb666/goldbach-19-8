@@ -1,0 +1,237 @@
+"""Finite identity checks for DIRECTOR, FLAT, FIVE and MATCHING in C31."""
+from collections import Counter, defaultdict
+from fractions import Fraction
+from itertools import permutations
+from math import comb, gcd, log
+from random import Random
+
+import numpy as np
+
+
+def arithmetic(limit):
+    mu = [0] + [1] * limit
+    lam = [0] * (limit + 1)
+    primes = []
+    for p in range(2, limit + 1):
+        if lam[p]:
+            continue
+        if mu[p] != 1:
+            continue
+        if any(p % d == 0 for d in range(2, 1 + int(p**0.5))):
+            continue
+        primes.append(p)
+        for n in range(p, limit + 1, p):
+            mu[n] *= -1
+        for n in range(p * p, limit + 1, p * p):
+            mu[n] = 0
+        power = p
+        while power <= limit:
+            lam[power] = p
+            power *= p
+    return primes, mu, lam
+
+
+def convolve(a, b):
+    nmax = len(a) - 1
+    result = [0] * (nmax + 1)
+    for j, x in enumerate(a[1:], 1):
+        if x:
+            for k in range(1, nmax // j + 1):
+                result[j * k] += x * b[k]
+    return result
+
+
+def hb():
+    limit = 1536
+    _, mu, lam = arithmetic(limit)
+    ones = [0] + [1] * limit
+    count = 0
+    for cutoff in (1, 2, 3, 7, 11):
+        short = mu[:cutoff+1] + [0] * (limit-cutoff)
+        piece = short
+        total = [0] * (limit+1)
+        step = convolve(short, ones)
+        for j in range(1, 41):
+            c = (-1)**(j-1) * comb(40, j)
+            total = [x + c*y for x,y in zip(total,piece)]
+            piece = convolve(piece, step)
+        assert total == mu
+        # Check each log coefficient exactly by comparing the exponent of each prime.
+        for p in (2, 3, 5, 7, 17, 101, 1399):
+            log_p = [0]*(limit+1)
+            for n in range(p, limit+1, p):
+                log_p[n] = 1 + log_p[n//p]
+            assert convolve(total, log_p) == [int(x == p) for x in lam]
+            count += limit
+    return count
+
+
+def probes():
+    rng = Random(31)
+    totals = Counter()
+    for L in (9, 11, 16, 23):
+        Q, S = L**2, L**3
+        for b in range(L, 3*L//2+1):
+            for r in range(1, b+1):
+                f = Fraction(2*r-1, 2*b)
+                q, a = f.denominator, f.numerator
+                if q < L:
+                    continue
+                drift = Fraction(rng.choice((-1, 0, 1)), 2*S)
+                theta = f + drift
+                eta = b*drift
+                assert theta*b == r-Fraction(1,2)+eta
+                samples = []
+                for d in range(Q, 2*Q):
+                    if d % q == 0:
+                        continue
+                    k = round(d*theta)
+                    h = gcd(d, b)
+                    n0 = q*k - d*a
+                    n = d*r - b*k
+                    assert n0 and n0 % gcd(d,k) == 0 and n0 % gcd(h,q) == 0
+                    assert n-d*Fraction(1,2) == b*(d*theta-k) - d*eta
+                    assert n0 - d*q*drift == q*(k-d*theta)
+                    samples.append((d, k, n, h))
+                    totals["probes"] += 1
+                for _ in range(250):
+                    d, k, n, h = rng.choice(samples)
+                    e, j, m, g = rng.choice(samples)
+                    det = d*m-e*n
+                    assert det == b*(e*k-d*j)
+                    if det:
+                        totals["nonparallel"] += 1
+                        if h == g:
+                            assert gcd(gcd(d,e), b) == h
+                            assert sum((d*x-n) % b == (e*x-m) % b == 0
+                                       for x in range(b)) == h
+                            totals["same_h"] += 1
+                    else:
+                        totals["parallel"] += 1
+    return totals
+
+
+def centered(a, m):
+    return (a + m//2) % m - m//2
+
+
+def minimizing(j, length, scale):
+    # sample j/length, target q+scale*||q theta||
+    def height(q):
+        return length*q + scale*abs(centered(q*j, length))
+    top = 3 * (int(scale**0.5) + 1)
+    r = min(range(1,top+1), key=height)
+    u = (j*r + length//2)//length
+    assert gcd(u,r) == 1
+    return r, u % r, height(r)/length
+
+
+def five(A):
+    X, B, D = A**5, A**4, A**3
+    primes, mu, lam = arithmetic(2*D)
+    P = [p for p in primes if A <= p < 2*A]
+    C = np.zeros(X, dtype=np.float64)
+    for d in range(D, 2*D):
+        for ell in range(A,2*A):
+            C[d*ell % X] += mu[d]
+    C = np.fft.ifft(C) * X
+    F = np.zeros(X, dtype=complex)
+    j = np.arange(X)
+    for m in range(A, 2*A):
+        if lam[m]:
+            F += log(lam[m]) * C[m*j % X]
+    del j
+    totals = Counter()
+    row_labels = defaultdict(set)
+    count_edges = defaultdict(Counter)
+    rows = defaultdict(set)
+    fractions = defaultdict(set)
+    witnesses = defaultdict(set)
+    for j in np.argsort(-np.abs(F))[:A**3]:
+        j = int(j)
+        if abs(F[j]) < A**3.5 / 6:
+            continue
+        q, a, ht = minimizing(j,X,X)
+        if ht < A**2.5/4:
+            continue
+        totals["points"] += 1
+        labels = {}
+        for p in P:
+            if q % p == 0:
+                continue
+            row_labels[q].add(a)
+            if abs(C[p*j%X]) < A**2.5/5:
+                continue
+            r, u, _ = minimizing(p*j%X, X, B)
+            if r < A**2/4 or r % p == 0:
+                continue
+            b = ((j*p*r + X//2)//X) % (p*r)
+            assert b % r == u
+            if b % p == 0:
+                totals["nonprimitive_lifts"] += 1
+                continue
+            assert gcd(b, p*r) == 1
+            labels[p] = (r,u,b)
+            rows[r].add(u)
+            totals["samples"] += 1
+        for p,t in permutations(labels,2):
+            r,u,b = labels[p]
+            s,v,c = labels[t]
+            if r % t == 0 or s % p == 0:
+                continue
+            h = centered(t*s*b-p*r*c, p*r*t*s)
+            assert abs(h)*X <= (t*s*abs(centered(j*p*r,X))
+                                +p*r*abs(centered(j*t*s,X)))
+            if 2*abs(h) >= r*s:
+                totals["large_window"] += 1
+                continue
+            assert h == centered(s*t*u-r*p*v,r*s)
+            assert h and gcd(h,s) == gcd(h,r) == gcd(r,s) and gcd(h,p*t) == 1
+            assert (s*t - h*pow(b,-1,p*r)) % (p*r) == 0
+            assert (r*p + h*pow(c,-1,t*s)) % (t*s) == 0
+            totals["paths"] += 1
+            totals["composite_path"] += int(r not in primes and s not in primes)
+            totals["nontrivial_gcd"] += int(gcd(r,s)>1)
+            count_edges[(r,s)][h] += 1
+            cell = (t*j % X)//A
+            w = t*b % (p*r)
+            fractions[r,cell].add((w,p))
+            witnesses[r,p].add(b)
+    for (r,cell),fs in fractions.items():
+        for (w,p),(z,t) in permutations(fs,2):
+            assert abs(centered(w*t-z*p,p*t*r)) >= 1
+            totals["farey_pairs"] += 1
+    for (r,p),bs in witnesses.items():
+        if r*p <= (2*A)**2:
+            continue
+        ratios = Counter()
+        for b in bs:
+            for t in P:
+                if r*p % t:
+                    ratios[t*b%(r*p)] += 1
+        assert sum(n*(n-1) for n in ratios.values()) <= len(bs)*(len(bs)-1)
+        totals["lift_rows"] += 1
+    for q, us in row_labels.items():
+        if q <= (2*A)**2:
+            continue
+        occ = Counter(p*a % q for a in us for p in P if q % p)
+        assert sum(n*n for n in occ.values() if n>1) <= 2*len(us)**2
+        totals["original_rows"] += 1
+    # Check the gcd slicing identity behind MATCHING (6) for all h, signs included.
+    for r,us in rows.items():
+        for k in range(1,r):
+            g = gcd(k,r)
+            left = sum(1 for u in us if 0 < abs(centered(k*u,r)) <= A)
+            if 2*A >= r:
+                continue
+            right = sum(1 for u in us if 0 < abs(centered((k//g)*u,r//g)) <= A//g)
+            assert left == right
+            totals["slices"] += 1
+    return totals
+
+
+if __name__ == "__main__":
+    print("HB log coefficients",hb())
+    print("Probe diagnostics",probes())
+    for length in (7,11,13,17):
+        print("Five",length,five(length))

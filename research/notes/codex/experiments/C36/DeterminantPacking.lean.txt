@@ -1,0 +1,77 @@
+import Mathlib
+
+/-!
+# Packing by determinant classes
+
+Count the distinct integral values of the determinant, then count the
+ordered points over each value by the spacing of their real coordinates.
+-/
+
+namespace Goldbach19.Multiplier
+
+open Finset
+
+/-- When the greatest index is removed, the upper endpoint shrinks by `d`.
+Allowing `u ≤ v + d` covers the last step, when the remaining set is empty. -/
+private theorem spaced_card {ι : Type*} [LinearOrder ι] (T : Finset ι) (y : ι → ℝ)
+    {u v d : ℝ} (huv : u ≤ v + d) (hy : ∀ i ∈ T, u ≤ y i ∧ y i ≤ v)
+    (hsep : ∀ i ∈ T, ∀ j ∈ T, j < i → d ≤ y i - y j) :
+    (T.card : ℝ) * d ≤ v - u + d := by
+  induction T using Finset.induction_on_max generalizing v with
+  | empty =>
+    rw [card_empty, Nat.cast_zero, zero_mul]
+    linarith
+  | insert i T hlt ih =>
+    have hi := hy i (mem_insert_self i T)
+    have hrest : ∀ j ∈ T, u ≤ y j ∧ y j ≤ v - d := by
+      intro j hj
+      refine ⟨(hy j (mem_insert_of_mem hj)).1, ?_⟩
+      linarith [hsep i (mem_insert_self i T) j (mem_insert_of_mem hj) (hlt j hj)]
+    have h := ih (v := v - d) (by linarith) hrest fun m hm n hn =>
+      hsep m (mem_insert_of_mem hm) n (mem_insert_of_mem hn)
+    have hiT : i ∉ T := fun hmem => (hlt i hmem).false
+    rw [card_insert_of_notMem hiT, Nat.cast_add, Nat.cast_one]
+    linarith
+
+/-- Integral determinants in a bounded interval with spaced fibres. -/
+theorem packing (S : Finset ℕ) (z a : ℕ → ℝ) {G B : ℝ} (hg : 0 < G) (hb : 0 ≤ B)
+    (hz : ∀ m ∈ S, ∃ k : ℤ, z m = (k:ℝ))
+    (h1 : ∀ m ∈ S, |z m| ≤ G)
+    (h2 : ∀ m ∈ S, -B ≤ a m ∧ a m ≤ 2*B)
+    (h3 : ∀ m ∈ S, ∀ n ∈ S, n < m → z m = z n → G ≤ a m - a n) :
+    (S.card:ℝ) * G ≤ (2*G+1)*(G+3*B) := by
+  have classes : ((S.image z).card : ℝ) ≤ 2*G+1 := by
+    have bounds : ∀ x ∈ S.image z, -G ≤ x ∧ x ≤ G := by
+      intro x hx
+      obtain ⟨m, hm, rfl⟩ := mem_image.mp hx
+      exact abs_le.mp (h1 m hm)
+    have gap : ∀ x ∈ S.image z, ∀ y ∈ S.image z, y < x → 1 ≤ x - y := by
+      intro x hx y hy hlt
+      obtain ⟨m, hm, rfl⟩ := mem_image.mp hx
+      obtain ⟨n, hn, rfl⟩ := mem_image.mp hy
+      obtain ⟨k, hk⟩ := hz m hm
+      obtain ⟨l, hl⟩ := hz n hn
+      rw [hk, hl] at hlt ⊢
+      have h : l < k := by exact_mod_cast hlt
+      exact_mod_cast (show (1 : ℤ) ≤ k - l by omega)
+    linarith [spaced_card (S.image z) (fun x => x) (u := -G) (v := G) (d := 1)
+      (by linarith) bounds gap]
+  have fibre (t : ℝ) : ((S.filter fun i => z i = t).card : ℝ) * G ≤ G+3*B := by
+    have h := spaced_card (S.filter fun i => z i = t) a (u := -B) (v := 2*B) (d := G)
+      (by linarith) (fun i hi => h2 i (mem_filter.mp hi).1) (by
+        intro m hm n hn hlt
+        obtain ⟨hms, hmt⟩ := mem_filter.mp hm
+        obtain ⟨hns, hnt⟩ := mem_filter.mp hn
+        exact h3 m hms n hns hlt (hmt.trans hnt.symm))
+    linarith
+  have split : S.card = ∑ t ∈ S.image z, (S.filter fun i => z i = t).card :=
+    card_eq_sum_card_fiberwise (f := z) fun _ hi => mem_image_of_mem z hi
+  rw [split, Nat.cast_sum, sum_mul]
+  calc
+    _ ≤ ∑ _t ∈ S.image z, (G+3*B) := sum_le_sum fun t _ => fibre t
+    _ = ((S.image z).card : ℝ) * (G+3*B) := by rw [sum_const, nsmul_eq_mul]
+    _ ≤ _ := mul_le_mul_of_nonneg_right classes (by positivity)
+
+#print axioms packing
+
+end Goldbach19.Multiplier

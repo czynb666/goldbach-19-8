@@ -1,0 +1,136 @@
+import math
+import cmath
+import random
+
+def gcd(a, b):
+    while b:
+        a, b = b, a % b
+    return a
+
+def is_prime(n):
+    if n < 2:
+        return False
+    if n < 4:
+        return True
+    if n % 2 == 0 or n % 3 == 0:
+        return False
+    i = 5
+    while i * i <= n:
+        if n % i == 0 or n % (i + 2) == 0:
+            return False
+        i += 6
+    return True
+
+def modinv(a, m):
+    return pow(a, -1, m)
+
+def eval_config(Q, mode, r_exp=0.8, sym_window=True, primes_only=False, r_prime=False):
+    """
+    Compute exact physical variance sum_{s in [S,2S)} |V_s - Vbar|^2
+    and exact high-freq energy sum_{s} w(s/S) |V_{>F0}(s)|^2 vs Diag and T*Q^1, T*Q^{1/2}.
+    Here S = int(Q**1.5), H = int(math.isqrt(Q)).
+    """
+    S = int(round(Q ** 1.5))
+    H = int(math.isqrt(Q))
+    # Choose r for farey-hm
+    if mode == "farey_hm":
+        r_target = max(2, int(round(Q ** r_exp)))
+        if r_prime:
+            r = r_target
+            while not is_prime(r):
+                r += 1
+        else:
+            # power of 2 near Q**r_exp
+            k = max(1, int(round(math.log2(r_target))))
+            r = 1 << k
+    else:
+        r = 1
+
+    rng = random.Random(42)
+    moduli = []
+    a_map = {}
+    W_map = {}
+    T = 0
+    for q in range(Q // 2 + 1, Q + 1):
+        if primes_only and not is_prime(q):
+            continue
+        if mode == "farey_hm" and gcd(q, r) != 1:
+            continue
+        if mode == "aq1":
+            a_q = 1
+        elif mode == "random":
+            units = [u for u in range(1, q) if gcd(u, q) == 1]
+            a_q = rng.choice(units)
+        elif mode == "farey_hm":
+            # r * a_q - b_q * q = 1 => b_q = (-q^{-1}) mod r, a_q = (b_q * q + 1) // r
+            b_q = (-modinv(q, r)) % r
+            if b_q == 0:
+                b_q = r
+            a_q = (b_q * q + 1) // r
+            assert r * a_q - b_q * q == 1 and 1 <= a_q < q and gcd(a_q, q) == 1
+        moduli.append(q)
+        a_map[q] = a_q
+        inv_a = modinv(a_q, q)
+        # Window I_q
+        if sym_window:
+            # H <= |v|_q < 2H
+            Wq = set()
+            for v in range(H, 2 * H):
+                if v < q // 2 and gcd(v, q) == 1:
+                    Wq.add((inv_a * v) % q)
+                    Wq.add((inv_a * (q - v)) % q)
+        else:
+            Wq = set()
+            for v in range(1, H + 1):
+                if gcd(v, q) == 1:
+                    Wq.add((inv_a * v) % q)
+        W_map[q] = Wq
+        T += len(Wq)
+
+    # Physical space V_s on [S, 2S)
+    V = [0] * S
+    for q in moduli:
+        Wq = W_map[q]
+        for s_off in range(S):
+            s = S + s_off
+            if (s % q) in Wq:
+                V[s_off] += 1
+    Vbar = sum(V) / S
+    var_phys = sum((v - Vbar) ** 2 for v in V)
+    max_V = max(V)
+    min_V = min(V)
+    # Expected diagonal = T * (S / Q) ~ T * Q^{1/2}
+    diag_scale = T * (S / (0.75 * Q))
+    schur_scale = T * Q
+    ratio_diag = var_phys / diag_scale if diag_scale > 0 else 0
+    ratio_schur = var_phys / schur_scale if schur_scale > 0 else 0
+    # Compute effective exponent alpha where var_phys ~ T * Q^alpha
+    alpha = math.log(var_phys / T) / math.log(Q) if (T > 0 and var_phys > 0) else float('nan')
+    return {
+        "Q": Q, "S": S, "H": H, "r": r, "n_mod": len(moduli), "T": T,
+        "Vbar": Vbar, "min_V": min_V, "max_V": max_V,
+        "var_phys": var_phys, "ratio_diag": ratio_diag, "ratio_schur": ratio_schur,
+        "alpha": alpha
+    }
+
+print("=== Symmetric dyadic window H <= |v|_q < 2H, primes_only=True ===")
+for mode, rexp, rpr in [("aq1", 0, False), ("random", 0, False),
+                         ("farey_hm", 0.5, True), ("farey_hm", 0.8, True),
+                         ("farey_hm", 0.8, False), ("farey_hm", 1.0, True)]:
+    print(f"\nMode={mode}, r_exp={rexp}, r_prime={rpr}:")
+    for Q in [64, 128, 256, 512]:
+        res = eval_config(Q, mode, r_exp=rexp, sym_window=True, primes_only=True, r_prime=rpr)
+        print(f"  Q={res['Q']:3d} r={res['r']:3d} T={res['T']:5d} "
+              f"V=[{res['min_V']:3d},{res['max_V']:3d}] Vbar={res['Vbar']:5.2f} "
+              f"var={res['var_phys']:10.1f} var/(T*Q^0.5)={res['ratio_diag']:6.3f} "
+              f"var/(T*Q)={res['ratio_schur']:7.4f} alpha={res['alpha']:.3f}")
+
+print("\n=== One-sided window 1 <= v <= H, primes_only=True ===")
+for mode, rexp, rpr in [("aq1", 0, False), ("farey_hm", 0.8, True), ("farey_hm", 1.0, True)]:
+    print(f"\nMode={mode}, r_exp={rexp}, r_prime={rpr}:")
+    for Q in [64, 128, 256, 512]:
+        res = eval_config(Q, mode, r_exp=rexp, sym_window=False, primes_only=True, r_prime=rpr)
+        print(f"  Q={res['Q']:3d} r={res['r']:3d} T={res['T']:5d} "
+              f"V=[{res['min_V']:3d},{res['max_V']:3d}] Vbar={res['Vbar']:5.2f} "
+              f"var={res['var_phys']:10.1f} var/(T*Q^0.5)={res['ratio_diag']:6.3f} "
+              f"var/(T*Q)={res['ratio_schur']:7.4f} alpha={res['alpha']:.3f}")

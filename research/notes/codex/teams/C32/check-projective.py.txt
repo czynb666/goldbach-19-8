@@ -1,0 +1,107 @@
+"""Exact projector, complementary divisor and Euler coefficient checks."""
+from math import gcd
+from fractions import Fraction as F
+from functools import cache
+from collections import defaultdict
+
+
+@cache
+def fac(n):
+    return [a for a in range(1,n+1) if n%a == 0]
+
+
+@cache
+def mu(n):
+    return 1 if n==1 else -sum(mu(d) for d in fac(n) if d<n)
+
+
+def primes(n):
+    return [p for p in fac(n) if len(fac(p)) == 2]
+
+
+@cache
+def psi(n):
+    r = n
+    for p in primes(n):
+        r = r//p*(p+1)
+    return r
+
+
+@cache
+def ker(t,m):
+    return sum(F(mu(t//e)*psi(e),psi(t)) for e in fac(gcd(t,m)))
+
+
+def check_energy():
+    points = [(u,v) for u in range(1,11) for v in range(-8,9) if gcd(u,v)==1]
+    a = {(u,v): (u+7*v+u*v)%13-6 for u,v in points}
+    hist = defaultdict(int)
+    for (u,v),c in a.items():
+        for (s,t),d in a.items():
+            hist[abs(u*t-v*s)] += c*d
+    for t in range(1,65):
+        # independently project a true vector by averaging over all unit multiples
+        mass = defaultdict(int)
+        units = [k for k in range(t) if gcd(k,t)==1]
+        for (u,v),w in a.items():
+            for k in units:
+                mass[k*u%t,k*v%t]+=w
+        lifts = [(u,v) for u in range(t) for v in range(t) if gcd(u,v,t)==1]
+        assert len(lifts)==psi(t)*len(units)
+        out = {x:F(0) for x in lifts}
+        for e in fac(t):
+            lo = defaultdict(int)
+            for (u,v),w in mass.items():
+                lo[u%e,v%e]+=w
+            for u,v in lifts:
+                out[u,v]+=F(mu(t//e)*lo[u%e,v%e]*psi(e)*sum(gcd(k,e)==1 for k in range(e)),len(lifts))
+        direct = sum(w*w for w in out.values())/len(units)
+        assert direct == sum(c*ker(t,m) for m,c in hist.items())
+    print("64 projective kernels",len(points),"primitive vectors")
+
+
+@cache
+def inverse_projector(k,m):
+    return sum(F(psi(t),psi(k))*ker(t,m) for t in fac(k))
+
+
+def switch():
+    checked = 0
+    for T in [4,8,15,28,36]:
+        for m in range(1,201):
+            left = sum(ker(t,m) for t in range(T,2*T))
+            right = F(0)
+            for d in range(1,2*T):
+                if not mu(d): continue
+                for f in fac(d):
+                    for l in range(d*m//(2*T)+1,d*m//T+1):
+                        right += F(mu(d),psi(d)*f)*inverse_projector(f*l,m)
+            assert left==right
+            checked+=1
+    print("complementary-divisor sums",checked)
+
+
+def euler():
+    checked=0
+    for t in range(1,52):
+        for d in range(1,80):
+            if not mu(d): continue
+            v1=F(0)
+            for f in fac(d):
+                k=t*f//gcd(t,f)
+                r=F(psi(t),f*psi(k)*psi(d))
+                for p in primes(f):
+                    if t%p: r*=F(p*(p+1),p*(p+1)-1)
+                v1+=r
+            v2=F(1,d)
+            for p in primes(d):
+                v2*=F(p,p+1)*(1+F(1,p if not t%p else p*(p+1)-1))
+            assert v1==v2
+            checked+=1
+    print("Euler identities",checked)
+
+
+if __name__ == "__main__":
+    check_energy()
+    switch()
+    euler()

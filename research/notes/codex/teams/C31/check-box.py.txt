@@ -1,0 +1,92 @@
+"""Finite checks for the two-index calculation in BOX.md."""
+from math import gcd, isqrt
+from itertools import combinations, product
+from functools import reduce
+from random import Random
+
+R = Random(3104201)
+
+
+def determinant(m):
+    u = [list(x) for x in m]
+    n = len(u)
+    last = sign = 1
+    for a in range(n - 1):
+        if not u[a][a]:
+            i = next((i for i in range(a + 1, n) if u[i][a]), None)
+            if i is None:
+                return 0
+            u[a], u[i] = u[i], u[a]
+            sign = -sign
+        d = u[a][a]
+        for i in range(a + 1, n):
+            for j in range(a + 1, n):
+                z = u[i][j] * d - u[a][j] * u[i][a]
+                assert z % last == 0
+                u[i][j] = z // last
+        last = d
+    return sign * u[-1][-1]
+
+
+def sample(n, m):
+    return [[R.randint(-4, 4) for _ in range(m)] for _ in range(n)]
+
+
+def multiply(U, V):
+    return [[sum(a * b for a, b in zip(x, y)) for y in zip(*V)] for x in U]
+
+
+trials = majors = 0
+for q, r, s in product((4, 12, 25, 42), range(2, 6), range(1, 5)):
+    if s > r:
+        continue
+    n = r + 2
+    subs = list(combinations(range(n), r))
+    for _ in range(7):
+        U = sample(n, r)
+        V = sample(r, n)
+        D = [R.choice([1, 2, 3]) * (q if i >= s else 1) for i in range(r)]
+        P = multiply([[a * d for a, d in zip(u, D)] for u in U], V)
+        m = {(I, J): determinant([[P[i][j] for j in J] for i in I]) for I in subs for J in subs}
+        A, B = max(m, key=lambda k: abs(m[k]))
+        c = m[A, B]
+        if not c:
+            continue
+        D_X = reduce(gcd, (m[I, B] for I in subs))
+        D_Y = reduce(gcd, (m[A, J] for J in subs))
+        assert D_X * D_Y == abs(c) * reduce(gcd, m.values())
+        assert D_X * D_Y % (abs(c) * q ** (r - s)) == 0
+        for I, J in m:
+            assert m[I, B] * m[A, J] == c * m[I, J]
+            majors += 1
+        for Z, W, d in ((P, A, D_X), (list(zip(*P)), B, D_Y)):
+            piv = B if W is A else A
+            vectors = set(tuple(z[j] for j in piv) for z in Z)
+            assert len(vectors) * d <= 3 ** r * abs(c)
+        trials += 1
+print("lattice identities", trials, "minors", majors)
+
+checks = 0
+for H in [16, 25, 36, 49, 64, 81]:
+    q = H ** 2 * isqrt(H)
+    pr = [p for p in range(H, 2 * H) if all(p % t for t in range(2, isqrt(p)+1)) and gcd(p, q) == 1]
+    residue = {}
+    for t, u in product(pr, repeat=2):
+        if t == u:
+            continue
+        z = t * pow(u, -1, q) % q
+        assert z not in residue
+        residue[z] = (t, u)
+    for _ in range(500):
+        p, a, t, u = R.sample(pr, 4)
+        h = R.randrange(q)
+        if gcd(h, q) != 1:
+            continue
+        b, v = p * pow(t*h, -1, q) % q, a * pow(u*h, -1, q) % q
+        x, y = [z * R.randrange(1, H) for z in [p, a]]
+        pp, = [z for z in pr if x % z == 0]
+        aa, = [z for z in pr if y % z == 0]
+        assert residue[pp*v*pow(aa*b, -1, q) % q] == (t, u)
+        assert pp * pow(b*t, -1, q) % q == h
+        checks += 1
+print("prime recoveries", checks)

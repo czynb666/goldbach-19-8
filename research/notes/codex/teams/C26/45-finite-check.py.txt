@@ -1,0 +1,200 @@
+"""Exact two-ratio check of the sharp, whole-circle S4 identity (no FFT)."""
+
+from collections import Counter, defaultdict
+from itertools import product
+from math import gcd, prod
+
+
+def mu(n):
+    sign, p = 1, 2
+    while p * p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            sign = -sign
+        p += 1
+    return -sign if n > 1 else sign
+
+
+def rat(n, d):
+    g = gcd(n, d)
+    return n // g, d // g
+
+
+def quotient(a, b):
+    return rat(a[0] * b[1], a[1] * b[0])
+
+
+def affine(q, length, mob):
+    by_h = defaultdict(list)
+    end = 2 * q - 1
+    for l, m in product(range(length, 2 * length), repeat=2):
+        g = gcd(l, m)
+        u, v = l // g, m // g
+        inv = pow(u, -1, v) if v > 1 else 0
+        for k in range(u * q - v * end, u * end - v * q + 1):
+            lo = max(q, -(-(v * q + k) // u))
+            hi = min(end, (v * end + k) // u)
+            first = lo + (k * inv - lo) % v
+            for d in range(first, hi + 1, v):
+                e = (u * d - k) // v
+                if mob[d] and mob[e]:
+                    h = g * k
+                    assert q <= e <= end and d * l - e * m == h
+                    assert h % (g * gcd(d, e)) == 0
+                    by_h[h].append(((d, l), (e, m)))
+    return by_h
+
+
+def by_differences(by_h, mob):
+    table, census, cross = Counter(), Counter(), Counter()
+    distinct = Counter()
+    for h, pairs in by_h.items():
+        rows = [(d, l, e, m, rat(d, e), rat(l, m), mob[d] * mob[e])
+                for (d, l), (e, m) in pairs]
+        slopes = Counter()
+        for _, _, _, _, _, slope, sign in rows:
+            slopes[slope] += sign
+        cross[h] = sum(slopes.values()) ** 2 - sum(c * c for c in slopes.values())
+        check_cross = 0
+        for d, l, e, m, a, b, s in rows:
+            for f, n, j, k, aa, bb, t in rows:
+                sign = s * t
+                u, v = quotient(a, aa), quotient(b, bb)
+                key = h, u, v
+                table[key] += sign
+                rep_d, rep_l = len({d, e, f, j}) < 4, len({l, m, n, k}) < 4
+                sector = h == 0, rep_d, rep_l
+                census[sector, 'signed'] += sign
+                census[sector, 'count'] += 1
+                if b != bb:
+                    check_cross += sign
+                    if not rep_d and not rep_l and len({d*l, e*m, f*n, j*k}) == 4:
+                        distinct[key] += sign
+        assert cross[h] == check_cross
+    return table, census, cross, distinct
+
+
+def by_sums(atoms, mob):
+    by_x = defaultdict(list)
+    for (d, l), (j, k) in product(atoms, repeat=2):
+        by_x[d*l + j*k].append((d, l, j, k))
+    table, distinct = Counter(), Counter()
+    for pairs in by_x.values():
+        for (d, l, j, k), (e, m, f, n) in product(pairs, repeat=2):
+            h = d*l - e*m
+            key = h, rat(d*j, e*f), rat(l*k, m*n)
+            sign = mob[d] * mob[j] * mob[e] * mob[f]
+            table[key] += sign
+            if (l*k != m*n and len({d, j, e, f}) == len({l, k, m, n}) == 4
+                    and len({d*l, j*k, e*m, f*n}) == 4):
+                distinct[key] += sign
+    return table, distinct
+
+
+def grid_fourth(beta, size):
+    residues = Counter()
+    for (n, a), (m, b) in product(beta.items(), repeat=2):
+        residues[(n + m) % size] += a * b
+    return sum(c*c for c in residues.values())
+
+
+def invisible_block():
+    q, length, a, b = 49, 7, 13280, 13277
+    labels = defaultdict(list)
+    for d in range(q, 2*q):
+        if mu(d):
+            for l in range(length, 2*length):
+                labels[d*l].append((d, l))
+
+    # First solve for the signed lag from its two lower-indexed outputs.
+    outputs = Counter()
+    for n, m in product(labels, repeat=2):
+        den = b*m - a*n
+        if not den or (a-b)*n*m % den:
+            continue
+        h = (a-b)*n*m // den
+        if n+h in labels and m+h in labels:
+            outputs[n+h, n, m+h, m] += 1
+
+    # Independently match numerator and denominator pairs by sum and product.
+    by_sp = defaultdict(list)
+    for n, m in product(labels, repeat=2):
+        by_sp[n+m, n*m].append((n, m))
+    reference = Counter((i, j, k, l) for (x, p), plus in by_sp.items() if b*p % a == 0
+                        for i, l in plus for j, k in by_sp.get((x, b*p//a), ()))
+    assert outputs == reference and sum(outputs.values()) == 4
+    terms = Counter()
+    for ns in outputs.elements():
+        h = ns[0] - ns[1]
+        assert set(ns) == {663, 664, 780, 781}
+        for ds_ls in product(*(labels[n] for n in ns)):
+            ds, ls = zip(*ds_ls)
+            assert len(set(ds)) == len(set(ls)) == 4
+            u, v = (rat(x[0]*x[3], x[1]*x[2]) for x in (ds, ls))
+            terms[h, u, v] += prod(mu(d) for d in ds)
+    expected = {(h, u, v): c for h in (1, -1, 117, -117) for u, v, c in
+                (((5395,3621), (96,143), 1), ((2158,1207), (80,143), -1))}
+    assert terms == expected
+    print('Q=49 L=7 UV=13280/13277: lags', sorted({h for h, _, _ in terms}),
+          'labeled terms', sum(abs(c) for c in terms.values()), 'common-twist coefficient', sum(terms.values()))
+
+
+def run(q, length):
+    mob = [0] + [mu(d) for d in range(1, 2*q)]
+    assert all(sum(mob[k] for k in range(1, n+1) if n % k == 0) == (n == 1)
+               for n in range(1, 2*q))
+    atoms = [(d, l) for d in range(q, 2*q) if mob[d] for l in range(length, 2*length)]
+    by_h = affine(q, length, mob)
+    actual = Counter((h, a, b) for h, pairs in by_h.items() for a, b in pairs)
+    assert actual == Counter((d*l-e*m, (d,l), (e,m))
+                             for (d,l), (e,m) in product(atoms, repeat=2))
+    table, census, cross, distinct = by_differences(by_h, mob)
+    ref, ref_distinct = by_sums(atoms, mob)
+    assert table == ref and distinct == ref_distinct
+    assert sum(map(abs, table.values())) == sum(len(pairs)**2 for pairs in by_h.values())
+    beta = Counter()
+    for d, l in atoms:
+        beta[d*l] += mob[d]
+    c0 = sum(v*v for v in beta.values())
+    fourth = sum(table.values())
+    same_product = sum(c for (_, u, v), c in table.items() if u == v[::-1])
+    assert sum(c for (h, _, _), c in table.items() if not h) == c0*c0
+    assert same_product == 2*c0*c0 - sum(v**4 for v in beta.values())
+    assert all(c == table[-h, u, v] == table[h, u[::-1], v[::-1]]
+               for (h, u, v), c in table.items())
+    print(f'Q={q} L={length}: atoms={len(atoms)} c0={c0} fourth={fourth}'
+          f' UV=1:{same_product} cross(h!=0)={sum(c for h,c in cross.items() if h)}')
+    if length == 1:
+        assert not any(cross.values()) and not distinct and c0 == len(atoms)
+    if (q, length) != (25, 5):
+        return
+
+    assert (len(atoms), c0, fourth, same_product) == (75, 75, 12195, 11163)
+    for z in (True, False):
+        print('h=0' if z else 'h!=0', [(census[(z,d,l), 'count'], census[(z,d,l), 'signed'])
+              for d, l in ((True, True), (True, False), (False, True), (False, False))])
+    assert ((46,6), (34,8)) in by_h[4]
+    assert ((39,6), (42,5)) in by_h[24] and ((26,9), (30,7)) in by_h[24]
+    assert table[24, (15,14), (14,15)] == 1
+    print('h=24, (U,V)=(15/14,14/15):', table[24, (15,14), (14,15)])
+    by_lag = defaultdict(Counter)
+    for (h, _, _), c in distinct.items():
+        by_lag[h]['signed'] += c
+        by_lag[h]['count'] += abs(c)  # sign is constant at fixed reduced U
+    pos = sorted((c['signed'], h, c['count']) for h, c in by_lag.items() if h > 0)
+    assert pos[0] == (-22, 49, 86) and pos[-1] == (20, 33, 56)
+    assert (sum(distinct.values()), sum(map(abs, distinct.values()))) == (528, 9024)
+    print('distinct cross (signed,h,count), extremes:', pos[0], pos[-1])
+    print('distinct cross all h:', sum(distinct.values()), sum(map(abs, distinct.values())))
+    width = max(beta) - min(beta)
+    assert width == 293 and grid_fourth(beta, 2*width) == fourth + 2
+    assert grid_fourth(beta, 2*width + 1) == fourth
+    print('grid N=586,587:', grid_fourth(beta, 586), grid_fourth(beta, 587))
+
+
+if __name__ == '__main__':
+    for case in ((9, 3), (16, 4), (25, 5), (36, 6), (25, 1)):
+        run(*case)
+    invisible_block()

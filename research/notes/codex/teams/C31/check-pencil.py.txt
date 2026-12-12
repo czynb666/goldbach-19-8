@@ -1,0 +1,96 @@
+"""Finite arithmetic checks for PENCIL.md and ADDITIVE.md."""
+from collections import Counter
+from itertools import product, combinations_with_replacement
+from math import gcd, prod
+from random import Random
+
+rng = Random(310530)
+def det(a):
+    a = [list(r) for r in a]
+    sign = prev = 1
+    for i in range(len(a)-1):
+        if not a[i][i]:
+            j = next((j for j in range(i+1, len(a)) if a[j][i]), None)
+            if j is None:
+                return 0
+            a[i], a[j] = a[j], a[i]
+            sign *= -1
+        d = a[i][i]
+        for j in range(i+1, len(a)):
+            for k in range(i+1, len(a)):
+                t = a[j][k]*d-a[j][i]*a[i][k]
+                assert t % prev == 0
+                a[j][k] = t//prev
+        prev = d
+    return sign*a[-1][-1]
+
+def affine_rows(points):
+    return [[z[i]*z[j] for i,j in combinations_with_replacement(range(len(z)),2)]
+             for z in [(1,)+x for x in points]]
+
+translates = 0
+for j in [3,4]:
+    for _ in range(150):
+        p = [v for v in product(range(3),repeat=j) if sum(v)<=2]
+        d0 = det(affine_rows(p))
+        assert abs(d0)==2**j
+        w = tuple(rng.randint(-10**10,10**10) for _ in range(j))
+        p1 = [tuple(x+t for x,t in zip(u,w)) for u in p]
+        assert det(affine_rows(p1)) == d0
+        if j==3:
+            c = rng.randint(1,10**6)
+            u = [(c,)+x for x in p1]
+            assert det([[x[i]*x[h] for i,h in combinations_with_replacement(range(4),2)]
+                        for x in u]) == c**5*d0
+        translates += 1
+print("quadratic translations", translates)
+
+pencils = 0
+for p in (2,3,5):
+    v = tuple(product(range(p),repeat=2))
+    matrices = list(product(range(p),repeat=4))
+    for U, V in product(matrices, repeat=2):
+        # V nonzero. The quadratic wedge vanishes at all vectors iff either
+        # U is proportional to V or both maps have the same image line.
+        if not any(V):
+            continue
+        def image(W,x,y):
+            return ((W[0]*x+W[1]*y)%p,(W[2]*x+W[3]*y)%p)
+        def dependent(a,b):
+            return (a[0]*b[1]-a[1]*b[0])%p==0
+        simultaneous = all(dependent(image(U,*t),image(V,*t)) for t in v)
+        if simultaneous:
+            proportional = any(all((x-c*y)%p==0 for x,y in zip(U,V)) for c in range(p))
+            if not proportional:
+                assert all(dependent(image(U,*a),image(V,*b)) for a,b in product(v,repeat=2))
+            pencils += 1
+print("dependent pencils", pencils)
+
+ranks = 0
+for p in (2,3,5,7,11,13):
+    for _ in range(150):
+        a = [rng.randrange(1,p) for _ in range(4)]
+        b = [rng.randrange(1,p) for _ in range(4)]
+        w = [[x*y+p*rng.randrange(-10,11) for y in b] for x in a]
+        assert det(w)%p**3==0
+        ranks += 1
+print("rank one divisibilities",ranks)
+
+fibers = 0
+for q in (15,16,21,25,36,65,76,83,160):
+    units = [a for a in range(q) if gcd(a,q)==1]
+    for _ in range(20):
+        l, K = rng.randrange(1,5), rng.randrange(1,4)
+        A = [rng.choice(units) for _ in range(l)]
+        h = rng.choice(units)
+        def values(L):
+            return [sum(a*t for a,t in zip(A,x))%q
+                    for x in product(range(-L,L+1),repeat=l)]
+        base = values(K)
+        image = set(base)
+        assert max(Counter(base).values())*len(image)<=(4*K+1)**l
+        assert max(Counter(values(2*K)).values())*len(image)<=(6*K+1)**l
+        lifted = Counter((z+h*j)%q for z,j in product(base,range(-K,K+1)))
+        assert max(lifted.values())*len(lifted)>=(2*K+1)**(l+1)
+        fibers += 1
+print("fiber comparisons",fibers)

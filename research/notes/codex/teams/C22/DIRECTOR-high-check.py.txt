@@ -1,0 +1,96 @@
+"""Check the conditional-mean formula and actual high projection on top-shell moduli."""
+
+from cmath import exp
+from collections import defaultdict
+from math import gcd, isqrt, log, pi
+
+
+def divisors(n):
+    return [d for d in range(1, n + 1) if n % d == 0]
+
+
+def mu(n):
+    sign = 1
+    for p in range(2, isqrt(n) + 1):
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            sign = -sign
+    return sign if n == 1 else -sign
+
+
+def mean_vector(values, blocks):
+    means = {r: sum(values[a] for a in idx) / len(idx) for r, idx in blocks.items()}
+    return {a: means[r] for r, idx in blocks.items() for a in idx}
+
+
+def high(values, ds, blocks, cutoff):
+    out = dict(values)
+    for u in ds:
+        coeff = sum(mu(c // u) for c in ds if c <= cutoff and c % u == 0)
+        if coeff:
+            averaged = mean_vector(values, blocks[u])
+            for a in out:
+                out[a] -= coeff * averaged[a]
+    return out
+
+
+def main():
+    # Genuine nonzero frequencies in the Q=1024 flat cell, including a collision.
+    atoms = [(10, 1002, 31), (12, 655, 29), (10, 786, 29), (13, 541, 31),
+             (9, 951, 19), (10, 977, 23), (-10, 991, 29)]
+    assert all(mu(d) and 2**14 <= d * p < 2**15 for _, d, p in atoms)
+    counts = defaultdict(int)
+    mean_err = idempotence_err = 0.0
+    for q in (840, 900, 945, 1008, 1009):
+        ds = divisors(q)
+        units = [a for a in range(q) if gcd(a, q) == 1]
+        roots = [exp(2j * pi * a / q) for a in range(q)]
+        blocks = {}
+        for u in ds:
+            groups = defaultdict(list)
+            for a in units:
+                groups[a % u].append(a)
+            assert len({len(idx) for idx in groups.values()}) == 1
+            blocks[u] = groups
+        field = {a: 0j for a in units}
+        for k, d0, p in atoms:
+            n = k * d0 * p
+            if 1 < gcd(n, q) < q:
+                counts['proper_nonunit_atoms'] += 1
+            raw = {a: roots[a * n % q] for a in units}
+            for a in units:
+                field[a] += mu(d0) * log(p) * exp(2j * pi * n / (3 * q * 1024)) * raw[a]
+            for u, groups in blocks.items():
+                size = len(next(iter(groups.values())))
+                for r, idx in groups.items():
+                    direct = sum(raw[a] for a in idx) / size
+                    switched = 0j
+                    for d in ds:
+                        if gcd(d, u) != 1:
+                            continue
+                        w = q // (d * u)
+                        if n % w:
+                            continue
+                        s0 = r * pow(d, -1, u) % u
+                        numerator = (n // w) * s0 * (q // u)
+                        switched += mu(d) * w * roots[numerator % q] / size
+                    mean_err = max(mean_err, abs(direct - switched))
+                    counts['conditional_classes'] += 1
+        for z in (1, 12, 25, q):
+            projected = high(field, ds, blocks, z)
+            twice = high(projected, ds, blocks, z)
+            idempotence_err = max(idempotence_err, max(abs(twice[a] - projected[a]) for a in units))
+            mass = sum(abs(y)**2 for y in field.values())
+            assert sum(abs(y)**2 for y in projected.values()) <= mass * (1 + 1e-13)
+            if z == q:
+                assert max(map(abs, projected.values())) < 1e-12
+            counts['high_projections'] += 1
+    assert mean_err < 1e-12 and idempotence_err < 1e-12
+    print(dict(counts))
+    print(f'max conditional-mean error: {mean_err:.3g}; max idempotence error: {idempotence_err:.3g}')
+
+
+if __name__ == '__main__':
+    main()

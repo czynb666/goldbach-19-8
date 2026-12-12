@@ -1,0 +1,135 @@
+"""Algebra checks for physical-all-shells.md. No analytic bounds assumed here."""
+from fractions import Fraction as F
+from itertools import product
+from math import gcd, isqrt
+from collections import Counter
+from random import Random
+
+rng=Random(3339)
+def units(p):
+    return [a for a in range(p) if gcd(a,p)==1]
+def norm(x):
+    return abs(x-round(x))
+
+def unit_product():
+    ncases=folds=0
+    for p in range(2,55):
+        U=units(p)
+        for N in (1,3,9,p,2*p+1):
+            f={u:rng.randrange(4) for u in U}
+            direct=Counter()
+            for u,b in f.items():
+                for h in range(1,N+1):
+                    direct[h*u%p]+=b
+            total=0
+            for d in range(1,p+1):
+                if p%d or d>N:
+                    continue
+                l=p//d
+                g=Counter()
+                for u,b in f.items():
+                    g[u%l]+=b
+                assert sum(x*x for x in g.values())<=d*sum(x*x for x in f.values())
+                extended=Counter()
+                for u,b in g.items():
+                    for h in range(1,N//d+1):
+                        if gcd(h,l)==1:
+                            extended[h*u%l]+=b
+                for y in units(l):
+                    assert extended[y]==direct[d*y]
+                total+=sum(x*x for x in extended.values())
+                principal=F(sum(extended.values())**2,len(units(l)))
+                remainder=sum((F(extended[y])-F(sum(extended.values()),len(units(l))))**2
+                              for y in units(l))
+                assert principal+remainder==sum(x*x for x in extended.values())
+                folds+=1
+            assert total==sum(x*x for x in direct.values())
+            ncases+=1
+    print("unit convolutions, gcd folds including modulus 1",ncases,folds)
+
+def degree_count():
+    cases=0
+    for R in (17,28,41):
+        for p in range(R//2+1,R+1):
+            for y in range(p):
+                for D in (F(1,3),F(5),F(3*R),F(R*R)):
+                    count=0
+                    for q in range(R//2+1,R+1):
+                        t0=(y*q)%p
+                        for z in range(t0-(int(D/p)+2)*p,int(D)+1,p):
+                            if abs(z)>D:
+                                continue
+                            yp=((y*q-z)//p)%q
+                            assert (y*q-p*yp-z)%(p*q)==0
+                            count+=1
+                    assert count<=2*D+gcd(y,p)
+                    cases+=1
+    print("integer lifts with repetitions, including zero residue",cases)
+
+def arc_points():
+    total=both=0
+    for Q,R,A,B in [(64,32,15,240),(45,42,80,22),(144,48,23,720)]:
+        X=A*B
+        def points(p,u):
+            lo,hi=F(-1,p*Q),F(1,p*Q)
+            rows=[]
+            for j in range(-X//(p*Q)-2,X//(p*Q)+3):
+                l,h=max(lo,F(j,X)),min(hi,F(j+1,X))
+                if l>=h:
+                    continue
+                # Pick endpoints deliberately. Cells can share a selected point.
+                b=l if j%2==0 else h
+                rows.append(F(u,p)+b)
+            return rows
+        for _ in range(400):
+            p,q=[rng.randint(1+R//2,R) for i in range(2)]
+            u,v=rng.choice(units(p)),rng.choice(units(q))
+            if rng.randint(0,4)==0:
+                p,u=q,v
+            J=rng.randint(1,max(1,A//4))
+            h=rng.randint((A+J-1)//J,(2*A)//J)
+            hp=h if rng.randint(0,2) else rng.randint((A+J-1)//J,(2*A)//J)
+            W=1+F(X,R*Q)
+            left,right=points(p,u),points(q,v)
+            hits=0
+            for x,y in product(left,right):
+                if norm(h*x-hp*y)>F(1,B*J):
+                    continue
+                assert norm(F(h*u,p)-F(hp*v,q))<=8*W/(B*J)
+                hits+=1
+            # Four 1/X cells per lifted interval, at most two lifts on these examples.
+            assert hits<=8*min(len(left),len(right))
+            total+=1
+            both+=int(hits>0)
+    print("closed arcs, label sets with a match",total,both)
+
+def prices():
+    cases=0
+    sig=F(17,24)
+    for k,a in product((F(0),F(1,19),F(1,8),F(1,5),F(1,4)),
+                       (F(0),F(1,25),F(1,10),F(1,4),F(2,3))):
+        r=1-k
+        x=2-a
+        w=max(F(0),k-a)
+        t=2*k-F(1,4)+2*a
+        for b in (F(0),F(5,4)-k-3*a,F(11,8)+(k+a)/2,F(27,20),x):
+            if b<0 or b>x:
+                continue
+            allowance=min(F(1,24),b-F(5,4)+k+3*a,F(11,4)+k+a-2*b)
+            c=2*max(2*k-a,0)-r-w
+            H=r-x+b
+            P=2*r-b
+            prices=[-H,-F(1,3)+k,c/3,(c+r-sig)/2,c+r-sig,
+                   H-P,(w+H-2*P)/3,-P,-H-P]
+            assert all(t-y>=allowance for y in prices),(k,a,b)
+            cases+=1
+    print("price tests",cases)
+    for k in (F(0),F(1,5),F(1,4)):
+        nu=F(27,20)
+        print("lambda=27/20, x=2, k, margin",k,min(nu-F(5,4)+k,F(11,4)+k-2*nu,F(1,24)))
+
+if __name__=="__main__":
+    unit_product()
+    degree_count()
+    arc_points()
+    prices()

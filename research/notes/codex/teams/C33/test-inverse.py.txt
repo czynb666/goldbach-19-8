@@ -1,0 +1,130 @@
+"""Finite checks for (1), (2), (5) and (6) of inverse-matrices.md."""
+from fractions import Fraction
+from math import gcd, isqrt
+from random import Random
+from collections import Counter, defaultdict
+from itertools import combinations
+rand = Random(330128)
+def det(M):
+    (a, b), (c, d) = M
+    return a*d-b*c
+def adj(M):
+    (a, b), (c, d) = M
+    return (d, -b), (-c, a)
+def tr(M):
+    return tuple(zip(*M))
+def prod(M, v):
+    return tuple(a*v[0]+b*v[1] for a,b in M)
+def mult(M, N):
+    return tr(tuple(prod(M, v) for v in tr(N)))
+def divide(v, d):
+    assert not any(x%d for x in v)
+    return tuple(x//d for x in v)
+def quotient(M, N):
+    return tuple(divide(r, det(M)) for r in mult(adj(M), N))
+def norm(v):
+    return sum(x*x for x in v)
+def reduce_basis(L):
+    u, v = tr(L)
+    while True:
+        if norm(u)>norm(v):
+            u,v = v,(-u[0],-u[1])
+        t = round(Fraction(u[0]*v[0]+u[1]*v[1], norm(u)))
+        if not t:
+            return tr((u,v))
+        v = (v[0]-t*u[0],v[1]-t*u[1])
+def intersection(M, N):
+    L = M
+    n = det(N)
+    for row in adj(N):
+        a,b = prod(tr(L), row)
+        g = gcd(a,n)
+        h = g//gcd(g,b)
+        k = n//g
+        i = (-b*h//g*pow(a//g,-1,k))%k
+        L = mult(L, ((k,i),(0,h)))
+    return reduce_basis(L)
+def incident(x, c, p, bound):
+    v,B = x
+    b = pow(B,-1,v)
+    y = Fraction(c*p*b,v).limit_denominator(bound)
+    r,q = y.numerator,y.denominator
+    if q<2:
+        return
+    u = pow(r,-1,q)
+    h = c*p*b*q-r*v
+    j, = divide((v+h*u,),q)
+    s, = divide((c*p*q-h*B,),v)
+    l, = divide((B-s*u,),q)
+    M = (j,-h),(l,s)
+    z = q,u
+    assert det(M)==c*p and prod(M,z)==x
+    return M,z,h
+def verify_inverse(H, x,w):
+    v,B = x
+    b = pow(B,-1,v)
+    d,U = w
+    h = -H[0][1]
+    a = H[1][1]*b+h*((b*B-1)//v)
+    assert det(H)*b*d-h == v*a
+    assert (a*U-1)%d==0
+    assert prod(H,w)==x
+    counts['inverse equations']+=1
+    counts['noncoprime denominator tests']+=gcd(d,v)>1
+    counts['composite d tests']+=any(d%j==0 for j in range(2,isqrt(d)+1))
+def prime(n):
+    return n>1 and not any(n%d==0 for d in range(2,isqrt(n)+1))
+counts = Counter()
+rot = ((0,1),(-1,0))
+for A in (13,19,29,37,53):
+    primes = [p for p in range(A,2*A) if prime(p)]
+    for c in (1,2,4,6):
+        P = defaultdict(set)
+        for iteration in range(64):
+            v = rand.randrange(A*A, 2*A*A)
+            B = rand.randrange(1,v)
+            while gcd(v,B)!=1:
+                B = rand.randrange(1,v)
+            x = (v,B)
+            for p,t in combinations(primes,2):
+                if v%p==0 or v%t==0:
+                    continue
+                a = incident(x,c,p,isqrt(A**3))
+                b = incident(x,c,t,isqrt(A**3))
+                if not a or not b:
+                    continue
+                (M,z,h),(N,z2,h2) = a,b
+                assert prod(M,z)==prod(N,z2)
+                P[M,N].add(x)
+                verify_inverse(M,x,z)
+                verify_inverse(N,x,z2)
+                L = intersection(M,N)
+                k, = divide((det(L),),c*p*t)
+                assert k==1
+                w = divide(prod(adj(L),x),det(L))
+                for _ in range(4):
+                    if w[0]>0 and w[0]>=abs(w[1]):
+                        break
+                    L = mult(L,rot)
+                    w = prod(adj(rot),w)
+                assert w[0]>0 and w[0]>=abs(w[1])
+                C,D = quotient(M,L),quotient(N,L)
+                assert det(C)==k*t and det(D)==k*p
+                assert mult(M,C)==mult(N,D)==L
+                assert gcd(*w)==1
+                verify_inverse(L,x,w)
+                verify_inverse(C,z,w)
+                verify_inverse(D,z2,w)
+                counts['squares']+=1
+                counts['nonunit c at first denominator']+=gcd(c,v)>1
+                counts['k greater than one']+=k>1
+                counts['sample prime dividing projected denominator']+=z[0]%p==0
+                counts['nonunit h at first denominator']+=gcd(h,v)>1
+                counts['tied denominator']+=z[0]==z2[0]
+        for (M,N),S in P.items():
+            for x,y in combinations(S,2):
+                assert det((x,y))!=0
+                assert det((x,y))%(det(M)*det(N)//c)==0
+                counts['repeated matrix-pair determinant tests']+=1
+for key in sorted(counts):
+    print(key,counts[key])

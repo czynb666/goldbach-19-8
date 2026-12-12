@@ -1,0 +1,166 @@
+"""C25.06: deterministic sharp-cell checks; no files or third-party packages."""
+
+from collections import Counter, defaultdict
+from functools import lru_cache
+from math import gcd, isqrt, log, pi
+from cmath import exp
+
+
+Q, D, M, L = 1024, 512, 4, 8
+
+
+@lru_cache(None)
+def factors(n):
+    fs = []
+    for p in range(2, isqrt(n) + 1):
+        while n % p == 0:
+            fs.append(p)
+            n //= p
+    return tuple(fs + ([n] if n > 1 else []))
+
+
+def mu(n):
+    f = factors(n)
+    return (-1) ** len(f) if len(f) == len(set(f)) else 0
+
+
+@lru_cache(None)
+def ram(q, n):
+    g = gcd(q, n)
+    return sum(d * mu(q // d) for d in range(1, g + 1) if g % d == 0)
+
+
+def rep(x, q):
+    k = (q - 1) // 2
+    return (x + k) % q - k  # (-q/2,q/2], including the even tie just once
+
+
+def wave(k, q):
+    return exp((2j * pi) * ((k % q) / q))
+
+
+def close(x, y):
+    assert abs(x - y) <= 2e-8 + 2e-10 * max(abs(x), abs(y)), (x, y)
+
+
+def records(primes_only=False):
+    # First true grouped db cell [DL,2DL); psi and the boundary weight are one.
+    assert 2 * D - 1 <= Q ** (27 / 20) / 4 <= D * L
+    assert 8 * D * M * L <= Q * Q // 2
+    out = []
+    for d in range(D, 2 * D):
+        sign = mu(d)
+        if not sign:
+            continue
+        for p in range(M, 2 * M):
+            f = factors(p)
+            if len(set(f)) != 1 or (primes_only and len(f) != 1):
+                continue
+            for b in range(L, 2 * L):
+                if D * L <= d * b < 2 * D * L:
+                    out.append((d, p, b, sign, f[0]))
+    return out
+
+
+def certificates(recs, primes_only):
+    q, a = 770, 23
+    by_n = defaultdict(list)
+    for d, p, b, sign, base in recs:
+        by_n[d * p * b].append((d, p, b, sign, base))
+    lo, hi = min(by_n), max(by_n)
+    p0, base0 = (5, 5) if primes_only else (4, 2)
+    assert (lo, hi) == (514 * p0 * 8, 57330)
+    assert by_n[lo] == [(514, p0, 8, 1, base0)]
+    assert by_n[hi] == [(546, 7, 15, 1, 7), (910, 7, 9, 1, 7)]
+    s2 = 514 * p0
+    ds = []
+    for s1 in (546 * 7, 910 * 7):
+        h1, h2 = rep(a * s1, q), rep(a * s2, q)
+        assert min(abs(h1), abs(h2)) > q / L and min(gcd(h1, q), gcd(h2, q)) > 1
+        quot, rem = divmod(s1 * h2 - s2 * h1, q)
+        assert rem == 0 and abs(quot) > Q
+        ds.append(quot)
+    assert ds == ([-1314, -2190] if primes_only else [1242, 2070])
+    print(f"extreme frequency {hi-lo}: m={ds}, coefficient / e_q(a*(hi-lo)) = 2 log(7) log({base0})")
+
+    s, h = 535 * 5, rep(a * 535 * 5, q)
+    g = gcd(s, h)
+    d0 = gcd(g, q)
+    assert (h, g, d0, g // d0, gcd(g // d0, q), gcd(g // d0, q // d0)) == (-75, 25, 5, 5, 5, 1)
+    assert {(d, p, b) for d, p, b, _, _ in recs if d * p == s} == {(535, 5, b) for b in range(8, 16)}
+    assert 8 % (q // gcd(h, q)) != 0
+
+    rows = [[sum(sign for d, p, b, sign, base in recs if d * p == s and b == k and base == 5)
+             for k in (8, 9)] for s in (521 * 5, 1009 * 5)]
+    assert rows == [[-1, -1], [-1, 0]]
+
+
+def check_energy(recs, q, a, drift):
+    # beta=drift/(2qQ). Independently fold physical outputs, then use one lift per s.
+    roots = [wave(i, q) for i in range(q)]
+    units = [u for u in range(q) if gcd(u, q) == 1]
+    at_s = defaultdict(complex)
+    folded = defaultdict(complex)
+    ram_mean = orbit_mean = 0j
+    for d, p, b, sign, base in recs:
+        s, n = d * p, d * p * b
+        w = sign * log(base) * wave(drift * n, 2 * q * Q)
+        folded[n % q] += w
+        h = rep(a * s, q)
+        at_s[s] += w * roots[(b * h) % q]
+        ram_mean += w * ram(q, n % q) / len(units)
+        r = q // gcd(s, q)
+        orbit_mean += w * ram(r, b % r) / ram(r, 0)
+
+    row = {u: sum(w * roots[(u * n) % q] for n, w in folded.items()) for u in units}
+    avg = sum(row.values()) / len(units)
+    close(avg, ram_mean)
+    close(avg, orbit_mean)
+    close(row[a], sum(at_s.values()))
+    zero = sum(w for s, w in at_s.items() if s % q == 0)
+    raw, mean = row[a] - zero, avg - zero
+    centered = row[a] - avg
+    slots = [(s, rep(a * s, q), w) for s, w in sorted(at_s.items()) if s % q]
+    small = sum(abs(w) ** 2 for _, _, w in slots)
+    tail = 0.0
+    for i, (s1, h1, w1) in enumerate(slots):
+        for j in range(i):
+            s2, h2, w2 = slots[j]
+            m, rem = divmod(s1 * h2 - s2 * h1, q)
+            assert rem == 0 and m % gcd(h1, h2) == 0 and m % gcd(s1, s2) == 0
+            pair = 2 * (w1 * w2.conjugate()).real
+            if abs(m) <= Q:
+                small += pair
+            else:
+                tail += pair
+    corr = -2 * (raw * mean.conjugate()).real + abs(mean) ** 2
+    close(abs(raw) ** 2, small + tail)
+    close(abs(centered) ** 2, small + tail + corr)
+    print(f"q={q} a={a} 2beta/Delta={drift:+d}: |P|^2={abs(centered)**2:.8f} tail(|m|>Q)={tail:.8f}")
+
+
+def check_crt():
+    tests = 0
+    for q in range(2, 19):
+        units = [u for u in range(q) if gcd(u, q) == 1]
+        for s in range(q):
+            for t in range(q):
+                hist = Counter((a * s % q, a * t % q) for a in units)
+                c, d = gcd(s, q), gcd(t, q)
+                g = gcd(c, d)
+                for h in range(q):
+                    for k in range(q):
+                        ok = gcd(h, q) == c and gcd(k, q) == d and (s * k - t * h) % (q * g) == 0
+                        assert hist[h, k] == (len(units) // ram(q // g, 0) if ok else 0)
+                        tests += 1
+    print(f"exact shared-unit CRT counts: {tests} tuples, q=2..18")
+
+
+if __name__ == '__main__':
+    full = records()
+    certificates(full, False)
+    certificates(records(primes_only=True), True)
+    for modulus, unit in ((770, 23), (768, 655), (1009, 97)):
+        for j in (-2, 0, 1, 2):
+            check_energy(full, modulus, unit, j)
+    check_crt()

@@ -1,0 +1,337 @@
+import Mathlib
+import New.Main
+
+/-!
+# Unified Adapters and Interface Bridges for the One-Eighth CT-M Formalization
+
+Lightweight adapter module unifying definitions and predicate interfaces across
+`M5` (`UnitCenteringParseval`, `TopUnitCentering`, `OneEighthInterface`),
+`M11` (`OneEighthExponents`, `GramFrobeniusIC`, `IntervalPermAndDyadic`),
+`M6` (`OneEighthBlueprint`), `CTMLean` (`blueprint_CTM`), and `Conjectures.Goldbach`
+(`PgdcBh`, `KcDeviation`, `GrhGoldbachExceptionDensity`, `SixStepErrorCurvatureGrhUpper`):
+1. Phase unification: `ePhase` (matching `circlePhase` and `eChar`) vs `eCTM`.
+2. Reduced residue unification: `unitResidues` / `unitSet` vs `CTMLean.redRes`
+   (exact equality for `q ≥ 2`, explicit `q = 1` discrepancy `{0}` vs `{0, 1}`),
+   plus `Finset.Ico` to `Finset.range` window polynomial bridges and `actualIntervalE` bridge.
+3. GRH adapters: exact bidirectional equivalence between `DirichletLNonvanishingRightOfHalf`
+   (`New.Reduction.OneSidedBound.grh`) and `PgdcBhGRH` / `SixStepGRH` (`DirichletLZerosOnLine`),
+   restriction to `KcDeviationGRH` (`PrimitiveDirichletLZerosOnLine`), and unconditional
+   platform witnesses via `New.grh` and `New.zeros_on_line`.
+4. Parameter feasibility bridges between `OneEighthBudgetParams`, `OneEighthParams`, and `CTMParams`.
+-/
+
+open Complex Finset
+
+namespace BCleafOneEighthAdapters
+
+section PhaseAdapters
+
+/-- Canonical additive character `e(x) = exp(2πix)` (matching `ePhase`, `circlePhase`, `eChar`). -/
+noncomputable def ePhase (x : ℝ) : ℂ :=
+  Complex.exp (((2 * Real.pi * x : ℝ) : ℂ) * Complex.I)
+
+/-- `CTMLean.e` phase convention `exp(2 * π * I * t)`. -/
+noncomputable def eCTM (t : ℝ) : ℂ :=
+  Complex.exp (2 * Real.pi * Complex.I * t)
+
+/-- Exact pointwise equality between `ePhase` and `CTMLean.e`. -/
+theorem ePhase_eq_eCTM (x : ℝ) : ePhase x = eCTM x := by
+  unfold ePhase eCTM
+  congr 1
+  push_cast
+  ring
+
+theorem ePhase_zero : ePhase 0 = 1 := by
+  simp [ePhase]
+
+theorem ePhase_add (x y : ℝ) : ePhase (x + y) = ePhase x * ePhase y := by
+  unfold ePhase
+  rw [← Complex.exp_add]
+  congr 1
+  push_cast
+  ring
+
+theorem ePhase_conj (x : ℝ) : starRingEnd ℂ (ePhase x) = ePhase (-x) := by
+  unfold ePhase
+  rw [← Complex.exp_conj]
+  congr 1
+  simp only [map_mul, Complex.conj_ofReal, Complex.conj_I]
+  push_cast
+  ring
+
+theorem ePhase_sub (x y : ℝ) : ePhase (x - y) = ePhase x * starRingEnd ℂ (ePhase y) := by
+  rw [ePhase_conj, ← ePhase_add, sub_eq_add_neg]
+
+theorem ePhase_int (k : ℤ) : ePhase (k : ℝ) = 1 := by
+  unfold ePhase
+  have h : (((2 * Real.pi * (k : ℝ) : ℝ) : ℂ) * Complex.I) =
+      (k : ℂ) * (2 * (Real.pi : ℂ) * Complex.I) := by
+    push_cast
+    ring
+  rw [h, Complex.exp_int_mul_two_pi_mul_I]
+
+theorem norm_ePhase (x : ℝ) : ‖ePhase x‖ = 1 := by
+  unfold ePhase
+  exact Complex.norm_exp_ofReal_mul_I _
+
+theorem continuous_ePhase : Continuous ePhase := by
+  unfold ePhase
+  fun_prop
+
+end PhaseAdapters
+
+section ResidueAndWindowAdapters
+
+/-- Canonical reduced residue set `U_q = {a ∈ [0, q) : a.Coprime q}`
+(matching `UnitCenteringParseval.unitResidues`, `TopUnitCentering.unitSet`, `IntervalPermAndDyadic.unitResidues`). -/
+def unitResidues (q : ℕ) : Finset ℕ :=
+  (Finset.range q).filter (fun a => a.Coprime q)
+
+/-- Blueprint reduced residue set `{a ∈ [0, q] : a.Coprime q}` (`blueprint_CTM.lean:740`). -/
+def redRes (q : ℕ) : Finset ℕ :=
+  (Finset.range (q + 1)).filter (fun a => Nat.Coprime a q)
+
+theorem unitResidues_card (q : ℕ) : (unitResidues q).card = q.totient := by
+  rw [Nat.totient_eq_card_coprime]
+  unfold unitResidues
+  congr 1
+  ext a
+  simp [Nat.coprime_comm]
+
+theorem unitResidues_nonempty {q : ℕ} (hq : 1 ≤ q) : (unitResidues q).Nonempty := by
+  by_cases hq1 : q = 1
+  · subst hq1
+    exact ⟨0, by simp [unitResidues]⟩
+  · exact ⟨1, Finset.mem_filter.mpr ⟨Finset.mem_range.mpr (by omega), Nat.coprime_one_left q⟩⟩
+
+/-- At `q = 1`, `unitResidues 1 = {0}` has cardinality `φ(1) = 1`. -/
+theorem unitResidues_one : unitResidues 1 = {0} := by
+  decide
+
+/-- At `q = 1`, `CTMLean.redRes 1 = {0, 1}` includes both `0` and `1` (cardinality `2`). -/
+theorem redRes_one : redRes 1 = {0, 1} := by
+  decide
+
+/-- Exact alignment: for every `q ≥ 2`, `unitResidues q = redRes q`. -/
+theorem unitResidues_eq_redRes_of_two_le {q : ℕ} (hq : 2 ≤ q) :
+    unitResidues q = redRes q := by
+  ext a
+  simp only [unitResidues, redRes, Finset.mem_filter, Finset.mem_range]
+  constructor
+  · rintro ⟨ha, hcop⟩
+    exact ⟨by omega, hcop⟩
+  · rintro ⟨ha, hcop⟩
+    have hne : a ≠ q := by
+      intro h
+      subst h
+      rw [Nat.coprime_self] at hcop
+      omega
+    exact ⟨by omega, hcop⟩
+
+/-- Any sum over `redRes q` equals the sum over `unitResidues q` whenever `q ≥ 2`. -/
+theorem sum_redRes_eq_sum_unitResidues {β : Type*} [AddCommMonoid β] {q : ℕ} (hq : 2 ≤ q)
+    (f : ℕ → β) :
+    ∑ a ∈ redRes q, f a = ∑ a ∈ unitResidues q, f a := by
+  rw [unitResidues_eq_redRes_of_two_le hq]
+
+/-- Reindexing any `Finset.Ico A B` sum to a `Finset.range B` indicator sum
+(bridges `TopUnitCentering` / `OneEighthInterface` / `AnalyticLargeSieve` to `UnitCenteringParseval`). -/
+theorem sum_Ico_eq_sum_range_ite {β : Type*} [AddCommMonoid β] (A B : ℕ) (f : ℕ → β) :
+    ∑ n ∈ Finset.Ico A B, f n = ∑ n ∈ Finset.range B, if A ≤ n then f n else 0 := by
+  rw [← Finset.sum_filter]
+  refine Finset.sum_congr ?_ (fun _ _ => rfl)
+  ext n
+  simp only [Finset.mem_Ico, Finset.mem_filter, Finset.mem_range]
+  tauto
+
+/-- Dyadic interval `[A, 2A)` trigonometric sum rewritten on `Finset.range (2 * A)`. -/
+theorem windowPoly_Ico_eq_range (A q a : ℕ) (c : ℕ → ℂ) :
+    (∑ n ∈ Finset.Ico A (2 * A), c n * ePhase ((a : ℝ) * (n : ℝ) / (q : ℝ))) =
+      ∑ n ∈ Finset.range (2 * A),
+        (if A ≤ n then c n else 0) * ePhase ((a : ℝ) * (n : ℝ) / (q : ℝ)) := by
+  rw [sum_Ico_eq_sum_range_ite]
+  refine Finset.sum_congr rfl fun n _ => ?_
+  split_ifs <;> simp
+
+/-- Canonical `min`-form equivalence for `OneEighthInterface.actualIntervalE` and
+`OneEighthExponents.actualMaxlsE`. -/
+theorem actualIntervalE_eq_min (x k : ℝ) :
+    (if x ≤ 2 * (1 - k) then 3 * x / 4 - 7 / 8 + 11 * k / 8 else x / 2 - 3 / 8 + 7 * k / 8) =
+      min (3 * x / 4 - 7 / 8 + 11 * k / 8) (x / 2 - 3 / 8 + 7 * k / 8) := by
+  by_cases hx : x ≤ 2 * (1 - k)
+  · simp only [hx, ↓reduceIte,
+      min_eq_left (by linarith : 3 * x / 4 - 7 / 8 + 11 * k / 8 ≤ x / 2 - 3 / 8 + 7 * k / 8)]
+  · simp only [hx, ↓reduceIte,
+      min_eq_right (by linarith : x / 2 - 3 / 8 + 7 * k / 8 ≤ 3 * x / 4 - 7 / 8 + 11 * k / 8)]
+
+end ResidueAndWindowAdapters
+
+section GRHAdapters
+
+/-- GRH predicate shape used by `PgdcBh.perron_moebius_bound`, `GrhProgressionError`,
+and `GrhGoldbachExceptionDensity` (exact `DirichletLZerosOnLine` signature). -/
+def PgdcBhGRH : Prop :=
+  ∀ (Q : ℕ) [NeZero Q] (χ : DirichletCharacter ℂ Q) (s : ℂ),
+    0 < s.re → s.re < 1 → DirichletCharacter.LFunction χ s = 0 → s.re = 1 / 2
+
+/-- GRH predicate shape used by `SixStepErrorCurvatureGrhUpper.lean:24`. -/
+def SixStepGRH : Prop :=
+  ∀ (q : ℕ) [NeZero q] (χ : DirichletCharacter ℂ q) (z : ℂ),
+    0 < z.re → z.re < 1 → χ.LFunction z = 0 → z.re = 1 / 2
+
+/-- GRH predicate shape used by `KcDeviation.lemma5_additive_grid_l2`
+(`Conjectures.Goldbach.KcDeviationGridMeanSquare`: primitive characters). -/
+def KcDeviationGRH : Prop :=
+  ∀ (d : ℕ) [NeZero d] (ψ : DirichletCharacter ℂ d), ψ.IsPrimitive →
+    ∀ s : ℂ, 0 < s.re → s.re < 1 → ψ.LFunction s = 0 → s.re = 1 / 2
+
+/-- Forward adapter: half-plane nonvanishing (`New.Reduction.OneSidedBound` shape) implies `PgdcBhGRH`. -/
+theorem grh_rightOfHalf_to_pgdcBh (h : DirichletLNonvanishingRightOfHalf) : PgdcBhGRH :=
+  New.zeros_on_line h
+
+/-- Reverse adapter: `PgdcBhGRH` (`DirichletLZerosOnLine`) implies `DirichletLNonvanishingRightOfHalf`,
+combining strip symmetry with Mathlib's `DirichletCharacter.LFunction_ne_zero_of_one_le_re`. -/
+theorem pgdcBh_to_grh_rightOfHalf (h : PgdcBhGRH) : DirichletLNonvanishingRightOfHalf := by
+  intro q _ χ s hs_gt hpole
+  by_cases hs_lt : s.re < 1
+  · intro hz
+    have hs_pos : 0 < s.re := by linarith
+    have hhalf := h q χ s hs_pos hs_lt hz
+    linarith
+  · have hs_ge : 1 ≤ s.re := le_of_not_gt hs_lt
+    exact χ.LFunction_ne_zero_of_one_le_re hpole hs_ge
+
+/-- Bidirectional equivalence between `DirichletLNonvanishingRightOfHalf` and `PgdcBhGRH`. -/
+theorem grh_rightOfHalf_iff_pgdcBh : DirichletLNonvanishingRightOfHalf ↔ PgdcBhGRH :=
+  ⟨grh_rightOfHalf_to_pgdcBh, pgdcBh_to_grh_rightOfHalf⟩
+
+/-- Definitional identity between `PgdcBhGRH`, `SixStepGRH`, and `DirichletLZerosOnLine`. -/
+theorem pgdcBh_iff_sixStep : PgdcBhGRH ↔ SixStepGRH := Iff.rfl
+
+theorem pgdcBh_iff_dirichletLZerosOnLine : PgdcBhGRH ↔ DirichletLZerosOnLine := Iff.rfl
+
+/-- Restriction from all characters (`PgdcBhGRH`) to primitive characters (`KcDeviationGRH`). -/
+theorem pgdcBh_to_kcDeviation (h : PgdcBhGRH) : KcDeviationGRH :=
+  fun d _ ψ _ s hs0 hs1 hz => h d ψ s hs0 hs1 hz
+
+/-- Direct adapter from `DirichletLNonvanishingRightOfHalf` to `KcDeviationGRH`. -/
+theorem grh_rightOfHalf_to_kcDeviation (h : DirichletLNonvanishingRightOfHalf) : KcDeviationGRH :=
+  pgdcBh_to_kcDeviation (grh_rightOfHalf_to_pgdcBh h)
+
+/-- Unconditional platform GRH for `CTMLean.grh_available` via `New.grh`. -/
+theorem platform_ctm_grh : DirichletLNonvanishingRightOfHalf := New.grh
+
+/-- Unconditional platform GRH in `PgdcBh` / `GrhProgressionError` / `GrhGoldbachExceptionDensity` form. -/
+theorem platform_pgdcBh_grh : PgdcBhGRH :=
+  grh_rightOfHalf_to_pgdcBh New.grh
+
+/-- Unconditional platform GRH in `SixStepErrorCurvatureGrhUpper` form. -/
+theorem platform_sixStep_grh : SixStepGRH := platform_pgdcBh_grh
+
+/-- Unconditional platform GRH in `KcDeviation.lemma5_additive_grid_l2` primitive form. -/
+theorem platform_kcDeviation_grh : KcDeviationGRH :=
+  pgdcBh_to_kcDeviation platform_pgdcBh_grh
+
+end GRHAdapters
+
+section ParameterAdapters
+
+/-- Canonical `δ_M` formula shared by `CTMParams`, `OneEighthBudgetParams`, and `OneEighthParams`. -/
+noncomputable def ctmDeltaM (c₁ δBC η₀ δV : ℝ) : ℝ :=
+  min (min c₁ (3 * δBC / 2) / 2 - 4 * η₀) (2 * δV)
+
+/-- Bridging `OneEighthParams` constraints (`1/4 + 8η₀ ≤ min c₁ (3δ_BC/2)`, `1/16 < δ_V < 1/12`, `0 < η₀`)
+into `CTMParams` positivity and `1/8 ≤ δ_M`. -/
+theorem oneEighth_params_deltaM_valid {c₁ δBC η₀ δV : ℝ}
+    (hV_lo : 1 / 16 < δV) (_hη_pos : 0 < η₀)
+    (hS : 1 / 4 + 8 * η₀ ≤ min c₁ (3 * δBC / 2)) :
+    0 < ctmDeltaM c₁ δBC η₀ δV ∧ 1 / 8 ≤ ctmDeltaM c₁ δBC η₀ δV := by
+  unfold ctmDeltaM
+  refine ⟨lt_min (by linarith) (by linarith), le_min (by linarith) (by linarith)⟩
+
+/-- Strict endpoint version yielding `1/8 < δ_M` (for fixed power margin without `ε`-absorption failure). -/
+theorem oneEighth_params_deltaM_gt {c₁ δBC η₀ δV : ℝ}
+    (hV_lo : 1 / 16 < δV) (hS : 1 / 4 + 8 * η₀ < min c₁ (3 * δBC / 2)) :
+    1 / 8 < ctmDeltaM c₁ δBC η₀ δV := by
+  unfold ctmDeltaM
+  exact lt_min (by linarith) (by linarith)
+
+/-- Exact shell `MAXLS⁰` saving equivalence: when `k ∈ [0, 1)` and `η₀ ≤ 3 / 32`,
+the uniform threshold `1/4 + 8η₀` dominates the per-shell requirement `(1/4 - k + 8η₀) / (1 - k)`. -/
+theorem shell_deltaS_le_uniform {k η₀ : ℝ} (hk0 : 0 ≤ k) (hk1 : k < 1) (hη : η₀ ≤ 3 / 32) :
+    (1 / 4 - k + 8 * η₀) / (1 - k) ≤ 1 / 4 + 8 * η₀ := by
+  have hk_pos : 0 < 1 - k := sub_pos.mpr hk1
+  rw [div_le_iff₀ hk_pos]
+  nlinarith
+
+end ParameterAdapters
+
+end BCleafOneEighthAdapters
+
+
+#print BCleafOneEighthAdapters.PgdcBhGRH
+#print BCleafOneEighthAdapters.SixStepGRH
+#print BCleafOneEighthAdapters.KcDeviationGRH
+#print BCleafOneEighthAdapters.ctmDeltaM
+#check BCleafOneEighthAdapters.ePhase_eq_eCTM
+#print axioms BCleafOneEighthAdapters.ePhase_eq_eCTM
+#check BCleafOneEighthAdapters.ePhase_zero
+#print axioms BCleafOneEighthAdapters.ePhase_zero
+#check BCleafOneEighthAdapters.ePhase_add
+#print axioms BCleafOneEighthAdapters.ePhase_add
+#check BCleafOneEighthAdapters.ePhase_conj
+#print axioms BCleafOneEighthAdapters.ePhase_conj
+#check BCleafOneEighthAdapters.ePhase_sub
+#print axioms BCleafOneEighthAdapters.ePhase_sub
+#check BCleafOneEighthAdapters.ePhase_int
+#print axioms BCleafOneEighthAdapters.ePhase_int
+#check BCleafOneEighthAdapters.norm_ePhase
+#print axioms BCleafOneEighthAdapters.norm_ePhase
+#check BCleafOneEighthAdapters.continuous_ePhase
+#print axioms BCleafOneEighthAdapters.continuous_ePhase
+#check BCleafOneEighthAdapters.unitResidues_card
+#print axioms BCleafOneEighthAdapters.unitResidues_card
+#check BCleafOneEighthAdapters.unitResidues_nonempty
+#print axioms BCleafOneEighthAdapters.unitResidues_nonempty
+#check BCleafOneEighthAdapters.unitResidues_one
+#print axioms BCleafOneEighthAdapters.unitResidues_one
+#check BCleafOneEighthAdapters.redRes_one
+#print axioms BCleafOneEighthAdapters.redRes_one
+#check BCleafOneEighthAdapters.unitResidues_eq_redRes_of_two_le
+#print axioms BCleafOneEighthAdapters.unitResidues_eq_redRes_of_two_le
+#check BCleafOneEighthAdapters.sum_redRes_eq_sum_unitResidues
+#print axioms BCleafOneEighthAdapters.sum_redRes_eq_sum_unitResidues
+#check BCleafOneEighthAdapters.sum_Ico_eq_sum_range_ite
+#print axioms BCleafOneEighthAdapters.sum_Ico_eq_sum_range_ite
+#check BCleafOneEighthAdapters.windowPoly_Ico_eq_range
+#print axioms BCleafOneEighthAdapters.windowPoly_Ico_eq_range
+#check BCleafOneEighthAdapters.actualIntervalE_eq_min
+#print axioms BCleafOneEighthAdapters.actualIntervalE_eq_min
+#check BCleafOneEighthAdapters.grh_rightOfHalf_to_pgdcBh
+#print axioms BCleafOneEighthAdapters.grh_rightOfHalf_to_pgdcBh
+#check BCleafOneEighthAdapters.pgdcBh_to_grh_rightOfHalf
+#print axioms BCleafOneEighthAdapters.pgdcBh_to_grh_rightOfHalf
+#check BCleafOneEighthAdapters.grh_rightOfHalf_iff_pgdcBh
+#print axioms BCleafOneEighthAdapters.grh_rightOfHalf_iff_pgdcBh
+#check BCleafOneEighthAdapters.pgdcBh_iff_sixStep
+#print axioms BCleafOneEighthAdapters.pgdcBh_iff_sixStep
+#check BCleafOneEighthAdapters.pgdcBh_iff_dirichletLZerosOnLine
+#print axioms BCleafOneEighthAdapters.pgdcBh_iff_dirichletLZerosOnLine
+#check BCleafOneEighthAdapters.pgdcBh_to_kcDeviation
+#print axioms BCleafOneEighthAdapters.pgdcBh_to_kcDeviation
+#check BCleafOneEighthAdapters.grh_rightOfHalf_to_kcDeviation
+#print axioms BCleafOneEighthAdapters.grh_rightOfHalf_to_kcDeviation
+#check BCleafOneEighthAdapters.platform_ctm_grh
+#print axioms BCleafOneEighthAdapters.platform_ctm_grh
+#check BCleafOneEighthAdapters.platform_pgdcBh_grh
+#print axioms BCleafOneEighthAdapters.platform_pgdcBh_grh
+#check BCleafOneEighthAdapters.platform_sixStep_grh
+#print axioms BCleafOneEighthAdapters.platform_sixStep_grh
+#check BCleafOneEighthAdapters.platform_kcDeviation_grh
+#print axioms BCleafOneEighthAdapters.platform_kcDeviation_grh
+#check BCleafOneEighthAdapters.oneEighth_params_deltaM_valid
+#print axioms BCleafOneEighthAdapters.oneEighth_params_deltaM_valid
+#check BCleafOneEighthAdapters.oneEighth_params_deltaM_gt
+#print axioms BCleafOneEighthAdapters.oneEighth_params_deltaM_gt
+#check BCleafOneEighthAdapters.shell_deltaS_le_uniform
+#print axioms BCleafOneEighthAdapters.shell_deltaS_le_uniform

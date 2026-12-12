@@ -1,0 +1,76 @@
+"""Exact shared-divisor central fibers and signed Mellin harmonic regression."""
+
+from collections import Counter, defaultdict
+from cmath import exp
+from fractions import Fraction
+from functools import cache
+from math import gcd, lcm, log, pi
+
+from check_orders import mu, units
+
+
+@cache
+def fac(n):
+    out = {}
+    p = 2
+    while p*p <= n:
+        while n % p == 0:
+            out[p] = out.get(p, 0)+1
+            n //= p
+        p += 1
+    if n > 1:
+        out[n] = 1
+    return out
+
+
+def fibers():
+    count = 0
+    for q in range(9, 35):
+        for p in range(9, 35):
+            g, L = gcd(q, p), lcm(q, p)
+            freq = Counter(((p//g)*a - (q//g)*b) % L for a in units(q) for b in units(p))
+            for h in range(L):
+                multiplicity = 1
+                for l in fac(L):
+                    i, j = fac(q).get(l, 0), fac(p).get(l, 0)
+                    if i != j:
+                        multiplicity *= len(units(l**min(i, j))) if h % l else 0
+                    else:
+                        multiplicity *= l**(i-1)*(l-1-(h % l != 0))
+                assert multiplicity == freq[h]
+                count += 1
+    return count
+
+
+def harmonics():
+    B, s = 16, 173.27
+    weights = {2: 1, 3: 1, 4: .75, 5: .25}
+    obs = [(8, 3, 9, 5), (12, 5, 15, 4), (10, 7, 16, 9)]
+    exps = {0: .25, 1: .11+.08j, -1: .11-.08j, 3: .04-.02j, -3: .04+.02j}
+    err = [0., 0.]
+    for q, a, p, b in obs:
+        rays = defaultdict(complex)
+        for n in range(B, 2*B):
+            for h in range(B, 2*B):
+                x = n*a/q-h*b/p
+                rays[Fraction(n, h)] += mu(n)*mu(h)*sum(w*exp(2j*pi*m*x) for m, w in weights.items())
+        def gram(t):
+            def trace(m, unit, den):
+                return sum(mu(n)*exp(1j*(t*log(n/B)+2*pi*m*n*unit/den)) for n in range(B, 2*B))
+            return sum(w*trace(m, a, q)*trace(m, b, p).conjugate() for m, w in weights.items())
+        for t in (0., -1.19, 2*pi/(2+log(4))):
+            v = [(log(float(r)), z*exp(1j*t*log(float(r)))) for r, z in rays.items()]
+            scale = max(1., sum(abs(z)**2 for _, z in v))
+            err[0] = max(err[0], abs(sum(z for _, z in v)-gram(t))/scale**.5)
+            sector = sum(z*w.conjugate()*sum(c*exp(1j*j*s*(x-y)) for j, c in exps.items())
+                         for x, z in v for y, w in v)
+            shifted = sum(c*abs(gram(t+j*s))**2 for j, c in exps.items())
+            err[1] = max(err[1], abs(sector-shifted)/scale)
+    assert max(err) < 1e-10
+    return err
+
+
+if __name__ == '__main__':
+    total, errors = fibers(), harmonics()
+    print(f'{total} composite CRT labels exact; 9 signed Mellin tests: normalized max errors '
+          f'{errors[0]:.3g}, {errors[1]:.3g}')

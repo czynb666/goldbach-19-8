@@ -1,0 +1,1627 @@
+"""
+Exact Rational Polytope Engine for A3d-UV2Y-ResidualPolytope (delta_M = 1/8).
+
+Computes 100% exact rational (fractions.Fraction):
+  1. Exact dominance verification of Type I, B1 (WP-TI), B5 (L4/Farey), B6 (MAXLS^0: F/S/I/C8)
+     under both uniform delta_S = 1/4 + 8*eta0 and shell-dependent delta_S(k) = (1/4 - k + 8*eta0)/(1-k),
+     plus M7 pointwise-Tq upgrade sensitivity.
+  2. Complete exact vertex enumeration (Double Description + exact outer-facet true-vertex filtering)
+     for fixed shells k in {0, 0.05, 1/16, 0.10, 1/8, 0.15, 3/16, 0.20, 1/4} and full 4D polytopes
+     in (sigma, m, ell, k) across all three configurations:
+       - Config 1: Original V=1 smooth Vaughan (Non-Boundary 4D + Boundary 3D open-box hyperplane)
+                   at delta_V = 1/16, 3/40 (0.075), 2/25 (0.08).
+       - Config 2: Static sweetspot UV = 2Y (u = 11/8 - eta, v = 5/8 + eta)
+                   at (eta=0, eta0=0), (eta=0.01, eta0=0.005), (eta=0.025, eta0=0.005).
+       - Config 3: Shell-adaptive sweetspot (u_K = 11/8 + max(0, k/2 - 2*eta0) - eta, v_K = 2 - u_K;
+                   plus literal u_K = 11/8 + k/2 - 2*eta0 - eta)
+                   at (eta=0, eta0=0) and (eta=0.01, eta0=0.005).
+  3. Exact rational 2D/3D/4D volumes via pulling triangulation (cross-checked for vertex-choice
+     invariance), including exact 5.3(a) vs 5.3(b) (and m>ell vs ell>=m) breakdown, exact
+     quantification of newly opened uncoupled region (sigma + ell < u_K), and exact proof of
+     Volume Conservation under rigid shear (sigma, m) -> (sigma + Delta, m - Delta).
+  4. Exact worst-case gap depths Delta_gap = min_{i in {1..6}} (LHS_i - 19/4) globally, on 5.3(a),
+     on 5.3(b), on 5.3(b) & ell>=m, and shell-by-shell via exact rational LP, plus exact
+     volume-weighted mean gap depth via exact simplex integration.
+  5. Exact rational 5D HB(1) and 7D HB(2) local splitting volumes & extra-saved volumes via
+     exact simplex polynomial integration (zero Monte Carlo error).
+"""
+import itertools
+import time
+from fractions import Fraction
+
+F = Fraction
+
+
+# ==============================================================================
+# 1. Exact Rational Linear Algebra, Simplex LP (Bland's Rule), and DD Enumerator
+# ==============================================================================
+def affine_rank(pts):
+    """Exact affine dimension of a list of points in Q^d."""
+    if len(pts) <= 1:
+        return 0
+    v0 = pts[0]
+    d = len(v0)
+    basis = []
+    for p in pts[1:]:
+        vec = [p[i] - v0[i] for i in range(d)]
+        for piv_col, bvec in basis:
+            fac = vec[piv_col]
+            if fac:
+                for j in range(piv_col, d):
+                    vec[j] -= fac * bvec[j]
+        piv = next((j for j in range(d) if vec[j] != 0), None)
+        if piv is not None:
+            inv = F(1) / vec[piv]
+            vec = [x * inv for x in vec]
+            basis.append((piv, vec))
+            if len(basis) == d:
+                return d
+    return len(basis)
+
+
+def vector_rank(vecs):
+    """Exact linear rank of a list of vectors in Q^d."""
+    if not vecs:
+        return 0
+    d = len(vecs[0])
+    basis = []
+    for v in vecs:
+        vec = list(v)
+        for piv_col, bvec in basis:
+            fac = vec[piv_col]
+            if fac:
+                for j in range(piv_col, d):
+                    vec[j] -= fac * bvec[j]
+        piv = next((j for j in range(d) if vec[j] != 0), None)
+        if piv is not None:
+            inv = F(1) / vec[piv]
+            vec = [x * inv for x in vec]
+            basis.append((piv, vec))
+            if len(basis) == d:
+                return d
+    return len(basis)
+
+
+def det_exact(mat):
+    """Exact Fraction determinant of a square matrix."""
+    n = len(mat)
+    M = [list(row) for row in mat]
+    sign = 1
+    det = F(1)
+    for col in range(n):
+        piv = next((r for r in range(col, n) if M[r][col] != 0), None)
+        if piv is None:
+            return F(0)
+        if piv != col:
+            M[col], M[piv] = M[piv], M[col]
+            sign = -sign
+        pv = M[col][col]
+        det *= pv
+        for r in range(col + 1, n):
+            if M[r][col] != 0:
+                fac = M[r][col] / pv
+                for j in range(col + 1, n):
+                    M[r][j] -= fac * M[col][j]
+    return det if sign > 0 else -det
+
+
+def solve_lp_exact(c, A_ub, b_ub):
+    """
+    Maximize c^T x subject to A_ub x <= b_ub, x >= 0 (all entries Fraction).
+    Returns (status, opt_val, x_opt).
+    """
+    m = len(A_ub)
+    n = len(c)
+    if m == 0:
+        return ("unbounded", None, None)
+
+    neg_rows = [i for i in range(m) if b_ub[i] < 0]
+    num_art = len(neg_rows)
+    total_vars = n + m + num_art
+
+    tab = []
+    basis = []
+    art_map = {row_idx: n + m + k for k, row_idx in enumerate(neg_rows)}
+
+    for i in range(m):
+        row = [F(0)] * (total_vars + 1)
+        if b_ub[i] >= 0:
+            for j in range(n):
+                row[j] = F(A_ub[i][j])
+            row[n + i] = F(1)
+            row[-1] = F(b_ub[i])
+            basis.append(n + i)
+        else:
+            for j in range(n):
+                row[j] = -F(A_ub[i][j])
+            row[n + i] = F(-1)
+            art_col = art_map[i]
+            row[art_col] = F(1)
+            row[-1] = -F(b_ub[i])
+            basis.append(art_col)
+        tab.append(row)
+
+    def pivot(tab_rows, basis_list, piv_r, piv_c):
+        piv_val = tab_rows[piv_r][piv_c]
+        prow = [v / piv_val for v in tab_rows[piv_r]]
+        tab_rows[piv_r] = prow
+        nz = [(j, pval) for j, pval in enumerate(prow) if pval]
+        for r in range(len(tab_rows)):
+            if r == piv_r:
+                continue
+            trow = tab_rows[r]
+            factor = trow[piv_c]
+            if factor:
+                for j, pval in nz:
+                    trow[j] -= factor * pval
+        basis_list[piv_r] = piv_c
+
+    def run_simplex(tab_rows, basis_list, obj_row, allowed_cols):
+        tab_full = tab_rows + [obj_row]
+        num_rows = len(tab_rows)
+        while True:
+            orow = tab_full[-1]
+            enter = -1
+            for j in allowed_cols:
+                if orow[j] < 0:
+                    enter = j
+                    break
+            if enter == -1:
+                return "optimal", tab_full[:-1], tab_full[-1][-1]
+            leave = -1
+            min_ratio = None
+            for i in range(num_rows):
+                a_ij = tab_full[i][enter]
+                if a_ij > 0:
+                    ratio = tab_full[i][-1] / a_ij
+                    if (
+                        leave == -1
+                        or ratio < min_ratio
+                        or (ratio == min_ratio and basis_list[i] < basis_list[leave])
+                    ):
+                        min_ratio = ratio
+                        leave = i
+            if leave == -1:
+                return "unbounded", tab_full[:-1], None
+            pivot(tab_full, basis_list, leave, enter)
+
+    if num_art > 0:
+        obj1 = [F(0)] * (total_vars + 1)
+        for i in neg_rows:
+            obj1[art_map[i]] = F(1)
+        for i in neg_rows:
+            r = tab[i]
+            for j, rval in enumerate(r):
+                if rval:
+                    obj1[j] -= rval
+        _, tab, val1 = run_simplex(tab, basis, obj1, list(range(total_vars)))
+        if val1 < 0:
+            return ("infeasible", None, None)
+        art_cols_set = set(art_map.values())
+        for i in range(m):
+            if basis[i] in art_cols_set:
+                piv_c = -1
+                for j in range(n + m):
+                    if tab[i][j] != 0:
+                        piv_c = j
+                        break
+                if piv_c != -1:
+                    pivot(tab, basis, i, piv_c)
+        keep_rows = [i for i in range(m) if basis[i] not in art_cols_set]
+        if len(keep_rows) < m:
+            tab = [tab[i] for i in keep_rows]
+            basis = [basis[i] for i in keep_rows]
+        tab = [row[: n + len(A_ub)] + [row[-1]] for row in tab]
+
+    orig_m = len(tab)
+    obj2 = [F(0)] * (n + len(A_ub) + 1)
+    for j in range(n):
+        obj2[j] = -F(c[j])
+    for i in range(orig_m):
+        bcol = basis[i]
+        coeff = obj2[bcol]
+        if coeff:
+            r = tab[i]
+            for j, rval in enumerate(r):
+                if rval:
+                    obj2[j] -= coeff * rval
+    status2, tab, val2 = run_simplex(tab, basis, obj2, list(range(n + len(A_ub))))
+    if status2 == "unbounded":
+        return ("unbounded", None, None)
+    x_opt = [F(0)] * n
+    for i in range(orig_m):
+        if basis[i] < n:
+            x_opt[basis[i]] = tab[i][-1]
+    return ("optimal", val2, tuple(x_opt))
+
+
+def solve_dd_box(lbs, ubs, extra_ineqs):
+    """
+    Exact Motzkin Double-Description vertex enumerator for
+      {x in Q^d : lbs[i] <= x_i <= ubs[i], a^T x <= b for (a,b) in extra_ineqs}.
+    Returns (verts, masks, all_ineqs) where all_ineqs lists (a, b) for each bit.
+    """
+    d = len(lbs)
+    all_ineqs = []
+    for i in range(d):
+        a_lo = tuple(F(-1) if j == i else F(0) for j in range(d))
+        a_hi = tuple(F(1) if j == i else F(0) for j in range(d))
+        all_ineqs.append((a_lo, -lbs[i]))
+        all_ineqs.append((a_hi, ubs[i]))
+    for a, b in extra_ineqs:
+        all_ineqs.append((tuple(F(x) for x in a), F(b)))
+
+    verts = []
+    masks = []
+    for bits in range(1 << d):
+        pt = []
+        mask = 0
+        for i in range(d):
+            if (bits >> i) & 1:
+                pt.append(F(ubs[i]))
+                mask |= 1 << (2 * i + 1)
+            else:
+                pt.append(F(lbs[i]))
+                mask |= 1 << (2 * i)
+        verts.append(tuple(pt))
+        masks.append(mask)
+
+    bit_idx = 2 * d
+    for a, b in extra_ineqs:
+        a = tuple(F(x) for x in a)
+        b = F(b)
+        vals = [sum(ai * xi for ai, xi in zip(a, v)) - b for v in verts]
+        neg = [i for i, val in enumerate(vals) if val < 0]
+        zero = [i for i, val in enumerate(vals) if val == 0]
+        pos = [i for i, val in enumerate(vals) if val > 0]
+        if not pos:
+            for i in zero:
+                masks[i] |= 1 << bit_idx
+            bit_idx += 1
+            continue
+        if not neg and not zero:
+            return [], [], all_ineqs
+        if not neg:
+            verts = [verts[i] for i in zero]
+            masks = [masks[i] | (1 << bit_idx) for i in zero]
+            bit_idx += 1
+            continue
+        new_verts = [verts[i] for i in neg] + [verts[i] for i in zero]
+        new_masks = [masks[i] for i in neg] + [masks[i] | (1 << bit_idx) for i in zero]
+        all_masks = masks
+        for i in neg:
+            mi = all_masks[i]
+            vi = verts[i]
+            di = vals[i]
+            for j in pos:
+                common = mi & all_masks[j]
+                if common.bit_count() < d - 1:
+                    continue
+                adj = True
+                for k_idx, mk in enumerate(all_masks):
+                    if k_idx != i and k_idx != j and (mk & common) == common:
+                        adj = False
+                        break
+                if adj:
+                    dj = vals[j]
+                    t = (-di) / (dj - di)
+                    new_pt = tuple(vi[r] + t * (verts[j][r] - vi[r]) for r in range(d))
+                    new_verts.append(new_pt)
+                    new_masks.append(common | (1 << bit_idx))
+        verts = new_verts
+        masks = new_masks
+        bit_idx += 1
+    return verts, masks, all_ineqs
+
+
+# ==============================================================================
+# 2. Exact Pulling Triangulation & Polynomial Simplex Integration
+# ==============================================================================
+def pulling_triangulate(verts, masks, num_ineqs, dim, pivot_idx=0):
+    """Exact pulling triangulation of a convex polytope of intrinsic dimension `dim`."""
+    if len(verts) <= dim or affine_rank(verts) < dim:
+        return []
+    if dim == 1:
+        assert len(verts) == 2
+        return [(verts[0], verts[1])]
+
+    v0 = verts[pivot_idx]
+    m0 = masks[pivot_idx]
+    all_tight = masks[0]
+    for m in masks[1:]:
+        all_tight &= m
+
+    simplices = []
+    seen_facets = set()
+    for bit in range(num_ineqs):
+        bit_mask = 1 << bit
+        if (all_tight & bit_mask) or (m0 & bit_mask):
+            continue
+        idxs = [i for i, m in enumerate(masks) if m & bit_mask]
+        if len(idxs) < dim:
+            continue
+        f_verts = [verts[i] for i in idxs]
+        if affine_rank(f_verts) != dim - 1:
+            continue
+        key = frozenset(idxs)
+        if key in seen_facets:
+            continue
+        seen_facets.add(key)
+        f_masks = [masks[i] for i in idxs]
+        sub_simps = pulling_triangulate(f_verts, f_masks, num_ineqs, dim - 1, pivot_idx=0)
+        for s in sub_simps:
+            simplices.append((v0,) + s)
+    return simplices
+
+
+def simplex_volume_exact(simp):
+    """Exact Fraction d-volume of a full-dimensional d-simplex in Q^d."""
+    d = len(simp) - 1
+    v0 = simp[0]
+    mat = [[simp[i][j] - v0[j] for j in range(d)] for i in range(1, d + 1)]
+    fact = 1
+    for i in range(2, d + 1):
+        fact *= i
+    return abs(det_exact(mat)) / F(fact)
+
+
+def polytope_volume_exact(lbs, ubs, extra_ineqs, check_invariance=False):
+    """Exact Fraction volume of {x in Q^d : lbs <= x <= ubs, extra_ineqs}."""
+    d = len(lbs)
+    verts, masks, all_ineqs = solve_dd_box(lbs, ubs, extra_ineqs)
+    if len(verts) <= d or affine_rank(verts) < d:
+        return F(0), verts, []
+    simps = pulling_triangulate(verts, masks, len(all_ineqs), d, pivot_idx=0)
+    vol = sum((simplex_volume_exact(s) for s in simps), F(0))
+    if check_invariance and len(verts) > 1:
+        simps2 = pulling_triangulate(verts, masks, len(all_ineqs), d, pivot_idx=len(verts) - 1)
+        vol2 = sum((simplex_volume_exact(s) for s in simps2), F(0))
+        assert vol == vol2, f"Triangulation invariance failed: {vol} != {vol2}"
+    return vol, verts, simps
+
+
+def integrate_linear_power_on_simplex(simp, a_vec, b_const, power):
+    """Exact integral of (a_vec . x + b_const)^power over a full-dimensional d-simplex."""
+    d = len(simp) - 1
+    vol = simplex_volume_exact(simp)
+    if vol == 0:
+        return F(0)
+    ys = [sum(a_vec[j] * v[j] for j in range(d)) + b_const for v in simp]
+    if power == 0:
+        return vol
+    if power == 1:
+        return vol * sum(ys, F(0)) / F(d + 1)
+    h = [F(0)] * (power + 1)
+    h[0] = F(1)
+    for y in ys:
+        for k in range(1, power + 1):
+            h[k] += y * h[k - 1]
+    num = 1
+    for i in range(2, power + 1):
+        num *= i
+    den = 1
+    for i in range(d + 1, d + power + 1):
+        den *= i
+    return vol * F(num, den) * h[power]
+
+
+# ==============================================================================
+# 3. Exact Criteria Evaluators (B1..B6, Type I, MAXLS^0 F/S/I/C8, M7 Upgrade)
+# ==============================================================================
+def eval_all_criteria(sigma, m, ell, k, eta0=F(0), ell_star=None, use_m7=False):
+    """
+    Evaluate all criteria LHS - 19/4 (or LHS - B(k) for MAXLS^0) at exact Fraction point.
+    gap < 0 means PAID; gap >= 0 means UNPAID (residual).
+    """
+    if ell_star is None:
+        ell_star = ell
+    x = sigma + m + ell
+    r = F(1) - k
+    target = F(19, 4)
+
+    a53 = (x - sigma) if sigma >= 1 + k else m
+
+    # Type I (Lemma 6.1): 2*(x - ell_star) + 2 < 19/4
+    g_TI = 2 * (x - ell_star) + 2 - target
+
+    # B1 (WP-TI): (2 - k) + 4*eta0 + 2*max(x - 1 + k, x - ell_star, ell_star, 1 - k) < 19/4
+    g_B1 = (2 - k) + 4 * eta0 + 2 * max(x - 1 + k, x - ell_star, ell_star, r) - target
+
+    # L2 bound: standard B12-1' vs M7 pointwise Tq^pt
+    l2_std = min(x, 4 * eta0 + r + max(x - 1, r, a53))
+    l2_m7 = min(x, 4 * eta0 + x - k)
+    l2 = l2_m7 if use_m7 else l2_std
+
+    # B2 (Physical I4 / physTI / P)
+    w_sup = max(x - ell_star, F(1), x - 1 + k)
+    g_B2 = 2 * w_sup + l2 - target
+
+    # B3 (Three-atom physical / C4 / G') with exact physical-arc smooth main-term guard
+    v_arc = max(F(3, 4) * x, x - (sigma + min(r, x - r)) / 2)
+    g_B3 = 2 * v_arc + l2 - target
+
+    # B4 (Short-product Fourier / C5 / VMI(4))
+    if use_m7:
+        g_B4 = (2 * x + 2 * r - 1 + 8 * eta0 - target) if x <= 2 - k else (3 * x - 1 - k + 8 * eta0 - target)
+    else:
+        g_B4 = x + 3 * r + 2 * max(x - 2 + k, F(0)) + 8 * eta0 - target
+
+    # B5a (Full circle L4)
+    g_B5a = 3 * x - target
+
+    # B6 (MAXLS^0): both shell-dependent delta_S(k) (CTM-18-hybrid:108) and uniform delta_S=1/4+8*eta0
+    B_shell = x + (F(7, 4) - k - 8 * eta0) + 4 * eta0 + max(F(0), r - x / 2)
+    B_unif = x + (F(7, 4) - 8 * eta0) * r + 4 * eta0 + max(F(0), r - x / 2)
+
+    L_F = x + max(x, 2 * r)
+    L_S = r + 2 * min(w_sup, v_arc)
+    L_I = r + 2 * max(x - ell_star, r) + min(k, ell_star)
+    L_C8 = r + 2 * v_arc
+
+    g_B6_F = L_F - B_shell
+    g_B6_S = L_S - B_shell
+    g_B6_I = L_I - B_shell
+    g_B6_C8 = L_C8 - B_shell
+
+    g_B6_unif = min(L_F - B_unif, L_S - B_unif, L_I - B_unif, L_C8 - B_unif)
+    g_B6_shell = min(g_B6_F, g_B6_S, g_B6_I, g_B6_C8)
+
+    g_phys = min(g_TI, g_B1, g_B2, g_B3, g_B4, g_B5a)
+    g_all = min(g_phys, g_B6_shell)
+
+    return {
+        "x": x, "a53": a53,
+        "TI": g_TI, "B1": g_B1, "B2": g_B2, "B3": g_B3, "B4": g_B4, "B5a": g_B5a,
+        "B6_F": g_B6_F, "B6_S": g_B6_S, "B6_I": g_B6_I, "B6_C8": g_B6_C8,
+        "B6_shell": g_B6_shell, "B6_unif": g_B6_unif,
+        "gap_phys": g_phys, "gap_all": g_all,
+    }
+
+
+# ==============================================================================
+# 4. Exact Piecewise-Linear Residual Cell Decompositions (3D fixed-k & 4D full)
+# ==============================================================================
+def x_low_exact(k, eta0=F(0), use_m7=False):
+    """Exact Fraction x_low(k, eta0) = max(x_B3, x_B4) for fixed k."""
+    if not use_m7:
+        x_b3_u = F(19, 10)
+        if k <= F(1, 14) + F(8, 7) * eta0:
+            x_b3_g = F(11, 6) + F(4, 3) * k - F(8, 3) * eta0
+        else:
+            x_b3_g = F(19, 10) + F(2, 5) * k - F(8, 5) * eta0
+        x_b3 = max(x_b3_u, x_b3_g)
+        if k <= F(1, 16) + 2 * eta0:
+            x_b4 = F(7, 4) + 3 * k - 8 * eta0
+        else:
+            x_b4 = (F(23) + 4 * k) / 12 - F(8, 3) * eta0
+        return max(x_b3, x_b4)
+    else:
+        x_b3 = max(F(19, 10), F(19, 10) + F(2, 5) * k - F(8, 5) * eta0)
+        if k <= F(1, 16) + 2 * eta0:
+            x_b4 = F(15, 8) + k - 4 * eta0
+        else:
+            x_b4 = (F(23) + 4 * k) / 12 - F(8, 3) * eta0
+        return max(x_b3, x_b4)
+
+
+def x_low_breakpoints(eta0=F(0), use_m7=False):
+    """Exact sorted list of all breakpoints of x_low(k, eta0) in [0, 1/4]."""
+    k_pts = {F(0), F(1, 4)}
+    if not use_m7:
+        raw_switches = [4 * eta0, F(1, 14) + F(8, 7) * eta0, F(1, 16) + 2 * eta0]
+        pieces = [
+            (F(0), F(19, 10)),
+            (F(4, 3), F(11, 6) - F(8, 3) * eta0),
+            (F(2, 5), F(19, 10) - F(8, 5) * eta0),
+            (F(3), F(7, 4) - 8 * eta0),
+            (F(1, 3), F(23, 12) - F(8, 3) * eta0),
+        ]
+    else:
+        raw_switches = [4 * eta0, F(1, 16) + 2 * eta0]
+        pieces = [
+            (F(0), F(19, 10)),
+            (F(2, 5), F(19, 10) - F(8, 5) * eta0),
+            (F(1), F(15, 8) - 4 * eta0),
+            (F(1, 3), F(23, 12) - F(8, 3) * eta0),
+        ]
+    for s in raw_switches:
+        if 0 < s < F(1, 4):
+            k_pts.add(s)
+    for (a1, b1), (a2, b2) in itertools.combinations(pieces, 2):
+        if a1 != a2:
+            kc = (b2 - b1) / (a1 - a2)
+            if 0 < kc < F(1, 4):
+                k_pts.add(kc)
+    return sorted(k_pts)
+
+
+def ell_thresh_exact(x, k, eta0=F(0), use_m7=False):
+    """Exact Fraction ell_thresh(x, k, eta0) from B2."""
+    if use_m7:
+        if k <= 4 * eta0:
+            return F(3, 2) * x - F(19, 8)
+        return F(3, 2) * x - k / 2 - F(19, 8) + 2 * eta0
+    if k <= 4 * eta0 or x <= 2 - 2 * k + 4 * eta0:
+        return F(3, 2) * x - F(19, 8)
+    elif x <= 2 - k:
+        return x - k - F(11, 8) + 2 * eta0
+    else:
+        return F(3, 2) * x - k / 2 - F(19, 8) + 2 * eta0
+
+
+def config_uv_params(cfg_type, k, eta=F(0), eta0=F(0), dv=F(1, 16), clamp_adap=True):
+    """Return (u_val, v_val, require_sig_ell_ge_u) for fixed shell k."""
+    if cfg_type == "V1_nonboundary":
+        return F(3, 2) - 2 * dv, F(1, 2) + 2 * dv, True
+    elif cfg_type == "UV2Y_static":
+        return F(11, 8) - eta, F(5, 8) + eta, False
+    elif cfg_type == "UV2Y_adaptive":
+        shift = max(F(0), k / 2 - 2 * eta0) if clamp_adap else (k / 2 - 2 * eta0)
+        return F(11, 8) + shift - eta, F(5, 8) - shift + eta, False
+    raise ValueError(f"Unknown cfg_type: {cfg_type}")
+
+
+def build_3d_residual_cells(cfg_type, k, eta=F(0), eta0=F(0), dv=F(1, 16),
+                            clamp_adap=True, use_m7=False):
+    """Build exact disjoint convex 3D cells in (sigma, m, ell) for fixed shell k."""
+    u_val, v_val, req_ge_u = config_uv_params(cfg_type, k, eta, eta0, dv, clamp_adap)
+    x_lo = x_low_exact(k, eta0, use_m7)
+
+    lbs = [F(0), F(0), F(0)]
+    ubs = [u_val, v_val, F(5, 8) if cfg_type == "V1_nonboundary" else F(2)]
+
+    base = [
+        ((F(1), F(1), F(1)), F(2)),
+        ((F(-1), F(-1), F(-1)), -x_lo),
+    ]
+    if req_ge_u:
+        base.append(((F(-1), F(0), F(-1)), -u_val))
+
+    x1 = 2 - 2 * k + 4 * eta0
+    x2 = 2 - k
+    cells = []
+
+    if use_m7 or k <= 4 * eta0:
+        if k <= 4 * eta0:
+            b2_ineq = ((F(-3), F(-3), F(-1)), F(-19, 4))
+            b2_tag = "R1"
+        else:
+            b2_ineq = ((F(-3), F(-3), F(-1)), F(-19, 4) - k + 4 * eta0)
+            b2_tag = "R3"
+        for tag, x_extra in [
+            ("lo", [((F(1), F(1), F(1)), x2)]),
+            ("hi", [((F(-1), F(-1), F(-1)), -x2)]),
+        ]:
+            cells.append({"name": f"{b2_tag}_{tag}", "lbs": lbs, "ubs": ubs,
+                          "ineqs": base + [b2_ineq] + x_extra})
+    else:
+        regimes = [
+            ("R1", [((F(1), F(1), F(1)), x1), ((F(-3), F(-3), F(-1)), F(-19, 4))]),
+            ("R2", [((F(-1), F(-1), F(-1)), -x1), ((F(1), F(1), F(1)), x2),
+                    ((F(-1), F(-1), F(0)), -k - F(11, 8) + 2 * eta0)]),
+            ("R3", [((F(-1), F(-1), F(-1)), -x2),
+                    ((F(-3), F(-3), F(-1)), F(-19, 4) - k + 4 * eta0)]),
+        ]
+        for rname, rextra in regimes:
+            cells.append({"name": rname, "lbs": lbs, "ubs": ubs, "ineqs": base + rextra})
+
+    outer_planes = [
+        ("sig=0", (F(-1), F(0), F(0)), F(0)),
+        ("sig=u", (F(1), F(0), F(0)), u_val),
+        ("m=0", (F(0), F(-1), F(0)), F(0)),
+        ("m=v", (F(0), F(1), F(0)), v_val),
+        ("ell=0", (F(0), F(0), F(-1)), F(0)),
+        ("x=2", (F(1), F(1), F(1)), F(2)),
+        ("x=x_lo", (F(-1), F(-1), F(-1)), -x_lo),
+        ("B2_R1", (F(-3), F(-3), F(-1)), F(-19, 4)),
+        ("B2_R2", (F(-1), F(-1), F(0)), -k - F(11, 8) + 2 * eta0),
+        ("B2_R3", (F(-3), F(-3), F(-1)), F(-19, 4) - k + 4 * eta0),
+    ]
+    if cfg_type == "V1_nonboundary":
+        outer_planes.append(("ell=5/8", (F(0), F(0), F(1)), F(5, 8)))
+    if req_ge_u:
+        outer_planes.append(("sig+ell=u", (F(-1), F(0), F(-1)), -u_val))
+
+    return cells, outer_planes, u_val, v_val, x_lo
+
+
+def extract_true_vertices_3d(cfg_type, k, cells, outer_planes, eta=F(0), eta0=F(0),
+                             dv=F(1, 16), clamp_adap=True, use_m7=False):
+    """Enumerate all cell vertices and filter exact true outer vertices of the 3D union."""
+    u_val, v_val, req_ge_u = config_uv_params(cfg_type, k, eta, eta0, dv, clamp_adap)
+    all_verts = set()
+    total_vol = F(0)
+    nonempty_cells = []
+
+    for c in cells:
+        vol, verts, simps = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"], check_invariance=True)
+        if verts:
+            all_verts.update(verts)
+            nonempty_cells.append((c, vol, verts, simps))
+            total_vol += vol
+
+    vlist = sorted(all_verts)
+    dim = affine_rank(vlist)
+
+    def is_in_residual(pt):
+        sig, m, ell = pt
+        if not (0 <= sig <= u_val and 0 <= m <= v_val and ell >= 0):
+            return False
+        if cfg_type == "V1_nonboundary" and ell > F(5, 8):
+            return False
+        if req_ge_u and sig + ell < u_val:
+            return False
+        if sig + m + ell > 2:
+            return False
+        return eval_all_criteria(sig, m, ell, k, eta0=eta0, use_m7=use_m7)["gap_all"] >= 0
+
+    # Collect genuine outer 2-facets (when dim==3) or 1-edges (when dim==2)
+    eps = F(1, 1000000)
+    outer_facet_verts = {pname: set() for pname, _, _ in outer_planes}
+    for c, vol, verts, _ in nonempty_cells:
+        cdim = affine_rank(verts)
+        if cdim < dim:
+            continue
+        for pname, nvec, rhs in outer_planes:
+            fverts = [v for v in verts if sum(nvec[j] * v[j] for j in range(3)) == rhs]
+            if len(fverts) < dim:
+                continue
+            if affine_rank(fverts) < dim - 1:
+                continue
+            # Check outward normal step from centroid leaves residual
+            cx = tuple(sum(v[j] for v in fverts) / len(fverts) for j in range(3))
+            out_pt = tuple(cx[j] + eps * nvec[j] for j in range(3))
+            if not is_in_residual(out_pt):
+                outer_facet_verts[pname].update(fverts)
+
+    true_verts = []
+    for v in vlist:
+        active_normals = []
+        active_names = []
+        for pname, nvec, rhs in outer_planes:
+            if v in outer_facet_verts[pname]:
+                active_normals.append(nvec)
+                active_names.append(pname)
+        if dim == 2:
+            # Flat x=2 polygon: x=2 normal plus 2 independent edge normals -> rank 3
+            active_normals.append((F(1), F(1), F(1)))
+            if "x=2" not in active_names:
+                active_names.append("x=2")
+        if vector_rank(active_normals) == 3:
+            true_verts.append((v, active_names))
+
+    for v, _ in true_verts:
+        assert is_in_residual(v), f"Vertex {v} not in residual!"
+
+    return {"dim": dim, "vol_3d": total_vol, "true_verts": true_verts, "all_cell_verts": vlist}
+
+
+def split_3d_volumes(cfg_type, k, cells, u_val, v_val, eta0=F(0), use_m7=False):
+    """Exact 3D sub-volumes (and 2D areas if flat at k=1/4, eta0=0)."""
+    def vol_with(extra):
+        tot = F(0)
+        for c in cells:
+            v, _, _ = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"] + extra)
+            tot += v
+        return tot
+
+    ineq_a = [((F(-1), F(0), F(0)), -(1 + k))]
+    ineq_b = [((F(1), F(0), F(0)), 1 + k)]
+    ineq_m_ge_l = [((F(0), F(-1), F(1)), F(0))]
+    ineq_l_ge_m = [((F(0), F(1), F(-1)), F(0))]
+    ineq_old = [((F(-1), F(0), F(-1)), -u_val)]
+    ineq_new = [((F(1), F(0), F(1)), u_val)]
+
+    v_tot = vol_with([])
+    v_a = vol_with(ineq_a)
+    v_b = vol_with(ineq_b)
+    v_b_ml = vol_with(ineq_b + ineq_m_ge_l)
+    v_b_lm = vol_with(ineq_b + ineq_l_ge_m)
+    v_old = vol_with(ineq_old)
+    v_new = vol_with(ineq_new)
+    v_a_new = vol_with(ineq_a + ineq_new)
+    v_b_new = vol_with(ineq_b + ineq_new)
+
+    assert v_a + v_b == v_tot
+    assert v_b_ml + v_b_lm == v_b
+    assert v_old + v_new == v_tot
+    assert v_a_new + v_b_new == v_new
+
+    flat_2d = None
+    if v_tot == 0 and x_low_exact(k, eta0, use_m7) == 2:
+        t2 = ell_thresh_exact(F(2), k, eta0, use_m7)
+        lbs2 = [F(0), F(0)]
+        ubs2 = [v_val, t2]
+        base2 = [((F(-1), F(-1)), -(2 - u_val)), ((F(1), F(1)), F(2))]
+        a2_tot, _, _ = polytope_volume_exact(lbs2, ubs2, base2)
+        a2_a, _, _ = polytope_volume_exact(lbs2, ubs2, base2 + [((F(1), F(1)), 1 - k)])
+        a2_b, _, _ = polytope_volume_exact(lbs2, ubs2, base2 + [((F(-1), F(-1)), -(1 - k))])
+        a2_b_ml, _, _ = polytope_volume_exact(lbs2, ubs2, base2 + [((F(-1), F(-1)), -(1 - k)), ((F(-1), F(1)), F(0))])
+        a2_b_lm, _, _ = polytope_volume_exact(lbs2, ubs2, base2 + [((F(-1), F(-1)), -(1 - k)), ((F(1), F(-1)), F(0))])
+        assert a2_a + a2_b == a2_tot
+        assert a2_b_ml + a2_b_lm == a2_b
+        flat_2d = {"tot": a2_tot, "a": a2_a, "b": a2_b, "b_ml": a2_b_ml, "b_lm": a2_b_lm}
+
+    return {
+        "tot": v_tot, "a": v_a, "b": v_b, "b_ml": v_b_ml, "b_lm": v_b_lm,
+        "old": v_old, "new": v_new, "a_new": v_a_new, "b_new": v_b_new,
+        "flat_2d": flat_2d,
+    }
+
+
+def build_4d_residual_cells(cfg_type, eta=F(0), eta0=F(0), dv=F(1, 16),
+                            clamp_adap=True, use_m7=False):
+    """Build exact disjoint convex 4D cells in (sigma, m, ell, k) covering k in [0, 1/4]."""
+    k_sorted = x_low_breakpoints(eta0, use_m7)
+    cells = []
+    for idx in range(len(k_sorted) - 1):
+        k0, k1 = k_sorted[idx], k_sorted[idx + 1]
+        kmid = (k0 + k1) / 2
+        x0 = x_low_exact(k0, eta0, use_m7)
+        x1 = x_low_exact(k1, eta0, use_m7)
+        xm = x_low_exact(kmid, eta0, use_m7)
+        assert xm == (x0 + x1) / 2, f"Non-linear x_low on [{k0},{k1}]"
+        slope_x = (x1 - x0) / (k1 - k0)
+        inter_x = x0 - slope_x * k0
+
+        u0, v0, req_ge_u = config_uv_params(cfg_type, k0, eta, eta0, dv, clamp_adap)
+        u1, v1, _ = config_uv_params(cfg_type, k1, eta, eta0, dv, clamp_adap)
+        um, vm, _ = config_uv_params(cfg_type, kmid, eta, eta0, dv, clamp_adap)
+        assert um == (u0 + u1) / 2 and vm == (v0 + v1) / 2
+        slope_u = (u1 - u0) / (k1 - k0)
+        inter_u = u0 - slope_u * k0
+        slope_v = (v1 - v0) / (k1 - k0)
+        inter_v = v0 - slope_v * k0
+
+        lbs = [F(0), F(0), F(0), k0]
+        ubs = [max(u0, u1), max(v0, v1), F(5, 8) if cfg_type == "V1_nonboundary" else F(2), k1]
+
+        base = [
+            ((F(1), F(0), F(0), -slope_u), inter_u),
+            ((F(0), F(1), F(0), -slope_v), inter_v),
+            ((F(1), F(1), F(1), F(0)), F(2)),
+            ((F(-1), F(-1), F(-1), slope_x), -inter_x),
+        ]
+        if req_ge_u:
+            base.append(((F(-1), F(0), F(-1), slope_u), -inter_u))
+
+        if use_m7 or k1 <= 4 * eta0:
+            if k1 <= 4 * eta0:
+                b2_ineq = ((F(-3), F(-3), F(-1), F(0)), F(-19, 4))
+                tag = "R1"
+            else:
+                b2_ineq = ((F(-3), F(-3), F(-1), F(1)), F(-19, 4) + 4 * eta0)
+                tag = "R3"
+            for s_tag, x_ext in [
+                ("lo", [((F(1), F(1), F(1), F(1)), F(2))]),
+                ("hi", [((F(-1), F(-1), F(-1), F(-1)), F(-2))]),
+            ]:
+                cells.append({
+                    "name": f"k[{k0},{k1}]_{tag}_{s_tag}",
+                    "lbs": lbs, "ubs": ubs, "ineqs": base + [b2_ineq] + x_ext,
+                    "k0": k0, "k1": k1, "slope_u": slope_u, "inter_u": inter_u,
+                    "slope_v": slope_v, "inter_v": inter_v, "b2_mode": tag,
+                })
+        else:
+            regimes = [
+                ("R1", [((F(1), F(1), F(1), F(2)), 2 + 4 * eta0),
+                        ((F(-3), F(-3), F(-1), F(0)), F(-19, 4))]),
+                ("R2", [((F(-1), F(-1), F(-1), F(-2)), -(2 + 4 * eta0)),
+                        ((F(1), F(1), F(1), F(1)), F(2)),
+                        ((F(-1), F(-1), F(0), F(1)), F(-11, 8) + 2 * eta0)]),
+                ("R3", [((F(-1), F(-1), F(-1), F(-1)), F(-2)),
+                        ((F(-3), F(-3), F(-1), F(1)), F(-19, 4) + 4 * eta0)]),
+            ]
+            for rname, rextra in regimes:
+                cells.append({
+                    "name": f"k[{k0},{k1}]_{rname}",
+                    "lbs": lbs, "ubs": ubs, "ineqs": base + rextra,
+                    "k0": k0, "k1": k1, "slope_u": slope_u, "inter_u": inter_u,
+                    "slope_v": slope_v, "inter_v": inter_v, "b2_mode": rname,
+                })
+    return cells
+
+
+def filter_true_vertices_4d(cfg_type, cells, cell_verts_list, eta, eta0, dv, clamp_adap, use_m7):
+    """
+    Exact outer-3-facet filtering of true 4D extreme vertices of the residual union!
+    A candidate point is a true 4D vertex iff the normals of genuine outer 3-facets
+    (dimension 3, outward normal leaves the residual union) incident to it span Q^4.
+    """
+    outer = [
+        ("k=0", (F(0), F(0), F(0), F(-1)), F(0)),
+        ("k=1/4", (F(0), F(0), F(0), F(1)), F(1, 4)),
+        ("sig=0", (F(-1), F(0), F(0), F(0)), F(0)),
+        ("m=0", (F(0), F(-1), F(0), F(0)), F(0)),
+        ("ell=0", (F(0), F(0), F(-1), F(0)), F(0)),
+        ("x=2", (F(1), F(1), F(1), F(0)), F(2)),
+        ("x=19/10", (F(-1), F(-1), F(-1), F(0)), F(-19, 10)),
+        ("B3_lo", (F(-1), F(-1), F(-1), F(4, 3)), F(-11, 6) + F(8, 3) * eta0),
+        ("B3_hi", (F(-1), F(-1), F(-1), F(2, 5)), F(-19, 10) + F(8, 5) * eta0),
+        ("B4_lo", (F(-1), F(-1), F(-1), F(3)), F(-7, 4) + 8 * eta0),
+        ("B4_hi", (F(-1), F(-1), F(-1), F(1, 3)), F(-23, 12) + F(8, 3) * eta0),
+        ("B2_R1", (F(-3), F(-3), F(-1), F(0)), F(-19, 4)),
+        ("B2_R2", (F(-1), F(-1), F(0), F(1)), F(-11, 8) + 2 * eta0),
+        ("B2_R3", (F(-3), F(-3), F(-1), F(1)), F(-19, 4) + 4 * eta0),
+    ]
+    if use_m7:
+        outer.append(("B4_m7_lo", (F(-1), F(-1), F(-1), F(1)), F(-15, 8) + 4 * eta0))
+    if cfg_type == "V1_nonboundary":
+        u = F(3, 2) - 2 * dv
+        v = F(1, 2) + 2 * dv
+        outer.extend([
+            ("sig=u", (F(1), F(0), F(0), F(0)), u),
+            ("m=v", (F(0), F(1), F(0), F(0)), v),
+            ("ell=5/8", (F(0), F(0), F(1), F(0)), F(5, 8)),
+            ("sig+ell=u", (F(-1), F(0), F(-1), F(0)), -u),
+        ])
+    elif cfg_type == "UV2Y_static":
+        u = F(11, 8) - eta
+        v = F(5, 8) + eta
+        outer.extend([
+            ("sig=u", (F(1), F(0), F(0), F(0)), u),
+            ("m=v", (F(0), F(1), F(0), F(0)), v),
+        ])
+    elif cfg_type == "UV2Y_adaptive":
+        if clamp_adap and eta0 > 0:
+            outer.extend([
+                ("sig=u_lo", (F(1), F(0), F(0), F(0)), F(11, 8) - eta),
+                ("m=v_lo", (F(0), F(1), F(0), F(0)), F(5, 8) + eta),
+            ])
+        outer.extend([
+            ("sig=u_hi", (F(1), F(0), F(0), F(-1, 2)), F(11, 8) - 2 * eta0 - eta),
+            ("m=v_hi", (F(0), F(1), F(0), F(1, 2)), F(5, 8) + 2 * eta0 + eta),
+        ])
+
+    def in_res_4d(pt):
+        sig, m, ell, k = pt
+        if not (0 <= k <= F(1, 4)):
+            return False
+        u_k, v_k, req_ge_u = config_uv_params(cfg_type, k, eta, eta0, dv, clamp_adap)
+        if not (0 <= sig <= u_k and 0 <= m <= v_k and ell >= 0):
+            return False
+        if cfg_type == "V1_nonboundary" and ell > F(5, 8):
+            return False
+        if req_ge_u and sig + ell < u_k:
+            return False
+        if sig + m + ell > 2:
+            return False
+        return eval_all_criteria(sig, m, ell, k, eta0=eta0, use_m7=use_m7)["gap_all"] >= 0
+
+    eps = F(1, 1000000)
+    outer_facet_verts = {pname: set() for pname, _, _ in outer}
+    all_verts = set()
+    for verts in cell_verts_list:
+        if len(verts) < 5 or affine_rank(verts) < 4:
+            continue
+        all_verts.update(verts)
+        for pname, nvec, rhs in outer:
+            fverts = [v for v in verts if sum(nvec[j] * v[j] for j in range(4)) == rhs]
+            if len(fverts) < 4 or affine_rank(fverts) < 3:
+                continue
+            cx = tuple(sum(v[j] for v in fverts) / len(fverts) for j in range(4))
+            out_pt = tuple(cx[j] + eps * nvec[j] for j in range(4))
+            if not in_res_4d(out_pt):
+                outer_facet_verts[pname].update(fverts)
+
+    true_verts = []
+    for pt in sorted(all_verts):
+        active_n = []
+        active_nm = []
+        for pname, nvec, _ in outer:
+            if pt in outer_facet_verts[pname]:
+                active_n.append(nvec)
+                active_nm.append(pname)
+        if vector_rank(active_n) == 4:
+            true_verts.append((pt, active_nm))
+    return true_verts
+
+
+def compute_4d_summary(cfg_type, eta=F(0), eta0=F(0), dv=F(1, 16),
+                       clamp_adap=True, use_m7=False):
+    """Exact 4D volumes, sub-regions, legal volume, vertex assertions, and true 4D vertices."""
+    cells = build_4d_residual_cells(cfg_type, eta, eta0, dv, clamp_adap, use_m7)
+
+    def vol_with(extra_fn):
+        tot = F(0)
+        for c in cells:
+            v, _, _ = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"] + extra_fn(c))
+            tot += v
+        return tot
+
+    v_tot = F(0)
+    cell_verts_list = []
+    for c in cells:
+        v, verts, _ = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"])
+        v_tot += v
+        cell_verts_list.append(verts)
+        for pt in verts:
+            sig, m, ell, k = pt
+            ev = eval_all_criteria(sig, m, ell, k, eta0=eta0, use_m7=use_m7)
+            assert ev["gap_all"] >= 0, f"Vertex {pt} paid! {ev}"
+            assert ev["a53"] <= 1 - k, f"(N1) violated at {pt}"
+            assert ell <= 1 - k, f"(N2) violated at {pt}"
+            assert sig > abs(ev["x"] / 2 - (1 - k)), f"B3 smooth guard violated at {pt}"
+
+    v_a = vol_with(lambda c: [((F(-1), F(0), F(0), F(1)), F(-1))])
+    v_b = vol_with(lambda c: [((F(1), F(0), F(0), F(-1)), F(1))])
+    v_b_ml = vol_with(lambda c: [((F(1), F(0), F(0), F(-1)), F(1)), ((F(0), F(-1), F(1), F(0)), F(0))])
+    v_b_lm = vol_with(lambda c: [((F(1), F(0), F(0), F(-1)), F(1)), ((F(0), F(1), F(-1), F(0)), F(0))])
+    v_old = vol_with(lambda c: [((F(-1), F(0), F(-1), c["slope_u"]), -c["inter_u"])])
+    v_new = vol_with(lambda c: [((F(1), F(0), F(1), -c["slope_u"]), c["inter_u"])])
+    v_a_new = vol_with(lambda c: [((F(-1), F(0), F(0), F(1)), F(-1)),
+                                  ((F(1), F(0), F(1), -c["slope_u"]), c["inter_u"])])
+    v_b_new = vol_with(lambda c: [((F(1), F(0), F(0), F(-1)), F(1)),
+                                  ((F(1), F(0), F(1), -c["slope_u"]), c["inter_u"])])
+
+    assert v_a + v_b == v_tot
+    assert v_b_ml + v_b_lm == v_b
+    assert v_old + v_new == v_tot
+    assert v_a_new + v_b_new == v_new
+
+    legal_vol = F(0)
+    k_breaks = sorted({F(0), F(1, 4)} | ({4 * eta0} if (cfg_type == "UV2Y_adaptive" and clamp_adap and 0 < 4 * eta0 < F(1, 4)) else set()))
+    for i in range(len(k_breaks) - 1):
+        k0, k1 = k_breaks[i], k_breaks[i + 1]
+        u0, v0, req_ge_u = config_uv_params(cfg_type, k0, eta, eta0, dv, clamp_adap)
+        u1, v1, _ = config_uv_params(cfg_type, k1, eta, eta0, dv, clamp_adap)
+        su = (u1 - u0) / (k1 - k0)
+        iu = u0 - su * k0
+        sv = (v1 - v0) / (k1 - k0)
+        iv = v0 - sv * k0
+        lbs = [F(0), F(0), F(0), k0]
+        ubs = [max(u0, u1), max(v0, v1), F(5, 8) if cfg_type == "V1_nonboundary" else F(2), k1]
+        ineqs = [
+            ((F(1), F(0), F(0), -su), iu),
+            ((F(0), F(1), F(0), -sv), iv),
+            ((F(1), F(1), F(1), F(0)), F(2)),
+        ]
+        if req_ge_u:
+            ineqs.append(((F(-1), F(0), F(-1), su), -iu))
+        lv, _, _ = polytope_volume_exact(lbs, ubs, ineqs)
+        legal_vol += lv
+
+    true_verts = filter_true_vertices_4d(cfg_type, cells, cell_verts_list, eta, eta0, dv, clamp_adap, use_m7)
+
+    return {
+        "tot": v_tot, "a": v_a, "b": v_b, "b_ml": v_b_ml, "b_lm": v_b_lm,
+        "old": v_old, "new": v_new, "a_new": v_a_new, "b_new": v_b_new,
+        "legal_vol": legal_vol, "true_verts": true_verts, "cells": cells,
+    }
+
+
+# ==============================================================================
+# 5. Exact V=1 Boundary 3D Polytope (sigma + ell = u, coords (ell, m, k))
+# ==============================================================================
+def compute_v1_boundary(dv, eta0=F(0), use_b3_b4=True, use_m7=False):
+    """Exact 3D volume (in (ell, m, k)) and per-shell 2D areas of V=1 BoundaryBlock."""
+    u = F(3, 2) - 2 * dv
+    m_max = F(1, 2) + 2 * dv
+    legal_3d = F(1, 4) * F(5, 8) * m_max
+
+    k_sorted = x_low_breakpoints(eta0, use_m7) if use_b3_b4 else sorted({F(0), F(1, 4)} | ({4 * eta0} if 0 < 4 * eta0 < F(1, 4) else set()))
+    tot_vol = F(0)
+    for i in range(len(k_sorted) - 1):
+        k0, k1 = k_sorted[i], k_sorted[i + 1]
+        x0 = x_low_exact(k0, eta0, use_m7) if use_b3_b4 else F(19, 10)
+        x1 = x_low_exact(k1, eta0, use_m7) if use_b3_b4 else F(19, 10)
+        sx = (x1 - x0) / (k1 - k0)
+        ix = x0 - sx * k0
+        lbs = [F(0), F(0), k0]
+        ubs = [F(5, 8), m_max, k1]
+        base = [((F(0), F(-1), sx), u - ix)]
+        if use_m7 or k1 <= 4 * eta0:
+            b2 = [((F(1), F(-3, 2), F(0)), F(3, 2) * u - F(19, 8))] if k1 <= 4 * eta0 else [((F(1), F(-3, 2), F(1, 2)), F(3, 2) * u - F(19, 8) + 2 * eta0)]
+            v, _, _ = polytope_volume_exact(lbs, ubs, base + b2)
+            tot_vol += v
+        else:
+            regimes = [
+                [((F(0), F(1), F(2)), 2 + 4 * eta0 - u), ((F(1), F(-3, 2), F(0)), F(3, 2) * u - F(19, 8))],
+                [((F(0), F(-1), F(-2)), u - 2 - 4 * eta0), ((F(0), F(1), F(1)), 2 - u), ((F(1), F(-1), F(1)), u - F(11, 8) + 2 * eta0)],
+                [((F(0), F(-1), F(-1)), u - 2), ((F(1), F(-3, 2), F(1, 2)), F(3, 2) * u - F(19, 8) + 2 * eta0)],
+            ]
+            for reg in regimes:
+                v, _, _ = polytope_volume_exact(lbs, ubs, base + reg)
+                tot_vol += v
+
+    return {"vol_3d": tot_vol, "legal_3d": legal_3d}
+
+
+# ==============================================================================
+# 6. Exact Worst-Case Gap LP & Exact Volume-Weighted Mean Gap Depth
+# ==============================================================================
+def exact_max_gap_3d(k, cells, eta0=F(0), sub_ineqs=None, use_m7=False):
+    """Exact max of Delta_gap = min_{i=1..6}(LHS_i - 19/4) at fixed k via exact rational LP."""
+    if sub_ineqs is None:
+        sub_ineqs = []
+    r = 1 - k
+    best_val = None
+    best_pt = None
+
+    for c in cells:
+        _, verts, _ = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"] + sub_ineqs)
+        if not verts:
+            continue
+        mid = tuple(sum(v[j] for v in verts) / len(verts) for j in range(3))
+        x_mid = mid[0] + mid[1] + mid[2]
+        if use_m7:
+            l2_c, l2_0 = ((F(1), F(1), F(1)), F(0)) if k <= 4 * eta0 else ((F(1), F(1), F(1)), -k + 4 * eta0)
+        else:
+            if k <= 4 * eta0 or x_mid <= 2 - 2 * k + 4 * eta0:
+                l2_c, l2_0 = (F(1), F(1), F(1)), F(0)
+            elif x_mid <= 2 - k:
+                l2_c, l2_0 = (F(0), F(0), F(0)), 2 * r + 4 * eta0
+            else:
+                l2_c, l2_0 = (F(1), F(1), F(1)), -k + 4 * eta0
+
+        g2_a = (2 + l2_c[0], 2 + l2_c[1], l2_c[2])
+        g2_0 = l2_0 - F(19, 4)
+        g3_a = (F(3, 2) + l2_c[0], F(3, 2) + l2_c[1], F(3, 2) + l2_c[2])
+        g3_0 = l2_0 - F(19, 4)
+        if x_mid <= 2 - k:
+            g4_a = (F(2), F(2), F(2)) if use_m7 else (F(1), F(1), F(1))
+            g4_0 = (2 * r - 1 if use_m7 else 3 * r) + 8 * eta0 - F(19, 4)
+        else:
+            g4_a = (F(3), F(3), F(3))
+            g4_0 = -1 - k + 8 * eta0 - F(19, 4)
+
+        A_ub, b_ub = [], []
+        for j in range(3):
+            row_hi = [F(0), F(0), F(0), F(0)]
+            row_hi[j] = F(1)
+            A_ub.append(row_hi)
+            b_ub.append(c["ubs"][j])
+            if c["lbs"][j] > 0:
+                row_lo = [F(0), F(0), F(0), F(0)]
+                row_lo[j] = F(-1)
+                A_ub.append(row_lo)
+                b_ub.append(-c["lbs"][j])
+        for a, b in c["ineqs"] + sub_ineqs:
+            A_ub.append([a[0], a[1], a[2], F(0)])
+            b_ub.append(b)
+        for ga, g0 in [(g2_a, g2_0), (g3_a, g3_0), (g4_a, g4_0)]:
+            A_ub.append([-ga[0], -ga[1], -ga[2], F(1)])
+            b_ub.append(g0)
+
+        status, val, xopt = solve_lp_exact([F(0), F(0), F(0), F(1)], A_ub, b_ub)
+        assert status == "optimal"
+        pt = (xopt[0], xopt[1], xopt[2])
+        ev = eval_all_criteria(pt[0], pt[1], pt[2], k, eta0=eta0, use_m7=use_m7)
+        assert ev["gap_all"] == val
+        if best_val is None or val > best_val:
+            best_val = val
+            best_pt = pt
+
+    if best_pt is None:
+        return None, None, None
+    return best_val, best_pt, eval_all_criteria(best_pt[0], best_pt[1], best_pt[2], k, eta0=eta0, use_m7=use_m7)
+
+
+def compute_exact_mean_gap_4d(cells_4d, eta0=F(0)):
+    """
+    Exact rational volume-weighted mean gap depth over the 4D polytope (total, 5.3(a), 5.3(b))
+    by splitting each cell into regions where B2, B3, or B4 is the minimum!
+    """
+    int_tot = F(0)
+    vol_tot = F(0)
+    int_a = F(0)
+    vol_a = F(0)
+    int_b = F(0)
+    vol_b = F(0)
+
+    for c in cells_4d:
+        # Affine forms of g2, g3, g4 on cell c (4D: sigma, m, ell, k)
+        if c["b2_mode"] == "R1":
+            l2_a, l2_0 = (F(1), F(1), F(1), F(0)), F(0)
+        elif c["b2_mode"] == "R2":
+            l2_a, l2_0 = (F(0), F(0), F(0), F(-2)), F(2) + 4 * eta0
+        else:
+            l2_a, l2_0 = (F(1), F(1), F(1), F(-1)), 4 * eta0
+
+        g2_a = (2 + l2_a[0], 2 + l2_a[1], l2_a[2], l2_a[3])
+        g2_0 = l2_0 - F(19, 4)
+        g3_a = (F(3, 2) + l2_a[0], F(3, 2) + l2_a[1], F(3, 2) + l2_a[2], l2_a[3])
+        g3_0 = l2_0 - F(19, 4)
+
+        # Split cell along x <= 2-k vs x >= 2-k if needed (already true for R1/R2 vs R3)
+        if c["b2_mode"] in ("R1", "R2"):
+            g4_a = (F(1), F(1), F(1), F(-3))
+            g4_0 = F(3) + 8 * eta0 - F(19, 4)
+        else:
+            g4_a = (F(3), F(3), F(3), F(-1))
+            g4_0 = F(-1) + 8 * eta0 - F(19, 4)
+
+        gs = [(g2_a, g2_0), (g3_a, g3_0), (g4_a, g4_0)]
+
+        # Disjoint winner cells: winner i means g_i <= g_j for all j != i
+        for win_idx in range(3):
+            ga, g0 = gs[win_idx]
+            win_ineqs = []
+            for j in range(3):
+                if j == win_idx:
+                    continue
+                gb, gb0 = gs[j]
+                # ga.p + g0 <= gb.p + gb0  <=>  (ga - gb).p <= gb0 - g0
+                win_ineqs.append((tuple(ga[d] - gb[d] for d in range(4)), gb0 - g0))
+
+            for is_a, ab_ineq in [
+                (True, ((F(-1), F(0), F(0), F(1)), F(-1))),
+                (False, ((F(1), F(0), F(0), F(-1)), F(1))),
+            ]:
+                v, _, simps = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"] + win_ineqs + [ab_ineq])
+                if not simps:
+                    continue
+                ival = sum((integrate_linear_power_on_simplex(s, ga, g0, 1) for s in simps), F(0))
+                vol_tot += v
+                int_tot += ival
+                if is_a:
+                    vol_a += v
+                    int_a += ival
+                else:
+                    vol_b += v
+                    int_b += ival
+
+    return {
+        "vol_tot": vol_tot, "mean_tot": int_tot / vol_tot,
+        "mean_a": int_a / vol_a, "mean_b": int_b / vol_b,
+    }
+
+
+# ==============================================================================
+# 7. Exact Rational Dominance Check & HB(1)/HB(2) Polynomial Integration
+# ==============================================================================
+def verify_dominance_exact(cells_4d, eta0=F(0), use_m7=False):
+    """Exact proof that TI, B1, B5a, B6 (F/S/I/C8 with shell delta_S(k)) >= 0 on residual."""
+    mins = {k: None for k in ["TI", "B1", "B5a", "B6_F", "B6_S_w", "B6_S_v", "B6_I", "B6_C8"]}
+    for c in cells_4d:
+        for ext in [
+            [((F(0), F(0), F(1), F(-1)), F(0)), ((F(1), F(1), F(1), F(2)), F(2))],
+            [((F(0), F(0), F(1), F(-1)), F(0)), ((F(-1), F(-1), F(-1), F(-2)), F(-2))],
+            [((F(0), F(0), F(-1), F(1)), F(0)), ((F(1), F(1), F(1), F(2)), F(2))],
+            [((F(0), F(0), F(-1), F(1)), F(0)), ((F(-1), F(-1), F(-1), F(-2)), F(-2))],
+        ]:
+            _, sverts, _ = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"] + ext)
+            for v in sverts:
+                ev = eval_all_criteria(v[0], v[1], v[2], v[3], eta0=eta0, use_m7=use_m7)
+                assert ev["B6_shell"] >= 0 and ev["B1"] >= 0 and ev["TI"] >= 0 and ev["B5a"] >= 0
+                for key in ["TI", "B1", "B5a", "B6_F", "B6_I", "B6_C8"]:
+                    if mins[key] is None or ev[key] < mins[key]:
+                        mins[key] = ev[key]
+                sig, m, ell, k = v
+                x = sig + m + ell
+                r = 1 - k
+                B_sh = x + (F(7, 4) - k - 8 * eta0) + 4 * eta0 + max(F(0), r - x / 2)
+                for key, val in [
+                    ("B6_S_w", r + 2 * max(x - ell, F(1), x - 1 + k) - B_sh),
+                    ("B6_S_v", r + F(3, 2) * x - B_sh),
+                ]:
+                    if mins[key] is None or val < mins[key]:
+                        mins[key] = val
+    for key, val in mins.items():
+        assert val >= 0, f"Dominance failed for {key}: {val}"
+    return mins
+
+
+def compute_hb_split_exact_4d(cells_4d, eta0=F(0), use_m7=False):
+    """Exact rational 5D HB(1) and 7D HB(2) local splitting volumes & extra-saved volumes."""
+    hb1_tot = hb1_saved = hb1_saved_a = hb1_saved_b = F(0)
+    hb2_tot = hb2_saved = hb2_saved_a = hb2_saved_b = F(0)
+    max_n1_margin = F(-10)
+    max_n1_pt = None
+
+    for c in cells_4d:
+        sz, iz = c["slope_v"] / 2, c["inter_v"] / 2
+        if c["b2_mode"] == "R1":
+            lt_a, lt_0 = (F(3, 2), F(3, 2), F(3, 2), F(0)), F(-19, 8)
+        elif c["b2_mode"] == "R2":
+            lt_a, lt_0 = (F(1), F(1), F(1), F(-1)), F(-11, 8) + 2 * eta0
+        else:
+            lt_a, lt_0 = (F(3, 2), F(3, 2), F(3, 2), F(-1, 2)), F(-19, 8) + 2 * eta0
+
+        mz_a, mz_0 = (F(0), F(1), F(0), -sz), -iz
+        mlt_a = (-lt_a[0], F(1) - lt_a[1], -lt_a[2], -lt_a[3])
+        mlt_0 = -lt_0
+
+        for z_pos, z_ineq in [
+            (False, ((F(0), F(1), F(0), -sz), iz)),
+            (True, ((F(0), F(-1), F(0), sz), -iz)),
+        ]:
+            for lt_pos, lt_ineq in [
+                (False, (mlt_a, -mlt_0)),
+                (True, (tuple(-x for x in mlt_a), mlt_0)),
+            ]:
+                for is_a, ab_ineq in [
+                    (True, ((F(-1), F(0), F(0), F(1)), F(-1))),
+                    (False, ((F(1), F(0), F(0), F(-1)), F(1))),
+                ]:
+                    _, verts, simps = polytope_volume_exact(
+                        c["lbs"], c["ubs"], c["ineqs"] + [z_ineq, lt_ineq, ab_ineq]
+                    )
+                    for v in verts:
+                        sig, m, ell, k = v
+                        lt_val = ell_thresh_exact(sig + m + ell, k, eta0, use_m7)
+                        z_val = sz * k + iz
+                        assert lt_val > z_val and 2 * lt_val > 2 * z_val
+                        margin = m - lt_val
+                        if margin > max_n1_margin:
+                            max_n1_margin, max_n1_pt = margin, v
+                    for s in simps:
+                        i_m1 = integrate_linear_power_on_simplex(s, (F(0), F(1), F(0), F(0)), F(0), 1)
+                        i_m3 = integrate_linear_power_on_simplex(s, (F(0), F(1), F(0), F(0)), F(0), 3)
+                        i_mz1 = integrate_linear_power_on_simplex(s, mz_a, mz_0, 1) if z_pos else F(0)
+                        i_mz3 = integrate_linear_power_on_simplex(s, mz_a, mz_0, 3) if z_pos else F(0)
+                        hb1_tot += i_m1 - i_mz1
+                        hb2_tot += (i_m3 - 2 * i_mz3) / 6
+                        if lt_pos:
+                            i_sav1 = integrate_linear_power_on_simplex(s, mlt_a, mlt_0, 1)
+                            i_sav3 = integrate_linear_power_on_simplex(s, mlt_a, mlt_0, 3) / 3
+                            hb1_saved += i_sav1
+                            hb2_saved += i_sav3
+                            if is_a:
+                                hb1_saved_a += i_sav1
+                                hb2_saved_a += i_sav3
+                            else:
+                                hb1_saved_b += i_sav1
+                                hb2_saved_b += i_sav3
+
+    return {
+        "hb1_tot": hb1_tot, "hb1_saved": hb1_saved, "hb1_saved_a": hb1_saved_a, "hb1_saved_b": hb1_saved_b,
+        "hb2_tot": hb2_tot, "hb2_saved": hb2_saved, "hb2_saved_a": hb2_saved_a, "hb2_saved_b": hb2_saved_b,
+        "max_n1_margin": max_n1_margin, "max_n1_pt": max_n1_pt,
+    }
+
+
+def compute_hb_split_exact_3d(k, cells_3d, v_val, eta0=F(0), use_m7=False):
+    """Exact rational HB(1) (4D) & HB(2) (6D) fiber integration at fixed shell k."""
+    z_val = v_val / 2
+    hb1_tot = hb1_saved = hb2_tot = hb2_saved = F(0)
+    max_margin = F(-10)
+
+    for c in cells_3d:
+        _, verts0, _ = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"])
+        if not verts0:
+            continue
+        mid = tuple(sum(v[j] for v in verts0) / len(verts0) for j in range(3))
+        x_mid = mid[0] + mid[1] + mid[2]
+        if use_m7 or k <= 4 * eta0 or x_mid <= 2 - 2 * k + 4 * eta0:
+            lt_a, lt_0 = ((F(3, 2), F(3, 2), F(3, 2)), F(-19, 8)) if k <= 4 * eta0 else ((F(3, 2), F(3, 2), F(3, 2)), -k / 2 - F(19, 8) + 2 * eta0)
+        elif x_mid <= 2 - k:
+            lt_a, lt_0 = (F(1), F(1), F(1)), -k - F(11, 8) + 2 * eta0
+        else:
+            lt_a, lt_0 = (F(3, 2), F(3, 2), F(3, 2)), -k / 2 - F(19, 8) + 2 * eta0
+        mlt_a, mlt_0 = (-lt_a[0], F(1) - lt_a[1], -lt_a[2]), -lt_0
+
+        for z_pos, z_ineq in [
+            (False, ((F(0), F(1), F(0)), z_val)),
+            (True, ((F(0), F(-1), F(0)), -z_val)),
+        ]:
+            for lt_pos, lt_ineq in [
+                (False, (mlt_a, -mlt_0)),
+                (True, (tuple(-x for x in mlt_a), mlt_0)),
+            ]:
+                _, verts, simps = polytope_volume_exact(c["lbs"], c["ubs"], c["ineqs"] + [z_ineq, lt_ineq])
+                for v in verts:
+                    marg = v[1] - ell_thresh_exact(v[0] + v[1] + v[2], k, eta0, use_m7)
+                    if marg > max_margin:
+                        max_margin = marg
+                for s in simps:
+                    i_m1 = integrate_linear_power_on_simplex(s, (F(0), F(1), F(0)), F(0), 1)
+                    i_m3 = integrate_linear_power_on_simplex(s, (F(0), F(1), F(0)), F(0), 3)
+                    i_mz1 = integrate_linear_power_on_simplex(s, (F(0), F(1), F(0)), -z_val, 1) if z_pos else F(0)
+                    i_mz3 = integrate_linear_power_on_simplex(s, (F(0), F(1), F(0)), -z_val, 3) if z_pos else F(0)
+                    hb1_tot += i_m1 - i_mz1
+                    hb2_tot += (i_m3 - 2 * i_mz3) / 6
+                    if lt_pos:
+                        hb1_saved += integrate_linear_power_on_simplex(s, mlt_a, mlt_0, 1)
+                        hb2_saved += integrate_linear_power_on_simplex(s, mlt_a, mlt_0, 3) / 3
+
+    return {"hb1_tot": hb1_tot, "hb1_saved": hb1_saved, "hb2_tot": hb2_tot, "hb2_saved": hb2_saved, "max_margin": max_margin}
+
+
+def fmt_pt(pt):
+    return "(" + ", ".join(str(x) for x in pt) + ")"
+
+
+def main():
+    t0 = time.perf_counter()
+    print("=" * 100)
+    print("A3d-UV2Y-ResidualPolytope: Exact Rational Vertices, Volumes, Gaps & HB(2) Sensitivity")
+    print("=" * 100)
+
+    # ------------------------------------------------------------------
+    # PART 1: Exact 4D Comparison Across All Three Configurations
+    # ------------------------------------------------------------------
+    configs_4d = [
+        ("V1_nb (dv=1/16, e0=0)",           "V1_nonboundary", F(0),       F(0),       F(1, 16), True,  False),
+        ("V1_nb (dv=0.075, e0=0)",          "V1_nonboundary", F(0),       F(0),       F(3, 40), True,  False),
+        ("V1_nb (dv=0.08, e0=0)",           "V1_nonboundary", F(0),       F(0),       F(2, 25), True,  False),
+        ("V1_nb (dv=0.08, e0=0.005)",       "V1_nonboundary", F(0),       F(1, 200),  F(2, 25), True,  False),
+        ("UV2Y_static (eta=0, e0=0)",       "UV2Y_static",    F(0),       F(0),       F(1, 16), True,  False),
+        ("UV2Y_static (eta=0.01, e0=0.005)","UV2Y_static",    F(1, 100),  F(1, 200),  F(1, 16), True,  False),
+        ("UV2Y_static (eta=0.025,e0=0.005)","UV2Y_static",    F(1, 40),   F(1, 200),  F(1, 16), True,  False),
+        ("UV2Y_adap (eta=0, e0=0)",         "UV2Y_adaptive",  F(0),       F(0),       F(1, 16), True,  False),
+        ("UV2Y_adap_opt (eta=.01,e0=.005)", "UV2Y_adaptive",  F(1, 100),  F(1, 200),  F(1, 16), True,  False),
+        ("UV2Y_adap_lit (eta=.01,e0=.005)", "UV2Y_adaptive",  F(1, 100),  F(1, 200),  F(1, 16), False, False),
+        ("UV2Y_static_M7 (eta=0, e0=0)",    "UV2Y_static",    F(0),       F(0),       F(1, 16), True,  True),
+        ("UV2Y_adap_M7 (eta=0, e0=0)",      "UV2Y_adaptive",  F(0),       F(0),       F(1, 16), True,  True),
+    ]
+
+    print("\n[1] EXACT 4D VOLUMES IN (sigma, m, ell, k), k in [0, 1/4]")
+    print("-" * 118)
+    print(f"{'Configuration':34s} | {'Total 4D Vol':>13s} | {'5.3(a)':>10s} ({'%':>5s}) | {'5.3(b)':>10s} ({'%':>5s}) | {'New(s+l<u)':>10s} ({'%':>5s}) | {'#V4D':>4s}")
+    print("-" * 118)
+
+    res_4d = {}
+    for label, ctype, eta, eta0, dv, clamp, use_m7 in configs_4d:
+        r = compute_4d_summary(ctype, eta, eta0, dv, clamp, use_m7)
+        res_4d[label] = r
+        tot_f = float(r["tot"])
+        print(f"{label:34s} | {tot_f:13.8f} | {float(r['a']):10.7f} ({100*float(r['a'])/tot_f:5.1f}) | {float(r['b']):10.7f} ({100*float(r['b'])/tot_f:5.1f}) | {float(r['new']):10.7f} ({100*float(r['new'])/tot_f:5.1f}) | {len(r['true_verts']):4d}")
+
+    # Exact Volume Conservation Theorem assertions!
+    assert res_4d["V1_nb (dv=1/16, e0=0)"]["tot"] == res_4d["V1_nb (dv=0.075, e0=0)"]["tot"] == res_4d["V1_nb (dv=0.08, e0=0)"]["tot"]
+    assert res_4d["UV2Y_static (eta=0, e0=0)"]["tot"] == res_4d["UV2Y_adap (eta=0, e0=0)"]["tot"]
+    assert res_4d["UV2Y_static (eta=0.01, e0=0.005)"]["tot"] == res_4d["UV2Y_adap_opt (eta=.01,e0=.005)"]["tot"] == res_4d["UV2Y_adap_lit (eta=.01,e0=.005)"]["tot"]
+    assert res_4d["UV2Y_static (eta=0, e0=0)"]["old"] == res_4d["V1_nb (dv=1/16, e0=0)"]["tot"]
+    assert res_4d["V1_nb (dv=1/16, e0=0)"]["b_lm"] == res_4d["V1_nb (dv=0.08, e0=0)"]["b_lm"] == res_4d["UV2Y_static (eta=0, e0=0)"]["b_lm"] == res_4d["UV2Y_adap (eta=0, e0=0)"]["b_lm"]
+
+    print("\nExact Rational 4D Volumes & Volume-Weighted Mean Gaps:")
+    for key in [
+        "V1_nb (dv=1/16, e0=0)",
+        "V1_nb (dv=0.08, e0=0)",
+        "UV2Y_static (eta=0, e0=0)",
+        "UV2Y_adap (eta=0, e0=0)",
+        "UV2Y_static (eta=0.01, e0=0.005)",
+        "UV2Y_adap_opt (eta=.01,e0=.005)",
+        "UV2Y_static_M7 (eta=0, e0=0)",
+        "UV2Y_adap_M7 (eta=0, e0=0)",
+    ]:
+        r = res_4d[key]
+        print(f"  {key}:")
+        print(f"    total   = {r['tot']} ({float(r['tot']):.10f}), legal_4D = {r['legal_vol']} ({float(r['legal_vol']):.8f}), res/legal = {100*float(r['tot']/r['legal_vol']):.4f}%")
+        print(f"    5.3(a)  = {r['a']} ({float(r['a']):.10f})")
+        print(f"    5.3(b)  = {r['b']} ({float(r['b']):.10f})  [m>l: {r['b_ml']}, l>=m: {r['b_lm']}]")
+        print(f"    old/new = old {r['old']} + new {r['new']}  [a_new: {r['a_new']}, b_new: {r['b_new']}]")
+        if "M7" not in key and "0.005" not in key and ".005" not in key:
+            mg = compute_exact_mean_gap_4d(r["cells"], eta0=F(0))
+            assert mg["vol_tot"] == r["tot"]
+            print(f"    mean_gap= tot {float(mg['mean_tot']):.6f} ({mg['mean_tot']}), 5.3(a) {float(mg['mean_a']):.6f}, 5.3(b) {float(mg['mean_b']):.6f}")
+
+    # Exact Ratios
+    v_v1 = res_4d["V1_nb (dv=1/16, e0=0)"]
+    v_st = res_4d["UV2Y_static (eta=0, e0=0)"]
+    v_ad = res_4d["UV2Y_adap (eta=0, e0=0)"]
+    v_stf = res_4d["UV2Y_static (eta=0.01, e0=0.005)"]
+    v_adf = res_4d["UV2Y_adap_opt (eta=.01,e0=.005)"]
+    print("\nExact Rational 4D Ratios:")
+    print(f"  [eta=e0=0] UV2Y_static / V1_nb(1/16): total = {v_st['tot']/v_v1['tot']} (+{100*float(v_st['tot']/v_v1['tot']-1):.2f}% from s+l<u)")
+    print(f"  [eta=e0=0] UV2Y_adap / UV2Y_static:   total = 1 (0.00% conserved!), 5.3(a) = {v_ad['a']/v_st['a']} (+{100*float(v_ad['a']/v_st['a']-1):.2f}%), 5.3(b) = {v_ad['b']/v_st['b']} (-{100*float(1-v_ad['b']/v_st['b']):.2f}%)")
+    print(f"  [eta=e0=0] UV2Y_adap / UV2Y_static:   5.3(b) m>l = {v_ad['b_ml']/v_st['b_ml']} (-{100*float(1-v_ad['b_ml']/v_st['b_ml']):.2f}%), 5.3(b) l>=m = 1 (invariant!)")
+    print(f"  [eta=e0=0] 5.3(b)->5.3(a) exact transfer = {v_st['b'] - v_ad['b']} ({float(v_st['b'] - v_ad['b']):.8f})")
+    print(f"  [finite]   UV2Y_adap_opt / static:    total = 1 (0.00%), 5.3(b) cut = {100*float(1-v_adf['b']/v_stf['b']):.2f}%, 5.3(b) m>l cut = {100*float(1-v_adf['b_ml']/v_stf['b_ml']):.2f}%")
+
+    # ------------------------------------------------------------------
+    # PART 2: V=1 Boundary 3D Polytope
+    # ------------------------------------------------------------------
+    print("\n[2] V=1 BOUNDARY BLOCK 3D POLYTOPE (sigma + ell = u, 100% ELIMINATED BY UV=2Y)")
+    print("-" * 100)
+    for dv_lbl, dv, e0 in [
+        ("dv=1/16, e0=0",    F(1, 16), F(0)),
+        ("dv=3/40, e0=0",    F(3, 40), F(0)),
+        ("dv=0.08, e0=0",    F(2, 25), F(0)),
+        ("dv=0.08, e0=.005", F(2, 25), F(1, 200)),
+    ]:
+        bf = compute_v1_boundary(dv, e0, use_b3_b4=True)
+        bo = compute_v1_boundary(dv, e0, use_b3_b4=False)
+        print(f"  {dv_lbl:18s} | Full B1..B6 3D vol = {str(bf['vol_3d']):>14s} ({float(bf['vol_3d']):.8f}, {100*float(bf['vol_3d']/bf['legal_3d']):.2f}% of legal {bf['legal_3d']})")
+        print(f"  {'':18s} | B3a U1 (x>=1.9) 3D = {str(bo['vol_3d']):>14s} ({float(bo['vol_3d']):.8f}, {100*float(bo['vol_3d']/bo['legal_3d']):.2f}% of legal)")
+
+    # ------------------------------------------------------------------
+    # PART 3: Exact Rational Dominance Proof
+    # ------------------------------------------------------------------
+    print("\n[3] EXACT RATIONAL DOMINANCE VERIFICATION (min excess on 4D residual >= 0)")
+    print("-" * 100)
+    for key in ["V1_nb (dv=1/16, e0=0)", "UV2Y_static (eta=0, e0=0)", "UV2Y_adap (eta=0, e0=0)",
+                "UV2Y_static (eta=0.01, e0=0.005)", "UV2Y_adap_opt (eta=.01,e0=.005)"]:
+        e0 = F(1, 200) if "0.005" in key or ".005" in key else F(0)
+        mins = verify_dominance_exact(res_4d[key]["cells"], eta0=e0, use_m7=False)
+        s = ", ".join(f"{k}:{v}" for k, v in mins.items())
+        print(f"  {key:34s}: ALL >= 0 | {s}")
+
+    # ------------------------------------------------------------------
+    # PART 4: Shell-by-Shell 3D Volume, 5.3(a)/(b), and Worst-Case Gap Curves
+    # ------------------------------------------------------------------
+    shells_all = [F(0), F(1, 20), F(1, 16), F(1, 10), F(1, 8), F(3, 20), F(3, 16), F(1, 5), F(1, 4)]
+    print("\n[4] SHELL-BY-SHELL 3D VOLUMES & GAP DEPTHS AT eta = eta0 = 0+ (EXACT RATIONAL)")
+    print("-" * 124)
+    print(f"{'k':>6s} | {'x_lo':>8s} | {'V1(1/16) 3D':>11s} | {'Stat/Adap 3D':>12s} | {'Stat 5.3b':>10s} | {'Adap 5.3b':>10s} | {'5.3bCut':>7s} | {'b_mlCut':>7s} | {'MaxGap':>6s} | {'Gap(l>=m)':>9s}")
+    print("-" * 124)
+
+    shell_details_0 = {}
+    for k in shells_all:
+        c_v1, op_v1, u_v1, v_v1, xlo = build_3d_residual_cells("V1_nonboundary", k, F(0), F(0), F(1, 16))
+        c_st, op_st, u_st, v_st, _   = build_3d_residual_cells("UV2Y_static",    k, F(0), F(0))
+        c_ad, op_ad, u_ad, v_ad, _   = build_3d_residual_cells("UV2Y_adaptive",  k, F(0), F(0))
+
+        s_v1 = split_3d_volumes("V1_nonboundary", k, c_v1, u_v1, v_v1, F(0))
+        s_st = split_3d_volumes("UV2Y_static",    k, c_st, u_st, v_st, F(0))
+        s_ad = split_3d_volumes("UV2Y_adaptive",  k, c_ad, u_ad, v_ad, F(0))
+        assert s_st["tot"] == s_ad["tot"] and s_st["new"] == s_ad["new"] and s_st["b_lm"] == s_ad["b_lm"]
+
+        tv_v1 = extract_true_vertices_3d("V1_nonboundary", k, c_v1, op_v1, F(0), F(0), F(1, 16))
+        tv_st = extract_true_vertices_3d("UV2Y_static",    k, c_st, op_st, F(0), F(0))
+        tv_ad = extract_true_vertices_3d("UV2Y_adaptive",  k, c_ad, op_ad, F(0), F(0))
+
+        g_all, pt_all, _ = exact_max_gap_3d(k, c_ad, F(0))
+        g_a,   pt_a,   _ = exact_max_gap_3d(k, c_ad, F(0), [((F(-1), F(0), F(0)), -(1 + k))])
+        g_b,   pt_b,   _ = exact_max_gap_3d(k, c_ad, F(0), [((F(1), F(0), F(0)), 1 + k)])
+        g_blm, pt_blm, _ = exact_max_gap_3d(k, c_ad, F(0), [((F(1), F(0), F(0)), 1 + k), ((F(0), F(1), F(-1)), F(0))])
+        assert g_all == g_a == g_b == F(1, 4) - k
+
+        shell_details_0[k] = {
+            "v1": (s_v1, tv_v1), "st": (s_st, tv_st), "ad": (s_ad, tv_ad),
+            "gap": g_all, "gap_blm": g_blm, "pt_all": pt_all, "pt_a": pt_a, "pt_b": pt_b, "pt_blm": pt_blm,
+            "u_ad": u_ad, "v_ad": v_ad, "xlo": xlo,
+        }
+
+        if s_st["tot"] > 0:
+            b_cut = 100.0 * float(1 - s_ad["b"] / s_st["b"])
+            bml_cut = 100.0 * float(1 - s_ad["b_ml"] / s_st["b_ml"])
+            print(f"{float(k):6.4f} | {float(xlo):8.5f} | {float(s_v1['tot']):11.7f} | {float(s_ad['tot']):12.7f} | {float(s_st['b']):10.7f} | {float(s_ad['b']):10.7f} | {b_cut:6.2f}% | {bml_cut:6.2f}% | {str(g_all):>6s} | {str(g_blm):>9s}")
+        else:
+            f_v1, f_st, f_ad = s_v1["flat_2d"], s_st["flat_2d"], s_ad["flat_2d"]
+            b_cut = 100.0 * float(1 - f_ad["b"] / f_st["b"])
+            bml_cut = 100.0 * float(1 - f_ad["b_ml"] / f_st["b_ml"])
+            print(f"{float(k):6.4f} | {float(xlo):8.5f} | 2D:{float(f_v1['tot']):8.5f} | 2D:{float(f_ad['tot']):9.5f} | 2D:{float(f_st['b']):7.5f} | 2D:{float(f_ad['b']):7.5f} | {b_cut:6.2f}% | {bml_cut:6.2f}% | {str(g_all):>6s} | {str(g_blm):>9s}")
+
+    # Finite eta=0.01, eta0=0.005 shell table
+    print("\n[5] SHELL-BY-SHELL 3D VOLUMES & GAP DEPTHS AT FINITE eta = 0.01, eta0 = 0.005 (EXACT RATIONAL)")
+    print("-" * 124)
+    print(f"{'k':>6s} | {'x_lo':>8s} | {'u_K':>7s} {'v_K':>7s} | {'Stat/Adap 3D':>12s} | {'Stat 5.3b':>10s} | {'Adap 5.3b':>10s} | {'5.3bCut':>7s} | {'b_mlCut':>7s} | {'MaxGap':>8s}")
+    print("-" * 124)
+    eta_f, e0_f = F(1, 100), F(1, 200)
+    for k in shells_all:
+        c_st, _, u_st, v_st, xlo = build_3d_residual_cells("UV2Y_static",   k, eta_f, e0_f)
+        c_ad, _, u_ad, v_ad, _   = build_3d_residual_cells("UV2Y_adaptive", k, eta_f, e0_f, clamp_adap=True)
+        s_st = split_3d_volumes("UV2Y_static",   k, c_st, u_st, v_st, e0_f)
+        s_ad = split_3d_volumes("UV2Y_adaptive", k, c_ad, u_ad, v_ad, e0_f)
+        assert s_st["tot"] == s_ad["tot"]
+        g_ad, _, _ = exact_max_gap_3d(k, c_ad, e0_f)
+        g_st, _, _ = exact_max_gap_3d(k, c_st, e0_f)
+        assert g_ad == g_st
+        b_cut = 100.0 * float(1 - s_ad["b"] / s_st["b"])
+        bml_cut = 100.0 * float(1 - s_ad["b_ml"] / s_st["b_ml"])
+        print(f"{float(k):6.4f} | {float(xlo):8.5f} | {float(u_ad):7.4f} {float(v_ad):7.4f} | {float(s_ad['tot']):12.7f} | {float(s_st['b']):10.7f} | {float(s_ad['b']):10.7f} | {b_cut:6.2f}% | {bml_cut:6.2f}% | {float(g_ad):8.5f}")
+
+    # ------------------------------------------------------------------
+    # PART 5: Complete Exact Rational Vertex Lists for k in {0, 1/16, 1/8, 3/16, 1/4} & 4D
+    # ------------------------------------------------------------------
+    print("\n[6] EXACT RATIONAL VERTICES AT eta = eta0 = 0+ FOR k in {0, 1/16, 1/8, 3/16, 1/4}")
+    print("-" * 118)
+    for k in [F(0), F(1, 16), F(1, 8), F(3, 16), F(1, 4)]:
+        d = shell_details_0[k]
+        print(f"\n  === Shell k = {k} (r = {1-k}, x_low = {d['xlo']}, u_K = {d['u_ad']}, v_K = {d['v_ad']}) ===")
+        for tag, name in [("v1", "V=1 NonBoundary (dv=1/16)"), ("st", "Static UV=2Y"), ("ad", "Shell-Adaptive (U_K, V_K)")]:
+            s_vol, tv = d[tag]
+            if s_vol["tot"] > 0:
+                print(f"    {name}: dim={tv['dim']}, #V={len(tv['true_verts'])}, Vol={s_vol['tot']} ({float(s_vol['tot']):.8f}) [a={s_vol['a']}, b={s_vol['b']}, new(s+l<u)={s_vol['new']}]")
+            else:
+                f2 = s_vol["flat_2d"]
+                print(f"    {name}: dim={tv['dim']} (flat x=2), #V={len(tv['true_verts'])}, Area_2D={f2['tot']} ({float(f2['tot']):.8f}) [a={f2['a']}, b={f2['b']} (m>l:{f2['b_ml']}, l>=m:{f2['b_lm']})]")
+            for idx, (pt, faces) in enumerate(tv["true_verts"], 1):
+                ev = eval_all_criteria(pt[0], pt[1], pt[2], k, eta0=F(0))
+                reg = "5.3(a)" if pt[0] >= 1 + k else "5.3(b)"
+                print(f"      V{idx:2d}: {fmt_pt(pt):26s} | x={str(ev['x']):>6s} | {reg} | gap={str(ev['gap_all']):>5s} | faces={faces}")
+
+    print("\n  === Complete Exact 4D Vertices at eta = eta0 = 0+ (Outer-3-Facet Filtered!) ===")
+    for key in ["V1_nb (dv=1/16, e0=0)", "UV2Y_static (eta=0, e0=0)", "UV2Y_adap (eta=0, e0=0)"]:
+        tv4 = res_4d[key]["true_verts"]
+        print(f"\n    {key}: #True4DVerts = {len(tv4)}")
+        for idx, (pt, faces) in enumerate(tv4, 1):
+            ev = eval_all_criteria(pt[0], pt[1], pt[2], pt[3], eta0=F(0))
+            reg = "5.3(a)" if pt[0] >= 1 + pt[3] else "5.3(b)"
+            print(f"      W{idx:2d}: {fmt_pt(pt):32s} | x={str(ev['x']):>6s} | {reg} | gap={str(ev['gap_all']):>5s} | faces={faces}")
+
+    # ------------------------------------------------------------------
+    # PART 6: Exact HB(1) (5D) and HB(2) (7D) Local Splitting Sensitivity
+    # ------------------------------------------------------------------
+    print("\n[7] EXACT RATIONAL HB(1) (5D) & HB(2) (7D) LOCAL SPLITTING OF Lambda_V")
+    print("-" * 118)
+    for key in [
+        "V1_nb (dv=1/16, e0=0)",
+        "V1_nb (dv=0.08, e0=0)",
+        "UV2Y_static (eta=0, e0=0)",
+        "UV2Y_adap (eta=0, e0=0)",
+        "UV2Y_static (eta=0.01, e0=0.005)",
+        "UV2Y_adap_opt (eta=.01,e0=.005)",
+    ]:
+        e0 = F(1, 200) if "0.005" in key or ".005" in key else F(0)
+        hb = compute_hb_split_exact_4d(res_4d[key]["cells"], eta0=e0)
+        p1 = 100.0 * float(hb["hb1_saved"] / hb["hb1_tot"])
+        p2 = 100.0 * float(hb["hb2_saved"] / hb["hb2_tot"])
+        print(f"  {key:34s}:")
+        print(f"    HB(1) 5D: tot = {float(hb['hb1_tot']):.8f} ({hb['hb1_tot']}), saved = {float(hb['hb1_saved']):.8f} ({p1:.4f}%) [a:{float(hb['hb1_saved_a']):.2e}, b:{float(hb['hb1_saved_b']):.2e}]")
+        print(f"    HB(2) 7D: tot = {float(hb['hb2_tot']):.8e} ({hb['hb2_tot']}), saved = {float(hb['hb2_saved']):.8e} ({p2:.6f}%) [a:{float(hb['hb2_saved_a']):.2e}, b:{float(hb['hb2_saved_b']):.2e}]")
+        print(f"    max(m - ell_thresh) = {hb['max_n1_margin']} ({float(hb['max_n1_margin']):.6f}) at {fmt_pt(hb['max_n1_pt'])}")
+
+    print("\n  Per-shell HB(1) / HB(2) extra-saved fractions at eta = eta0 = 0+:")
+    for k in [F(0), F(1, 16), F(1, 8), F(3, 16)]:
+        c_st, _, _, v_st, _ = build_3d_residual_cells("UV2Y_static",   k, F(0), F(0))
+        c_ad, _, _, v_ad, _ = build_3d_residual_cells("UV2Y_adaptive", k, F(0), F(0))
+        h_st = compute_hb_split_exact_3d(k, c_st, v_st, F(0))
+        h_ad = compute_hb_split_exact_3d(k, c_ad, v_ad, F(0))
+        hb2_tot_cut = 100.0 * float(1 - h_ad["hb2_tot"] / h_st["hb2_tot"])
+        print(f"    k={str(k):>4s} | HB2_tot cut={hb2_tot_cut:5.2f}% | Static: HB1 {100*float(h_st['hb1_saved']/h_st['hb1_tot']):.3f}%, HB2 {100*float(h_st['hb2_saved']/h_st['hb2_tot']):.4f}%, max={str(h_st['max_margin']):>5s} | Adap: HB1 {100*float(h_ad['hb1_saved']/h_ad['hb1_tot']):.3f}%, HB2 {100*float(h_ad['hb2_saved']/h_ad['hb2_tot']):.4f}%, max={str(h_ad['max_margin']):>5s}")
+
+    # Exact 4D HB(1)/HB(2) total shrinkage from static to adaptive
+    hb_st0 = compute_hb_split_exact_4d(res_4d["UV2Y_static (eta=0, e0=0)"]["cells"], eta0=F(0))
+    hb_ad0 = compute_hb_split_exact_4d(res_4d["UV2Y_adap (eta=0, e0=0)"]["cells"], eta0=F(0))
+    hb_stf = compute_hb_split_exact_4d(res_4d["UV2Y_static (eta=0.01, e0=0.005)"]["cells"], eta0=F(1, 200))
+    hb_adf = compute_hb_split_exact_4d(res_4d["UV2Y_adap_opt (eta=.01,e0=.005)"]["cells"], eta0=F(1, 200))
+    print(f"  4D Adap vs Static HB total cuts (e=e0=0): HB1_tot -{100*float(1 - hb_ad0['hb1_tot']/hb_st0['hb1_tot']):.2f}%, HB2_tot -{100*float(1 - hb_ad0['hb2_tot']/hb_st0['hb2_tot']):.2f}%")
+    print(f"  4D Adap vs Static HB total cuts (finite): HB1_tot -{100*float(1 - hb_adf['hb1_tot']/hb_stf['hb1_tot']):.2f}%, HB2_tot -{100*float(1 - hb_adf['hb2_tot']/hb_stf['hb2_tot']):.2f}%")
+
+    # Exact M7 upgrade 4D volume cut
+    v_m7_tot = res_4d["UV2Y_static_M7 (eta=0, e0=0)"]["tot"]
+    v_st_tot = res_4d["UV2Y_static (eta=0, e0=0)"]["tot"]
+    print(f"  M7 pointwise-Tq 4D volume cut (e=e0=0):   total -{100*float(1 - v_m7_tot/v_st_tot):.2f}% ({v_m7_tot} vs {v_st_tot})")
+
+    # ------------------------------------------------------------------
+    # PART 6b: Phase-Transition Probe Beyond u_K = 11/8 + k/2 (Hypothetical Super-GRH T2)
+    # ------------------------------------------------------------------
+    print("\n[7b] PHASE-TRANSITION PROBE: PUSHING u_K = 11/8 + k/2 + delta_extra (k=1/8 & k=1/4, e0=0)")
+    print("-" * 100)
+    for k_probe in [F(1, 8), F(1, 4)]:
+        xlo = x_low_exact(k_probe, F(0))
+        base_vol = shell_details_0[k_probe]["ad"][0]["tot"] if k_probe < F(1, 4) else shell_details_0[k_probe]["ad"][0]["flat_2d"]["tot"]
+        for dext in [F(-1, 16), F(0), F(1, 16), F(1, 8), F(3, 16), F(1, 4)]:
+            u_p = F(11, 8) + k_probe / 2 + dext
+            v_p = F(2) - u_p
+            if k_probe < F(1, 4):
+                lbs3, ubs3 = [F(0), F(0), F(0)], [u_p, v_p, F(2)]
+                ineqs3 = [
+                    ((F(1), F(1), F(1)), F(2)),
+                    ((F(-1), F(-1), F(-1)), -xlo),
+                    ((F(-3), F(-3), F(-1)), F(-19, 4) - k_probe),
+                ]
+                vt, _, _ = polytope_volume_exact(lbs3, ubs3, ineqs3)
+                vb, _, _ = polytope_volume_exact(lbs3, ubs3, ineqs3 + [((F(1), F(0), F(0)), 1 + k_probe)])
+            else:
+                lbs2, ubs2 = [F(0), F(0)], [v_p, F(1, 2)]
+                base2 = [((F(-1), F(-1)), -(2 - u_p)), ((F(1), F(1)), F(2))]
+                vt, _, _ = polytope_volume_exact(lbs2, ubs2, base2)
+                vb, _, _ = polytope_volume_exact(lbs2, ubs2, base2 + [((F(-1), F(-1)), F(-3, 4))])
+            if dext <= 0:
+                assert vt == base_vol, f"Volume conservation violated at dext={dext}"
+            if dext >= F(1, 4):
+                assert vb == 0, f"5.3(b) should vanish at dext=1/4"
+            print(f"    k={str(k_probe):>3s}, dext={str(dext):>5s} (u={str(u_p):>5s}, v={str(v_p):>5s}) | tot={float(vt):.7f} ({100*float(vt/base_vol):6.2f}% of base) | 5.3(b)={float(vb):.7f} ({vb})")
+
+    # ------------------------------------------------------------------
+    # PART 7: Landmark Checks
+    # ------------------------------------------------------------------
+    print("\n[8] LANDMARK POSITIONS & EXACT GAP CHECKS (eta = eta0 = 0+)")
+    print("-" * 100)
+    landmarks = [
+        ("Balanced Main Shell (k=0)",           (F(1),       F(1, 2),   F(1, 2),   F(0))),
+        ("G-slope onset (a=11/12, k=0)",        (F(1),       F(5, 12),  F(1, 2),   F(0))),
+        ("G-slope mid (a=23/24, k=0)",          (F(1),       F(11, 24), F(1, 2),   F(0))),
+        ("T* static/adap corner (k=0)",         (F(11, 8),   F(5, 8),   F(0),      F(0))),
+        ("T* static corner (k=1/4)",            (F(11, 8),   F(5, 8),   F(0),      F(1, 4))),
+        ("T* adap corner (k=1/4)",              (F(3, 2),    F(1, 2),   F(0),      F(1, 4))),
+        ("Top-shell balanced image (k=1/4)",    (F(1),       F(1, 2),   F(1, 2),   F(1, 4))),
+        ("Mapped M3 open box (eta=.025,k=.24)", (F(130,100), F(649,1000),F(5,100), F(24,100))),
+    ]
+    for nm, (sig, m, ell, k) in landmarks:
+        ev = eval_all_criteria(sig, m, ell, k, eta0=F(0))
+        reg = "5.3(a)" if sig >= 1 + k else "5.3(b)"
+        print(f"  {nm:38s}: {fmt_pt((sig,m,ell,k)):28s} | {reg} | B2={float(ev['B2']):.4f}, B3={float(ev['B3']):.4f}, B4={float(ev['B4']):.4f}, B6sh={float(ev['B6_shell']):.4f} -> gap={ev['gap_all']} ({float(ev['gap_all']):.5f})")
+
+    elapsed = time.perf_counter() - t0
+    print("\n" + "=" * 100)
+    print(f"ALL EXACT RATIONAL ASSERTIONS PASSED! Total runtime: {elapsed:.3f}s")
+    print("=" * 100)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1279 @@
+import Mathlib
+
+/-!
+# Real Lebesgue Measure of Farey Major Arcs, Dyadic Harmonic Telescoping, and `E_Z` Energy Absorption
+
+Self-contained pure-Mathlib formalization (namespace `AgyPhysArcMeasure18`) of:
+
+1. **Single Major Arcs and Fixed-Denominator Farey Unions (`MeasureTheory.volume`)**:
+   - `majorArc c r := Set.Icc (c - r) (c + r)` and `fareyArc a q Q := majorArc (a / q) (1 / (q * Q))`.
+   - Exact Lebesgue measures `volume_majorArc`, `volume_majorArc_uIoc`, `volume_majorArc_uIcc`,
+     and `volume_fareyArc`.
+   - Reduced numerator finset `reducedNumerators q` (cardinality `Nat.totient q`) and
+     `denomArcUnion q Q`, with sharp subadditive measure bounds
+     `volume (denomArcUnion q Q) ≤ ENNReal.ofReal (2 * φ(q) / (q * Q)) ≤ ENNReal.ofReal (2 / Q)`.
+   - Wrapped-endpoint comparison `wrappedDenomArcUnion q Q` (`0 ≤ a ≤ q`, matching
+     `blueprint_CTM.lean` `arcCentres`) yielding the exact `+2 / Q` shift at `q = 1`.
+
+2. **Exact Harmonic & Dyadic Telescoping Bounds (`∑_{q=R+1}^{2R} 1/q ≤ Real.log 2`)**:
+   - Elementary logarithmic bound `inv_succ_le_log_succ_sub_log`:
+     `1 / (n + 1) ≤ Real.log (n + 1) - Real.log n` for `1 ≤ n` via `Real.log_le_sub_one_of_pos`.
+   - General interval telescoping `sum_Ioc_inv_le_log_div` and multiplicative shell bound
+     `sum_Ioc_mul_inv_le_log`, specializing unconditionally (`∀ R ≥ 1`) with zero asymptotic error to
+     `sum_Ioc_dyadic_inv_le_log_two : ∑ q ∈ Finset.Ioc R (2 * R), (1 : ℝ) / q ≤ Real.log 2`.
+   - Full-interval harmonic bridge `sum_Icc_inv_eq_harmonic` and `sum_Icc_inv_le_one_add_log`
+     directly via Mathlib `harmonic_eq_sum_Icc` and `harmonic_le_one_add_log`.
+
+3. **Low-Denominator Physical Arcs `E_{≤R}(Q)`, Dyadic Shells, and Farey Parent-Denominator `E_Z`**:
+   - Low-denominator union `lowDenomArcs R Q`:
+     `volume (lowDenomArcs R Q) ≤ ENNReal.ofReal ((2 / Q) * ∑_{q=1}^R φ(q)/q) ≤ ENNReal.ofReal (2 * R / Q)`,
+     plus the wrapped-endpoint counterpart `≤ ENNReal.ofReal (2 * (R + 1) / Q)`.
+   - General selected-numerator arc unions `selectedArcUnion S A Q` yielding:
+     - full-interval harmonic bound `(2 * M / Q) * (1 + Real.log N)`,
+     - dyadic shell bound `2 * Real.log 2 * M / Q`, and for `M = 2 * R` the exact `4 * Real.log 2 * R / Q`.
+   - Authentic arithmetic Farey parent-child arc set `fareyParentArcs R Q₀ Q`
+     (`a * r ≡ ±1 [MOD q]` for `q ∈ (Q₀, 2 * Q₀]` and `r ∈ [1, R]`, matching
+     `other-notes/physical-shell-scan.md:39-58`): we prove `card_fareyChildNumerators_le_two`
+     and `fareyChildNumerators_subset_reduced` from first principles in `ZMod q`, giving
+     `volume (fareyParentShellArcs Q₀ r Q) ≤ ENNReal.ofReal (4 * Real.log 2 / Q)` and
+     `volume (fareyParentArcs R Q₀ Q) ≤ ENNReal.ofReal (4 * Real.log 2 * R / Q)`!
+   - General bounded-shift annulus extension `fareyAnnulusArcs R Q₀ H Q` and reduced-unit version
+     `fareyAnnulusUnitArcs R Q₀ H Q` (`0 < |a r - b q| ≤ H` over ALL `q ∈ (Q₀, 2 * Q₀]` without any
+     `Nat.Coprime r q` restriction, handling arbitrary `g = Nat.gcd r q` via `⌊H / g⌋ * g ≤ H`,
+     plus `not_mul_modEq_zero_of_coprime_of_lt` showing `h = 0` is impossible for units when `1 ≤ r < q`;
+     matching `other-notes/maxls-rational-annulus.md:82, 109`), with exact bound
+     `volume ≤ ENNReal.ofReal (4 * H * Real.log 2 * R / Q)`.
+
+4. **Physical Arc Measure to `L^4` Integral Energy Bridge & `δ_M = 1/8` `E_Z` Absorption**:
+   - `setLIntegral_enorm_pow_le` / `setLIntegral_enorm_pow_four_le` (`∫⁻ α in E, ‖F α‖ₑ ^ 4 ≤ ofReal (M ^ 4) * volume E`),
+     Bochner `setIntegral_norm_pow_four_le`, and the `L^2 + L^∞` hybrid bridge
+     `setLIntegral_enorm_pow_four_le_sq_mul_L2`.
+   - Composed `L^4` bounds on `lowDenomArcs`, `fareyParentArcs`, `selectedArcUnion` dyadic shells,
+     and `fareyAnnulusArcs`.
+   - `δ_M = 1/8` absorption theorems (`ez_absorption_18`, `ez_lowDenom_absorption_18`,
+     `ez_fareyParent_absorption_18`, `ez_absorption_18_exists_threshold`, the sub-GRH pure-`L^∞`
+     illustrative example `ez_fareyParent_absorption_canonical_18` at `μ = 5/4`, and the actual
+     standard-GRH `maxls-rational-annulus.md` `L^2 + L^∞` absorption theorem `ez_L2_Linf_absorption_18`
+     at `μ = 3/2 + ε`, `L^2 ≪ Q^(1+ε) Z`, `Z ≤ Q^(3/4 - ξ)`).
+-/
+
+open MeasureTheory Set Finset
+open scoped BigOperators ENNReal
+
+namespace AgyPhysArcMeasure18
+
+noncomputable section
+
+/-! ## Section 1: Single Major Arcs and Fixed-Denominator Farey Unions -/
+
+/-- Closed symmetric major arc `[c - r, c + r]` of half-width `r` centered at `c`. -/
+def majorArc (c r : ℝ) : Set ℝ :=
+  Set.Icc (c - r) (c + r)
+
+/-- Standard Farey major arc around `a / q` of half-width `1 / (q * Q)`. -/
+def fareyArc (a q : ℕ) (Q : ℝ) : Set ℝ :=
+  majorArc ((a : ℝ) / (q : ℝ)) (1 / ((q : ℝ) * Q))
+
+lemma fareyArc_eq_Icc (a q : ℕ) (Q : ℝ) :
+    fareyArc a q Q =
+      Set.Icc ((a : ℝ) / (q : ℝ) - 1 / ((q : ℝ) * Q))
+              ((a : ℝ) / (q : ℝ) + 1 / ((q : ℝ) * Q)) :=
+  rfl
+
+theorem measurableSet_majorArc (c r : ℝ) : MeasurableSet (majorArc c r) :=
+  measurableSet_Icc
+
+theorem measurableSet_fareyArc (a q : ℕ) (Q : ℝ) : MeasurableSet (fareyArc a q Q) :=
+  measurableSet_majorArc _ _
+
+/-- Exact Lebesgue measure of a single major arc `majorArc c r` is `ENNReal.ofReal (2 * r)`. -/
+theorem volume_majorArc (c r : ℝ) :
+    volume (majorArc c r) = ENNReal.ofReal (2 * r) := by
+  rw [majorArc, Real.volume_Icc]
+  have h : (c + r) - (c - r) = 2 * r := by ring
+  rw [h]
+
+/-- Exact Lebesgue measure of the unordered half-open arc `Set.uIoc (c - r) (c + r)` for `r ≥ 0`. -/
+theorem volume_majorArc_uIoc (c r : ℝ) (hr : 0 ≤ r) :
+    volume (Set.uIoc (c - r) (c + r)) = ENNReal.ofReal (2 * r) := by
+  rw [Real.volume_uIoc]
+  have h : (c + r) - (c - r) = 2 * r := by ring
+  rw [h, abs_of_nonneg (by linarith)]
+
+/-- Exact Lebesgue measure of the unordered closed arc `Set.uIcc (c - r) (c + r)` for `r ≥ 0`. -/
+theorem volume_majorArc_uIcc (c r : ℝ) (hr : 0 ≤ r) :
+    volume (Set.uIcc (c - r) (c + r)) = ENNReal.ofReal (2 * r) := by
+  rw [Real.volume_interval]
+  have h : (c + r) - (c - r) = 2 * r := by ring
+  rw [h, abs_of_nonneg (by linarith)]
+
+/-- Exact Lebesgue measure of a single Farey major arc `fareyArc a q Q`. -/
+theorem volume_fareyArc (a q : ℕ) (Q : ℝ) :
+    volume (fareyArc a q Q) = ENNReal.ofReal (2 / ((q : ℝ) * Q)) := by
+  rw [fareyArc, volume_majorArc]
+  congr 1
+  ring
+
+/-- Reduced numerators `0 ≤ a < q` with `Nat.Coprime a q`. -/
+def reducedNumerators (q : ℕ) : Finset ℕ :=
+  (Finset.range q).filter (fun a => Nat.Coprime a q)
+
+/-- Cardinality of `reducedNumerators q` equals Euler's totient `Nat.totient q`. -/
+theorem card_reducedNumerators (q : ℕ) :
+    (reducedNumerators q).card = Nat.totient q := by
+  rw [reducedNumerators, Nat.totient_eq_card_coprime]
+  congr 1
+  ext a
+  simp only [Finset.mem_filter, Finset.mem_range]
+  exact ⟨fun ⟨h1, h2⟩ => ⟨h1, h2.symm⟩, fun ⟨h1, h2⟩ => ⟨h1, h2.symm⟩⟩
+
+/-- Union of reduced major arcs of arbitrary half-width `r` at fixed denominator `q`. -/
+def denomArcUnionWith (q : ℕ) (r : ℝ) : Set ℝ :=
+  ⋃ a ∈ reducedNumerators q, majorArc ((a : ℝ) / (q : ℝ)) r
+
+/-- Union of reduced Farey arcs of half-width `1 / (q * Q)` at fixed denominator `q`. -/
+def denomArcUnion (q : ℕ) (Q : ℝ) : Set ℝ :=
+  ⋃ a ∈ reducedNumerators q, fareyArc a q Q
+
+lemma denomArcUnion_eq_with (q : ℕ) (Q : ℝ) :
+    denomArcUnion q Q = denomArcUnionWith q (1 / ((q : ℝ) * Q)) :=
+  rfl
+
+theorem measurableSet_denomArcUnionWith (q : ℕ) (r : ℝ) :
+    MeasurableSet (denomArcUnionWith q r) :=
+  MeasurableSet.biUnion (reducedNumerators q).countable_toSet
+    (fun _ _ => measurableSet_majorArc _ _)
+
+theorem measurableSet_denomArcUnion (q : ℕ) (Q : ℝ) :
+    MeasurableSet (denomArcUnion q Q) :=
+  measurableSet_denomArcUnionWith q _
+
+/-- Fixed-denominator union measure for general non-negative half-width `r`. -/
+theorem volume_denomArcUnionWith_le (q : ℕ) {r : ℝ} (hr : 0 ≤ r) :
+    volume (denomArcUnionWith q r) ≤ ENNReal.ofReal (2 * (q.totient : ℝ) * r) := by
+  calc volume (denomArcUnionWith q r)
+      ≤ ∑ a ∈ reducedNumerators q, volume (majorArc ((a : ℝ) / (q : ℝ)) r) :=
+        MeasureTheory.measure_biUnion_finset_le (reducedNumerators q) _
+    _ = ∑ _a ∈ reducedNumerators q, ENNReal.ofReal (2 * r) :=
+        Finset.sum_congr rfl fun _ _ => volume_majorArc _ r
+    _ = ENNReal.ofReal (∑ _a ∈ reducedNumerators q, (2 * r)) :=
+        (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by linarith)).symm
+    _ = ENNReal.ofReal (2 * (q.totient : ℝ) * r) := by
+        rw [Finset.sum_const, card_reducedNumerators, nsmul_eq_mul]
+        congr 1
+        ring
+
+/-- Sharp totient measure bound for `denomArcUnion q Q`: `volume ≤ ofReal (2 * φ(q) / (q * Q))`. -/
+theorem volume_denomArcUnion_le_totient (q : ℕ) {Q : ℝ} (hQ : 0 ≤ Q) :
+    volume (denomArcUnion q Q) ≤ ENNReal.ofReal (2 * (q.totient : ℝ) / ((q : ℝ) * Q)) := by
+  have hr : 0 ≤ 1 / ((q : ℝ) * Q) := by positivity
+  calc volume (denomArcUnion q Q)
+      ≤ ENNReal.ofReal (2 * (q.totient : ℝ) * (1 / ((q : ℝ) * Q))) :=
+        volume_denomArcUnionWith_le q hr
+    _ = ENNReal.ofReal (2 * (q.totient : ℝ) / ((q : ℝ) * Q)) := by
+        congr 1
+        ring
+
+/-- Uniform fixed-denominator Farey measure bound: `volume (denomArcUnion q Q) ≤ ofReal (2 / Q)`. -/
+theorem volume_denomArcUnion_le (q : ℕ) {Q : ℝ} (hQ : 0 < Q) :
+    volume (denomArcUnion q Q) ≤ ENNReal.ofReal (2 / Q) := by
+  by_cases hq0 : q = 0
+  · subst hq0
+    have hempty : denomArcUnion 0 Q = ∅ := by
+      simp [denomArcUnion, reducedNumerators]
+    rw [hempty, MeasureTheory.measure_empty]
+    exact bot_le
+  · have hqpos : (0 : ℝ) < (q : ℝ) := Nat.cast_pos.mpr (Nat.pos_of_ne_zero hq0)
+    have htot : (q.totient : ℝ) ≤ (q : ℝ) := by exact_mod_cast Nat.totient_le q
+    have hineq : 2 * (q.totient : ℝ) / ((q : ℝ) * Q) ≤ 2 / Q := by
+      calc 2 * (q.totient : ℝ) / ((q : ℝ) * Q)
+          ≤ 2 * (q : ℝ) / ((q : ℝ) * Q) :=
+            div_le_div_of_nonneg_right (by linarith) (mul_pos hqpos hQ).le
+        _ = 2 / Q := by
+            field_simp [hqpos.ne', hQ.ne']
+    exact (volume_denomArcUnion_le_totient q hQ.le).trans (ENNReal.ofReal_le_ofReal hineq)
+
+/-- Wrapped-endpoint reduced numerators `0 ≤ a ≤ q` with `Nat.Coprime a q`
+(matching `[0, 1]` circle-method arc centers including `0/1` and `1/1`). -/
+def wrappedReducedNumerators (q : ℕ) : Finset ℕ :=
+  (Finset.Icc 0 q).filter (fun a => Nat.Coprime a q)
+
+/-- Wrapped-endpoint Farey arc union at denominator `q`. -/
+def wrappedDenomArcUnion (q : ℕ) (Q : ℝ) : Set ℝ :=
+  ⋃ a ∈ wrappedReducedNumerators q, fareyArc a q Q
+
+theorem measurableSet_wrappedDenomArcUnion (q : ℕ) (Q : ℝ) :
+    MeasurableSet (wrappedDenomArcUnion q Q) :=
+  MeasurableSet.biUnion (wrappedReducedNumerators q).countable_toSet
+    (fun _ _ => measurableSet_fareyArc _ _ _)
+
+/-- For `q ≠ 1`, `a = q` cannot be coprime to `q`, so wrapped numerators coincide with `reducedNumerators q`. -/
+theorem wrappedReducedNumerators_eq_of_ne_one {q : ℕ} (hq : q ≠ 1) :
+    wrappedReducedNumerators q = reducedNumerators q := by
+  ext a
+  simp only [wrappedReducedNumerators, reducedNumerators, Finset.mem_filter,
+    Finset.mem_Icc, Finset.mem_range, Nat.zero_le, true_and]
+  constructor
+  · rintro ⟨hle, hcop⟩
+    refine ⟨lt_of_le_of_ne hle ?_, hcop⟩
+    intro heq
+    subst heq
+    have hgcd : a.gcd a = 1 := hcop
+    rw [Nat.gcd_self] at hgcd
+    exact hq hgcd
+  · rintro ⟨hlt, hcop⟩
+    exact ⟨le_of_lt hlt, hcop⟩
+
+theorem card_wrappedReducedNumerators_one :
+    (wrappedReducedNumerators 1).card = 2 := by
+  have hset : wrappedReducedNumerators 1 = {0, 1} := by
+    ext a
+    simp only [wrappedReducedNumerators, Finset.mem_filter, Finset.mem_Icc,
+      Finset.mem_insert, Finset.mem_singleton, Nat.coprime_one_right_iff, and_true]
+    omega
+  rw [hset]
+  simp
+
+theorem volume_wrappedDenomArcUnion_le_of_ne_one {q : ℕ} (hq : q ≠ 1) {Q : ℝ} (hQ : 0 < Q) :
+    volume (wrappedDenomArcUnion q Q) ≤ ENNReal.ofReal (2 / Q) := by
+  have heq : wrappedDenomArcUnion q Q = denomArcUnion q Q := by
+    simp only [wrappedDenomArcUnion, denomArcUnion, wrappedReducedNumerators_eq_of_ne_one hq]
+  rw [heq]
+  exact volume_denomArcUnion_le q hQ
+
+theorem volume_wrappedDenomArcUnion_one {Q : ℝ} (hQ : 0 ≤ Q) :
+    volume (wrappedDenomArcUnion 1 Q) ≤ ENNReal.ofReal (4 / Q) := by
+  calc volume (wrappedDenomArcUnion 1 Q)
+      ≤ ∑ a ∈ wrappedReducedNumerators 1, volume (fareyArc a 1 Q) :=
+        MeasureTheory.measure_biUnion_finset_le (wrappedReducedNumerators 1) _
+    _ = ∑ _a ∈ wrappedReducedNumerators 1, ENNReal.ofReal (2 / (((1 : ℕ) : ℝ) * Q)) :=
+        Finset.sum_congr rfl fun a _ => volume_fareyArc a 1 Q
+    _ = ENNReal.ofReal (∑ _a ∈ wrappedReducedNumerators 1, (2 / (((1 : ℕ) : ℝ) * Q))) :=
+        (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by positivity)).symm
+    _ = ENNReal.ofReal (4 / Q) := by
+        rw [Finset.sum_const, card_wrappedReducedNumerators_one, nsmul_eq_mul]
+        congr 1
+        push_cast
+        rw [one_mul]
+        ring
+
+/-! ## Section 2: Exact Harmonic and Dyadic Telescoping Bounds -/
+
+/-- Elementary logarithmic step inequality: for `n ≥ 1`, `1 / (n + 1) ≤ log (n + 1) - log n`.
+Proved in one step by applying `Real.log_le_sub_one_of_pos` to `n / (n + 1)`. -/
+theorem inv_succ_le_log_succ_sub_log {n : ℕ} (hn : 1 ≤ n) :
+    (1 : ℝ) / ((n + 1 : ℕ) : ℝ) ≤ Real.log ((n + 1 : ℕ) : ℝ) - Real.log (n : ℝ) := by
+  have hn_pos : (0 : ℝ) < (n : ℝ) := by exact_mod_cast (by omega : 0 < n)
+  have hn1_pos : (0 : ℝ) < ((n + 1 : ℕ) : ℝ) := by positivity
+  have hlog := Real.log_le_sub_one_of_pos (div_pos hn_pos hn1_pos)
+  rw [Real.log_div hn_pos.ne' hn1_pos.ne'] at hlog
+  have h_alg : (n : ℝ) / ((n + 1 : ℕ) : ℝ) - 1 = -((1 : ℝ) / ((n + 1 : ℕ) : ℝ)) := by
+    have hne : ((n : ℝ) + 1) ≠ 0 := by positivity
+    push_cast
+    field_simp [hne]
+    ring
+  linarith
+
+/-- Exact telescoping bound on any integer interval `(a, b]` with `1 ≤ a ≤ b`. -/
+theorem sum_Ioc_inv_le_log_sub {a b : ℕ} (ha : 1 ≤ a) (hab : a ≤ b) :
+    ∑ q ∈ Finset.Ioc a b, (1 : ℝ) / (q : ℝ) ≤ Real.log (b : ℝ) - Real.log (a : ℝ) := by
+  induction b, hab using Nat.le_induction with
+  | base => simp
+  | succ m ham ih =>
+    rw [Finset.sum_Ioc_succ_top ham]
+    have hm : 1 ≤ m := le_trans ha ham
+    have hstep := inv_succ_le_log_succ_sub_log hm
+    linarith
+
+/-- Exact ratio form: for `1 ≤ a ≤ b`, `∑_{q ∈ (a, b]} 1 / q ≤ log (b / a)`. -/
+theorem sum_Ioc_inv_le_log_div {a b : ℕ} (ha : 1 ≤ a) (hab : a ≤ b) :
+    ∑ q ∈ Finset.Ioc a b, (1 : ℝ) / (q : ℝ) ≤ Real.log ((b : ℝ) / (a : ℝ)) := by
+  have ha_pos : (0 : ℝ) < (a : ℝ) := by exact_mod_cast (by omega : 0 < a)
+  have hb_pos : (0 : ℝ) < (b : ℝ) := by exact_mod_cast (by omega : 0 < b)
+  rw [Real.log_div hb_pos.ne' ha_pos.ne']
+  exact sum_Ioc_inv_le_log_sub ha hab
+
+/-- Exact multiplicative shell bound: for `R ≥ 1` and `c ≥ 1`,
+`∑_{q ∈ (R, c * R]} 1 / q ≤ log c`. -/
+theorem sum_Ioc_mul_inv_le_log {R c : ℕ} (hR : 1 ≤ R) (hc : 1 ≤ c) :
+    ∑ q ∈ Finset.Ioc R (c * R), (1 : ℝ) / (q : ℝ) ≤ Real.log (c : ℝ) := by
+  have hle : R ≤ c * R := Nat.le_mul_of_pos_left R (by omega)
+  have hR_ne : (R : ℝ) ≠ 0 := by exact_mod_cast (by omega : R ≠ 0)
+  have hdiv : ((c * R : ℕ) : ℝ) / (R : ℝ) = (c : ℝ) := by
+    push_cast
+    exact mul_div_cancel_right₀ (c : ℝ) hR_ne
+  calc ∑ q ∈ Finset.Ioc R (c * R), (1 : ℝ) / (q : ℝ)
+      ≤ Real.log (((c * R : ℕ) : ℝ) / (R : ℝ)) := sum_Ioc_inv_le_log_div hR hle
+    _ = Real.log (c : ℝ) := by rw [hdiv]
+
+/-- Exact dyadic harmonic upper bound with zero asymptotic error:
+for every `R ≥ 1`, `∑_{q = R + 1}^{2 R} 1 / q ≤ log 2`. -/
+theorem sum_Ioc_dyadic_inv_le_log_two {R : ℕ} (hR : 1 ≤ R) :
+    ∑ q ∈ Finset.Ioc R (2 * R), (1 : ℝ) / (q : ℝ) ≤ Real.log 2 := by
+  simpa using sum_Ioc_mul_inv_le_log hR (by omega : 1 ≤ 2)
+
+/-- Identification of the real reciprocal sum on `Icc 1 N` with Mathlib's `harmonic N`. -/
+theorem sum_Icc_inv_eq_harmonic (N : ℕ) :
+    ∑ q ∈ Finset.Icc 1 N, (1 : ℝ) / (q : ℝ) = (harmonic N : ℝ) := by
+  simp only [harmonic_eq_sum_Icc, Rat.cast_sum, Rat.cast_inv, Rat.cast_natCast, one_div]
+
+/-- Full-interval harmonic upper bound reusing Mathlib `harmonic_le_one_add_log`. -/
+theorem sum_Icc_inv_le_one_add_log (N : ℕ) :
+    ∑ q ∈ Finset.Icc 1 N, (1 : ℝ) / (q : ℝ) ≤ 1 + Real.log (N : ℝ) := by
+  rw [sum_Icc_inv_eq_harmonic]
+  exact harmonic_le_one_add_log N
+
+lemma log_two_nonneg : (0 : ℝ) ≤ Real.log 2 :=
+  Real.log_nonneg (by norm_num)
+
+lemma log_two_pos : (0 : ℝ) < Real.log 2 :=
+  Real.log_pos (by norm_num)
+
+/-- Explicit numerical comparison: `2 < 4 * log 2 < 3`. -/
+theorem two_lt_four_mul_log_two : (2 : ℝ) < 4 * Real.log 2 := by
+  linarith [Real.log_two_gt_d9]
+
+theorem four_mul_log_two_lt_three : 4 * Real.log 2 < (3 : ℝ) := by
+  linarith [Real.log_two_lt_d9]
+
+/-! ## Section 3: Low-Denominator Arcs `E_{≤R}(Q)`, Dyadic Shells, and Farey Parent Arcs `E_Z` -/
+
+/-- Low-denominator Farey physical arc union `E_{≤R}(Q) = ⋃_{1 ≤ q ≤ R} denomArcUnion q Q`. -/
+def lowDenomArcs (R : ℕ) (Q : ℝ) : Set ℝ :=
+  ⋃ q ∈ Finset.Icc 1 R, denomArcUnion q Q
+
+theorem measurableSet_lowDenomArcs (R : ℕ) (Q : ℝ) :
+    MeasurableSet (lowDenomArcs R Q) :=
+  MeasurableSet.biUnion (Finset.Icc 1 R).countable_toSet
+    (fun _ _ => measurableSet_denomArcUnion _ _)
+
+/-- Exact totient-weighted measure bound for `lowDenomArcs R Q`:
+`volume (E_{≤R}(Q)) ≤ ofReal ((2 / Q) * ∑_{q=1}^R φ(q) / q)`. -/
+theorem volume_lowDenomArcs_le_totient_sum (R : ℕ) {Q : ℝ} (hQ : 0 < Q) :
+    volume (lowDenomArcs R Q) ≤
+      ENNReal.ofReal ((2 / Q) * ∑ q ∈ Finset.Icc 1 R, (q.totient : ℝ) / (q : ℝ)) := by
+  calc volume (lowDenomArcs R Q)
+      ≤ ∑ q ∈ Finset.Icc 1 R, volume (denomArcUnion q Q) :=
+        MeasureTheory.measure_biUnion_finset_le (Finset.Icc 1 R) _
+    _ ≤ ∑ q ∈ Finset.Icc 1 R, ENNReal.ofReal (2 * (q.totient : ℝ) / ((q : ℝ) * Q)) :=
+        Finset.sum_le_sum fun q _ => volume_denomArcUnion_le_totient q hQ.le
+    _ = ENNReal.ofReal (∑ q ∈ Finset.Icc 1 R, 2 * (q.totient : ℝ) / ((q : ℝ) * Q)) :=
+        (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by positivity)).symm
+    _ = ENNReal.ofReal ((2 / Q) * ∑ q ∈ Finset.Icc 1 R, (q.totient : ℝ) / (q : ℝ)) := by
+        congr 1
+        rw [Finset.mul_sum]
+        refine Finset.sum_congr rfl fun q _ => ?_
+        rw [div_mul_div_comm, mul_comm Q (q : ℝ)]
+
+/-- Standard low-denominator Farey measure bound: `volume (E_{≤R}(Q)) ≤ ofReal (2 * R / Q)`. -/
+theorem volume_lowDenomArcs_le (R : ℕ) {Q : ℝ} (hQ : 0 < Q) :
+    volume (lowDenomArcs R Q) ≤ ENNReal.ofReal (2 * (R : ℝ) / Q) := by
+  have hsum : ∑ q ∈ Finset.Icc 1 R, (q.totient : ℝ) / (q : ℝ) ≤ (R : ℝ) := by
+    calc ∑ q ∈ Finset.Icc 1 R, (q.totient : ℝ) / (q : ℝ)
+        ≤ ∑ _q ∈ Finset.Icc 1 R, (1 : ℝ) := by
+          refine Finset.sum_le_sum fun q _ => ?_
+          have htot : (q.totient : ℝ) ≤ (q : ℝ) := by exact_mod_cast Nat.totient_le q
+          exact div_le_one_of_le₀ htot (Nat.cast_nonneg q)
+      _ = (R : ℝ) := by
+          rw [Finset.sum_const, Nat.card_Icc, nsmul_eq_mul, mul_one]
+          have hsub : R + 1 - 1 = R := by omega
+          rw [hsub]
+  have hineq :
+      (2 / Q) * ∑ q ∈ Finset.Icc 1 R, (q.totient : ℝ) / (q : ℝ) ≤ 2 * (R : ℝ) / Q := by
+    calc (2 / Q) * ∑ q ∈ Finset.Icc 1 R, (q.totient : ℝ) / (q : ℝ)
+        ≤ (2 / Q) * (R : ℝ) := mul_le_mul_of_nonneg_left hsum (by positivity)
+      _ = 2 * (R : ℝ) / Q := by ring
+  exact (volume_lowDenomArcs_le_totient_sum R hQ).trans (ENNReal.ofReal_le_ofReal hineq)
+
+/-- Wrapped-endpoint low-denominator Farey union (`0 ≤ a ≤ q`, matching `[0, 1]` boundary wrap). -/
+def wrappedLowDenomArcs (R : ℕ) (Q : ℝ) : Set ℝ :=
+  ⋃ q ∈ Finset.Icc 1 R, wrappedDenomArcUnion q Q
+
+theorem measurableSet_wrappedLowDenomArcs (R : ℕ) (Q : ℝ) :
+    MeasurableSet (wrappedLowDenomArcs R Q) :=
+  MeasurableSet.biUnion (Finset.Icc 1 R).countable_toSet
+    (fun _ _ => measurableSet_wrappedDenomArcUnion _ _)
+
+/-- Wrapped-endpoint comparison bound: `volume (wrappedLowDenomArcs R Q) ≤ ofReal (2 * (R + 1) / Q)`.
+The extra `2 / Q` term comes solely from the wrapped fraction `1/1` at `q = 1`. -/
+theorem volume_wrappedLowDenomArcs_le (R : ℕ) {Q : ℝ} (hQ : 0 < Q) :
+    volume (wrappedLowDenomArcs R Q) ≤ ENNReal.ofReal (2 * ((R : ℝ) + 1) / Q) := by
+  have hterm : ∀ q ∈ Finset.Icc 1 R,
+      volume (wrappedDenomArcUnion q Q) ≤
+        ENNReal.ofReal (2 / Q + if q = 1 then 2 / Q else 0) := by
+    intro q _
+    by_cases hq1 : q = 1
+    · subst hq1
+      have h4 : (2 : ℝ) / Q + (if (1 : ℕ) = 1 then (2 : ℝ) / Q else 0) = 4 / Q := by
+        change (2 : ℝ) / Q + 2 / Q = 4 / Q
+        ring
+      rw [h4]
+      exact volume_wrappedDenomArcUnion_one hQ.le
+    · simp only [hq1, ↓reduceIte, add_zero]
+      exact volume_wrappedDenomArcUnion_le_of_ne_one hq1 hQ
+  have hsum_extra : ∑ q ∈ Finset.Icc 1 R, (if q = 1 then (2 : ℝ) / Q else 0) ≤ 2 / Q := by
+    by_cases h1 : 1 ∈ Finset.Icc 1 R
+    · rw [Finset.sum_ite_eq' (Finset.Icc 1 R) 1 (fun _ => (2 : ℝ) / Q)]
+      simp [h1]
+    · rw [Finset.sum_ite_eq' (Finset.Icc 1 R) 1 (fun _ => (2 : ℝ) / Q)]
+      simp [h1]
+      positivity
+  have hsum_bound :
+      ∑ q ∈ Finset.Icc 1 R, (2 / Q + if q = 1 then (2 : ℝ) / Q else 0) ≤
+        2 * ((R : ℝ) + 1) / Q := by
+    rw [Finset.sum_add_distrib, Finset.sum_const, Nat.card_Icc, nsmul_eq_mul]
+    have hsub : R + 1 - 1 = R := by omega
+    rw [hsub]
+    have hlin : (R : ℝ) * (2 / Q) + 2 / Q = 2 * ((R : ℝ) + 1) / Q := by ring
+    linarith
+  calc volume (wrappedLowDenomArcs R Q)
+      ≤ ∑ q ∈ Finset.Icc 1 R, volume (wrappedDenomArcUnion q Q) :=
+        MeasureTheory.measure_biUnion_finset_le (Finset.Icc 1 R) _
+    _ ≤ ∑ q ∈ Finset.Icc 1 R, ENNReal.ofReal (2 / Q + if q = 1 then 2 / Q else 0) :=
+        Finset.sum_le_sum hterm
+    _ = ENNReal.ofReal (∑ q ∈ Finset.Icc 1 R, (2 / Q + if q = 1 then 2 / Q else 0)) := by
+        refine (ENNReal.ofReal_sum_of_nonneg (fun q _ => ?_)).symm
+        split_ifs <;> positivity
+    _ ≤ ENNReal.ofReal (2 * ((R : ℝ) + 1) / Q) := ENNReal.ofReal_le_ofReal hsum_bound
+
+/-- General union of Farey arcs over an arbitrary denominator finset `S` and per-modulus numerator
+selector `A : ℕ → Finset ℕ`. -/
+def selectedArcUnion (S : Finset ℕ) (A : ℕ → Finset ℕ) (Q : ℝ) : Set ℝ :=
+  ⋃ q ∈ S, ⋃ a ∈ A q, fareyArc a q Q
+
+theorem measurableSet_selectedArcUnion (S : Finset ℕ) (A : ℕ → Finset ℕ) (Q : ℝ) :
+    MeasurableSet (selectedArcUnion S A Q) :=
+  MeasurableSet.biUnion S.countable_toSet fun q _ =>
+    MeasurableSet.biUnion (A q).countable_toSet fun _ _ => measurableSet_fareyArc _ _ _
+
+/-- Master Lebesgue measure bound for `selectedArcUnion S A Q`. -/
+theorem volume_selectedArcUnion_le (S : Finset ℕ) (A : ℕ → Finset ℕ) {Q : ℝ} (hQ : 0 ≤ Q) :
+    volume (selectedArcUnion S A Q) ≤
+      ENNReal.ofReal (∑ q ∈ S, 2 * ((A q).card : ℝ) / ((q : ℝ) * Q)) := by
+  have hinner : ∀ q ∈ S,
+      volume (⋃ a ∈ A q, fareyArc a q Q) ≤
+        ENNReal.ofReal (2 * ((A q).card : ℝ) / ((q : ℝ) * Q)) := by
+    intro q _
+    calc volume (⋃ a ∈ A q, fareyArc a q Q)
+        ≤ ∑ a ∈ A q, volume (fareyArc a q Q) :=
+          MeasureTheory.measure_biUnion_finset_le (A q) _
+      _ = ∑ _a ∈ A q, ENNReal.ofReal (2 / ((q : ℝ) * Q)) :=
+          Finset.sum_congr rfl fun a _ => volume_fareyArc a q Q
+      _ = ENNReal.ofReal (∑ _a ∈ A q, (2 / ((q : ℝ) * Q))) :=
+          (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by positivity)).symm
+      _ = ENNReal.ofReal (2 * ((A q).card : ℝ) / ((q : ℝ) * Q)) := by
+          rw [Finset.sum_const, nsmul_eq_mul]
+          congr 1
+          ring
+  calc volume (selectedArcUnion S A Q)
+      ≤ ∑ q ∈ S, volume (⋃ a ∈ A q, fareyArc a q Q) :=
+        MeasureTheory.measure_biUnion_finset_le S _
+    _ ≤ ∑ q ∈ S, ENNReal.ofReal (2 * ((A q).card : ℝ) / ((q : ℝ) * Q)) :=
+        Finset.sum_le_sum hinner
+    _ = ENNReal.ofReal (∑ q ∈ S, 2 * ((A q).card : ℝ) / ((q : ℝ) * Q)) :=
+        (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by positivity)).symm
+
+/-- Uniform-multiplicity measure bound: if `(A q).card ≤ M` for all `q ∈ S`, then
+`volume (selectedArcUnion S A Q) ≤ ofReal ((2 * M / Q) * ∑_{q ∈ S} 1 / q)`. -/
+theorem volume_selectedArcUnion_le_of_card_le (S : Finset ℕ) (A : ℕ → Finset ℕ)
+    {M : ℕ} {Q : ℝ} (hQ : 0 < Q) (hcard : ∀ q ∈ S, (A q).card ≤ M) :
+    volume (selectedArcUnion S A Q) ≤
+      ENNReal.ofReal ((2 * (M : ℝ) / Q) * ∑ q ∈ S, (1 : ℝ) / (q : ℝ)) := by
+  have hsum :
+      ∑ q ∈ S, 2 * ((A q).card : ℝ) / ((q : ℝ) * Q) ≤
+        (2 * (M : ℝ) / Q) * ∑ q ∈ S, (1 : ℝ) / (q : ℝ) := by
+    rw [Finset.mul_sum]
+    refine Finset.sum_le_sum fun q hq => ?_
+    have hM : ((A q).card : ℝ) ≤ (M : ℝ) := by exact_mod_cast hcard q hq
+    calc 2 * ((A q).card : ℝ) / ((q : ℝ) * Q)
+        ≤ 2 * (M : ℝ) / ((q : ℝ) * Q) :=
+          div_le_div_of_nonneg_right (by linarith) (by positivity)
+      _ = (2 * (M : ℝ) / Q) * ((1 : ℝ) / (q : ℝ)) := by
+          rw [div_mul_div_comm, mul_one, mul_comm Q (q : ℝ)]
+  exact (volume_selectedArcUnion_le S A hQ.le).trans (ENNReal.ofReal_le_ofReal hsum)
+
+/-- Full-interval `q ∈ [1, N]` selected-arc measure bound via Mathlib's `harmonic_le_one_add_log`. -/
+theorem volume_selectedArcUnion_Icc_le (N M : ℕ) (A : ℕ → Finset ℕ)
+    {Q : ℝ} (hQ : 0 < Q) (hcard : ∀ q ∈ Finset.Icc 1 N, (A q).card ≤ M) :
+    volume (selectedArcUnion (Finset.Icc 1 N) A Q) ≤
+      ENNReal.ofReal ((2 * (M : ℝ) / Q) * (1 + Real.log (N : ℝ))) := by
+  have hineq :
+      (2 * (M : ℝ) / Q) * ∑ q ∈ Finset.Icc 1 N, (1 : ℝ) / (q : ℝ) ≤
+        (2 * (M : ℝ) / Q) * (1 + Real.log (N : ℝ)) :=
+    mul_le_mul_of_nonneg_left (sum_Icc_inv_le_one_add_log N) (by positivity)
+  exact (volume_selectedArcUnion_le_of_card_le (Finset.Icc 1 N) A hQ hcard).trans
+    (ENNReal.ofReal_le_ofReal hineq)
+
+/-- Exact dyadic-shell `q ∈ (R, 2 * R]` selected-arc measure bound via `sum_Ioc_dyadic_inv_le_log_two`:
+`volume ≤ ofReal (2 * log 2 * M / Q)` with zero asymptotic error. -/
+theorem volume_selectedArcUnion_dyadic_le {R M : ℕ} (hR : 1 ≤ R) (A : ℕ → Finset ℕ)
+    {Q : ℝ} (hQ : 0 < Q) (hcard : ∀ q ∈ Finset.Ioc R (2 * R), (A q).card ≤ M) :
+    volume (selectedArcUnion (Finset.Ioc R (2 * R)) A Q) ≤
+      ENNReal.ofReal (2 * Real.log 2 * (M : ℝ) / Q) := by
+  have hineq :
+      (2 * (M : ℝ) / Q) * ∑ q ∈ Finset.Ioc R (2 * R), (1 : ℝ) / (q : ℝ) ≤
+        2 * Real.log 2 * (M : ℝ) / Q := by
+    calc (2 * (M : ℝ) / Q) * ∑ q ∈ Finset.Ioc R (2 * R), (1 : ℝ) / (q : ℝ)
+        ≤ (2 * (M : ℝ) / Q) * Real.log 2 :=
+          mul_le_mul_of_nonneg_left (sum_Ioc_dyadic_inv_le_log_two hR) (by positivity)
+      _ = 2 * Real.log 2 * (M : ℝ) / Q := by ring
+  exact (volume_selectedArcUnion_le_of_card_le (Finset.Ioc R (2 * R)) A hQ hcard).trans
+    (ENNReal.ofReal_le_ofReal hineq)
+
+/-- Dyadic-shell `q ∈ (R, 2 * R]` with at most `2 * R` centers per modulus `q` yields the exact
+`4 * (log 2) * R / Q` physical arc measure bound. -/
+theorem volume_dyadicShell_le_four_log_two {R : ℕ} (hR : 1 ≤ R) (A : ℕ → Finset ℕ)
+    {Q : ℝ} (hQ : 0 < Q) (hcard : ∀ q ∈ Finset.Ioc R (2 * R), (A q).card ≤ 2 * R) :
+    volume (selectedArcUnion (Finset.Ioc R (2 * R)) A Q) ≤
+      ENNReal.ofReal (4 * Real.log 2 * (R : ℝ) / Q) := by
+  calc volume (selectedArcUnion (Finset.Ioc R (2 * R)) A Q)
+      ≤ ENNReal.ofReal (2 * Real.log 2 * ((2 * R : ℕ) : ℝ) / Q) :=
+        volume_selectedArcUnion_dyadic_le hR A hQ hcard
+    _ = ENNReal.ofReal (4 * Real.log 2 * (R : ℝ) / Q) := by
+        congr 1
+        push_cast
+        ring
+
+/-- Full reduced-numerator dyadic shell `⋃_{q ∈ (R, 2R]} denomArcUnion q Q` satisfies the sharper
+bound `≤ ofReal (2 * R / Q)` (hence also `≤ ofReal (4 * log 2 * R / Q)`). -/
+theorem volume_dyadicDenomArcs_le (R : ℕ) {Q : ℝ} (hQ : 0 < Q) :
+    volume (⋃ q ∈ Finset.Ioc R (2 * R), denomArcUnion q Q) ≤ ENNReal.ofReal (2 * (R : ℝ) / Q) := by
+  calc volume (⋃ q ∈ Finset.Ioc R (2 * R), denomArcUnion q Q)
+      ≤ ∑ q ∈ Finset.Ioc R (2 * R), volume (denomArcUnion q Q) :=
+        MeasureTheory.measure_biUnion_finset_le (Finset.Ioc R (2 * R)) _
+    _ ≤ ∑ _q ∈ Finset.Ioc R (2 * R), ENNReal.ofReal (2 / Q) :=
+        Finset.sum_le_sum fun q _ => volume_denomArcUnion_le q hQ
+    _ = ENNReal.ofReal (∑ _q ∈ Finset.Ioc R (2 * R), (2 / Q)) :=
+        (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by positivity)).symm
+    _ = ENNReal.ofReal (2 * (R : ℝ) / Q) := by
+        rw [Finset.sum_const, Nat.card_Ioc, nsmul_eq_mul]
+        have hsub : 2 * R - R = R := by omega
+        rw [hsub]
+        congr 1
+        ring
+
+/-! ### Section 3.1: Authentic Farey Parent-Denominator Physical Arc Set `E_Z` (`4 (ln 2) R / Q`)
+
+Matching `other-notes/physical-shell-scan.md:39-58` and `maxls-rational-annulus.md:109`:
+for a child modulus `q` in a dyadic shell `(Q₀, 2 * Q₀]` and a parent denominator `r ∈ [1, R]`,
+a child numerator `a ∈ [0, q)` has Farey parent `b / r` with `|a r - b q| = 1` iff
+`a * r ≡ 1 [MOD q] ∨ a * r + 1 ≡ 0 [MOD q]`.
+Every `(q, r)` admits at most 2 child numerators (all automatically coprime to `q`), so each
+parent `r` contributes measure `≤ 4 * log 2 / Q` on `(Q₀, 2 * Q₀]`, and summing `1 ≤ r ≤ R`
+gives the exact sharp physical measure `4 * (log 2) * R / Q`! -/
+
+/-- Child numerators `0 ≤ a < q` satisfying `a * r ≡ ±1 [MOD q]`. -/
+def fareyChildNumerators (q r : ℕ) : Finset ℕ :=
+  (Finset.range q).filter (fun a => a * r ≡ 1 [MOD q] ∨ a * r + 1 ≡ 0 [MOD q])
+
+private lemma zmod_mul_eq_one_of_modEq_one {q a r : ℕ} (h : a * r ≡ 1 [MOD q]) :
+    (a : ZMod q) * (r : ZMod q) = 1 := by
+  have hz := (ZMod.natCast_eq_natCast_iff (a * r) 1 q).mpr h
+  simpa only [Nat.cast_mul, Nat.cast_one] using hz
+
+private lemma zmod_mul_neg_eq_one_of_add_one_modEq_zero {q a r : ℕ}
+    (h : a * r + 1 ≡ 0 [MOD q]) :
+    (a : ZMod q) * (-(r : ZMod q)) = 1 := by
+  have hz := (ZMod.natCast_eq_natCast_iff (a * r + 1) 0 q).mpr h
+  have hz' : (a : ZMod q) * (r : ZMod q) + 1 = 0 := by
+    simpa only [Nat.cast_add, Nat.cast_mul, Nat.cast_one, Nat.cast_zero] using hz
+  calc (a : ZMod q) * (-(r : ZMod q))
+      = -((a : ZMod q) * (r : ZMod q) + 1) + 1 := by ring
+    _ = -0 + 1 := by rw [hz']
+    _ = 1 := by ring
+
+private lemma eq_of_zmod_mul_eq_one {q a a' : ℕ} {u : ZMod q}
+    (ha : a < q) (ha' : a' < q)
+    (h1 : (a : ZMod q) * u = 1) (h2 : (a' : ZMod q) * u = 1) : a = a' := by
+  have hcast : (a : ZMod q) = (a' : ZMod q) := by
+    calc (a : ZMod q)
+        = (a : ZMod q) * ((a' : ZMod q) * u) := by rw [h2, mul_one]
+      _ = ((a : ZMod q) * u) * (a' : ZMod q) := by ring
+      _ = (a' : ZMod q) := by rw [h1, one_mul]
+  have hval := congrArg ZMod.val hcast
+  rwa [ZMod.val_natCast_of_lt ha, ZMod.val_natCast_of_lt ha'] at hval
+
+/-- Every Farey child numerator satisfying `a * r ≡ ±1 [MOD q]` is automatically coprime to `q`. -/
+theorem fareyChildNumerators_subset_reduced (q r : ℕ) :
+    fareyChildNumerators q r ⊆ reducedNumerators q := by
+  intro a ha
+  simp only [fareyChildNumerators, reducedNumerators, Finset.mem_filter, Finset.mem_range] at ha ⊢
+  refine ⟨ha.1, ?_⟩
+  rcases ha.2 with hpos | hneg
+  · have hu := zmod_mul_eq_one_of_modEq_one hpos
+    have hunit : IsUnit (a : ZMod q) :=
+      ⟨⟨(a : ZMod q), (r : ZMod q), hu, by rw [mul_comm]; exact hu⟩, rfl⟩
+    exact (ZMod.isUnit_iff_coprime a q).mp hunit
+  · have hu := zmod_mul_neg_eq_one_of_add_one_modEq_zero hneg
+    have hunit : IsUnit (a : ZMod q) :=
+      ⟨⟨(a : ZMod q), -(r : ZMod q), hu, by rw [mul_comm]; exact hu⟩, rfl⟩
+    exact (ZMod.isUnit_iff_coprime a q).mp hunit
+
+/-- Arithmetic multiplicity bound: for every modulus `q` and parent denominator `r`,
+there are at most 2 child numerators `a ∈ [0, q)` with `a * r ≡ ±1 [MOD q]`. -/
+theorem card_fareyChildNumerators_le_two (q r : ℕ) :
+    (fareyChildNumerators q r).card ≤ 2 := by
+  let s₁ : Finset ℕ := (Finset.range q).filter (fun a => a * r ≡ 1 [MOD q])
+  let s₂ : Finset ℕ := (Finset.range q).filter (fun a => a * r + 1 ≡ 0 [MOD q])
+  have hsub : fareyChildNumerators q r ⊆ s₁ ∪ s₂ := by
+    intro a ha
+    simp only [fareyChildNumerators, s₁, s₂, Finset.mem_filter, Finset.mem_union] at ha ⊢
+    rcases ha.2 with h1 | h2
+    · exact Or.inl ⟨ha.1, h1⟩
+    · exact Or.inr ⟨ha.1, h2⟩
+  have hs₁ : s₁.card ≤ 1 := by
+    refine Finset.card_le_one.mpr fun a ha a' ha' => ?_
+    simp only [s₁, Finset.mem_filter, Finset.mem_range] at ha ha'
+    exact eq_of_zmod_mul_eq_one ha.1 ha'.1
+      (zmod_mul_eq_one_of_modEq_one ha.2) (zmod_mul_eq_one_of_modEq_one ha'.2)
+  have hs₂ : s₂.card ≤ 1 := by
+    refine Finset.card_le_one.mpr fun a ha a' ha' => ?_
+    simp only [s₂, Finset.mem_filter, Finset.mem_range] at ha ha'
+    exact eq_of_zmod_mul_eq_one ha.1 ha'.1
+      (zmod_mul_neg_eq_one_of_add_one_modEq_zero ha.2)
+      (zmod_mul_neg_eq_one_of_add_one_modEq_zero ha'.2)
+  calc (fareyChildNumerators q r).card
+      ≤ (s₁ ∪ s₂).card := Finset.card_le_card hsub
+    _ ≤ s₁.card + s₂.card := Finset.card_union_le s₁ s₂
+    _ ≤ 2 := by omega
+
+/-- Physical arcs in a dyadic shell `q ∈ (Q₀, 2 * Q₀]` belonging to a fixed Farey parent `r`. -/
+def fareyParentShellArcs (Q₀ r : ℕ) (Q : ℝ) : Set ℝ :=
+  selectedArcUnion (Finset.Ioc Q₀ (2 * Q₀)) (fun q => fareyChildNumerators q r) Q
+
+/-- Full low-parent-denominator physical arc set `E_Z` (`1 ≤ r ≤ R`, `q ∈ (Q₀, 2 * Q₀]`). -/
+def fareyParentArcs (R Q₀ : ℕ) (Q : ℝ) : Set ℝ :=
+  ⋃ r ∈ Finset.Icc 1 R, fareyParentShellArcs Q₀ r Q
+
+theorem measurableSet_fareyParentShellArcs (Q₀ r : ℕ) (Q : ℝ) :
+    MeasurableSet (fareyParentShellArcs Q₀ r Q) :=
+  measurableSet_selectedArcUnion _ _ _
+
+theorem measurableSet_fareyParentArcs (R Q₀ : ℕ) (Q : ℝ) :
+    MeasurableSet (fareyParentArcs R Q₀ Q) :=
+  MeasurableSet.biUnion (Finset.Icc 1 R).countable_toSet
+    (fun _ _ => measurableSet_fareyParentShellArcs _ _ _)
+
+/-- Single-parent physical arc measure on a dyadic shell `q ∈ (Q₀, 2 * Q₀]`:
+`volume (fareyParentShellArcs Q₀ r Q) ≤ ofReal (4 * log 2 / Q)`. -/
+theorem volume_fareyParentShellArcs_le {Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀) (r : ℕ) {Q : ℝ} (hQ : 0 < Q) :
+    volume (fareyParentShellArcs Q₀ r Q) ≤ ENNReal.ofReal (4 * Real.log 2 / Q) := by
+  calc volume (fareyParentShellArcs Q₀ r Q)
+      ≤ ENNReal.ofReal (2 * Real.log 2 * ((2 : ℕ) : ℝ) / Q) :=
+        volume_selectedArcUnion_dyadic_le hQ₀ (fun q => fareyChildNumerators q r) hQ
+          (fun q _ => card_fareyChildNumerators_le_two q r)
+    _ = ENNReal.ofReal (4 * Real.log 2 / Q) := by
+        congr 1
+        push_cast
+        ring
+
+/-- **Main Farey Parent-Denominator Physical Arc Measure Theorem**:
+for any parent cutoff `R`, any dyadic shell `q ∈ (Q₀, 2 * Q₀]` (`Q₀ ≥ 1`), and any `Q > 0`,
+`volume (E_Z) ≤ ENNReal.ofReal (4 * Real.log 2 * R / Q)` with zero asymptotic error. -/
+theorem volume_fareyParentArcs_le (R : ℕ) {Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀) {Q : ℝ} (hQ : 0 < Q) :
+    volume (fareyParentArcs R Q₀ Q) ≤ ENNReal.ofReal (4 * Real.log 2 * (R : ℝ) / Q) := by
+  have hlog2 : (0 : ℝ) ≤ Real.log 2 := log_two_nonneg
+  calc volume (fareyParentArcs R Q₀ Q)
+      ≤ ∑ r ∈ Finset.Icc 1 R, volume (fareyParentShellArcs Q₀ r Q) :=
+        MeasureTheory.measure_biUnion_finset_le (Finset.Icc 1 R) _
+    _ ≤ ∑ _r ∈ Finset.Icc 1 R, ENNReal.ofReal (4 * Real.log 2 / Q) :=
+        Finset.sum_le_sum fun r _ => volume_fareyParentShellArcs_le hQ₀ r hQ
+    _ = ENNReal.ofReal (∑ _r ∈ Finset.Icc 1 R, (4 * Real.log 2 / Q)) :=
+        (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by positivity)).symm
+    _ = ENNReal.ofReal (4 * Real.log 2 * (R : ℝ) / Q) := by
+        rw [Finset.sum_const, Nat.card_Icc, nsmul_eq_mul]
+        have hsub : R + 1 - 1 = R := by omega
+        rw [hsub]
+        congr 1
+        ring
+
+/-! ### Section 3.2: Bounded-Shift Rational Annulus Extension (`|a r - b q| ≤ H`, arbitrary `gcd(r, q)`) -/
+
+/-- Numerators `0 ≤ a < q` satisfying `a * r ≡ ±h [MOD q]` for some `1 ≤ h ≤ H`. -/
+def fareyAnnulusNumerators (q r H : ℕ) : Finset ℕ :=
+  (Finset.Icc 1 H).biUnion (fun h =>
+    (Finset.range q).filter (fun a => a * r ≡ h [MOD q] ∨ a * r + h ≡ 0 [MOD q]))
+
+private lemma coprime_div_gcd_of_pos_right (r : ℕ) {q : ℕ} (hq : 0 < q) :
+    Nat.Coprime (r / Nat.gcd r q) (q / Nat.gcd r q) := by
+  have hg_pos : 0 < Nat.gcd r q := Nat.gcd_pos_of_pos_right r hq
+  rw [Nat.coprime_iff_gcd_eq_one]
+  apply Nat.dvd_antisymm _ (Nat.one_dvd _)
+  set d := Nat.gcd (r / Nat.gcd r q) (q / Nat.gcd r q)
+  have h1 : Nat.gcd r q * d ∣ r := by
+    have hr := Nat.mul_dvd_mul_left (Nat.gcd r q)
+      (Nat.gcd_dvd_left (r / Nat.gcd r q) (q / Nat.gcd r q))
+    rwa [Nat.mul_div_cancel' (Nat.gcd_dvd_left r q)] at hr
+  have h2 : Nat.gcd r q * d ∣ q := by
+    have hq' := Nat.mul_dvd_mul_left (Nat.gcd r q)
+      (Nat.gcd_dvd_right (r / Nat.gcd r q) (q / Nat.gcd r q))
+    rwa [Nat.mul_div_cancel' (Nat.gcd_dvd_right r q)] at hq'
+  have h3 : Nat.gcd r q * d ∣ Nat.gcd r q * 1 := by
+    simpa only [mul_one] using Nat.dvd_gcd h1 h2
+  exact (Nat.mul_dvd_mul_iff_left hg_pos).mp h3
+
+private lemma card_filter_zmod_eq_le {q g q' : ℕ} (hq : q = g * q') (c : ZMod q') :
+    ((Finset.range q).filter (fun a : ℕ => (a : ZMod q') = c)).card ≤ g := by
+  have hcard :
+      ((Finset.range q).filter (fun a : ℕ => (a : ZMod q') = c)).card ≤ (Finset.range g).card := by
+    refine Finset.card_le_card_of_injOn (fun a => a / q') ?_ ?_
+    · intro a ha
+      simp only [Finset.mem_coe, Finset.mem_filter, Finset.mem_range] at ha ⊢
+      have hlt : a < q' * g := by rw [mul_comm, ← hq]; exact ha.1
+      exact Nat.div_lt_of_lt_mul hlt
+    · intro a₁ ha₁ a₂ ha₂ hdiv
+      simp only [Finset.mem_coe, Finset.mem_filter] at ha₁ ha₂
+      have hcast : (a₁ : ZMod q') = (a₂ : ZMod q') := ha₁.2.trans ha₂.2.symm
+      have hmod : a₁ % q' = a₂ % q' := (ZMod.natCast_eq_natCast_iff a₁ a₂ q').mp hcast
+      have hd1 := Nat.div_add_mod a₁ q'
+      have hd2 := Nat.div_add_mod a₂ q'
+      change a₁ / q' = a₂ / q' at hdiv
+      rw [hdiv, hmod] at hd1
+      omega
+  simpa only [Finset.card_range] using hcard
+
+/-- **Unconditional Bounded-Shift Multiplicity Bound (arbitrary `gcd(r, q)`)**:
+for EVERY `q r H : ℕ` (with NO `Nat.Coprime r q` restriction!), there are at most `2 * H`
+residues `a ∈ [0, q)` satisfying `a * r ≡ ±h [MOD q]` for some `1 ≤ h ≤ H`.
+When `g = Nat.gcd r q`, only shifts `h = g * k` (`1 ≤ k ≤ H / g`) yield solutions and each
+has at most `g` lifts modulo `q = g * q'`, giving `2 * (H / g) * g ≤ 2 * H`. -/
+theorem card_fareyAnnulusNumerators_le (q r H : ℕ) :
+    (fareyAnnulusNumerators q r H).card ≤ 2 * H := by
+  by_cases hq0 : q = 0
+  · subst hq0
+    have hempty : fareyAnnulusNumerators 0 r H = ∅ := by
+      ext a
+      simp [fareyAnnulusNumerators]
+    rw [hempty]
+    simp
+  · have hq_pos : 0 < q := Nat.pos_of_ne_zero hq0
+    set g := Nat.gcd r q
+    have hg_pos : 0 < g := Nat.gcd_pos_of_pos_right r hq_pos
+    have hgr : g ∣ r := Nat.gcd_dvd_left r q
+    have hgq : g ∣ q := Nat.gcd_dvd_right r q
+    set r' := r / g
+    set q' := q / g
+    have hr_eq : r = g * r' := (Nat.mul_div_cancel' hgr).symm
+    have hq_eq : q = g * q' := (Nat.mul_div_cancel' hgq).symm
+    have hcop : Nat.Coprime r' q' := coprime_div_gcd_of_pos_right r hq_pos
+    obtain ⟨u, hu⟩ := ((ZMod.isUnit_iff_coprime r' q').mpr hcop).exists_right_inv
+    let posFibers : Finset ℕ :=
+      (Finset.Icc 1 (H / g)).biUnion (fun k : ℕ =>
+        (Finset.range q).filter (fun a : ℕ => (a : ZMod q') = (k : ZMod q') * u))
+    let negFibers : Finset ℕ :=
+      (Finset.Icc 1 (H / g)).biUnion (fun k : ℕ =>
+        (Finset.range q).filter (fun a : ℕ => (a : ZMod q') = -((k : ZMod q') * u)))
+    have hsub : fareyAnnulusNumerators q r H ⊆ posFibers ∪ negFibers := by
+      intro a ha
+      simp only [fareyAnnulusNumerators, Finset.mem_biUnion, Finset.mem_Icc,
+        Finset.mem_filter, Finset.mem_range] at ha
+      rcases ha with ⟨h, ⟨hh1, hhH⟩, ha_lt, hpos | hneg⟩
+      · have hgh : g ∣ h := (hpos.dvd_iff hgq).mp (dvd_mul_of_dvd_right hgr a)
+        let k := h / g
+        have hk_eq : g * k = h := Nat.mul_div_cancel' hgh
+        have hk1 : 1 ≤ k := by
+          by_contra hlt
+          have hk0 : k = 0 := Nat.lt_one_iff.mp (Nat.lt_of_not_ge hlt)
+          rw [hk0, mul_zero] at hk_eq
+          omega
+        have hkH : k ≤ H / g := Nat.div_le_div_right hhH
+        have hmod_mul : g * (a * r') ≡ g * k [MOD g * q'] := by
+          have har : g * (a * r') = a * r := by rw [hr_eq]; ring
+          rw [har, hk_eq, ← hq_eq]
+          exact hpos
+        have hmod' : a * r' ≡ k [MOD q'] := Nat.ModEq.mul_left_cancel' hg_pos.ne' hmod_mul
+        have hz : (a : ZMod q') * (r' : ZMod q') = (k : ZMod q') := by
+          simpa only [Nat.cast_mul] using (ZMod.natCast_eq_natCast_iff (a * r') k q').mpr hmod'
+        have ha_eq : (a : ZMod q') = (k : ZMod q') * u := by
+          calc (a : ZMod q')
+              = ((a : ZMod q') * (r' : ZMod q')) * u := by rw [mul_assoc, hu, mul_one]
+            _ = (k : ZMod q') * u := by rw [hz]
+        exact Finset.mem_union_left _
+          (Finset.mem_biUnion.mpr ⟨k, Finset.mem_Icc.mpr ⟨hk1, hkH⟩,
+            Finset.mem_filter.mpr ⟨Finset.mem_range.mpr ha_lt, ha_eq⟩⟩)
+      · have hgh : g ∣ h := by
+          rcases dvd_trans hgq (Nat.modEq_zero_iff_dvd.mp hneg) with ⟨c, hc⟩
+          rcases dvd_mul_of_dvd_right hgr a with ⟨d, hd⟩
+          have hdc : d ≤ c := by
+            by_contra hlt
+            have hgt : c + 1 ≤ d := by omega
+            have hmul : g * (c + 1) ≤ g * d := Nat.mul_le_mul_left g hgt
+            have hexp : g * (c + 1) = g * c + g := by ring
+            omega
+          refine ⟨c - d, ?_⟩
+          have hmul : g * (c - d) + g * d = g * c := by
+            have hcd : (c - d) + d = c := Nat.sub_add_cancel hdc
+            calc g * (c - d) + g * d = g * ((c - d) + d) := by ring
+              _ = g * c := by rw [hcd]
+          omega
+        let k := h / g
+        have hk_eq : g * k = h := Nat.mul_div_cancel' hgh
+        have hk1 : 1 ≤ k := by
+          by_contra hlt
+          have hk0 : k = 0 := Nat.lt_one_iff.mp (Nat.lt_of_not_ge hlt)
+          rw [hk0, mul_zero] at hk_eq
+          omega
+        have hkH : k ≤ H / g := Nat.div_le_div_right hhH
+        have hdvd_mul : g * q' ∣ g * (a * r' + k) := by
+          have hsum : g * (a * r' + k) = a * r + h := by rw [hr_eq, ← hk_eq]; ring
+          rw [← hq_eq, hsum]
+          exact Nat.modEq_zero_iff_dvd.mp hneg
+        have hdvd' : q' ∣ a * r' + k := (Nat.mul_dvd_mul_iff_left hg_pos).mp hdvd_mul
+        have hmod' : a * r' + k ≡ 0 [MOD q'] := Nat.modEq_zero_iff_dvd.mpr hdvd'
+        have hz0 : (a : ZMod q') * (r' : ZMod q') + (k : ZMod q') = 0 := by
+          simpa only [Nat.cast_add, Nat.cast_mul, Nat.cast_zero] using
+            (ZMod.natCast_eq_natCast_iff (a * r' + k) 0 q').mpr hmod'
+        have ha_eq : (a : ZMod q') = -((k : ZMod q') * u) := by
+          have har_eq : (a : ZMod q') * (r' : ZMod q') = -(k : ZMod q') := by
+            calc (a : ZMod q') * (r' : ZMod q')
+                = ((a : ZMod q') * (r' : ZMod q') + (k : ZMod q')) - (k : ZMod q') := by ring
+              _ = 0 - (k : ZMod q') := by rw [hz0]
+              _ = -(k : ZMod q') := by ring
+          calc (a : ZMod q')
+              = ((a : ZMod q') * (r' : ZMod q')) * u := by rw [mul_assoc, hu, mul_one]
+            _ = (-(k : ZMod q')) * u := by rw [har_eq]
+            _ = -((k : ZMod q') * u) := by ring
+        exact Finset.mem_union_right _
+          (Finset.mem_biUnion.mpr ⟨k, Finset.mem_Icc.mpr ⟨hk1, hkH⟩,
+            Finset.mem_filter.mpr ⟨Finset.mem_range.mpr ha_lt, ha_eq⟩⟩)
+    have hdiv_mul : (H / g) * g ≤ H := by
+      have hdm := Nat.div_add_mod H g
+      rw [mul_comm] at hdm
+      omega
+    have hpos_card : posFibers.card ≤ H := by
+      calc posFibers.card
+          ≤ ∑ k ∈ Finset.Icc 1 (H / g),
+              ((Finset.range q).filter (fun a : ℕ => (a : ZMod q') = (k : ZMod q') * u)).card :=
+            Finset.card_biUnion_le
+        _ ≤ ∑ _k ∈ Finset.Icc 1 (H / g), g :=
+            Finset.sum_le_sum fun k _ => card_filter_zmod_eq_le hq_eq ((k : ZMod q') * u)
+        _ = (H / g) * g := by
+            rw [Finset.sum_const, Nat.card_Icc, Nat.nsmul_eq_mul]
+            have hsub : H / g + 1 - 1 = H / g := Nat.add_sub_cancel (H / g) 1
+            rw [hsub]
+        _ ≤ H := hdiv_mul
+    have hneg_card : negFibers.card ≤ H := by
+      calc negFibers.card
+          ≤ ∑ k ∈ Finset.Icc 1 (H / g),
+              ((Finset.range q).filter (fun a : ℕ => (a : ZMod q') = -((k : ZMod q') * u))).card :=
+            Finset.card_biUnion_le
+        _ ≤ ∑ _k ∈ Finset.Icc 1 (H / g), g :=
+            Finset.sum_le_sum fun k _ => card_filter_zmod_eq_le hq_eq (-((k : ZMod q') * u))
+        _ = (H / g) * g := by
+            rw [Finset.sum_const, Nat.card_Icc, Nat.nsmul_eq_mul]
+            have hsub : H / g + 1 - 1 = H / g := Nat.add_sub_cancel (H / g) 1
+            rw [hsub]
+        _ ≤ H := hdiv_mul
+    calc (fareyAnnulusNumerators q r H).card
+        ≤ (posFibers ∪ negFibers).card := Finset.card_le_card hsub
+      _ ≤ posFibers.card + negFibers.card := Finset.card_union_le posFibers negFibers
+      _ ≤ 2 * H := by omega
+
+/-- For any reduced unit numerator `Nat.Coprime a q` and parent denominator `1 ≤ r < q`,
+the degenerate shift `h = 0` (`a * r ≡ 0 [MOD q]`) is impossible, so `|a * r - b * q| ≤ H`
+coincides exactly with `1 ≤ h ≤ H` (`fareyAnnulusNumerators q r H` filtered by `Nat.Coprime a q`). -/
+theorem not_mul_modEq_zero_of_coprime_of_lt {a q r : ℕ}
+    (hcop : Nat.Coprime a q) (hr1 : 1 ≤ r) (hrq : r < q) :
+    ¬ (a * r ≡ 0 [MOD q]) := by
+  intro hmod
+  have hdvd : q ∣ a * r := Nat.modEq_zero_iff_dvd.mp hmod
+  have hqr : q ∣ r := hcop.symm.dvd_of_dvd_mul_left hdvd
+  have hle : q ≤ r := Nat.le_of_dvd (by omega) hqr
+  omega
+
+/-- Bounded-shift rational annulus physical arcs on the FULL dyadic shell `q ∈ (Q₀, 2 * Q₀]`
+for fixed `r` (NO `Nat.Coprime r q` restriction; composite `(r, q)` moduli are included). -/
+def fareyAnnulusShellArcs (Q₀ r H : ℕ) (Q : ℝ) : Set ℝ :=
+  selectedArcUnion (Finset.Ioc Q₀ (2 * Q₀)) (fun q => fareyAnnulusNumerators q r H) Q
+
+/-- Reduced-unit (`Nat.Coprime a q`) rational annulus physical arcs on the full dyadic shell
+`q ∈ (Q₀, 2 * Q₀]` for fixed `r` (no `Nat.Coprime r q` restriction; matches
+`other-notes/maxls-rational-annulus.md:109` verbatim). -/
+def fareyAnnulusUnitShellArcs (Q₀ r H : ℕ) (Q : ℝ) : Set ℝ :=
+  selectedArcUnion (Finset.Ioc Q₀ (2 * Q₀))
+    (fun q => (fareyAnnulusNumerators q r H).filter (fun a => Nat.Coprime a q)) Q
+
+/-- Full bounded-shift rational annulus physical arc set (`1 ≤ r ≤ R`, `1 ≤ h ≤ H`,
+covering all coprime and composite `(r, q)` pairs). -/
+def fareyAnnulusArcs (R Q₀ H : ℕ) (Q : ℝ) : Set ℝ :=
+  ⋃ r ∈ Finset.Icc 1 R, fareyAnnulusShellArcs Q₀ r H Q
+
+/-- Reduced-unit (`Nat.Coprime a q`) bounded-shift rational annulus physical arc set
+(`1 ≤ r ≤ R`, `1 ≤ h ≤ H`, covering all coprime and composite `(r, q)` pairs). -/
+def fareyAnnulusUnitArcs (R Q₀ H : ℕ) (Q : ℝ) : Set ℝ :=
+  ⋃ r ∈ Finset.Icc 1 R, fareyAnnulusUnitShellArcs Q₀ r H Q
+
+theorem measurableSet_fareyAnnulusArcs (R Q₀ H : ℕ) (Q : ℝ) :
+    MeasurableSet (fareyAnnulusArcs R Q₀ H Q) :=
+  MeasurableSet.biUnion (Finset.Icc 1 R).countable_toSet
+    (fun _ _ => measurableSet_selectedArcUnion _ _ _)
+
+theorem measurableSet_fareyAnnulusUnitArcs (R Q₀ H : ℕ) (Q : ℝ) :
+    MeasurableSet (fareyAnnulusUnitArcs R Q₀ H Q) :=
+  MeasurableSet.biUnion (Finset.Icc 1 R).countable_toSet
+    (fun _ _ => measurableSet_selectedArcUnion _ _ _)
+
+theorem volume_fareyAnnulusShellArcs_le {Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀) (r H : ℕ)
+    {Q : ℝ} (hQ : 0 < Q) :
+    volume (fareyAnnulusShellArcs Q₀ r H Q) ≤
+      ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 / Q) := by
+  calc volume (fareyAnnulusShellArcs Q₀ r H Q)
+      ≤ ENNReal.ofReal (2 * Real.log 2 * ((2 * H : ℕ) : ℝ) / Q) :=
+        volume_selectedArcUnion_dyadic_le hQ₀ (fun q => fareyAnnulusNumerators q r H) hQ
+          (fun q _ => card_fareyAnnulusNumerators_le q r H)
+    _ = ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 / Q) := by
+        congr 1
+        push_cast
+        ring
+
+theorem volume_fareyAnnulusUnitShellArcs_le {Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀) (r H : ℕ)
+    {Q : ℝ} (hQ : 0 < Q) :
+    volume (fareyAnnulusUnitShellArcs Q₀ r H Q) ≤
+      ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 / Q) := by
+  calc volume (fareyAnnulusUnitShellArcs Q₀ r H Q)
+      ≤ ENNReal.ofReal (2 * Real.log 2 * ((2 * H : ℕ) : ℝ) / Q) :=
+        volume_selectedArcUnion_dyadic_le hQ₀
+          (fun q => (fareyAnnulusNumerators q r H).filter (fun a => Nat.Coprime a q)) hQ
+          (fun q _ => (Finset.card_filter_le _ _).trans (card_fareyAnnulusNumerators_le q r H))
+    _ = ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 / Q) := by
+        congr 1
+        push_cast
+        ring
+
+/-- Exact measure bound for the full bounded-shift rational annulus `fareyAnnulusArcs R Q₀ H Q`
+(covering all composite and coprime `(r, q)` pairs):
+`volume ≤ ENNReal.ofReal (4 * H * Real.log 2 * R / Q)`. -/
+theorem volume_fareyAnnulusArcs_le (R : ℕ) {Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀) (H : ℕ)
+    {Q : ℝ} (hQ : 0 < Q) :
+    volume (fareyAnnulusArcs R Q₀ H Q) ≤
+      ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 * (R : ℝ) / Q) := by
+  have hlog2 : (0 : ℝ) ≤ Real.log 2 := log_two_nonneg
+  calc volume (fareyAnnulusArcs R Q₀ H Q)
+      ≤ ∑ r ∈ Finset.Icc 1 R, volume (fareyAnnulusShellArcs Q₀ r H Q) :=
+        MeasureTheory.measure_biUnion_finset_le (Finset.Icc 1 R) _
+    _ ≤ ∑ _r ∈ Finset.Icc 1 R, ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 / Q) :=
+        Finset.sum_le_sum fun r _ => volume_fareyAnnulusShellArcs_le hQ₀ r H hQ
+    _ = ENNReal.ofReal (∑ _r ∈ Finset.Icc 1 R, (4 * (H : ℝ) * Real.log 2 / Q)) :=
+        (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by positivity)).symm
+    _ = ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 * (R : ℝ) / Q) := by
+        rw [Finset.sum_const, Nat.card_Icc, nsmul_eq_mul]
+        have hsub : R + 1 - 1 = R := by omega
+        rw [hsub]
+        congr 1
+        ring
+
+/-- Exact measure bound for the reduced-unit (`Nat.Coprime a q`) rational annulus
+`fareyAnnulusUnitArcs R Q₀ H Q` (covering all composite and coprime `(r, q)` pairs):
+`volume ≤ ENNReal.ofReal (4 * H * Real.log 2 * R / Q)`. -/
+theorem volume_fareyAnnulusUnitArcs_le (R : ℕ) {Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀) (H : ℕ)
+    {Q : ℝ} (hQ : 0 < Q) :
+    volume (fareyAnnulusUnitArcs R Q₀ H Q) ≤
+      ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 * (R : ℝ) / Q) := by
+  have hlog2 : (0 : ℝ) ≤ Real.log 2 := log_two_nonneg
+  calc volume (fareyAnnulusUnitArcs R Q₀ H Q)
+      ≤ ∑ r ∈ Finset.Icc 1 R, volume (fareyAnnulusUnitShellArcs Q₀ r H Q) :=
+        MeasureTheory.measure_biUnion_finset_le (Finset.Icc 1 R) _
+    _ ≤ ∑ _r ∈ Finset.Icc 1 R, ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 / Q) :=
+        Finset.sum_le_sum fun r _ => volume_fareyAnnulusUnitShellArcs_le hQ₀ r H hQ
+    _ = ENNReal.ofReal (∑ _r ∈ Finset.Icc 1 R, (4 * (H : ℝ) * Real.log 2 / Q)) :=
+        (ENNReal.ofReal_sum_of_nonneg (fun _ _ => by positivity)).symm
+    _ = ENNReal.ofReal (4 * (H : ℝ) * Real.log 2 * (R : ℝ) / Q) := by
+        rw [Finset.sum_const, Nat.card_Icc, nsmul_eq_mul]
+        have hsub : R + 1 - 1 = R := by omega
+        rw [hsub]
+        congr 1
+        ring
+
+/-! ## Section 4: Physical Arc Measure to `L^4` Energy Bridge & `δ_M = 1/8` `E_Z` Absorption -/
+
+/-- General `L^p` Lebesgue `lintegral` energy bridge on an arbitrary set `E ⊆ ℝ`:
+if `‖F α‖ ≤ M` for all `α ∈ E`, then `∫⁻ α in E, ‖F α‖ₑ ^ p ∂volume ≤ ofReal (M ^ p) * volume E`. -/
+theorem setLIntegral_enorm_pow_le {F : ℝ → ℂ} {E : Set ℝ} {M : ℝ} (p : ℕ)
+    (hM : ∀ α ∈ E, ‖F α‖ ≤ M) :
+    ∫⁻ α in E, ‖F α‖ₑ ^ p ∂volume ≤ ENNReal.ofReal (M ^ p) * volume E := by
+  calc ∫⁻ α in E, ‖F α‖ₑ ^ p ∂volume
+      ≤ ∫⁻ _ in E, ENNReal.ofReal (M ^ p) ∂volume := by
+        refine MeasureTheory.setLIntegral_mono measurable_const fun α hα => ?_
+        rw [← ofReal_norm, ← ENNReal.ofReal_pow (norm_nonneg _)]
+        exact ENNReal.ofReal_le_ofReal (pow_le_pow_left₀ (norm_nonneg _) (hM α hα) p)
+    _ = ENNReal.ofReal (M ^ p) * volume E := MeasureTheory.setLIntegral_const E _
+
+/-- `L^4` Lebesgue `lintegral` energy bridge on a physical arc set `E`. -/
+theorem setLIntegral_enorm_pow_four_le {F : ℝ → ℂ} {E : Set ℝ} {M : ℝ}
+    (hM : ∀ α ∈ E, ‖F α‖ ≤ M) :
+    ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume ≤ ENNReal.ofReal (M ^ 4) * volume E :=
+  setLIntegral_enorm_pow_le 4 hM
+
+/-- Real Bochner `L^4` integral bridge on a measurable physical arc set `E` of volume `≤ ofReal V`. -/
+theorem setIntegral_norm_pow_four_le {F : ℝ → ℂ} {E : Set ℝ} {M V : ℝ}
+    (hE : MeasurableSet E) (hV : 0 ≤ V) (hvol : volume E ≤ ENNReal.ofReal V)
+    (hint : IntegrableOn (fun α => ‖F α‖ ^ 4) E volume)
+    (hM : ∀ α ∈ E, ‖F α‖ ≤ M) :
+    ∫ α in E, ‖F α‖ ^ 4 ∂volume ≤ M ^ 4 * V := by
+  have hE_ne_top : volume E ≠ ∞ := ne_top_of_le_ne_top ENNReal.ofReal_ne_top hvol
+  have hconst_int : IntegrableOn (fun _ : ℝ => M ^ 4) E volume := integrableOn_const hE_ne_top
+  have hreal_vol : volume.real E ≤ V := by
+    rw [MeasureTheory.measureReal_def]
+    exact (ENNReal.toReal_mono ENNReal.ofReal_ne_top hvol).trans_eq (ENNReal.toReal_ofReal hV)
+  calc ∫ α in E, ‖F α‖ ^ 4 ∂volume
+      ≤ ∫ _ in E, M ^ 4 ∂volume :=
+        MeasureTheory.setIntegral_mono_on hint hconst_int hE
+          (fun α hα => pow_le_pow_left₀ (norm_nonneg _) (hM α hα) 4)
+    _ = volume.real E * M ^ 4 := by
+        rw [MeasureTheory.setIntegral_const, smul_eq_mul]
+    _ ≤ V * M ^ 4 := mul_le_mul_of_nonneg_right hreal_vol (by positivity)
+    _ = M ^ 4 * V := mul_comm _ _
+
+/-- `L^2 + L^∞` hybrid `L^4` bridge (matching `other-notes/maxls-rational-annulus.md:120`):
+on any measurable set `E`, `∫⁻_E ‖F‖ₑ^4 ≤ ofReal (M^2) * ∫⁻_E ‖F‖ₑ^2`. -/
+theorem setLIntegral_enorm_pow_four_le_sq_mul_L2 {F : ℝ → ℂ} {E : Set ℝ} {M : ℝ}
+    (hE : MeasurableSet E) (hM : ∀ α ∈ E, ‖F α‖ ≤ M) :
+    ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume ≤
+      ENNReal.ofReal (M ^ 2) * ∫⁻ α in E, ‖F α‖ₑ ^ 2 ∂volume := by
+  calc ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume
+      ≤ ∫⁻ α in E, ENNReal.ofReal (M ^ 2) * ‖F α‖ₑ ^ 2 ∂volume := by
+        refine MeasureTheory.setLIntegral_mono' hE fun α hα => ?_
+        have hsq : ‖F α‖ₑ ^ 2 ≤ ENNReal.ofReal (M ^ 2) := by
+          rw [← ofReal_norm, ← ENNReal.ofReal_pow (norm_nonneg _)]
+          exact ENNReal.ofReal_le_ofReal (pow_le_pow_left₀ (norm_nonneg _) (hM α hα) 2)
+        have h4 : ‖F α‖ₑ ^ 4 = ‖F α‖ₑ ^ 2 * ‖F α‖ₑ ^ 2 := by rw [← pow_add]
+        rw [h4]
+        exact mul_le_mul' hsq le_rfl
+    _ = ENNReal.ofReal (M ^ 2) * ∫⁻ α in E, ‖F α‖ₑ ^ 2 ∂volume :=
+        MeasureTheory.lintegral_const_mul' (ENNReal.ofReal (M ^ 2)) _ ENNReal.ofReal_ne_top
+
+/-- Composed `L^4` energy bound on the low-denominator physical arcs `lowDenomArcs R Q`. -/
+theorem setLIntegral_lowDenomArcs_pow_four_le {F : ℝ → ℂ} {R : ℕ} {Q M : ℝ}
+    (hQ : 0 < Q) (hM : ∀ α ∈ lowDenomArcs R Q, ‖F α‖ ≤ M) :
+    ∫⁻ α in lowDenomArcs R Q, ‖F α‖ₑ ^ 4 ∂volume ≤
+      ENNReal.ofReal (M ^ 4 * (2 * (R : ℝ) / Q)) := by
+  calc ∫⁻ α in lowDenomArcs R Q, ‖F α‖ₑ ^ 4 ∂volume
+      ≤ ENNReal.ofReal (M ^ 4) * volume (lowDenomArcs R Q) :=
+        setLIntegral_enorm_pow_four_le hM
+    _ ≤ ENNReal.ofReal (M ^ 4) * ENNReal.ofReal (2 * (R : ℝ) / Q) :=
+        mul_le_mul' le_rfl (volume_lowDenomArcs_le R hQ)
+    _ = ENNReal.ofReal (M ^ 4 * (2 * (R : ℝ) / Q)) :=
+        (ENNReal.ofReal_mul (by positivity)).symm
+
+/-- Composed `L^4` energy bound on the Farey parent-denominator arcs `fareyParentArcs R Q₀ Q`
+with the sharp constant `4 * Real.log 2 * R / Q`. -/
+theorem setLIntegral_fareyParentArcs_pow_four_le {F : ℝ → ℂ} {R Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀)
+    {Q M : ℝ} (hQ : 0 < Q) (hM : ∀ α ∈ fareyParentArcs R Q₀ Q, ‖F α‖ ≤ M) :
+    ∫⁻ α in fareyParentArcs R Q₀ Q, ‖F α‖ₑ ^ 4 ∂volume ≤
+      ENNReal.ofReal (M ^ 4 * (4 * Real.log 2 * (R : ℝ) / Q)) := by
+  calc ∫⁻ α in fareyParentArcs R Q₀ Q, ‖F α‖ₑ ^ 4 ∂volume
+      ≤ ENNReal.ofReal (M ^ 4) * volume (fareyParentArcs R Q₀ Q) :=
+        setLIntegral_enorm_pow_four_le hM
+    _ ≤ ENNReal.ofReal (M ^ 4) * ENNReal.ofReal (4 * Real.log 2 * (R : ℝ) / Q) :=
+        mul_le_mul' le_rfl (volume_fareyParentArcs_le R hQ₀ hQ)
+    _ = ENNReal.ofReal (M ^ 4 * (4 * Real.log 2 * (R : ℝ) / Q)) :=
+        (ENNReal.ofReal_mul (by positivity)).symm
+
+/-- Composed `L^4` energy bound on a dyadic shell `q ∈ (R, 2 * R]` with `≤ 2 * R` centers per `q`. -/
+theorem setLIntegral_dyadicShell_pow_four_le {F : ℝ → ℂ} {R : ℕ} (hR : 1 ≤ R)
+    (A : ℕ → Finset ℕ) {Q M : ℝ} (hQ : 0 < Q)
+    (hcard : ∀ q ∈ Finset.Ioc R (2 * R), (A q).card ≤ 2 * R)
+    (hM : ∀ α ∈ selectedArcUnion (Finset.Ioc R (2 * R)) A Q, ‖F α‖ ≤ M) :
+    ∫⁻ α in selectedArcUnion (Finset.Ioc R (2 * R)) A Q, ‖F α‖ₑ ^ 4 ∂volume ≤
+      ENNReal.ofReal (M ^ 4 * (4 * Real.log 2 * (R : ℝ) / Q)) := by
+  calc ∫⁻ α in selectedArcUnion (Finset.Ioc R (2 * R)) A Q, ‖F α‖ₑ ^ 4 ∂volume
+      ≤ ENNReal.ofReal (M ^ 4) * volume (selectedArcUnion (Finset.Ioc R (2 * R)) A Q) :=
+        setLIntegral_enorm_pow_four_le hM
+    _ ≤ ENNReal.ofReal (M ^ 4) * ENNReal.ofReal (4 * Real.log 2 * (R : ℝ) / Q) :=
+        mul_le_mul' le_rfl (volume_dyadicShell_le_four_log_two hR A hQ hcard)
+    _ = ENNReal.ofReal (M ^ 4 * (4 * Real.log 2 * (R : ℝ) / Q)) :=
+        (ENNReal.ofReal_mul (by positivity)).symm
+
+/-- Power-bound form of physical-arc `L^4` energy: if `volume E ≤ ofReal (C * R / Q)`,
+`R ≤ Q ^ r`, and `‖F α‖ ≤ Q ^ μ` on `E`, then `∫⁻_E ‖F‖ₑ^4 ≤ ofReal (C * Q ^ (4 * μ + r - 1))`. -/
+theorem setLIntegral_enorm_pow_four_le_rpow {F : ℝ → ℂ} {E : Set ℝ} {R : ℕ}
+    {Q C μ r : ℝ} (hQ : 0 < Q) (hC : 0 ≤ C) (hR : (R : ℝ) ≤ Q ^ r)
+    (hvol : volume E ≤ ENNReal.ofReal (C * (R : ℝ) / Q))
+    (hM : ∀ α ∈ E, ‖F α‖ ≤ Q ^ μ) :
+    ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume ≤ ENNReal.ofReal (C * Q ^ (4 * μ + r - 1)) := by
+  have hpow4 : (Q ^ μ) ^ (4 : ℕ) = Q ^ (4 * μ) := by
+    rw [← Real.rpow_natCast (Q ^ μ) 4, ← Real.rpow_mul hQ.le]
+    congr 1
+    push_cast
+    ring
+  have hreal : (Q ^ μ) ^ 4 * (C * (R : ℝ) / Q) ≤ C * Q ^ (4 * μ + r - 1) := by
+    have h1 : C * (R : ℝ) / Q ≤ C * Q ^ r / Q :=
+      div_le_div_of_nonneg_right (mul_le_mul_of_nonneg_left hR hC) hQ.le
+    have h2 : (Q ^ μ) ^ 4 * (C * (R : ℝ) / Q) ≤ (Q ^ μ) ^ 4 * (C * Q ^ r / Q) :=
+      mul_le_mul_of_nonneg_left h1 (by positivity)
+    have h3 : (Q ^ μ) ^ 4 * (C * Q ^ r / Q) = C * Q ^ (4 * μ + r - 1) := by
+      rw [hpow4, Real.rpow_sub hQ (4 * μ + r) 1, Real.rpow_one, Real.rpow_add hQ (4 * μ) r]
+      ring
+    linarith
+  calc ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume
+      ≤ ENNReal.ofReal ((Q ^ μ) ^ 4) * volume E :=
+        setLIntegral_enorm_pow_four_le hM
+    _ ≤ ENNReal.ofReal ((Q ^ μ) ^ 4) * ENNReal.ofReal (C * (R : ℝ) / Q) :=
+        mul_le_mul' le_rfl hvol
+    _ = ENNReal.ofReal ((Q ^ μ) ^ 4 * (C * (R : ℝ) / Q)) :=
+        (ENNReal.ofReal_mul (by positivity)).symm
+    _ ≤ ENNReal.ofReal (C * Q ^ (4 * μ + r - 1)) :=
+        ENNReal.ofReal_le_ofReal hreal
+
+/-- **`δ_M = 1/8` Physical Arc `E_Z` Absorption Theorem (explicit threshold form)**:
+whenever `4 * μ + r - 1 < 19 / 4` and `C < Q ^ (19 / 4 - (4 * μ + r - 1))`, the `L^4` energy
+on `E` is strictly smaller than the `δ_M = 1/8` target `Q ^ (19 / 4)`. -/
+theorem ez_absorption_18 {F : ℝ → ℂ} {E : Set ℝ} {R : ℕ}
+    {Q C μ r : ℝ} (hQ : 0 < Q) (hC : 0 ≤ C) (hR : (R : ℝ) ≤ Q ^ r)
+    (hvol : volume E ≤ ENNReal.ofReal (C * (R : ℝ) / Q))
+    (hM : ∀ α ∈ E, ‖F α‖ ≤ Q ^ μ)
+    (hC_lt : C < Q ^ ((19 : ℝ) / 4 - (4 * μ + r - 1))) :
+    ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume < ENNReal.ofReal (Q ^ ((19 : ℝ) / 4)) := by
+  have hbound := setLIntegral_enorm_pow_four_le_rpow hQ hC hR hvol hM
+  have hgap_pos : 0 < Q ^ ((19 : ℝ) / 4 - (4 * μ + r - 1)) := Real.rpow_pos_of_pos hQ _
+  have h194_pos : 0 < Q ^ ((19 : ℝ) / 4) := Real.rpow_pos_of_pos hQ _
+  have h_save :
+      C * Q ^ (4 * μ + r - 1) =
+        (C / Q ^ ((19 : ℝ) / 4 - (4 * μ + r - 1))) * Q ^ ((19 : ℝ) / 4) := by
+    calc C * Q ^ (4 * μ + r - 1)
+        = C * Q ^ ((19 : ℝ) / 4 - ((19 : ℝ) / 4 - (4 * μ + r - 1))) := by congr 2; ring
+      _ = C * (Q ^ ((19 : ℝ) / 4) / Q ^ ((19 : ℝ) / 4 - (4 * μ + r - 1))) := by
+          rw [Real.rpow_sub hQ ((19 : ℝ) / 4) ((19 : ℝ) / 4 - (4 * μ + r - 1))]
+      _ = (C / Q ^ ((19 : ℝ) / 4 - (4 * μ + r - 1))) * Q ^ ((19 : ℝ) / 4) := by ring
+  have hfrac_lt : C / Q ^ ((19 : ℝ) / 4 - (4 * μ + r - 1)) < 1 :=
+    (div_lt_one hgap_pos).mpr hC_lt
+  have hreal_lt : C * Q ^ (4 * μ + r - 1) < Q ^ ((19 : ℝ) / 4) := by
+    rw [h_save]
+    nlinarith
+  exact lt_of_le_of_lt hbound ((ENNReal.ofReal_lt_ofReal_iff h194_pos).mpr hreal_lt)
+
+/-- **`δ_M = 1/8` Physical Arc `E_Z` Absorption Theorem (asymptotic existence form)**:
+for any positive constant `C > 0` and exponents `μ, r` with `4 * μ + r - 1 < 19 / 4`,
+there exists an explicit scale `Q_thresh` such that for all `Q > Q_thresh`, the `L^4` energy
+on `E` is strictly below `Q ^ (19 / 4)`. -/
+theorem ez_absorption_18_exists_threshold {C μ r : ℝ} (hC : 0 < C)
+    (hexp : 4 * μ + r - 1 < (19 : ℝ) / 4) :
+    ∃ Q_thresh : ℝ, 1 ≤ Q_thresh ∧
+      ∀ {Q : ℝ}, Q_thresh < Q →
+      ∀ {F : ℝ → ℂ} {E : Set ℝ} {R : ℕ},
+        (R : ℝ) ≤ Q ^ r →
+        volume E ≤ ENNReal.ofReal (C * (R : ℝ) / Q) →
+        (∀ α ∈ E, ‖F α‖ ≤ Q ^ μ) →
+        ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume < ENNReal.ofReal (Q ^ ((19 : ℝ) / 4)) := by
+  let g : ℝ := (19 : ℝ) / 4 - (4 * μ + r - 1)
+  have hg : 0 < g := by simp only [g]; linarith
+  refine ⟨max 1 (C ^ (1 / g)), le_max_left _ _, ?_⟩
+  intro Q hQ F E R hR hvol hM
+  have hQ1 : 1 < Q := lt_of_le_of_lt (le_max_left _ _) hQ
+  have hQpos : 0 < Q := lt_trans zero_lt_one hQ1
+  have hQ_gt : C ^ (1 / g) < Q := lt_of_le_of_lt (le_max_right _ _) hQ
+  have hC_lt : C < Q ^ g := by
+    have hpow := Real.rpow_lt_rpow (Real.rpow_nonneg hC.le (1 / g)) hQ_gt hg
+    rw [← Real.rpow_mul hC.le, one_div_mul_cancel hg.ne', Real.rpow_one] at hpow
+    exact hpow
+  exact ez_absorption_18 hQpos hC.le hR hvol hM hC_lt
+
+/-- Specialization to `lowDenomArcs R Q` (`C = 2`): strictly below `Q ^ (19 / 4)` whenever
+`2 < Q ^ (19 / 4 - (4 * μ + r - 1))`. -/
+theorem ez_lowDenom_absorption_18 {F : ℝ → ℂ} {R : ℕ} {Q μ r : ℝ}
+    (hQ : 0 < Q) (hR : (R : ℝ) ≤ Q ^ r)
+    (hM : ∀ α ∈ lowDenomArcs R Q, ‖F α‖ ≤ Q ^ μ)
+    (h2_lt : (2 : ℝ) < Q ^ ((19 : ℝ) / 4 - (4 * μ + r - 1))) :
+    ∫⁻ α in lowDenomArcs R Q, ‖F α‖ₑ ^ 4 ∂volume < ENNReal.ofReal (Q ^ ((19 : ℝ) / 4)) :=
+  ez_absorption_18 hQ (by norm_num) hR (volume_lowDenomArcs_le R hQ) hM h2_lt
+
+/-- Specialization to the authentic Farey parent-denominator set `fareyParentArcs R Q₀ Q`
+(`C = 4 * Real.log 2 < 3`): strictly below `Q ^ (19 / 4)` whenever
+`3 ≤ Q ^ (19 / 4 - (4 * μ + r - 1))`. -/
+theorem ez_fareyParent_absorption_18 {F : ℝ → ℂ} {R Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀)
+    {Q μ r : ℝ} (hQ : 0 < Q) (hR : (R : ℝ) ≤ Q ^ r)
+    (hM : ∀ α ∈ fareyParentArcs R Q₀ Q, ‖F α‖ ≤ Q ^ μ)
+    (h3_le : (3 : ℝ) ≤ Q ^ ((19 : ℝ) / 4 - (4 * μ + r - 1))) :
+    ∫⁻ α in fareyParentArcs R Q₀ Q, ‖F α‖ₑ ^ 4 ∂volume < ENNReal.ofReal (Q ^ ((19 : ℝ) / 4)) :=
+  ez_absorption_18 hQ (by linarith [log_two_nonneg]) hR (volume_fareyParentArcs_le R hQ₀ hQ) hM
+    (lt_of_lt_of_le four_mul_log_two_lt_three h3_le)
+
+/-- Sub-GRH pure-`L^∞` illustrative parameter check (`μ = 5 / 4`, `r = 3 / 4 - ξ`, `0 < ξ`):
+`4 * μ + r - 1 = 19 / 4 - ξ < 19 / 4`, so `fareyParentArcs` is absorbed for `3 ≤ Q ^ ξ`.
+Note: `‖F α‖ ≤ Q ^ (5 / 4)` is a **sub-GRH** illustrative hypothesis strictly stronger than
+the standard GRH three-atom pointwise bound `‖F α‖ ≪ Q ^ (3 / 2 + ε)`; under the actual
+standard GRH pointwise bound `μ = 3 / 2 + ε`, `E_Z` absorption up to `Z ≤ Q ^ (3 / 4 - ξ)` is
+provided instead by the `L^2 + L^∞` hybrid theorem `ez_L2_Linf_absorption_18` below. -/
+theorem ez_fareyParent_absorption_canonical_18 {F : ℝ → ℂ} {R Q₀ : ℕ} (hQ₀ : 1 ≤ Q₀)
+    {Q ξ : ℝ} (hQ : 0 < Q) (hR : (R : ℝ) ≤ Q ^ ((3 : ℝ) / 4 - ξ))
+    (hM : ∀ α ∈ fareyParentArcs R Q₀ Q, ‖F α‖ ≤ Q ^ ((5 : ℝ) / 4))
+    (h3_le : (3 : ℝ) ≤ Q ^ ξ) :
+    ∫⁻ α in fareyParentArcs R Q₀ Q, ‖F α‖ₑ ^ 4 ∂volume < ENNReal.ofReal (Q ^ ((19 : ℝ) / 4)) := by
+  have hgap : (19 : ℝ) / 4 - (4 * ((5 : ℝ) / 4) + ((3 : ℝ) / 4 - ξ) - 1) = ξ := by ring
+  exact ez_fareyParent_absorption_18 hQ₀ hQ hR hM (by rw [hgap]; exact h3_le)
+
+/-- **`other-notes/maxls-rational-annulus.md:109-120` `L^2 + L^∞` `E_Z` Absorption Theorem**:
+if on a measurable physical arc set `E` (such as `fareyParentArcs` or `fareyAnnulusArcs`) we have
+pointwise `‖F α‖ ≤ C_inf * Q ^ (3 / 2 + ε)` and `L^2` energy
+`∫⁻_E ‖F‖ₑ^2 ≤ ofReal (C₂ * Q ^ (1 + ε) * Z)` with `Z ≤ Q ^ (3 / 4 - ξ)`, then
+`∫⁻_E ‖F‖ₑ^4 ≤ ofReal (C_inf ^ 2 * C₂ * Q ^ (19 / 4 - (ξ - 3 * ε)))`,
+which is strictly `< ofReal (Q ^ (19 / 4))` whenever `C_inf ^ 2 * C₂ < Q ^ (ξ - 3 * ε)`. -/
+theorem ez_L2_Linf_absorption_18 {F : ℝ → ℂ} {E : Set ℝ}
+    {Q Z C_inf C₂ ε ξ : ℝ} (hE : MeasurableSet E)
+    (hQ : 0 < Q) (hC₂ : 0 ≤ C₂)
+    (hZ : Z ≤ Q ^ ((3 : ℝ) / 4 - ξ))
+    (hM : ∀ α ∈ E, ‖F α‖ ≤ C_inf * Q ^ ((3 : ℝ) / 2 + ε))
+    (hL2 : ∫⁻ α in E, ‖F α‖ₑ ^ 2 ∂volume ≤ ENNReal.ofReal (C₂ * Q ^ (1 + ε) * Z))
+    (hconst_lt : C_inf ^ 2 * C₂ < Q ^ (ξ - 3 * ε)) :
+    ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume < ENNReal.ofReal (Q ^ ((19 : ℝ) / 4)) := by
+  have hpow2 : (Q ^ ((3 : ℝ) / 2 + ε)) ^ (2 : ℕ) = Q ^ (3 + 2 * ε) := by
+    rw [← Real.rpow_natCast (Q ^ ((3 : ℝ) / 2 + ε)) 2, ← Real.rpow_mul hQ.le]
+    congr 1
+    push_cast
+    ring
+  have hprod_le :
+      (C_inf * Q ^ ((3 : ℝ) / 2 + ε)) ^ 2 * (C₂ * Q ^ (1 + ε) * Z) ≤
+        C_inf ^ 2 * C₂ * Q ^ ((19 : ℝ) / 4 - (ξ - 3 * ε)) := by
+    have hZ_mul :
+        C₂ * Q ^ (1 + ε) * Z ≤ C₂ * Q ^ (1 + ε) * Q ^ ((3 : ℝ) / 4 - ξ) :=
+      mul_le_mul_of_nonneg_left hZ (mul_nonneg hC₂ (Real.rpow_nonneg hQ.le _))
+    have hstep1 :
+        (C_inf * Q ^ ((3 : ℝ) / 2 + ε)) ^ 2 * (C₂ * Q ^ (1 + ε) * Z) ≤
+          (C_inf * Q ^ ((3 : ℝ) / 2 + ε)) ^ 2 *
+            (C₂ * Q ^ (1 + ε) * Q ^ ((3 : ℝ) / 4 - ξ)) :=
+      mul_le_mul_of_nonneg_left hZ_mul (by positivity)
+    have hstep2 :
+        (C_inf * Q ^ ((3 : ℝ) / 2 + ε)) ^ 2 *
+            (C₂ * Q ^ (1 + ε) * Q ^ ((3 : ℝ) / 4 - ξ)) =
+          C_inf ^ 2 * C₂ * Q ^ ((19 : ℝ) / 4 - (ξ - 3 * ε)) := by
+      rw [mul_pow, hpow2]
+      have hexp :
+          Q ^ (3 + 2 * ε) * Q ^ (1 + ε) * Q ^ ((3 : ℝ) / 4 - ξ) =
+            Q ^ ((19 : ℝ) / 4 - (ξ - 3 * ε)) := by
+        rw [← Real.rpow_add hQ, ← Real.rpow_add hQ]
+        congr 1
+        ring
+      calc C_inf ^ 2 * Q ^ (3 + 2 * ε) * (C₂ * Q ^ (1 + ε) * Q ^ ((3 : ℝ) / 4 - ξ))
+          = C_inf ^ 2 * C₂ * (Q ^ (3 + 2 * ε) * Q ^ (1 + ε) * Q ^ ((3 : ℝ) / 4 - ξ)) := by ring
+        _ = C_inf ^ 2 * C₂ * Q ^ ((19 : ℝ) / 4 - (ξ - 3 * ε)) := by rw [hexp]
+    linarith
+  have hbound :
+      ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume ≤
+        ENNReal.ofReal (C_inf ^ 2 * C₂ * Q ^ ((19 : ℝ) / 4 - (ξ - 3 * ε))) := by
+    calc ∫⁻ α in E, ‖F α‖ₑ ^ 4 ∂volume
+        ≤ ENNReal.ofReal ((C_inf * Q ^ ((3 : ℝ) / 2 + ε)) ^ 2) *
+            ∫⁻ α in E, ‖F α‖ₑ ^ 2 ∂volume :=
+          setLIntegral_enorm_pow_four_le_sq_mul_L2 hE hM
+      _ ≤ ENNReal.ofReal ((C_inf * Q ^ ((3 : ℝ) / 2 + ε)) ^ 2) *
+            ENNReal.ofReal (C₂ * Q ^ (1 + ε) * Z) :=
+          mul_le_mul' le_rfl hL2
+      _ = ENNReal.ofReal ((C_inf * Q ^ ((3 : ℝ) / 2 + ε)) ^ 2 * (C₂ * Q ^ (1 + ε) * Z)) :=
+          (ENNReal.ofReal_mul (by positivity)).symm
+      _ ≤ ENNReal.ofReal (C_inf ^ 2 * C₂ * Q ^ ((19 : ℝ) / 4 - (ξ - 3 * ε))) :=
+          ENNReal.ofReal_le_ofReal hprod_le
+  have hgap_pos : 0 < Q ^ (ξ - 3 * ε) := Real.rpow_pos_of_pos hQ _
+  have h194_pos : 0 < Q ^ ((19 : ℝ) / 4) := Real.rpow_pos_of_pos hQ _
+  have hreal_lt : C_inf ^ 2 * C₂ * Q ^ ((19 : ℝ) / 4 - (ξ - 3 * ε)) < Q ^ ((19 : ℝ) / 4) := by
+    have hfac :
+        C_inf ^ 2 * C₂ * Q ^ ((19 : ℝ) / 4 - (ξ - 3 * ε)) =
+          (C_inf ^ 2 * C₂ / Q ^ (ξ - 3 * ε)) * Q ^ ((19 : ℝ) / 4) := by
+      rw [Real.rpow_sub hQ ((19 : ℝ) / 4) (ξ - 3 * ε)]
+      ring
+    have hfrac : C_inf ^ 2 * C₂ / Q ^ (ξ - 3 * ε) < 1 := (div_lt_one hgap_pos).mpr hconst_lt
+    rw [hfac]
+    nlinarith
+  exact lt_of_le_of_lt hbound ((ENNReal.ofReal_lt_ofReal_iff h194_pos).mpr hreal_lt)
+
+end
+
+end AgyPhysArcMeasure18

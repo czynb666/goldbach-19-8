@@ -1,0 +1,211 @@
+# B3a-OpenBoxAudit 报告：边界未覆盖多面体精确剖析与参数变体核账
+
+- **所属中层**：`M3-BoundaryHB`（目标卡 `targets/M3-BoundaryHB.md`；契约 `teams/M3-BoundaryHB/briefs/B3a.md`）
+- **核验脚本**：`teams/M3-BoundaryHB/verify_open_box.py`（421 行，全量运行耗时 `1.525s` `< 10s`）【实测】
+- **硬规则履行**：全程未修改 `other-notes/` 与 `../runs/`，未运行 `lake`/`lean`，所有结论均附证据标签与精确 `文件:行号`。
+- **行号勘误说明【源码】**：`teams/M3-BoundaryHB/verify_open_box.py:45,58` 已采用正确右端 `I_rhs = B - r`，给出开盒闭包 `I_ex = 1.1120`（$\eta_0=0$）/ `1.1320`（$\eta_0=.005$）及 $r=1$ 见证 `1.1350`，与 `other-notes/one-eighth-frontier.md:124-125` 完全一致；而 `teams/M3-BoundaryHB/preliminary.md:9-10` 与 `targets/M3-BoundaryHB.md:13` 中留存的 `0.112` / `0.135` 系修订前遗漏 `- r` 所得旧数。
+
+---
+
+## §1. 全三维未覆盖多面体 $\mathcal{U}(\delta_V) \subset \{(\ell, m, r)\}$ 的精确刻画
+
+### 1.1 合法域 `(L)`、六判据定义与包含定理【严】【实测】
+
+取目标 $\delta_M = 1/8$，辅助损失 $\eta_0 \in [0, 1/32)$，$\delta_S = 1/4 + 8\eta_0$（`other-notes/audit-unified-balanced-boundary-domain.md:36-40`）。在活跃边界 $\sigma + \ell = u := \frac{3}{2} - 2\delta_V$（`CTM-theorem-part3.md:65-70`）上，合法边界参数域 `(L)` 的闭包（对一般 $\delta_V \in [1/16, 1/4)$）由以下线性箱体给出：
+$$0 \le \ell \le \frac{5}{8}\;(\text{域内 }\ell<\tfrac58),\qquad 0 \le m \le \frac{1}{2}+2\delta_V\;(x=u+m\le 2),\qquad \frac{3}{4} \le r \le 1\;(k=1-r\in[0,\tfrac14]),$$
+其中 $\sigma = u - \ell > 1 - 2\delta_V - \frac{1}{8}$ 等价于 $\ell < \frac{5}{8}$，且现行 HB 分类不要求 $m > \ell$（`other-notes/audit-unified-balanced-boundary-domain.md:30-36`；`other-notes/audit-b-boundary-shell-coverage.md:19-25`）。令 $h = \sigma + m = x - \ell$，$B = x + (2-\delta_S)r + 4\eta_0 + (r - x/2)_+$。六个待检验支付判据的超额函数为（`teams/M3-BoundaryHB/verify_open_box.py:40-81`）：
+1. $(F)$：`F_ex = x + max(x, 2r) - B < 0`（`audit-unified-balanced-boundary-domain.md:45`）；
+2. $(S)$：`S_ex = r + 2 min(w, v_grh) - B < 0`，其中 $w = \max(x-\ell, 1, x-r)$，$v_{\rm grh} = \max(\frac{3}{4}x, x - \frac{\sigma}{2})$（同上 `:49-50`）；
+3. $(I)$：`I_ex = 2 max(x-\ell, r) + min(k, \ell) - (B - r) < 0`（同上 `:56-58`）；
+4. $(P)$：`P_ex = 2 w + min(x, 4\eta_0 + r + max(x-1, r)) - 19/4 < 0`（同上 `:75`；`one-eighth-physical-type-i.md:33-36`）；
+5. $(G)$：`G_ex = max(x - 19/10, (3x - 19/4) - \sigma) < 0`（`audit-unified-balanced-boundary-domain.md:81`）；
+6. $\mathrm{WP\text{-}TI}(\ell^*=\ell)$：`WPTI_ex = 4\eta_0 + (1 + r) + 2 max(x-r, x-\ell, \ell, r) - 19/4 < 0`（`background/teams/UP/WP.md:68-69`；`background/ideas/VRWP-verify-wp.md:53-59`，全 HB 碎片一致取最坏片 $n_1=n_2=0 \implies \ell^*=\ell$）。
+
+**定理 1（包含与降维）【严】【实测】**：在完整 `(L)` 闭包上，对一切 $\delta_V \in [1/16, 1/4)$ 与一切 $\eta_0 \in [0, 1/32)$，恒有
+$$(F) \subseteq (P)\cap(G),\qquad (I) \subseteq (P),\qquad \mathrm{WP\text{-}TI}(\ell^*=\ell) \subseteq (P),\qquad (S) \subseteq (P)\cup(G),$$
+从而全三维未覆盖体精确等于 $\mathcal{U}(\delta_V; \eta_0) = \overline{(L)} \cap (P)^c \cap (G)^c$（`verify_open_box.py:276-293,343-347` 在每组 $(\delta_V,\eta_0)$ 的 $109,850$ 网格点上实测 $(P)^c\cap(G)^c$ 内 `F,S,I,WPTI` 额外覆盖数均为 `0`）。
+
+**证明**：
+- **$(F)\subseteq(P)\cap(G)$**：若 $x\ge 2r$，则 $F_{\rm ex} = x - \frac{7}{4}r + 4\eta_0(2r-1) \ge \frac{r}{4} + 4\eta_0(2r-1) > 0$（因 $r\ge 3/4$），故 $(F)$ 必满足 $x < 2r$，此时 $F_{\rm ex} = \frac{x}{2} - \frac{3}{4}r + 4\eta_0(2r-1) < 0 \implies x < \frac{3}{2}r \le \frac{3}{2} < \frac{19}{10}$。又 $3x - \frac{19}{4} < -\frac{1}{4} < 0 < \sigma$（$\sigma \ge u - \frac{5}{8} > \frac{3}{8}$），故 $(F)\subseteq(G)$；且 $x < \frac{3}{2} \implies x - r < \frac{3}{4} < 1$，$w \le \frac{3}{2}$，故 $P_{\rm lhs} \le 3x < \frac{9}{2} < \frac{19}{4}$，$(F)\subseteq(P)$。
+- **$\mathrm{WP\text{-}TI}(\ell^*=\ell)\subseteq(P)$**：在 `(L)` 上 $\ell \le \frac{5}{8} < 1$、$r \le 1$、$x \le 2$。若 $x-\ell < 1$，则 $x < \frac{13}{8}$、$x-r < \frac{7}{8} < 1 \implies w=1 \implies P_{\rm lhs} \le 2 + x < \frac{29}{8} < \frac{19}{4}$，$(P)$ 恒成立；若 $x-\ell \ge 1$，则 $\max(x-r, x-\ell, \ell, r) = \max(x-\ell, x-r) = w$，而 $\min(x, 4\eta_0+r+\max(x-1,r)) \le 4\eta_0 + r + 1$（因 $x-1\le 1, r\le 1$），故 $P_{\rm lhs} \le \mathrm{WP\text{-}TI}_{\rm lhs}$。
+- **$(I)\subseteq(P)$**：当 $x-\ell < 1$ 时同上已有 $(P)$；当 $x-\ell \ge 1$ 时，由 $\ell < r$ 得 $w = x - \ell = \max(x-\ell, r)$。又若 $\ell \le k$ 则 $(I)$ 需 $2x-\ell < x + \frac{3}{4}r - 4\eta_0(2r-1) + (r-x/2)_+$，在 $x\le 2r$ 时得 $x-\ell < \frac{3}{4}r < 1$ 矛盾，在 $x>2r$ 时亦得 $x-\ell < \frac{3}{4}r < 1$ 矛盾；故必有 $\ell > k$ 即 $\min(k,\ell)=k=1-r$。于是当 $x\le 2r$（此时 $\max(x-1,r)=r$）时，$P_{\rm ex} - I_{\rm ex} \le (\frac{x}{2}+\frac{15}{4}r-\frac{19}{4}) + 8\eta_0(1-r) - k \le -(\frac{19}{4}-8\eta_0)k \le 0$；当 $x>2r$ 时，对 $\max(x-1,r)=x-1$ 与 $=r$ 分别给出 $P_{\rm ex}-I_{\rm ex} \le 2(x-2) - (\frac{11}{4}-8\eta_0)k \le 0$ 与 $(x-2)-(\frac{15}{4}-8\eta_0)k \le 0$（因 $\eta_0 < 1/32$）。
+- **$(S)\subseteq(P)\cup(G)$**：若 $(S)$ 成立而 $(G)$ 失败：
+  - 若取 $v_{\rm grh}$ 分支且 $x > 2r$，则 $S_{\rm ex}^{(v)} \ge \frac{x}{2} - \frac{3}{4}r + 4\eta_0(2r-1) > 0$（因 $x > 2r$）；若 $x \le 2r$，则 $S_{\rm ex}^{(v)} < 0$ 给出 $x < \frac{7}{4}r \le \frac{7}{4}$ 及 $\frac{3}{2}x - \sigma < \frac{7}{4}r$。因 $(G)$ 失败且 $x < 1.75 < 1.9$，必有 $\sigma \le 3x - \frac{19}{4}$，代入得 $\frac{19}{4} - \frac{3}{2}x \le \frac{3}{2}x - \sigma < \frac{7}{4}r \implies \frac{3}{2}x > \frac{19}{4} - \frac{7}{4} = 3 \implies x > 2$，矛盾。
+  - 若取 $w$ 分支：当 $x \le 2r$ 时 $S_{\rm ex}^{(w)} - P_{\rm ex}^{\rm GRH} = 1 - \frac{x}{2} + (\frac{15}{4}-8\eta_0)k \ge 0$，故 $S_{\rm ex}^{(w)} < 0 \implies (P)$；当 $x > 2r$ 时 $S_{\rm ex}^{(w)} < 0 \implies 2(x-\ell) < x + \frac{3}{4}r - 4\eta_0(2r-1)$，代入 $P_{\rm ex}^{\rm GRH}$ 的两子分支 $x\ge 1+r$ 与 $x<1+r$ 分别得 $P_{\rm ex}^{\rm GRH} < 2(x-2) - (\frac{7}{4}-8\eta_0)k \le 0$ 与 $-(15/4-8\eta_0)k \le 0$，故亦落入 $(P)$。$\blacksquare$
+
+> **附注（`three-atom-physical.md:80-97` 的 `(G')` 升级）【严】**：`other-notes/three-atom-physical.md:82-96` 利用 $rC \gg \min(R, X_\lambda/R)$ 证明当 $\sigma > \max(x/2 - r, r - x/2)$（留固定余量）时，光滑主极点项 $X_\lambda/\sqrt{DrC} \ll X_\lambda^{3/4}$，从而把 `(G)` 中的 $\sigma > 3x - 19/4$ 条件消去、简化为 $(G')=\{x < 19/10\}$。在 $\mathcal{U}_2(\delta_V) := \mathcal{U}(\delta_V)\cap\{x < 19/10\}$ 上恒有 $\ell \le 0.475 \implies \sigma = \frac{3}{2}-2\delta_V-\ell \ge 1.025 - 2\delta_V > 0.525 > 0.20 \ge \max(x/2-r, r-x/2)$（对一切 $\delta_V < 1/4$），故在此升级 `(G')` 下 $\mathcal{U}_2$ 被吸收，未覆盖体缩为截断体 $\mathcal{U}_1(\delta_V) := \mathcal{U}(\delta_V)\cap\{x \ge 19/10\}$。下文并行给出完整 $\mathcal{U}(\delta_V)$（按 `audit-unified-balanced-boundary-domain.md:81` 正式定义）与 $\mathcal{U}_1(\delta_V)$。
+
+### 1.2 固定 $\delta_V = 0.075 = \frac{3}{40}$（$u = \frac{27}{20} = 1.35$，$m_{\max} = \frac{13}{20} = 0.65$）的精确面方程与顶点【严】【实测】
+
+由于在 $\mathcal{U}(3/40)$ 上恒有 $x \ge 113/60 > 1.883$、$x - \ell > 1$ 且 $x - \ell > x - r$，$(P)^c$ 精确分解为三个分段边界面：
+- `P1`：$3x - 2\ell \ge \frac{19}{4} \iff -2\ell + 3m \ge \frac{7}{10}$（活跃于 $x \le 2r + 4\eta_0$ 或 $r \ge 1 - 4\eta_0$）；
+- `P2a`：$3x - 2\ell + r \ge \frac{23}{4} - 4\eta_0 \iff -2\ell + 3m + r \ge \frac{17}{10} - 4\eta_0$（活跃于 $x \ge 1 + r$ 且 $r \le 1 - 4\eta_0$）；
+- `P2b`：$2x - 2\ell + 2r \ge \frac{19}{4} - 4\eta_0 \iff -2\ell + 2m + 2r \ge \frac{41}{20} - 4\eta_0$（活跃于 $2r + 4\eta_0 \le x \le 1 + r$）。
+
+于是 $\mathcal{U}(3/40)$ 在 $\eta_0=0$ 时是拥有 **$F=9$ 个外平面、$E=19$ 条棱、$V=12$ 个真顶点**的非凸（在 `(G1)∩(G2)` 棱 $V_6 V_7$ 处呈内凹折角，沿 `P2a∩P2b` 亦内折）三维多面体，满足欧拉示性数 $12 - 19 + 9 = 2$（`verify_open_box.py:349-361`）：
+
+| 外表面 | 精确面方程（$(\ell,m,r)$ 坐标） | $\eta_0=0$ 顶点环 | $\eta_0=.005$ 说明 |
+|---|---|---|---|
+| `F1` ($\ell=0$) | $\ell = 0$（$m\in[\frac{11}{20},\frac{13}{20}],\ r\in[\frac34,1]$） | $[V_1, V_2, V_4, V_3]$ | 同左 |
+| `F2` ($x=2$) | $m = \frac{13}{20}$ | $[V_3, V_4, V_{12}, V_{11}]$ | $\eta_0=.005$ 为 5 边形（`P1`/`P2a` 在 $r=.98$ 相交） |
+| `F3` ($k=1/4$) | $r = \frac{3}{4}$ | $[V_1, V_3, V_{11}, V_5]$ | $V_5=(\frac{9}{25},\frac{11}{20},\frac34),\ V_{11}=(\frac{51}{100},\frac{13}{20},\frac34)$ |
+| `F4` ($k=0$) | $r = 1$ | $[V_2, V_7, V_{10}, V_{12}, V_4]$ | `P1` 不含 $\eta_0$，故 $V_2,V_7,V_{10},V_{14},V_4$ 同位置 |
+| `F5` (`G1`) | $m = \frac{11}{20}$（即 $x=\frac{19}{10}$，活跃于 $\ell \le \frac{2}{5}$） | $[V_1, V_5, V_6, V_7, V_2]$ | $V_5,V_6$ 随 $\eta_0$ 右移/下移 |
+| `F6` (`G2`) | $\ell + 3m = \frac{41}{20}$（$\sigma = 3x-\frac{19}{4}$，$x\le\frac{19}{10}$） | $[V_6, V_8, V_9, V_{10}, V_7]$ | 同拓扑 5 边形 |
+| `F7` (`P1`) | $-2\ell + 3m = \frac{7}{10}$ | $[V_9, V_{10}, V_{12}]$ | 扩为 5 边形（$r\in[1-4\eta_0,1]$ 板片接入） |
+| `F8` (`P2a`) | $-2\ell + 3m + r = \frac{17}{10} - 4\eta_0$ | $[V_5, V_{11}, V_{12}, V_8, V_6]$ | 顶角在 $r=1-4\eta_0$ 切出新棱 $V_{12}V_{13}$ |
+| `F9` (`P2b`) | $-2\ell + 2m + 2r = \frac{41}{20} - 4\eta_0$ | $[V_8, V_9, V_{12}]$ | 3 边形 |
+
+**$\mathcal{U}(3/40)$ 全部真顶点表**（`verify_open_box.py:350-361`【实测】）：
+- **$\eta_0 = 0$（12 顶点）**：
+  - $V_1 = (0,\; \frac{11}{20},\; \frac{3}{4}) = (0, .55, .75)$，`[F1,F3,F5]`；
+  - $V_2 = (0,\; \frac{11}{20},\; 1) = (0, .55, 1)$，`[F1,F4,F5]`；
+  - $V_3 = (0,\; \frac{13}{20},\; \frac{3}{4}) = (0, .65, .75)$，`[F1,F2,F3]`；
+  - $V_4 = (0,\; \frac{13}{20},\; 1) = (0, .65, 1)$，`[F1,F2,F4]`；
+  - $V_5 = (\frac{7}{20},\; \frac{11}{20},\; \frac{3}{4}) = (.35, .55, .75)$，`[F3,F5,F8]`；
+  - $V_6 = (\frac{2}{5},\; \frac{11}{20},\; \frac{17}{20}) = (.40, .55, .85)$，`[F5,F6,F8]`；
+  - $V_7 = (\frac{2}{5},\; \frac{11}{20},\; 1) = (.40, .55, 1)$，`[F4,F5,F6]`；
+  - $V_8 = (\frac{83}{200},\; \frac{109}{200},\; \frac{179}{200}) = (.415, .545, .895)$，`[F6,F8,F9]`（$x = 1.895$）；
+  - $V_9 = (\frac{9}{20},\; \frac{8}{15},\; \frac{113}{120}) \approx (.45, .53333, .94167)$，`[F6,F7,F9]`（$x = \frac{113}{60} \approx 1.88333$）；
+  - $V_{10} = (\frac{9}{20},\; \frac{8}{15},\; 1) \approx (.45, .53333, 1)$，`[F4,F6,F7]`（全局最小 $x = \frac{113}{60}$）；
+  - $V_{11} = (\frac{1}{2},\; \frac{13}{20},\; \frac{3}{4}) = (.50, .65, .75)$，`[F2,F3,F8]`；
+  - $V_{12} = (\frac{5}{8},\; \frac{13}{20},\; 1) = (.625, .65, 1)$，`[F2,F4,F7,F8,F9]`（闭包极角 $\ell = 5/8$，域 `(L)` 内开边界）。
+- **$\eta_0 = 0.005$（14 顶点，$V_1..V_4, V_7, V_{10}$ 不变，$V_{12}$ 在 $r=1-4\eta_0=\frac{49}{50}$ 处分裂）**：
+  - $V_5' = (\frac{9}{25}, \frac{11}{20}, \frac{3}{4}) = (.36, .55, .75)$，$V_6' = (\frac{2}{5}, \frac{11}{20}, \frac{83}{100}) = (.40, .55, .83)$，
+  - $V_8' = (\frac{421}{1000}, \frac{543}{1000}, \frac{893}{1000})$，$V_9' = (\frac{9}{20}, \frac{8}{15}, \frac{559}{600})$，$V_{11}' = (\frac{51}{100}, \frac{13}{20}, \frac{3}{4})$，
+  - $V_{12}' = (\frac{119}{200}, \frac{63}{100}, \frac{49}{50}) = (.595, .63, .98)$，$V_{13}' = (\frac{5}{8}, \frac{13}{20}, \frac{49}{50}) = (.625, .65, .98)$，$V_{14}' = (\frac{5}{8}, \frac{13}{20}, 1)$（$14-21+9=2$）。
+- **截断体 $\mathcal{U}_1(3/40) = \mathcal{U}(3/40)\cap\{x\ge 1.9\}$（`G'` 升级后，$\eta_0=0$）**：10 顶点，除 $V_1..V_5, V_{11}, V_{12}$ 外，$F_5$ 与 `P2a∩P2b`、`P1∩P2b`、`r=1∩P1` 交于 $(\frac{17}{40},\frac{11}{20},\frac{9}{10})$、$(\frac{19}{40},\frac{11}{20},\frac{19}{20})$、$(\frac{19}{40},\frac{11}{20},1)$（共 8 面 16 棱，$10-16+8=2$）。
+- **Codex 开盒定位【实测】**：开盒 $v\in(.074,.076), \ell\in(.04,.06), m\in(.640,.645), r\in[.75,1]$ 对应 $m\in[.640,.645]\subset[\frac{11}{20},\frac{13}{20}]$、$\ell\le .06 \ll 0.35$，完全深嵌在 $\mathcal{U}(3/40)$ 内部，远离 `P`/`G` 边界面。
+
+**$\mathcal{U}(3/40)$ 全三维最大/最小超额表**（`verify_open_box.py:356-361`【实测】【严】）：
+
+| 判据 | $\min_{\mathcal{U}}\;(\eta_0=0)$ | 极小点 $(\ell,m,r)$ | $\max_{\mathcal{U}}\;(\eta_0=0)$ | 极大点 $(\ell,m,r)$ | $\eta_0=.005$ 下 $[\min, \max]$ |
+|---|---|---|---|---|---|
+| $F$ | **`+0.191667` ($\frac{23}{120}$)** | $V_{10}\;(.45,\frac{8}{15},1)$（$\mathcal{U}_1$: `+.20`） | **`+0.687500` ($\frac{11}{16}$)** | 棱 $V_3V_{11}\;(m=.65, r=.75)$ | $[+.211667\;(\frac{127}{600}),\; +.697500\;(\frac{279}{400})]$ |
+| $S$ | `0.000000` | $V_{12}\;(.625,.65,1)$ | **`+0.537500` ($\frac{43}{80}$)** | 脊线 $w=v_{\rm grh}$ 顶点 $(.45,.65,.75)$ | $[+.020000\;(\frac{1}{50}),\; +.547500\;(\frac{219}{400})]$ |
+| $I$ | `0.000000` | $V_{12}\;(.625,.65,1)$ | **`+1.437500` ($\frac{23}{16}$)** | $V_3\;(0,.65,.75)$ | $[+.020000\;(\frac{1}{50}),\; +.447500+1 = 1.447500]$ |
+| $P$ | `0.000000` | `P1`/`P2a`/`P2b` 面 | **`+1.250000` ($\frac{5}{4}$)** | $V_4\;(0,.65,1)$ | $[0,\; +1.250000]$（$\max$ 在 $r\in[.98,1]$） |
+| $G$ | `0.000000` | `G1`/`G2` 面 | **`+0.525000` ($\frac{21}{40}$)** | $V_{12}\;(.625,.65,1)$（$\mathcal{U}_1$: `+.10`） | $[0,\; +.525000]$ |
+| $\mathrm{WP\text{-}TI}$ | `0.000000` | `P2a∩{x=2}` 棱 | **`+1.250000` ($\frac{5}{4}$)** | $V_4\;(0,.65,1)$ | $[0,\; +1.270000]$ |
+
+- **注（$S_{\max}$ 脊线机制）**：在 $x=2, r=3/4$ 上，当 $\ell \ge u - 1 = .35$ 时，$v_{\rm grh} = 2 - \frac{u-\ell}{2}$ 随 $\ell$ 递增而 $w = 2-\ell$ 递减，两者在 $\ell = \frac{u}{3} = \frac{1}{2}-\frac{2}{3}\delta_V = .45 \in [0, .50]$ 处相交，给出非顶点的真极大值 $\frac{7}{16} + \frac{4}{3}\delta_V + 2\eta_0 = \frac{43}{80} + 2\eta_0$。
+- **全局同步最难极小极大超额（minimax $\max_{\mathcal{U}}\min(F,S,I,P,G,\mathrm{WP\text{-}TI})$）【严】【实测】**：
+  因 $F, P, G, \mathrm{WP\text{-}TI}$ 均随 $m$ 严格递增，全局极大必在顶面 $x=2$（$m=m_{\max}$）取得；在 $x=2$ 上解 $F_{\rm ex} = P_{\rm ex} = \mathrm{WP\text{-}TI}_{\rm ex} = G_{2,\rm ex}$ 得唯一鞍点：
+  $$M(3/40, 0) = \frac{167}{500} = 0.334000\quad\text{于}\;(\ell, m, r) = (0.434, 0.650, 0.952);\qquad M(3/40, .005) = \frac{20997}{61300} \approx 0.342529\quad\text{于}\;(0.44253, 0.650, 0.95759).$$
+  （若用 `(G')` 替换 `(G)`，则 $G'_{\rm ex}\le 0.10$ 封顶 $\max_{\mathcal{U}_1}\min=0.10$。）
+
+### 1.3 一般 $\delta_V \in [1/16, 1/4)$ 的参数化多面体与相变【严】【实测】
+
+在 $\eta_0=0$ 下，令 $u=\frac{3}{2}-2\delta_V,\ m_{G_1}=\frac{2}{5}+2\delta_V,\ m_{\max}=\frac{1}{2}+2\delta_V,\ \ell_G = \frac{11}{20}-2\delta_V$。$\mathcal{U}(\delta_V)$ 存在 **唯一拓扑相变点 $\delta_V = 1/10$**（即 `G2` 楔形抵达底壳 $r=3/4$）：
+- **共用 10 个顶点**（全部 $\delta_V \in [1/16, 1/4)$）：
+  $V_1=(0, m_{G_1}, \frac34)$，$V_2=(0, m_{G_1}, 1)$，$V_3=(0, m_{\max}, \frac34)$，$V_4=(0, m_{\max}, 1)$，$V_5'=(\frac12, m_{\max}, \frac34)$，$V_6'=(\frac58, m_{\max}, 1)$，
+  $V_7=(\ell_G, m_{G_1}, 1)$，$V_8=(\frac12-\frac23\delta_V,\; \frac{5}{12}+\frac{14}{9}\delta_V,\; 1)$，$V_9=(\frac12-\frac23\delta_V,\; \frac{5}{12}+\frac{14}{9}\delta_V,\; \frac{23}{24}-\frac29\delta_V)$，$V_{10}=(\frac{19}{40}-\frac45\delta_V,\; \frac{17}{40}+\frac85\delta_V,\; \frac{37}{40}-\frac25\delta_V)$。
+  （注：在 $\delta_V = 1/16$ 处 $V_{10}=V_{12}=(\frac{17}{40},\frac{21}{40},\frac{9}{10})$ 退化合并，故 $V=11$。）
+- **分区 2 顶点**：
+  - 当 $\delta_V \in [1/16, 1/10]$：`G2` 楔形在 $r = \frac{23}{20} - 4\delta_V \ge \frac34$ 处悬空截止于 `P2a`，另两顶点为
+    $V_{11} = (\frac{7}{20}, m_{G_1}, \frac34)$，$V_{12} = (\ell_G, m_{G_1}, \frac{23}{20}-4\delta_V)$（$\delta_V=1/10$ 时合并，故 $V=11$）。
+  - 当 $\delta_V \in (1/10, 1/4)$：`G2` 楔形直抵底壳 $r=\frac34$，另两顶点转为
+    $V_{11}' = (\ell_G, m_{G_1}, \frac34)$，$V_{12}' = (\frac{5}{12}-\frac{2}{3}\delta_V,\; \frac{4}{9}+\frac{14}{9}\delta_V,\; \frac{3}{4})$（始终 $V=12, E=19, F=9$；即使 $\delta_V\to 1/4^-$ 仍有 $\ell_G\to .05 > 0$）。
+- **全 $\delta_V \in [1/16, 1/4)$ 解析极值闭式（$\eta_0=0$）**（`verify_open_box.py:364-374`【实测】【严】）：
+  - $\min_{\mathcal{U}} F_{\rm ex} = \frac{5}{24} - \frac{2}{9}\delta_V$（在 $V_8/V_{10}$ 取得；$\mathcal{U}_1$ 上恒为 $\frac{1}{5}$）；$\max_{\mathcal{U}} F_{\rm ex} = \frac{11}{16}$；
+  - $\max_{\mathcal{U}} S_{\rm ex} = \frac{7}{16} + \frac{4}{3}\delta_V$；$\max_{\mathcal{U}} I_{\rm ex} = \frac{23}{16}$；$\max_{\mathcal{U}} P_{\rm ex} = \max_{\mathcal{U}} \mathrm{WP\text{-}TI}_{\rm ex} = \frac{5}{4}$；$\max_{\mathcal{U}} G_{\rm ex} = \frac{3}{8} + 2\delta_V$；
+  - 全局极大极小 $M(\delta_V, 0) = \frac{1}{4} + \frac{28}{25}\delta_V$，于 $(\ell, m, r) = (\frac{1}{2}-\frac{22}{25}\delta_V,\; \frac{1}{2}+2\delta_V,\; 1-\frac{16}{25}\delta_V)$ 取得（随 $\delta_V$ 从 $0.320$ 线性升至 $0.530^-$）。
+
+| $\delta_V$ | 顶点数 $V$ | $\min_{\mathcal{U}} F_{\rm ex}$ | $\max_{\mathcal{U}} S_{\rm ex}$ | $\max_{\mathcal{U}} G_{\rm ex}$ | $M(\delta_V, 0) = \max_{\mathcal{U}}\min_{\text{all}}$ | 鞍点 $(\ell, m, r)$ |
+|---|---|---|---|---|---|---|
+| $1/16 = .0625$ | 11 | $7/36 \approx .19444$ | $25/48 \approx .52083$ | $1/2 = .50000$ | $8/25 = .32000$ | $(.4450, .6250, .9600)$ |
+| $.075 = 3/40$ | 12 | $23/120 \approx .19167$ | $43/80 = .53750$ | $21/40 = .52500$ | $167/500 = .33400$ | $(.4340, .6500, .9520)$ |
+| $1/12 \approx .0833$ | 12 | $41/216 \approx .18981$ | $79/144 \approx .54861$ | $13/24 \approx .54167$ | $103/300 \approx .34333$ | $(.4267, .6667, .9467)$ |
+| $1/10 = .1000$ | 11 | $67/360 \approx .18611$ | $137/240 \approx .57083$ | $23/40 = .57500$ | $181/500 = .36200$ | $(.4120, .7000, .9360)$ |
+| $1/8 = .1250$ | 12 | $13/72 \approx .18056$ | $29/48 \approx .60417$ | $5/8 = .62500$ | $39/100 = .39000$ | $(.3900, .7500, .9200)$ |
+| $3/16 = .1875$ | 12 | $1/6 \approx .16667$ | $11/16 = .68750$ | $3/4 = .75000$ | $23/50 = .46000$ | $(.3350, .8750, .8800)$ |
+| $.2400$ | 12 | $31/200 = .15500$ | $303/400 = .75750$ | $171/200 = .85500$ | $1297/2500 = .51880$ | $(.2888, .9800, .8464)$ |
+
+---
+
+## §2. 逐式严格证明（任务 2）
+
+### 2.1 任务 2(i)：HB($k=2$)（含一般 $z \ge (2M)^{1/2}$）与 Type $I_2$ / $d_2$ 混合 sup 及引入 $\mu$ 算术检验【严】【实测】
+
+#### (a) 任意 $z \ge (2M)^{1/2}$ 下 HB($k=2$) 必然包含 $m_1\approx m_2\approx m/2,\ n_1=n_2=0$ 片【严】
+1. 设 $p \in [M, 2M)$，$M = Q^m$（开盒中 $m \in (.640, .645)$，$v = \delta_V \in (.074, .076)$）。要使 Heath-Brown ($k=2$) 恒等式 $(\mu - \mu_{\le z})^{*2} * 1 * \log$ 的余项在 $p < 2M$ 上恒零，必须取 $z \ge (2M)^{1/2} = \sqrt{2} Q^{m/2}$（`CTM-theorem-part3.md:61-62`；`HS-hsharp-pieces.md:26-27`；标准链取 $z = (16L_0)^{1/2} = 4 Q^{1/4+\delta_V}$）。此时逐点恒有
+   $$\Lambda(p) = 2\sum_{\substack{m_1 n_1 = p \\ m_1 \le z}}\mu(m_1)\log n_1 - \sum_{\substack{m_1 m_2 n_1 n_2 = p \\ m_1, m_2 \le z}}\mu(m_1)\mu(m_2)\log n_1 \qquad (p \in [M, 2M)).$$
+2. 考察 $j=2$ 项中 $N_1 = 2$（$n_1 \in [2,4)$）、$N_2 = 1$（$n_2 = 1$）与 $M_1, M_2 \asymp \sqrt{M/2}$ 的二进块 $G_\Lambda^{(0)} := \mu_{M_1} * \mu_{M_2} * \log_{[2,4)} * 1_{\{1\}}$。因对任意 $z \ge (2M)^{1/2}$ 均满足 $2M_1, 2M_2 \le (2M)^{1/2} \le z$（`verify_open_box.py:376-378`），即 $m_1 = m_2 = m/2 + o(1) \le \frac{1}{4}+v$ 且 $n_1 = n_2 = o(1)$，增大截断 $z$（乃至取 $z=Q$，如 `HX.md:20`）**永不消去该二进片**（`FWX.md:32`; `HX.md:57`）。
+3. **非可忽略性**：对含 $n_1 \in \{2,3\}$ 的无平方因子偶（或 $3\parallel p$）整数 $p \in [M, 2M)$，$p = 2 m_1 m_2$ 时 $|G_\Lambda^{(0)}(p)| \ge (\log 2) \#\{(m_1, m_2) \in [M_1, 2M_1)\times [M_2, 2M_2): m_1 m_2 = p/2, (m_1, m_2)=1\} \ge \log 2$（正密度整数上至少 1 次表示），故 $\|G_\Lambda^{(0)}\|_2^2 \gg M$（绝对质量 $\gg M$），不能在三角形/Minkowski 求和中略去。
+4. **在该片上五判据与 `WP-TI` 全败**：整块 $\mu_D * 1_{L'} * G_\Lambda^{(0)}$ 的唯一非平凡光滑原子仅为 $1_{L'}$（$\ell \in [.04, .06]$），$\mu$-原子指数为 $(\sigma, m/2, m/2)$，总指数 $(\sigma, \ell, m, r)$ 不变，故 $(F)\cup(S)\cup(I)\cup(P)\cup(G)$ 全败，且 `WP-TI` 在 $\ell^* = \ell \le .06 \ll \frac{5}{8} - \frac{k}{2} \in [.50, .625]$ 上亦以 $\ge 0.856$ 失败。
+
+#### (b) $n_1 \approx n_2 \approx m/2,\ m_1=m_2=0$ 片上一般外系数 $X/\sqrt{N_1 N_2}$ 下界与 $d_2$-Voronoi 阻塞【严】【实测】
+取 $j=2$ 中极短 $\mu$-原子端 $M_1 = M_2 = 1$、$N_1 \approx N_2 \approx M^{1/2} = Q^{m/2}$（开盒中 $n_1 \approx n_2 \approx m/2 \in [.320, .3225]$，满足 $n_1 + n_2 \approx m > \frac{5}{8}-\frac{k}{2}$）。记 $P := N_1 N_2 \asymp Q^m \le Q^{.645}$，$F(\theta) := \sum_{n_1\sim N_1}(\log n_1)\sum_{n_2\sim N_2} e(n_1 n_2 \theta)$，外层 $t = d\ell \asymp T_t := X_\lambda / P \gg Q^{1.34}$。
+1. **对一般有界外系数 $c_t$（$|c_t| \le 1$）的无条件 $L^1$ 下界（修正/补全 `HX.md:92` 与 `VRHX-verify-hx.md:112-117`）**：
+   注意当 $P < q$ 时，$\sum_{b=1}^{q-1} |F(b/q)|^4 \asymp q P^3$（因 $|b| \lesssim q/P$ 及小分母 Farey 处 $|F|\approx P/r$），而非 `HX.md:92` 所设随机水平 $q P^2$；然而我们可绕开四阶矩，**直接用无重叠 Farey 主弧给出 $\sum_{b=1}^{q-1}|F(b/q)| \gg q \min(N_1, N_2)$ 的严格无条件证明**！
+   设 $N_1 \le N_2$，因开盒有 $P \le Q^{.645} \ll Q^{3/4}/2 \le q$（对一切保留壳 $q \in \mathcal{Q}_K$ 均有 $q \ge 128 P$），取 $2 \le r \le R_0 := c N_1 / \log N_1$（$c>0$ 充分小）。对每个 $(a,r)=1$ 及 $b \in [1,q-1]$ 满足 $|\frac{b}{q}-\frac{a}{r}| \le \frac{1}{64 P}$：
+   - 弧间距 $|\frac{a}{r}-\frac{a'}{r'}| \ge \frac{1}{rr'} \ge \frac{1}{R_0^2} \gg \frac{(\log N_1)^2}{N_1^2} \ge \frac{1}{32 P}$，故所有弧两两不交；且每条弧内整数 $b$ 个数 $\ge \frac{q}{64 P} \ge 2$。
+   - 在弧内令 $\beta = \frac{b}{q}-\frac{a}{r}$。对 $r \mid n_1$ 项，$\operatorname{Re} e(n_1 n_2 \beta) \ge \cos(\pi/8) > 0.92$，主贡献 $\ge c_0 \frac{N_1}{r} N_2 \log N_1 = c_0 \frac{P \log N_1}{r}$。对 $r \nmid n_1$ 项，$\|a n_1 / r\| \ge \frac{1}{r} \gg \frac{1}{32 N_2} \ge |n_1 \beta|$，故几何级数给 $\sum_{r \nmid n_1} \frac{2\log n_1}{\|a n_1/r\|} \ll N_1 (\log r)(\log N_1)$。取 $c$ 充分小使主项支配，得 $|F(b/q)| \ge \frac{c_0}{2} \frac{P \log N_1}{r}$。
+   - 对 $2 \le r \le R_0$ 求和：
+     $$\sum_{b=1}^{q-1} |F(b/q)| \ge \sum_{2 \le r \le R_0} \varphi(r) \cdot \frac{q}{64 P} \cdot \frac{c_0}{2}\frac{P \log N_1}{r} \gg q (\log N_1) \sum_{2 \le r \le R_0} \frac{\varphi(r)}{r} \asymp q N_1 = q \min(N_1, N_2).$$
+     `verify_open_box.py:379-382` 对 $(q, N_1=N_2)=(1009,15), (2003,22), (4001,30)$ 实测 $\sum_{b=1}^{q-1}|F(b/q)|/(q\sqrt{P}) = 1.0998, 1.1035, 1.1037$【实测】。
+   - **中心化与混合 `sup × GRH ℓ²` 阻塞**：在 $\chi(t/U)=1, \psi\asymp 1$ 的长 $\asymp T_t \gg q$ 子区间取 $c_t = \overline{F(ta_0/q)}/|F(ta_0/q)| \mathbf{1}_{q\nmid t}$（$|c_t|\le 1$），得 $|S_\lambda(a_0/q)| \gg \frac{T_t}{q}\sum_{b=1}^{q-1}|F(b/q)| \gg \frac{X_\lambda}{\max(N_1,N_2)}$。又因 $q > 2 N_1, 2N_2$，$(n_1 n_2, q) = 1$ 恒成立，单位均值 $|\langle S_\lambda\rangle_q| \ll \frac{T_t}{\varphi(q)} P \log N_1 \asymp \frac{X_\lambda \log N_1}{q} \ll Q^{-0.4}\frac{X_\lambda}{\max(N_1,N_2)}$（$N_1\approx N_2 \le Q^{.325}$）。故在 $N_1 \approx N_2$ 上，混合 Type $I_2$ 类 sup 下界精确停在 $\tilde{M}_q \gg \frac{X_\lambda}{\sqrt{N_1 N_2}}$（恰与单原子界 $\frac{X_\lambda}{\max(N_1,N_2)}$ 同阶）。代入混合 `sup × GRH ℓ²`（$\tilde{T}_q \ll Q^{1+4\eta_0+\varepsilon}$）得类下界：
+     $$\sum_{q \in \mathcal{Q}_K} \tilde{M}_q^2 \tilde{T}_q \gg Q_K \left(\frac{X_\lambda}{\sqrt{N_1 N_2}}\right)^2 Q = Q^{2 - k + 2x - (n_1+n_2)} \ge Q^{2 - 0.25 + 3.976 - 0.645} = Q^{5.081} \gg Q^{19/4}$$
+     （在 $x=2$ 即 `Q^{6 - k - (n_1+n_2)} >= Q^{5.105}`，`preliminary.md:14`；亦对照 `FWX.md:42-43` 对整块 $I_4$ 的 `SP-7_K` 下界 $Y^3/P^2 = Q^{4.71} < Q^{4.75}$——故在 $n_1+n_2=.645$ 处真正阻塞混合路线的正是混合 `sup × ℓ²` 类值 $X/\sqrt{N_1 N_2}$）。
+2. **$d_2$-Voronoi 自对偶阻塞【严】**：在频率 $t\theta = \frac{ta}{q} + t\beta$（$P |t\beta| \le K$）上对 $\sum_{n\sim P} d_2(n)w(n/P)e(nt\theta)$ 做 $d_2$-Voronoi 求和（【文献】Iwaniec–Kowalski Theorem 4.16 型），导数为 $C_{\rm eff} = q(1 + P|t\beta|) \in [q, Q]$，对偶长度为 $P^* \asymp \frac{C_{\rm eff}^2}{P} \in [\frac{q^2}{P}, \frac{Q^2}{P}]$。因开盒上 $P = Q^m \le Q^{.645} < Q^{3/4} \le q \le C_{\rm eff}$，有 **$P^* > C_{\rm eff} > P$**（越过自对偶点 $P = C_{\rm eff}$ 落入比原和更长的反侧：$P^* \in [Q^{.855}, Q^{1.355}]$）！对偶和每项大小为 $\frac{P}{C_{\rm eff}}$：若按一般 $c_t$ 对对偶和取绝对值求和，得 $\frac{X_\lambda}{P} \cdot C_{\rm eff} = \frac{X_\lambda C_{\rm eff}}{P} > X_\lambda$（劣于平凡界）；即使假设对偶和 $\sum_{h\le P^*}$ 具备平方根相消（仍需额外算术），得 $\frac{X_\lambda}{P}\cdot\frac{P}{C_{\rm eff}}\sqrt{P^*} = \frac{X_\lambda}{\sqrt{P}} = \frac{X_\lambda}{\sqrt{N_1 N_2}}$，回到同一阻塞障碍（对照 `DK2-neard4.md:75`）。
+
+#### (c) 若在 sup 中引入 $\mu$ 算术（理想 Type $I_2$ $\tilde{M}_q \ll Y^\varepsilon(\frac{X_\lambda}{q N_1 N_2}+1)(N_1 N_2 + q)$），碎片收支检验【严】【实测】
+将两光滑原子乘积视作有效单光滑变量 $\ell_{\rm eff} = p_{\rm sm}$，对 $j=2$ 片 $(m_1, m_2, n_1, n_2)$（$m_1+m_2+n_1+n_2=m$，另带边界原子 $1_{L'}$），任取最大两光滑原子对 $p_{\rm sm} := \max(n_1+n_2,\; \ell+n_1,\; \ell+n_2)$（或仅限 HB 对 $n_1+n_2$）。依 `VRWP-verify-wp.md:55-59`，理想 Type $I_2$ 配 `B12-1'` 支付该片的充要条件为（$k \le 1/4 < 3/4$ 与 $p_{\rm sm} < \frac{11}{8}+\frac{k}{2}$ 在开盒上自动满足）：
+$$p_{\rm sm} > \theta_k(x) := x - \frac{11}{8} + \frac{k}{2} + 2\eta_0.$$
+在开盒闭包（$x \in [1.988, 1.997], \ell \in [.04, .06], m \in [.640, .645], k \in [0, 1/4]$）上，$\theta_k(x) \in [.488, .622] + 2\eta_0$（`verify_open_box.py:384-386`）：
+1. **可付碎片**：
+   - 所有满足 $n_1 + n_2 > \theta_k(x)$ 即 **$m_1 + m_2 < m - \theta_k(x)$ 的小 $\mu$ 碎片**全部可付——特别地，$n_1 \approx n_2 \approx m/2,\ m_1=m_2=0$ 片满足 $n_1+n_2 \ge .640 > .622 + 2\eta_0$（当 $\eta_0 < .009$ 时全壳覆盖），在 $r=3/4$ 可允 $m_1+m_2 < .145$，在 $r=1$ 仅允 $m_1+m_2 < .020$；
+   - $j=1$ 片中 $\ell + n_1 > \theta_k(x)$（即 $m_1 < m + \ell - \theta_k(x)$）者可付（用 $1_{L'}*\log_{N_1}$ 的理想 $I_2$），而单光滑 `WP-TI` 需 $n_1 > \theta_k(x)$。
+2. **仍不可付碎片**：
+   - 所有 $j=2$ 片中满足 $\max(n_1+n_2, \ell + \max(n_1,n_2)) \le \theta_k(x)$ 的大 $\mu$ 区域（例如在 $r=1, x=2$ 上 $m_1+m_2 \ge .025$ 且 $n_1\approx n_2$ 的片）仍不可付；
+   - **特别地，$m_1\approx m_2\approx m/2,\ n_1=n_2=0$ 核心片**中，即便允许**理想 Type $I_3$**（合并全部三个光滑原子 $1_{L'}*\log_{N_1}*1_{N_2}$），有效光滑长度也仅 $\ell + n_1 + n_2 = \ell \le .06 \ll .488 \le \theta_k(x)$，**绝对无法支付**（仍差 $Q^{2x - k - 2\ell - 11/4} \ge Q^{1.08}$）；且 $j=1$ 片当 $m_1 \in (\theta_k \text{ 补},\; .325]$ 时若 $m - m_1 + \ell \le \theta_k(x)$（例如 $k=0, x=2, m=.645, \ell=.04, m_1=.32 \implies \ell+n_1=.365 < .625$）亦仍不可付。
+
+---
+
+### 2.2 任务 2(ii)：$1_{d\ell>U}$（Perron $T_P=Y^{3/2}$ / 过渡带 $T_{\rm tr}>Q^{11/16+2\eta_0}$）vs $\chi(d\ell/U)$（二元 Mellin $k_\psi\otimes k_\chi$）精确对比【严】
+
+| 对比维度 | 锐截版 $\mathbf{1}_{d\ell>U}$（`CTM-pre-atom1` / 物理档案） | 光滑版 $\chi(d\ell/U)$（现行定稿 `CTM-theorem-part3.md:47-103`） | 指数差异（$m\ge\frac25+2\delta_V$ 与开盒） |
+|---|---|---|---|
+| 截口与边界带 | $\beta=(\mu_D*1_{L'})\mathbf{1}_{n>U}$；$DL'\in[U/4,U)$，$M<4L_0$（`boundary-b-physical-fourth-domain.md:5-20`） | $\chi\in C^\infty$ 单调、$(-\infty,\frac12]\equiv 0$、$[1,\infty)\equiv 1$；$DL'\in[U/8,U)$，$M<8L_0$（`part3:48-51,68-70`） | 常数因子 $2 \iff O(1/\log Q)=o(1)$ |
+| $(F)$（Farey） | $|c_n|\le \tau_6(n)\mathfrak{L}\ll Q^{o(1)}$，仅用 $\|c\|_2^2 \ll X Q^{o(1)}$（`audit-b-boundary-shell-coverage.md:46`） | 同右，仅多 $Q^{o(1)}$ 常数 | **无差异**（幂指数完全相同） |
+| $(I)$ / $(P)$ / $\mathrm{WP\text{-}TI}$ 物理 sup | 固定 $(d,p)$，$\mathbf{1}_{d\ell>U}$ 截 $\ell\in(U/d,\infty)\cap[L',2L')$ 区间，Abel 求和得 $\min(L^*,\|t\theta\|^{-1})$（`actual-maxls-interval.md:9-12`; `one-eighth-physical-type-i.md:14-27`） | 固定 $(d,p)$（外层元组），$\chi(d\ell/U)$ 是 $\ell$ 上 $\mathrm{TV}\le 1$ 单调权，Abel 求和同得 $\ll\mathfrak{L}\min(L^*,\|t\theta\|^{-1})$（`part3:64,72`; `WP.md:72`） | **无差异** |
+| $(G)$ 三原子 & $(S)$ 的 $v_{\rm grh}$ | 半整数端点 $U^\sharp=\lfloor U\rfloor+\frac12$ 截断 Perron 至 $T_P=Y^{3/2}=Q^3$：单核 $L^1\ll\log Y$，总截断误差 $\sup_{q,a}|E_q|\ll Y^{o(1)}X/T_P\ll Q^{-1+o(1)}$，四次误差 $Q^{-3+o(1)}$（`three-atom-physical.md:12`; `audit-boundary-perron-height-correlation.md:5-20`）；三原子高度 $|t_i|\le O(T_P+KY^\varepsilon)\ll Y^{3/2}\le 6Y^2$ 入 `HS-1`，得 $X^{3/4}+X/\sqrt{D}$ | 引理 `5.4χ` 在 $\Re s=0$ 精确展开（无极点、无截断误差）：$\chi(d\ell/U)=\int k_\chi(\tau)(d\ell/DL')^{-i\tau}d\tau$，乘 $\psi(mn/Y)$ 给出二元核 $k_\psi(\tau_0)\otimes k_\chi(\tau)$，一致速降 $|k|\ll_j(1+|\tau|)^{-j}$，$\int|k_\chi|\ll 1$，$|\tau|>Y^\varepsilon$ 尾 $\ll Y^{4+4\varepsilon-A}$；总 twist $|\tau_0+\tau|\le 2Y^\varepsilon$ 入 `HS-1`，同得 $X^{3/4}+X/\sqrt{D}$（`part3:96-101`） | **无幂级差异**（仅 $\log Y$ 变 $O(1)$ 及 $T_P=Y^{3/2}$ 降至 $Y^\varepsilon$） |
+| 过渡带拆法 $r_T(d\ell)$ | $\mathbf{1}_{d\ell>U}=\omega_T(d\ell)+r_T(d\ell)$，取 $T_{\rm tr}>Q^{11/16+2\eta_0+\xi}$ 可用 `r_0=d\ell` 聚合+Farey 大筛在全 `(L)` 与全壳支付宽度 $W=U/T_{\rm tr}$ 的**过渡边差 $r_T$**（`audit-boundary-transition-domain.md:14-86`）；但光滑主体 $\omega_T(d\ell)$ 仍占 $\asymp U$ 个 $r_0$、能量 $O(UQ^{o(1)})$，不被过渡差支付（`audit-unified-balanced-boundary-domain.md:18`） | 不需要过渡带拆分（已由光滑 $\chi$ 及 `5.4χ` 代替） | **不支付主体**（过渡带仅消去锐-滑边差，未动开盒与顶段） |
+| 顶段 $m\ge \frac25+2\delta_V$ 与分组 `(T)` | $x=u+m\ge\frac{19}{10}$ 时 $(G)$ 的 $X^{5/2}\ge Q^{19/4}$ 体积障碍为实长乘积障碍；`B12-G(c)` 将 $\mathbf{1}_{n>U}$ 留在 $\beta$ 的区间截断 $[y_1,y_2)\subset[B,2B)$，不需原子 twist | $|\tau_0|,|\tau|\lesssim 1$ 的二元 Mellin 只乘整体单位模因子 $(mn)^{-i\tau_0}(d\ell)^{-i\tau}$，不消除 $x\ge 1.9$ 的 $X^{5/2}$ 障碍；`B12-G(c)` 下 $(d\ell/DL')^{-i\tau}$ 为 $\beta$ 的**整体 twist**，$\beta^{(\tau_0+\tau)}\in\mathcal{C}_D$，叶子量词不变（`part3:100-101`）（仅若强行重分组把 $1_{L'}$ 移离 $\mu_D$ 时才产生原子 twist 并催生 `D4`） | **无幂级差异**：顶段 $m\ge\frac25+2\delta_V$ 与开盒上六判据指数界完全同构 |
+
+---
+
+### 2.3 任务 2(iii)：CT-M⁺ ($\delta_V = 1/16$) 与路线 M ($\delta_V \in (1/12, 1/4)$) 的完整收支【严】【实测】
+
+#### (a) CT-M⁺（固定取 $\delta_V = \delta_M/2 = 1/16$ 对应 $\delta_M = 1/8$，`CTM-plus.md:16,76`）
+1. **开盒与 $\mathcal{U}(1/16)$**：
+   - 在 $\delta_V = 1/16$ 下，$u = 11/8 = 1.375$，$m_{\max} = 5/8 = 0.625$，$D_0 = Q^{3/4}/16$，$L_0 = L_1 = Q^{5/8}$。原字面 $v\approx .075, m\in(.640,.645)$ 的块在此 Vaughan 分解下不出现，但**顶边本身平移至 $\mathcal{U}(1/16)$**（含平移开盒 $\ell\in(.04,.06), m\in(.615,.620), r\in[.75,1]$ 及见证 $(1/16, .05, .624, .76)$）。
+   - 由 §1.3 实测（`verify_open_box.py:364-374`），$\mathcal{U}(1/16)$ 非空（$11$ 顶点），`(F)∪(S)∪(I)∪(P)∪(G)∪WP-TI` 仍全败，最小超额在见证 $(1/16, .05, .624, .76)$ 处为 `+0.099`，全局 minimax 为 $8/25 = 0.320$（$\eta_0=0$）和 $10071/30650 \approx 0.328581$（$\eta_0=.005$）。
+2. **低带壳与 D1–D4 收支**：
+   - 分界壳 $k_0 = \frac{1}{2} - 2\delta_V = \frac{3}{8} = 0.375$，而目标保留壳为 $k \in [0, 2\delta_M] = [0, 1/4]$。因 $2\delta_M = 1/4 < 3/8 = k_0$，**低带壳区间 $(k_0, 2\delta_M] = \emptyset$**（`verify_open_box.py:390,408`）。
+   - 因此 $\mathfrak{F}_+(1/16) = \mathfrak{F}_N$，**D1、D2、D3、D4 四类差集（及 D3 残部）全部严格为空**（与 `sync-Ah.md:10-13`、`one-eighth-frontier.md:43-49` 完全吻合）。
+   - **最终未付账本**：$\mathcal{U}(1/16)$ 全域满足 `(N1)(N2)`（$\Lambda_K \asymp 1$），全数转交中心化全计数 Gram 叶子 `(BC⁰)_full(c₁, δ_BC; 1/8)`（`CTM-plus.md:20-21`），需 $\delta' = \min(c_1, 3\delta_{\rm BC}/2) > 1/4 + 8\eta_0$（对应 $h = 2c_1 + 3\delta_{\rm BC} > 1$，仍受 `CTM-plus.md:147` 开放问题 `G1` 与 `twist-bc` 制约）。
+
+#### (b) 路线 M（$\delta_V \in (1/12, 1/4)$，`CTM-theorem.md:98-102` `(M0)`）
+在路线 M 中 $\delta_V \in (1/12, 1/4)$ 自由选取（$u = \frac{3}{2}-2\delta_V \in (1, \frac{4}{3})$，$D_0 = Q^{1-4\delta_V}/16$ 缩至最低 $Q^{0+}$，$L_0 = Q^{1/2+2\delta_V}$，$m_{\max} = \frac{1}{2}+2\delta_V \in (\frac{2}{3}, 1)$），须区分 **固定 $\delta_M = 1/8$** 与 **推高 $\delta_M = 2\delta_V > 1/6$** 两档核账：
+
+1. **开盒与 $\mathcal{U}(\delta_V)$**：对一切 $\delta_V \in (1/12, 1/4)$，顶边 $u + m = 2$ 不变，平移开盒始终落在对应 $\mathcal{U}(\delta_V)$ 内部（$\ell \approx .05, m \approx \frac{1}{2}+2\delta_V-\epsilon$ 上 `min_ex >= 0.099`，全局 minimax 增至 $\frac{1}{4}+\frac{28}{25}\delta_V \in (.3433, .530)$），六判据均无法消去。
+2. **低带壳 $(k_0, 2\delta_M]$（$k_0 = \frac{1}{2}-2\delta_V$）与 D1–D4 / D3 残部非空条件【严】【实测】**：
+   - 依 `CMIN.md:62-69` 与 `VRCMIN-verify-cmin.md:59-83`，在低带壳 $k \in (k_0, 2\delta_M]$ 上记 $T := 1 - k \in [1 - 2\delta_M, 1)$：
+     - **低带壳非空条件**：$k_0 < 2\delta_M \iff \frac{1}{2}-2\delta_V < 2\delta_M \iff \mathbf{\delta_V + \delta_M > \frac{1}{4}}$。
+     - **D1 ($\ell > T$) 与 D2 ($\exists n_i > T$)**：因 `5.2'(b3)` 限制 $\ell, n_i < \frac{1}{2} + \delta_M$，非空要求 $\frac{1}{2} + \delta_M > 1 - 2\delta_M \iff \mathbf{\delta_M > \frac{1}{6}}$；一旦非空，均被 `WP-TI` 全额付清（$\ell^* > T > \theta_k$ 对 $k \le 2\delta_M < 1 - 2\delta_M$ 即 $\delta_M < 1/4$ 成立，`VRWP-verify-wp.md:100-101`）。
+     - **D4（严格 `(T)` 读法下边界块 $m > T$ 且不属 D1–D3）**：因 $m \le \frac{1}{2} + 2\delta_V$，$m > T$ 在 $k = 2\delta_M$ 可实现当且仅当 $\frac{1}{2} + 2\delta_V > 1 - 2\delta_M \iff \mathbf{\delta_V + \delta_M > \frac{1}{4}}$（与 `one-eighth-frontier.md:48` 几何空性阈值 $\delta_V+\delta_M < 1/4$ 精确互补！）。
+       - 当沿用 `δ_M = 2δ_V`（`> 1/6`）：阈值即为 **$\delta_V > 1/12$**（此时 $m_{\max} > 2/3$，且 `CTM-theorem-part3.md:71` 的 $e(t)=0$ 失效）。
+       - 当固定 **$\delta_M = 1/8$**：$\delta_V + 1/8 > 1/4 \iff \mathbf{\delta_V > 1/8}$；故 $\delta_V \in (1/12, 1/8]$ 时 $(k_0, 1/4] = \emptyset$，D4 在 $\delta_M = 1/8$ 下仍空，仅当 $\delta_V > 1/8$ 时 D4 才开启！
+       - 在路线 M 的无分组 `MAXLS⁰` 口径 `(M0)`（`CTM-theorem.md:100`）下，D4 只是严格 `(T)` 限制 $\beta \in \mathcal{C}_D^0$ 的产物（`VRWP-verify-wp.md:110`），不阻碍链条本身；但若无长光滑原子 $>\theta_k(x)$，`WP-TI` 不付 D4 残部，仍需 `MAXLS⁰`（或归入 $\mathfrak{F}_N^{\rm flex,tw}$ 补 `G-c1/G-c2`）。
+     - **D3（$\ell, n_1, n_2 \le T$，两两和 $> T$）及其 `WP-TI` 残部非空条件**：在典型对称族 $\ell = n_1 = n_2 = s$（$m_1=m_2=0, m=2s$）中，成对和 $>T \iff s > \frac{T}{2} = \frac{1-k}{2}$，而边界块合法性 $m \le \frac{1}{2}+2\delta_V$（即 $x \le 2$）强制 $s \le \frac{1}{4}+\delta_V$（注意此处是 $\frac{1}{4}+\delta_V$ 而非 `VRWP` 的 $\frac{1}{4}+\frac{\delta_M}{2}$，因路线 M 下 $\delta_V$ 独立于 $\delta_M$！）。`WP-TI` 残部要求 $s \le \theta_k(2) = \frac{1+2\delta_M-k}{2}$。因 $\frac{T}{2} < \theta_k(2) \iff \delta_M > 0$ 恒成立，**D3 及 D3 残部非空的充要条件精确为**：
+       $$\frac{1-k}{2} < \frac{1}{4} + \delta_V \iff k > \frac{1}{2} - 2\delta_V = k_0 \quad (k \le 2\delta_M) \iff \mathbf{\delta_V + \delta_M > \frac{1}{4}}.$$
+       - **在固定 $\delta_M = 1/8$ 下**：**$\delta_V > 1/8$ 是 D3 及其 `WP-TI` 残部非空的精确充要条件**（`verify_open_box.py:390-415`）。特别地，因对一切 $\delta_V < 1/4$、$k \le 1/4$ 恒有 $\frac{1}{4} + \delta_V < \frac{1}{2} \le \frac{5}{8} - \frac{k}{2} = \theta_k(2)$，整个对称边界 D3 族 $s \in (\frac{1-k}{2}, \frac{1}{4}+\delta_V]$ **全部落入 `WP-TI` 残部并直接刺入 $\mathcal{U}(\delta_V)$ 内部**（实测见证：`dv=0.18, ell=0.425, m=0.85, r=0.75, n1=n2=0.425` 满足 `legal_relaxed=True`、$T=0.75$、两两和 $0.85>0.75$、$x=1.990$，六判据最小超额 `min_ex = +0.1200`【实测】）。
+       - **在推高 $\delta_M = 2\delta_V \in (1/6, 1/4)$（$\delta_V \in (1/12, 1/8)$）下**：$\delta_V + \delta_M = 3\delta_V > 1/4 \iff \delta_V > 1/12$，D1–D4 与 D3 残部同时非空。
+
+| 路线 / 参数 | $\delta_V$ | 目标 $\delta_M$ | $k_0 = \frac12 - 2\delta_V$ | 低带壳 $(k_0, 2\delta_M]$ | D1 / D2 | D4（严格 `(T)`） | D3 及 D3 残部 | 对开盒 / $\mathcal{U}(\delta_V)$ 的收支 |
+|---|---|---|---|---|---|---|---|---|
+| CT-M⁺ | $1/16$ | $1/8$ | $3/8$ | $\emptyset$ | 空 | 空 | 空 | $\mathcal{U}(1/16)$（含平移开盒）全交开放叶子 `(BC⁰)_full`（需 $\delta'>1/4$） |
+| 路线 M（固定 $\delta_M$） | $(1/12, 1/8]$ | $1/8$ | $[1/4, 1/3)$ | $\emptyset$ | 空 | 空 | 空 | $\mathcal{U}(\delta_V)$ 全交 `MAXLS⁰`（且 $D_0 \downarrow Q^{1/2}/16$ 放大叶子类） |
+| 路线 M（固定 $\delta_M$） | $(1/8, 1/4)$ | $1/8$ | $(0, 1/4)$ | $(k_0, 1/4]$ 非空 | 空 | **非空** | **非空**（且刺入 $\mathcal{U}$） | `WP-TI` 无新增覆盖（D1/D2 空）；$\mathcal{U}(\delta_V)$ 与 D3/D4 残部全交 `MAXLS⁰` |
+| 路线 M（推高 $\delta_M$） | $(1/12, 1/8)$ | $2\delta_V\in(\frac16,\frac14)$ | $(1/4, 1/3)$ | $(k_0, 4\delta_V]$ 非空 | 非空（`WP-TI` 付清） | **非空** | **非空**（$s\in(\frac{T}{2}, \frac14+\delta_V]$） | `WP-TI` 付清 D1/D2；$\mathcal{U}(\delta_V)$ 与 D3/D4 残部交 `MAXLS⁰` |

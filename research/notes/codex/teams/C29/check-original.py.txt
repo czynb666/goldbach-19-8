@@ -1,0 +1,172 @@
+"""Finite exact identities for the C29 arguments, not asymptotic estimates."""
+
+from collections import Counter
+from fractions import Fraction
+from itertools import product
+from math import gcd, isqrt, lcm
+
+
+def mobius(n):
+    sign = 1
+    for p in range(2, isqrt(n) + 1):
+        if n % p:
+            continue
+        n //= p
+        if n % p == 0:
+            return 0
+        sign = -sign
+    return sign if n == 1 else -sign
+
+
+def centered(x, modulus):
+    return (x + modulus // 2) % modulus - modulus // 2
+
+
+def original_geometry():
+    R = 24
+    moduli = range(R // 2 + 1, R + 1)
+    units = {q: [a for a in range(1, q) if gcd(a, q) == 1] for q in moduli}
+    selectors = {q: (units[q][1], units[q][-2]) for q in moduli}
+    intervals = range(R, 2 * R)
+    squares = {n: sum(mobius(d) for d in range(1, isqrt(n) + 1)
+                      if n % (d * d) == 0) for n in intervals}
+    assert all(mu2 == mobius(n) ** 2 for n, mu2 in squares.items())
+    edges = triples = squarefree = 0
+    for q, qp in product(moduli, repeat=2):
+        if q == qp:
+            continue
+        g, N, reduced = gcd(q, qp), q * qp, lcm(q, qp)
+        for a, ap in product(selectors[q], selectors[qp]):
+            edges += 1
+            for n in intervals:
+                by_fiber = set()
+                for h in range(-R + (a * qp * n + R) % q, R + 1, q):
+                    r = ((a * qp * n - h) // q * pow(ap, -1, qp)) % qp
+                    by_fiber.update((np, h) for np in range(R + (r - R) % qp, 2 * R, qp))
+                direct = set()
+                for np in intervals:
+                    h = centered(a * qp * n - ap * q * np, N)
+                    hr = centered(a * (qp // g) * n - ap * (q // g) * np, reduced)
+                    assert h == g * hr
+                    if abs(h) <= R:
+                        direct.add((np, h))
+                assert direct == by_fiber
+                triples += len(direct)
+                squarefree += sum(squares[n] * squares[np] for np, _ in direct)
+    return edges, triples, squarefree
+
+
+def unit_labels():
+    R = 20
+    moduli = range(R // 2 + 1, R + 1)
+    units = {q: tuple(a for a in range(1, q) if gcd(a, q) == 1) for q in moduli}
+    tests = crt_pairs = 0
+    for q, u, W in product(moduli, range(1, 2 * R + 1), range(1, R // 2 + 1)):
+        hits = sum(R * abs(centered(u * a, q)) <= W * q for a in units[q])
+        if u % q:
+            assert hits <= Fraction(2 * W * q, R)
+        else:
+            assert hits == len(units[q])
+        tests += 1
+    for q, qp in product(moduli, repeat=2):
+        if gcd(q, qp) != 1:
+            continue
+        N = q * qp
+        # Distinct genuine primes in [R,2R); all endpoint labels stay units.
+        hist = Counter((23 * a * qp - 29 * ap * q) % N
+                       for a, ap in product(units[q], units[qp]))
+        assert hist == {h: 1 for h in range(N) if gcd(h, N) == 1}
+        crt_pairs += 1
+    return tests, crt_pairs
+
+
+def cross_stars():
+    rows = ((1, 3, -2), (0, 2, 5), (-1, 4, -3), (2, 1, 0), (6, -1, 3))
+    selected = (0, 2, 3)
+
+    def dot(x, y):
+        return sum(a * b for a, b in zip(x, y))
+
+    def covariance(indices):
+        return tuple(tuple(sum(rows[q][i] * rows[q][j] for q in indices)
+                           for j in range(3)) for i in range(3))
+
+    full = covariance(range(len(rows)))
+    partial = covariance(selected)
+    row_sum = sum(dot(rows[i], r) ** 2 for i in selected for r in rows)
+    assert row_sum == sum(partial[i][j] * full[j][i]
+                          for i, j in product(range(3), repeat=2))
+    assert Fraction(223, 64) - Fraction(27, 8) == Fraction(7, 64)
+    assert Fraction(351, 64) - Fraction(131, 24) == Fraction(5, 192)
+    return row_sum
+
+
+def true_shifts():
+    R = 24
+    cases = []
+    for q, p, a, b in [(19, 23, 2, 7), (16, 20, 3, 7)]:
+        N = q * p
+
+        def height(x, y):
+            return centered(a * p * x - b * q * y, N)
+
+        def length(v):
+            return sum(i * i for i in v)
+
+        box = [(x, y, height(x, y)) for x,y in product(range(-R, R+1), repeat=2)
+               if (x or y) and abs(height(x, y)) <= R]
+        ordered = sorted(box, key=length)
+        v = ordered[0]
+        u = next(w for w in ordered if any(v[i] * w[j] != v[j] * w[i]
+                                         for i, j in [(0, 1), (1, 2), (0, 2)]))
+        assert v[0] * u[1] != v[1] * u[0]
+
+        def add(x, s, sign=1):
+            return tuple(i + sign * j for i, j in zip(x, s))
+
+        k1, k2 = (isqrt(R * R // length(w)) for w in (v, u))
+        shifts = {tuple(i * x + j * y for x, y in zip(v, u))
+                  for i, j in product(range(k1 + 1), range(k2 + 1))}
+        assert len(shifts) == (k1 + 1) * (k2 + 1)
+        # The translation identity holds for every height kernel; use integer weights.
+        f = {(n, m, height(n, m)): mobius(n) * mobius(m) * (1 + height(n, m) % 3)
+             for n,m in product(range(R, 2 * R), repeat=2) if abs(height(n, m)) <= R}
+        starts = {add(x, s, -1) for s in shifts for x in f}
+        moving = sum(sum(f.get(add(x,s), 0) for s in shifts) ** 2 for x in starts)
+        mult = Counter(add(s, t, -1) for s, t in product(shifts, repeat=2))
+        expanded = sum(count * sum(fx * f.get(add(x, w), 0) for x, fx in f.items())
+                       for w, count in mult.items())
+        assert moving == expanded
+        assert (len(shifts) * sum(f.values())) ** 2 <= len(starts) * expanded
+        cases.append((q, p, len(shifts), len(starts), expanded))
+    return cases
+
+
+def fourier_periods():
+    R = 24
+    checks = 0
+    for q in range(R // 2 + 1, R + 1):
+        for a in range(1, q):
+            if gcd(a, q) != 1:
+                continue
+            for m, mp in product(range(2, 9), repeat=2):
+                def phases(n_values):
+                    return Counter((m-mp) * n * a % q for n in n_values)
+
+                entire = phases(range(R, 2 * R))
+                period = phases(range(R, R + q))
+                assert entire == period + phases(range(R + q, 2 * R))
+                assert entire + phases(range(2 * R, R+2*q)) == period + period
+                d = gcd(m-mp, q)
+                # The sum of this full coset of roots is q for m=mp, zero otherwise.
+                assert period == {h: d for h in range(0, q, d)}
+                checks += 1
+    return checks
+
+
+if __name__ == '__main__':
+    print('lattice/selector cases, central triples, doubly squarefree:', *original_geometry())
+    print('host tests, coprime endpoint CRT histograms:', *unit_labels())
+    print('cross-star exact square sum:', cross_stars())
+    print('two-direction (q,p,shifts,starts,expanded):', true_shifts())
+    print('exact finite Fourier period histograms:', fourier_periods())

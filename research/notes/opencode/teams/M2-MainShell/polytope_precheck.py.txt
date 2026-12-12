@@ -1,0 +1,158 @@
+"""
+Fast polytope precheck (<1s) for M2-MainShell (B2a):
+Non-boundary (II) blocks in V=1 Vaughan + HB at delta_M = 1/8,
+1/16 < delta_V < 1/12, 0 <= k <= 1/4.
+"""
+import time
+from itertools import product
+
+t0 = time.time()
+
+
+def check_conditions(v, k, sigma, ell, m1, m2, n1, n2, eta0=0.0):
+    r = 1.0 - k
+    m = m1 + m2 + n1 + n2
+    x = sigma + ell + m
+    ell_star = max(ell, n1, n2)
+    delta_S = 0.25 + 8.0 * eta0
+
+    # C1: Full circle X^3 (uncond I4)
+    c1 = (3.0 * x < 4.75)
+
+    # C2: one-eighth-physical-type-i Eq (2) with inner variable ell (original) or ell_star (regrouped smooth atom)
+    def phys_ti(l_var):
+        h1 = x - l_var
+        sup_exp = max(h1, 1.0, x - 1.0 + k)
+        l2_exp = min(x, 1.0 - k + max(x - 1.0, 1.0 - k) + 4.0 * eta0)
+        return (2.0 * sup_exp + l2_exp < 4.75), 2.0 * sup_exp + l2_exp
+
+    c2_ell, e2_ell = phys_ti(ell)
+    c2_star, e2_star = phys_ti(ell_star)
+
+    # C3: WP-TI (WP.md:68) with ell_star
+    wpti_exp = 2.0 - k + 4.0 * eta0 + 2.0 * max(x - 1.0 + k - ell_star, 0.0) + 2.0 * max(ell_star, 1.0 - k)
+    c3_star = (wpti_exp < 4.75)
+
+    # C4: three-atom-physical.md:94 (without D condition, and old with D condition)
+    # 1.5*x + min(x, 4*eta0 + r + max(x - 1, r)) < 4.75
+    c4_uncond = (2.5 * x < 4.75)  # x < 1.9
+    c4_grh = (1.5 * x + min(x, 4.0 * eta0 + r + max(x - 1.0, r)) < 4.75)
+    c4_old = (x < 1.9 and sigma > 3.0 * x - 4.75)
+
+    # C5: vaughan-max-interval.md Eq (4) (B12-2 physical arc Fourier grid)
+    c5_grid = (x + 3.0 * r + 2.0 * max(x - 2.0 + k, 0.0) + 8.0 * eta0 < 4.75)
+
+    # C6: actual-maxls-interval.md Eq (4) (MAXLS^0 interval bound), full RHS (+4*eta0) vs conservative
+    def maxls_int(l_var, full_rhs=True):
+        B_rhs = x + max(0.0, r - 0.5 * x) + (2.0 - delta_S) * r + (4.0 * eta0 if full_rhs else 0.0)
+        lhs = r + 2.0 * max(x - l_var, r) + min(k, l_var)
+        return lhs < B_rhs
+
+    c6_ell = maxls_int(ell, True)
+    c6_star = maxls_int(ell_star, True)
+
+    # C7: Farey LS MAXLS^0 (F)
+    B_rhs = x + max(0.0, r - 0.5 * x) + (2.0 - delta_S) * r + 4.0 * eta0
+    c7_farey = (x + max(x, 2.0 * r) < B_rhs)
+
+    # C8: three-atom MAXLS^0 (S) using v_sup = 3x/4
+    c8_sup = (r + 1.5 * x < B_rhs)
+
+    # Unsplit Lambda_M prime-power piece (one-eighth-physical-type-i Eq (3))
+    c_pp = (2.0 * max(x - ell, 1.0, x - 1.0 + k) + x - 0.5 * m < 4.75)
+
+    paid_orig_readme = c1 or c2_ell  # what README:39 effectively checked
+    paid_all_phys = c1 or c2_star or c3_star or c4_uncond or c4_grh or c5_grid
+    paid_maxls = c6_star or c7_farey or c8_sup
+    paid_any = paid_all_phys or paid_maxls
+
+    return {
+        "x": x, "m": m, "ell_star": ell_star, "r": r,
+        "c1": c1, "c2_ell": c2_ell, "c2_star": c2_star, "c3_star": c3_star,
+        "c4_uncond": c4_uncond, "c4_grh": c4_grh, "c5_grid": c5_grid,
+        "c6_ell": c6_ell, "c6_star": c6_star, "c7_farey": c7_farey, "c8_sup": c8_sup,
+        "c_pp": c_pp,
+        "paid_orig": paid_orig_readme,
+        "paid_all_phys": paid_all_phys,
+        "paid_maxls": paid_maxls,
+        "paid_any": paid_any,
+        "e2_star": e2_star,
+    }
+
+
+def scan_3var_reduced(eta0=0.0):
+    """
+    Scan reduced (v, k, sigma, ell, m) space corresponding to the worst-case
+    HB k=2 face n1=n2=0, m1=m2=m/2 <= 1/4+v (so ell_* = ell).
+    Also separately check HB k=1 face (m2=n2=0, n1 >= max(0, m - (1/4+v))).
+    """
+    vs = [0.063, 0.070, 0.075, 0.080, 0.083]
+    ks = [0.0, 0.02, 0.05, 0.10, 0.125, 0.16, 0.20, 0.25]
+
+    unpaid_k2_worst = []
+    unpaid_k1_worst = []
+    min_x_unpaid_by_k = {k: 9.9 for k in ks}
+    min_x_orig_unpaid_by_k = {k: 9.9 for k in ks}
+    max_ell_unpaid_by_k = {k: -1.0 for k in ks}
+    unpaid_a_vs_b = {"a": 0, "b_MgtL": 0, "b_LgeM": 0}
+    total_legal = 0
+
+    step = 0.02
+    for v in vs:
+        u = 1.5 - 2.0 * v
+        for k in ks:
+            # grid over ell in [0, 0.625], sigma in [max(1-4v, u-ell), u], m in [0, 2 - sigma - ell]
+            i_ell = 0
+            while i_ell * step <= 0.625 + 1e-12:
+                ell = round(i_ell * step, 6)
+                if ell >= 0.625 - 1e-9:
+                    i_ell += 1
+                    continue
+                s_min = max(1.0 - 4.0 * v, u - ell)
+                s_max = u
+                s = s_min
+                while s <= s_max + 1e-12:
+                    m_max = min(0.5 + 2.0 * v, 2.0 - s - ell)
+                    m = 0.0
+                    while m <= m_max + 1e-12:
+                        total_legal += 1
+                        # HB k=2 worst face: m1 = m2 = m/2, n1 = n2 = 0
+                        res2 = check_conditions(v, k, s, ell, m/2, m/2, 0.0, 0.0, eta0)
+                        if not res2["paid_orig"]:
+                            min_x_orig_unpaid_by_k[k] = min(min_x_orig_unpaid_by_k[k], res2["x"])
+                        if not res2["paid_any"]:
+                            unpaid_k2_worst.append((v, k, s, ell, m, res2["x"]))
+                            min_x_unpaid_by_k[k] = min(min_x_unpaid_by_k[k], res2["x"])
+                            max_ell_unpaid_by_k[k] = max(max_ell_unpaid_by_k[k], ell)
+                            if s >= 1.0 + k:
+                                unpaid_a_vs_b["a"] += 1
+                            elif m > ell:
+                                unpaid_a_vs_b["b_MgtL"] += 1
+                            else:
+                                unpaid_a_vs_b["b_LgeM"] += 1
+
+                        # HB k=1 worst face: m1 = min(m, 0.25+v), n1 = m - m1
+                        m1_k1 = min(m, 0.25 + v)
+                        n1_k1 = max(0.0, m - m1_k1)
+                        if n1_k1 < 0.625:
+                            res1 = check_conditions(v, k, s, ell, m1_k1, 0.0, n1_k1, 0.0, eta0)
+                            if not res1["paid_any"]:
+                                unpaid_k1_worst.append((v, k, s, ell, m, n1_k1, res1["x"]))
+                        m += step
+                    s += step
+                i_ell += 1
+
+    print(f"=== Reduced scan (eta0={eta0}) ===")
+    print(f"Total grid points: {total_legal}")
+    print(f"Unpaid on HB k=2 worst face (n1=n2=0): {len(unpaid_k2_worst)} ({100*len(unpaid_k2_worst)/total_legal:.2f}%)")
+    print(f"Unpaid on HB k=1 worst face (n1=max(0,m-1/4-v)): {len(unpaid_k1_worst)} ({100*len(unpaid_k1_worst)/total_legal:.2f}%)")
+    print(f"By B12-G case in k=2 unpaid: {unpaid_a_vs_b}")
+    print("k | min_x_unpaid(README C1/C2) | min_x_unpaid(ALL C1..C8) | max_ell_unpaid(ALL)")
+    for k in ks:
+        print(f"{k:5.3f} | {min_x_orig_unpaid_by_k[k]:26.4f} | {min_x_unpaid_by_k[k]:24.4f} | {max_ell_unpaid_by_k[k]:.4f}")
+
+
+if __name__ == "__main__":
+    scan_3var_reduced(eta0=0.0)
+    scan_3var_reduced(eta0=0.005)
+    print(f"Elapsed: {time.time() - t0:.3f}s")

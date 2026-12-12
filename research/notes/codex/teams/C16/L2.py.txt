@@ -1,0 +1,88 @@
+"""C16 seat 2: bounded check on one original C9/L5 critical annulus."""
+from cmath import exp
+from math import exp as realexp, log, pi, sin
+
+Q, q, D, M, L = 1024, 521, 512, 4, 8
+eden = 16 * q * Q  # beta = 1/eden
+root = [exp(2j * pi * t / q) for t in range(q)]
+
+
+def mu(n):
+    sign, p = 1, 2
+    while p*p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            sign = -sign
+        p += 1
+    return -sign if n > 1 else sign
+
+
+def rho(t):
+    if t <= 1:
+        return 1.
+    if t >= 17/16:
+        return 0.
+    u = 16 * (t - 1)
+    s, c = realexp(-1/u), realexp(-1/(1-u))
+    return c / (s+c)
+
+
+# psi=chi=1 here. All d, all m with true Lambda, all b in [L,2L)
+# with DL<=db<2DL. No selection of signed atoms, no host mask in the DFT.
+rows = [(d*m, sg*lm, min(2*L, (2*D*L+d-1)//d))
+        for d in range(D, 2*D) if (sg := mu(d))
+        for m, lm in ((4, log(2)), (5, log(5)), (7, log(7)))]
+
+
+def physical(a):
+    z = 0j
+    for s, w, b_end in rows:
+        t = (s*(16*Q*a+1)) % eden
+        ax = min(t, eden-t) * L / eden
+        f = rho(ax/2) - rho(ax)
+        if f:
+            z += w*f*sum(exp(2j*pi*(b*t % eden)/eden) for b in range(L, b_end))
+    return z
+
+
+raw = [physical(a) for a in range(1, q)]
+avg = sum(raw)/(q-1)
+w = [0.] + [abs(v-avg)**2 for v in raw]
+
+
+def four(y):
+    return [sum(v*root[-a*r % q] for a, v in enumerate(y))/q for r in range(q)]
+
+
+def norm(y):
+    return sum(abs(t)**2 for t in y)
+
+
+bins = four(w)
+assert bins[0].real > 0
+j, a0 = 7, 23
+p = root[-a0*j % q]
+delta = [bins[(r+j) % q] - p*b for r, b in enumerate(bins)]
+y = [v*(root[-a*j % q]-p) for a, v in enumerate(w)]
+spatial = [w[(a+j) % q] - v for a, v in enumerate(w)]
+errs = [max(abs(d-t) for d,t in zip(delta,four(y)))/abs(bins[0]),
+        abs(q*norm(bins)/norm(w)-1), abs(q*norm(delta)/norm(y)-1),
+        abs(q*norm([b*(root[j*r % q]-1) for r,b in enumerate(bins)])/norm(spatial)-1)]
+assert max(errs) < 2e-12
+print(f'Q={Q} q={q} beta=1/{eden} D0={bins[0].real:.9g}; '
+      f'phased identity, ordinary/phased/dual Parseval relative errors: '
+      + ', '.join(f'{v:.2g}' for v in errs))
+
+# A centered, real-coefficient-compatible hostile array: S(+-u)=+-i.
+u = 5
+w2 = [int(a in (u, q-u)) for a in range(q)]
+b2 = four(w2)
+eff = norm(b2)/abs(b2[0])**2
+inc = norm([b2[(r+1)%q] - root[-u % q]*b for r,b in enumerate(b2)])/norm(b2)
+assert abs(eff-q/2) < 1e-10 and abs(inc-2*sin(2*pi*u/q)**2) < 1e-12
+assert min(abs(b2[r]/b2[0]) for r in range(q//(6*u)+1)) >= .5-1e-12
+print(f'hostile surrogate: sum|D|^2/D0^2={eff:.8g}, '
+      f'phased increment energy fraction={inc:.8g}, '
+      f'|D_r|>=D0/2 for 0<=r<={q//(6*u)}')

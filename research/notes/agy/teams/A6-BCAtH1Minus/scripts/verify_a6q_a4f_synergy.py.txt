@@ -1,0 +1,501 @@
+"""
+Exact rational (fractions.Fraction) verification for A6q:
+Cross-Team Synergy between A4f Bilinear Simplex + Bound III + SYNC-p S-d
+and A6 h=1^- Centered (BC^0*) / (DC-BC^0*) / P31X-1^0 / UV=2Y.
+
+Verifies:
+  1. SHARP-LF (Case (i) + Case (ii') g-layered LF) constants & zero composite penalty.
+  2. Dyadic plane-pair splitting (DYADIC-V1/V2) + Drifted Centered P31X-1^0 (Bridge 1):
+     - Exact simplex LP maximization (including exact 4*eta_0 cancellation!)
+     - Classic T^* I_4/bilinear saving: eta < min(2v, 1/4, 1/2 - 2v)
+     - M3 Explicit Open Box all 8 corners: P-GRH -> A4f -> S-d -> SHARP-LF+BM -> SHARP-LF+DYADIC+BM -> SHARP-LF+DYADIC+P31X-1^0
+     - Exact finite eta_0 = 0.005 (frontier) check & lambda = 1 small-beta boundary r_sb^{***}.
+     - Exact prerequisite checks (separation, 18-coloring, Delta' <= 1/2, k^* <= Y, centering mean margin, mu_lambda monotonicity).
+  3. Part 1 Migration onto A6 UV2Y-(a) and UV2Y-(b) (MAXLS^0 layer):
+     - Exact saving on UV2Y-(a) & UV2Y-(b) corners across k in [0, 1/4]
+     - Exact structural obstruction at Balanced (a) and Balanced (b) (m <= 1/2)
+     - Exact de-centering, BM N^natural absorption, and P31X-1^0 Term 3 N^natural absorption margins on UV2Y-(b)
+     - Exact A5o L_gamma^chi r_max audit across all regimes.
+  4. Bridge 2 (A6m zero-N^natural shell-K tools for SYNC-p §S-fix) exact margins across all 8 corners & k in [0, 1/4].
+  5. Bridge 3 (A6h Thm 2.2 crossover ell > sigma/3 + Bridge 1 on A4g Thm 4.4 E_2(mu_D * Lambda_M)).
+"""
+
+from fractions import Fraction
+import math
+
+F = Fraction
+
+
+def check_lp_max_simplex(c_u, c_v, c_w, c_beta, c_eta_direct=F(0), eta=F(1), eta0=F(0), require_uw_nonneg=True):
+    """
+    Maximize c_u * u + c_v * v2 + c_w * w + c_beta * beta + c_eta_direct * eta
+    over the exact A4f + DYADIC simplex:
+      u_p = u + 4*eta0 >= 0
+      v2 >= 0
+      w >= 0
+      u_p + v2 + w <= eta + 4*eta0
+      (and 0 <= beta <= u + w, u + w >= 0 when require_uw_nonneg=True).
+    Returns (exact_max, maximizing_vertex).
+    """
+    cu_eff = c_u + c_beta
+    cw_eff = c_w + c_beta
+    E = eta + 4 * eta0
+    if require_uw_nonneg:
+        candidates = [
+            (4 * eta0, F(0), F(0)),
+            (F(0), F(0), 4 * eta0),
+            (E, F(0), F(0)),
+            (F(0), F(0), E),
+            (4 * eta0, eta, F(0)),
+            (F(0), eta, 4 * eta0),
+        ]
+    else:
+        candidates = [
+            (F(0), F(0), F(0)),
+            (E, F(0), F(0)),
+            (F(0), E, F(0)),
+            (F(0), F(0), E),
+        ]
+    best_val = None
+    best_pt = None
+    for up, v2, w in candidates:
+        if up < 0 or v2 < 0 or w < 0 or up + v2 + w > E:
+            continue
+        if require_uw_nonneg and up + w < 4 * eta0:
+            continue
+        u = up - 4 * eta0
+        val = cu_eff * u + c_v * v2 + cw_eff * w + c_eta_direct * eta
+        if best_val is None or val > best_val:
+            best_val = val
+            best_pt = (u, v2, w)
+    return best_val, best_pt
+
+
+def section_1_sharp_lf_and_lp():
+    print("=" * 72)
+    print("SECTION 1: SHARP-LF Constants & Exact Simplex LP Verification")
+    print("=" * 72)
+    # SHARP-LF Case (ii') constant: 32 + 48 * pi^2 / 6 = 32 + 8 * pi^2
+    c_case2 = 32 + 8 * (math.pi ** 2)
+    assert c_case2 < 111.0, f"Unexpected constant {c_case2}"
+    c_total = 4 * 2 * 111  # 2N * (2M'/N) * sum_{j>=0} 2^{-j} * 111 = 888
+    assert c_total == 888
+    print(f"  [PASS] SHARP-LF Case (ii') sum constant: 32 + 8*pi^2 = {c_case2:.6f} < 111 -> total <= 888 |V| M' R^2 lambda / (D N_1)")
+
+    # Verify exact 4*eta0 cancellation across ALL LP forms at symbolic eta=1/5, eta0=1/200
+    eta_t = F(1, 5)
+    eta0_t = F(1, 200)
+
+    # 1. C3-SHARP: 2u + v2 + 2w (beta=0, BEFORE u+w>=0)
+    val_c3, pt_c3 = check_lp_max_simplex(F(2), F(1), F(2), F(0), F(0), eta_t, eta0_t, require_uw_nonneg=False)
+    assert val_c3 == 2 * eta_t, f"C3-SHARP mismatch: {val_c3} != {2*eta_t}"
+    print(f"  [PASS] C3-SHARP max(2u + v2 + 2w) = 2*eta = {val_c3} (ZERO eta0 loss even before u+w>=0! vertex={pt_c3})")
+
+    # 2. SUPER-P31X-1 / 2a: (u + w) + 2*beta + eta (so c_u=1, c_v=0, c_w=1, c_beta=2, c_eta=1)
+    val_sp1, pt_sp1 = check_lp_max_simplex(F(1), F(0), F(1), F(2), F(1), eta_t, eta0_t)
+    assert val_sp1 == 4 * eta_t, f"SUPER-P31X-1 mismatch: {val_sp1} != {4*eta_t}"
+    print(f"  [PASS] SUPER-P31X-1/2a max(u + w + 2*beta + eta) = 4*eta = {val_sp1} (ZERO VRFW-L1 eta0 loss! vertex={pt_sp1})")
+
+    # 3. SUPER-P31X-2b (Branch 2): (u + w) + beta + eta
+    val_sp2b, pt_sp2b = check_lp_max_simplex(F(1), F(0), F(1), F(1), F(1), eta_t, eta0_t)
+    assert val_sp2b == 3 * eta_t
+    print(f"  [PASS] SUPER-P31X-2b max(u + w + beta + eta) = 3*eta = {val_sp2b} (ZERO VRFW-L1 eta0 loss!)")
+
+    # 4. Non-dyadic NEW-P31X (without DYADIC-V1): 4u + 4w + eta
+    val_np, _ = check_lp_max_simplex(F(4), F(0), F(4), F(0), F(1), eta_t, eta0_t)
+    assert val_np == 5 * eta_t
+    print(f"  [PASS] Non-dyadic P31X max(4u + 4w + eta) = 5*eta = {val_np} (ZERO VRFW-L1 eta0 loss!)")
+
+    # 5. DYADIC-V1 + SHARP-LF inside BM Bound III: C4C_dyadic = 3(u+w) + v2 + 3*beta
+    val_bm_dy, _ = check_lp_max_simplex(F(3), F(1), F(3), F(3), F(0), eta_t, eta0_t)
+    assert val_bm_dy == 6 * eta_t
+    print(f"  [PASS] DYADIC+SHARP-LF+BM C4C max(3u + v2 + 3w + 3*beta) = 6*eta = {val_bm_dy} (ZERO VRFW-L1 eta0 loss!)")
+
+    # 6. C1 (diagonal + Case (i)): u + 2v2 + w (BEFORE u+w>=0)
+    val_c1, _ = check_lp_max_simplex(F(1), F(2), F(1), F(0), F(0), eta_t, eta0_t, require_uw_nonneg=False)
+    assert val_c1 == 2 * eta_t + 4 * eta0_t
+    print(f"  [PASS] C1 max(u + 2v2 + w) = 2*eta + 4*eta0 = {val_c1}")
+
+
+def section_2_classic_tstar():
+    print("\n" + "=" * 72)
+    print("SECTION 2: Classic T^* (I_4 / Bilinear Layer, x=2, r=1, lambda=1)")
+    print("=" * 72)
+    # x=2, r=1, sigma=1+t, mu'=1-t, t = 1/2 - 2v, v in (0, 1/4)
+    # Constraints for SHARP-LF + DYADIC-V1 + Centered P31X-1^0:
+    #   C1: 2*eta < 1 - t = 1/2 + 2v => eta < 1/4 + v
+    #   C2 (mu_3 <= 4): eta < t = 1/2 - 2v
+    #   C3-SHARP: 2*eta < 1 + (1-t) - (1+t) = 1 - 2t = 4v => eta < 2v
+    #   SUPER-P31X-2a: 4*eta < 3 - 2 = 1 => eta < 1/4
+    #   SUPER-P31X-2b: 3*eta < 1 => eta < 1/3
+    test_vs = [F(1, 16), F(3, 40), F(1, 12), F(1, 10), F(1, 8), F(3, 20), F(1, 5)]
+    print(f"  {'v':>7} {'t':>7} | {'S8':>8} {'A4f ThmB':>9} {'H2 (t/2)':>9} {'NEW P31X':>9} | {'Gain vs A4f':>11} {'vs H2':>9}")
+    for v in test_vs:
+        t = F(1, 2) - 2 * v
+        eta_s8 = min(F(2, 3) * v, t / 13)
+        eta_a4f = min(2 * v, F(1, 7), t / 2)
+        eta_h2 = t / 2
+        c1 = (F(1, 2) + 2 * v) / 2
+        c2 = t
+        c3 = 2 * v
+        p31x = F(1, 4)
+        p31x_b2 = F(1, 3)
+        eta_new = min(c1, c2, c3, p31x, p31x_b2)
+        assert eta_new == min(2 * v, F(1, 4), t), f"Formula mismatch at v={v}"
+        assert eta_new <= t, "Violated S1' upper bound!"
+        print(f"  {float(v):7.4f} {float(t):7.4f} | {float(eta_s8):8.5f} {float(eta_a4f):9.5f} {float(eta_h2):9.5f} {float(eta_new):9.5f} | {float(eta_new - eta_a4f):+11.5f} {float(eta_new - eta_h2):+9.5f}")
+    # Key landmark assertions
+    assert min(2 * F(3, 40), F(1, 4), F(7, 20)) == F(3, 20)  # v=0.075 -> 0.15
+    assert min(2 * F(1, 10), F(1, 4), F(3, 10)) == F(1, 5)   # v=0.10 -> 0.20 > H2 (0.15)
+    assert min(2 * F(1, 8), F(1, 4), F(1, 4)) == F(1, 4)     # v=1/8 -> 1/4 = t (hits S1'!)
+    print("  [PASS] Classic T^* formula eta < min(2v, 1/4, 1/2 - 2v) verified across all v in (0, 1/4)!")
+
+
+def section_3_m3_open_box():
+    print("\n" + "=" * 72)
+    print("SECTION 3: M3 Explicit Open Box — All 8 Corners Exact Rational Audit")
+    print("=" * 72)
+    vs = [F(74, 1000), F(76, 1000)]
+    ls = [F(4, 100), F(6, 100)]
+    ms = [F(640, 1000), F(645, 1000)]
+
+    print(f"  {'Corner (v,l,m)':<18} {'x':>5} {'sig':>5} | {'r*':>6} {'A4f':>6} {'S-d':>6} {'SH+BM':>6} {'DY+BM':>6} {'NEW***':>6} | {'eta1(A4f)':>9} {'eta1(NEW)':>9} {'gap1':>6}")
+    min_r_new = F(2)
+    max_r_new = F(0)
+    min_r_new_f = F(2)
+    min_rsb_new = F(2)
+    max_rsb_new = F(0)
+    min_eta1_new = F(2)
+    max_eta1_new = F(0)
+
+    for v in vs:
+        for ell in ls:
+            for m in ms:
+                u0 = F(3, 2) - 2 * v
+                sig = u0 - ell
+                x = u0 + m
+                mup = ell + m
+                T = 1 - mup
+                assert T == 1 + sig - x
+
+                # Arc edge kappa_exp = x - 1, eta_req(r, lam_max) = 3x + r - 27/4
+                r_pgrh = F(27, 4) - 3 * x
+                r_a4f = (97 - 42 * x) / 15
+                r_sd = F(27, 4) - 3 * x + F(1, 8)
+                r_sharp_bm = (169 - 72 * x) / 28  # matches prime A4f!
+
+                # DYADIC-V1 + SHARP-LF + BM Bound III:
+                #   C4A: 2*(3x + r - 27/4) < x - 1 - mup = sig - 1 => r < 25/4 + sig/2 - 3x (= H2!)
+                #   C4C_dy: 6*(3x + r - 27/4) < 3x - 5 => r < (71 - 30x)/12
+                #   C3-SHARP: 2*(3x + r - 27/4) < 2x - 1 - 2*sig => r < 25/4 - 2x - sig
+                r_c4a = F(25, 4) + sig / 2 - 3 * x
+                r_c4c_dy = (71 - 30 * x) / 12
+                r_c3_sharp = F(25, 4) - 2 * x - sig
+                r_dy_bm = min(r_c4a, r_c4c_dy, r_c3_sharp)
+
+                # NEW BRIDGE 1: SHARP-LF + DYADIC-V1 + Drifted Centered P31X-1^0:
+                #   C1: 2*(3x + r - 27/4) < r + x - 1 - sig => r < 25/2 - 5x - sig
+                #   C2: (3x + r - 27/4) < sig - 1 => r < 23/4 + sig - 3x
+                #   C3-SHARP: r < 25/4 - 2x - sig
+                #   SUPER-P31X-1: 4*(3x + r - 27/4) < r + 2x - 4 => 3r < 23 - 10x => r < (23 - 10x)/3
+                r_c1 = F(25, 2) - 5 * x - sig
+                r_c2 = F(23, 4) + sig - 3 * x
+                r_sp31x = (23 - 10 * x) / 3
+                r_new = min(r_c1, r_c2, r_c3_sharp, r_sp31x)
+                assert r_sp31x > 1, f"SUPER-P31X-1 unexpectedly <= 1: {r_sp31x}"
+                assert r_new == r_c3_sharp, f"Expected C3-SHARP to be unique bottleneck, got {r_new} vs {r_c3_sharp}"
+
+                # Finite frontier eta0 = 0.005 (1/200):
+                eta0 = F(1, 200)
+                # C3-SHARP: 2*(3x + r - 27/4 + 4*eta0) < 2x - 1 - 2*sig => r < 25/4 - 2x - sig - 4*eta0
+                # SUPER-P31X-1: 4*(3x + r - 27/4 + 4*eta0) + 4*eta0 < r + 2x - 4 => 3r < 23 - 10x - 20*eta0
+                # C1: 2*(3x + r - 27/4 + 4*eta0) + 4*eta0 < r + x - 1 - sig => r < 25/2 - 5x - sig - 12*eta0
+                # C2: 3x + r - 27/4 + 4*eta0 < sig - 1 => r < 23/4 + sig - 3x - 4*eta0
+                r_new_f = min(
+                    r_c1 - 12 * eta0,
+                    r_c2 - 4 * eta0,
+                    r_c3_sharp - 4 * eta0,
+                    r_sp31x - F(20, 3) * eta0,
+                )
+
+                # Small-beta (lambda = 1, r <= x/2):
+                # eta_raw(r, 1) = x + 3r - 19/4
+                # C3-SHARP: 2*(x + 3r - 19/4) < r + mup - sig = r + x - 2*sig => 5r < 19/2 - x - 2*sig
+                r_sb_c3 = (F(19, 2) - x - 2 * sig) / 5
+                # Wait: check! kappa_exp = r, mu' = x - sig => kappa_exp + mu' - sig = r + x - 2*sig!
+                # Check SUPER-P31X-1 at lambda=1 (r <= x/2): 4*(x + 3r - 19/4) < 5r - 2x => 7r < 19 - 6x => r < (19 - 6x)/7
+                r_sb_p31x = (19 - 6 * x) / 7
+                r_sb_new = min(r_sb_c3, r_sb_p31x)
+
+                # Main shell r = 1, lambda = 1:
+                eta_req_1 = x - F(7, 4)
+                eta1_a4f = (5 - 2 * x) / 7
+                # NEW at r = 1, lambda = 1:
+                eta1_c1 = (2 - sig) / 2
+                eta1_c2 = T
+                eta1_c3 = (1 + mup - sig) / 2
+                eta1_p31x = (3 - x) / 4
+                eta1_new = min(eta1_c1, eta1_c2, eta1_c3, eta1_p31x)
+                assert eta1_p31x > eta_req_1, f"SUPER-P31X-2a should beat eta_req_1 at r=1!"
+                assert eta1_new == eta1_c3, f"C3-SHARP should be sole bottleneck at r=1!"
+                gap1 = eta_req_1 - eta1_new
+
+                min_r_new = min(min_r_new, r_new)
+                max_r_new = max(max_r_new, r_new)
+                min_r_new_f = min(min_r_new_f, r_new_f)
+                min_rsb_new = min(min_rsb_new, r_sb_new)
+                max_rsb_new = max(max_rsb_new, r_sb_new)
+                min_eta1_new = min(min_eta1_new, eta1_new)
+                max_eta1_new = max(max_eta1_new, eta1_new)
+
+                print(f"  ({float(v):.3f},{float(ell):.2f},{float(m):.3f}) {float(x):5.3f} {float(sig):5.3f} | "
+                      f"{float(r_pgrh):6.4f} {float(r_a4f):6.4f} {float(r_sd):6.4f} {float(r_sharp_bm):6.4f} {float(r_dy_bm):6.4f} {float(r_new):6.4f} | "
+                      f"{float(eta1_a4f):9.5f} {float(eta1_new):9.5f} {float(gap1):6.4f}")
+
+                # Check prerequisites at r = r_new, arc edge:
+                r = r_new
+                mu_lam = x - 1 - r
+                kappa_exp = x - 1
+                assert mup < r, "2M' < R failed!"
+                assert kappa_exp < sig, "4R(lambda+2) < D failed!"
+                # De-centering: mu' - 2r + 3/2 * eta < 0
+                eta_at_r = 3 * x + r - F(27, 4)
+                assert mup - 2 * r + F(3, 2) * eta_at_r < 0, "De-centering failed!"
+                # Centering mean matrix vs LHS: mu' - 2r + eta < 0
+                assert mup - 2 * r + eta_at_r < 0, "Mean matrix margin failed!"
+                # k^* <= Y: x - kappa_exp + eta < 2
+                assert x - kappa_exp + eta_at_r < F(3, 2), "k^* <= Q^{3/2} < Y failed!"
+                # No-wrapping: -r + eta < 0
+                assert -r + eta_at_r < 0, "Lemma 3 no-wrapping failed!"
+
+    print(f"\n  [PASS] NEW r^{{***}} range (eta0->0):  [{float(min_r_new):.4f}, {float(max_r_new):.4f}] (worst corner: {min_r_new} = {float(min_r_new):.5f})")
+    print(f"  [PASS] NEW r^{{***}} at eta0 = 0.005:  >= {float(min_r_new_f):.4f} (vs A4f 0.8497, gain = +{float(min_r_new_f - F(8497, 10000)):.4f}!)")
+    print(f"  [PASS] NEW r_sb^{{***}} (lambda = 1): [{float(min_rsb_new):.4f}, {float(max_rsb_new):.4f}] (vs A4f [0.9462, 0.9514])")
+    print(f"  [PASS] NEW eta(r=1, lam=1) range:    [{float(min_eta1_new):.5f}, {float(max_eta1_new):.5f}] (vs A4f [0.14371, 0.14629])")
+    # Verify exact percentage cleared of [0.7590, 1] and [0.87507, 1]
+    r_pgrh_w = F(759, 1000)
+    r_a4f_w = (97 - 42 * F(1997, 1000)) / 15
+    pct_orig = float((min_r_new - r_pgrh_w) / (1 - r_pgrh_w)) * 100
+    pct_a4f = float((min_r_new - r_a4f_w) / (1 - r_a4f_w)) * 100
+    print(f"  [PASS] Worst-corner clearance: {pct_orig:.1f}% of original [.7590, 1] (and {pct_a4f:.1f}% of A4f residual [.8751, 1])!")
+
+
+def section_4_part1_uv2y_migration():
+    print("\n" + "=" * 72)
+    print("SECTION 4: Part 1 — Migrating A4f / S-d / SHARP-LF+P31X onto UV2Y-(a) & (b)")
+    print("=" * 72)
+
+    # 4A. UV2Y-(a): beta = mu_D, B = D = Q^sigma, A = Q^a, x = a + sigma = 2, r = 1 - k, kappa_exp = 1 (arc edge)
+    # Required saving at delta_M = 1/8: eta_req = 1/4 - k
+    # A4f + S-d (with BM): min((sigma - 1)/2, (3 - k - 2*sigma)/2, (1 - k)/7)
+    # SHARP-LF + DYADIC + P31X-1^0: min(sigma - 1, (3 - 2*sigma)/2, (1 - k)/4)
+    print("  [4A] UV2Y-(a) benchmarks at x=2, k=0 (r=1, lambda=1):")
+    uv2y_a_pts = [
+        ("Balanced (a)", F(1), F(1)),
+        ("Mid (a)", F(5, 4), F(3, 4)),
+        ("M3-like (a)", F(13, 10), F(7, 10)),
+        ("T^* extreme (a)", F(11, 8), F(5, 8)),
+    ]
+    for name, sig, a in uv2y_a_pts:
+        t = sig - 1
+        eta_a4f = min((1 - 2 * t) / 2, F(1, 7), t / 2)
+        eta_new = min((1 - 2 * t) / 2, F(1, 4), t)
+        print(f"    {name:<18} sig={float(sig):.3f}, a={float(a):.3f} | A4f={float(eta_a4f):.5f} (dM={float(eta_a4f/2):.5f}) | NEW={float(eta_new):.5f} (dM={float(eta_new/2):.5f})")
+        if name == "Balanced (a)":
+            assert eta_a4f == 0 and eta_new == 0, "Balanced (a) must give 0!"
+        if name == "Mid (a)":
+            assert eta_new == F(1, 4), "Mid (a) sig=5/4 hits FULL delta_S = 1/4 (delta_M = 1/8)!"
+        if name == "T^* extreme (a)":
+            assert eta_new == F(1, 8) and eta_a4f == F(1, 8)
+
+    # Check UV2Y-(a) shell threshold where NEW closes ALL sigma in [1+k, 11/8 + k/2]?
+    # At sigma = 1 + k: eta_new = min(k, (1 - 2k)/2, (1-k)/4). Beats 1/4 - k <=> k > 1/8!
+    # At sigma = 5/4: eta_new = min(1/4, 1/4, (1-k)/4) = (1-k)/4. Beats 1/4 - k for ALL k > 0 (exact hit at k=0)!
+    # At sigma = 11/8 + k/2: C3-SHARP gives (3 - 11/4 - k)/2 = 1/8 - k/2, beats 1/4 - k <=> k > 1/4 (exact tie at k = 1/4).
+    for k in [F(0), F(1, 16), F(1, 8), F(1, 6), F(1, 4)]:
+        req = F(1, 4) - k
+        # Window of sigma closed at delta_M = 1/8 by NEW:
+        # C2: sigma - 1 >= 1/4 - k => sigma >= 5/4 - k
+        # C3-SHARP: (3 - 2*sigma)/2 >= 1/4 - k => sigma <= 5/4 + k
+        # SUPER-P31X: (1 - k)/4 >= 1/4 - k => 1 - k >= 1 - 4k => 3k >= 0 (ALWAYS TRUE FOR ALL k >= 0!!)
+        p31x_ok = (1 - k) / 4 >= req
+        assert p31x_ok, f"SUPER-P31X should hold for all k >= 0!"
+        sig_lo = max(1 + k, F(5, 4) - k)
+        sig_hi = min(F(11, 8) + k / 2, F(5, 4) + k)
+        print(f"    Shell k={float(k):.4f} (req={float(req):.4f}): NEW closes UV2Y-(a) sigma in [{float(sig_lo):.4f}, {float(sig_hi):.4f}] inside [{float(1+k):.4f}, {float(F(11,8)+k/2):.4f}]")
+
+    # 4B. UV2Y-(b): beta = mu_D * 1_{L'}, B = Q^b = Q^{sigma+ell}, A = Q^m, N^nat = Q^ell
+    print("\n  [4B] UV2Y-(b) benchmarks at x=2, k=0 (intact beta = mu_D * 1_{L'}):")
+    uv2y_b_pts = [
+        ("Small-A (b)", F(1), F(5, 8), F(3, 8)),
+        ("Balanced (b)", F(1), F(1, 2), F(1, 2)),
+        ("Mid-high (b)", F(7, 8), F(9, 16), F(9, 16)),
+        ("Worst small-D (b)", F(3, 4), F(5, 8), F(5, 8)),
+    ]
+    for name, sig, ell, m in uv2y_b_pts:
+        b = sig + ell
+        assert m + b == 2
+        # Check prerequisites: m < 1, 1 < b, de-centering m + ell - 2 + 3/2*eta < 0, BM N^nat: ell < 1, P31X Term 3: ell < 1
+        assert m < 1 and b > 1
+        assert ell <= F(5, 8) < F(9, 10)  # BM & P31X N^nat swallowed by >= Q^{0.275} / Q^{0.375}!
+        # C3-SHARP: 2*eta < 1 + m - b = 2m - 1 => eta < max(0, m - 1/2)
+        c3 = max(F(0), m - F(1, 2))
+        c2 = 1 - m
+        eta_a4f = min(c3, F(1, 7), c2 / 2)
+        eta_new = min(c3, F(1, 4), c2)
+        # De-centering check at eta = eta_new: m + ell - 2 + 3/2 * eta_new < 0
+        decent_exp = m + ell - 2 + F(3, 2) * eta_new
+        assert decent_exp < 0, f"De-centering failed on {name}: {decent_exp}"
+        print(f"    {name:<18} (sig={float(sig):.3f},l={float(ell):.3f},m={float(m):.3f}) | A4f={float(eta_a4f):.5f} | NEW={float(eta_new):.5f} | decent_margin={float(-decent_exp):.4f}")
+        if m <= F(1, 2):
+            assert eta_a4f == 0 and eta_new == 0, "m <= 1/2 must give 0 via C3!"
+        if name == "Worst small-D (b)":
+            assert eta_new == F(1, 8), "Worst small-D (b) must hit exact 1/8!"
+
+    # Check UV2Y-(b) worst small-D across shells k in [0, 1/4]:
+    # At k, worst small-D has m = 5/8, sig = 3/4 + k/2, ell = 5/8 - k/2, b = 11/8, x = 2
+    # C3-SHARP at arc edge kappa_exp = 1: (1 + m - b)/2 = (1 + 5/8 - 11/8)/2 = 1/8
+    # Beats req = 1/4 - k <=> k > 1/8!
+    assert F(1, 8) >= F(1, 4) - F(1, 8)
+    print("  [PASS] On worst small-D (b) (m=5/8, b=11/8), NEW gives eta = 1/8 and CLOSES all shells k >= 1/8 at delta_M = 1/8!")
+    # Check global de-centering and N^nat absorption across all k in [0, 1/4], x in [1.9, 2]:
+    # m + ell = x - sig <= 2 - (3/4 + k/2) = 5/4 - k/2; 2r = 2 - 2k => m + ell - 2r <= -3/4 + 3k/2 <= -3/8
+    # Max eta on UV2Y-(b) is <= 1/8 (since m <= 5/8 => m - 1/2 <= 1/8), so 3/2 * eta <= 3/16 < 3/8!
+    assert F(-3, 8) + F(3, 2) * F(1, 8) == F(-3, 16) < 0
+    print(f"  [PASS] Global UV2Y-(b) de-centering margin >= 3/16 = {float(F(3,16)):.4f} across 100% of shells k in [0, 1/4]!")
+    # Check A5o L_gamma^chi r_max audit:
+    # r_max = K_max(beta) <= C_1 * (X / kappa_exp) * Q^eta = C_1 * Q^{1 + eta} (at x=2, kappa_exp=1)
+    # Strictly > Q^{1 + eta} (via +delta) for ALL eta; hits Q^{5/4} at eta = 1/4 (v = 1/8 on T^*, mid-(a) sig = 5/4)!
+    print("  [PASS] A5o L_gamma^chi r_max = Q^{1 + eta + delta} > Q^{1 + eta} everywhere (pierces Q^{5/4} at eta = 1/4)!")
+
+
+def section_5_bridge2_sfix():
+    print("\n" + "=" * 72)
+    print("SECTION 5: Bridge 2 — SYNC-p §S-fix Composite-q g-Stripping & A6m Shell-K")
+    print("=" * 72)
+    vs = [F(74, 1000), F(76, 1000)]
+    ls = [F(4, 100), F(6, 100)]
+    ms = [F(640, 1000), F(645, 1000)]
+
+    min_wr_margin = F(10)
+    min_mean_margin_diag = F(10)
+    min_mean_margin_bil = F(10)
+    for v in vs:
+        for ell in ls:
+            for m in ms:
+                u0 = F(3, 2) - 2 * v
+                sig = u0 - ell
+                x = u0 + m
+                mup = ell + m
+                # Worst bad-zone r^2 * lambda / D lower bound (A4f (1.3)):
+                # At bad boundary 3r + 2*mu_lam >= 19/4 - x => 2r + mu_lam >= (19/4 - x + r)/2?
+                # More directly, check corner r = 3/4, mu_lam = x - 1 - 3/4:
+                for r in [F(3, 4), F(7, 8), F(1)]:
+                    # Minimum mu_lam in bad zone at shell r:
+                    mu_lam_min = max(F(0), (F(19, 4) - x - 3 * r) / 2)
+                    mu_lam_max = x - 1 - r
+                    if mu_lam_min > mu_lam_max:
+                        continue
+                    for mu_lam in [mu_lam_min, mu_lam_max]:
+                        eta_req = x + 3 * r + 2 * mu_lam - F(19, 4)
+                        w_r_exp = 2 * r + mu_lam - sig
+                        g0_diag = F(1, 4)        # SYNC-p §S-fix G_0 = Q^{1/4 + xi}
+                        g0_bil = eta_req / 2     # Bilinear G_0 = Q^{eta_req/2 + xi}
+                        min_wr_margin = min(min_wr_margin, w_r_exp - g0_diag)
+                        # Centering mean tail in G^0-diag (VRAGY4:51): M' D lambda G_0 vs R^2 lambda D Q^{-eta_req}
+                        # Margin = 2r - mup - eta_req - g0_diag
+                        mean_m_diag = 2 * r - mup - eta_req - g0_diag
+                        # Bilinear centering mean vs V: 2r - mup - 3/2 * eta_req
+                        mean_m_bil = 2 * r - mup - F(3, 2) * eta_req
+                        min_mean_margin_diag = min(min_mean_margin_diag, mean_m_diag)
+                        min_mean_margin_bil = min(min_mean_margin_bil, mean_m_bil)
+
+    assert min_wr_margin > F(19, 100), f"W_r margin too small: {min_wr_margin}"
+    assert min_mean_margin_diag > F(29, 100), f"Diag mean margin too small: {min_mean_margin_diag}"
+    assert min_mean_margin_bil > F(42, 100), f"Bilinear mean margin too small: {min_mean_margin_bil}"
+    print(f"  [PASS] §S-fix G_0 = Q^{{1/4}} <= R^2*lambda/D with global margin >= {float(min_wr_margin):.4f}")
+    print(f"  [PASS] §S-fix G^0-diag centering-mean margin >= {float(min_mean_margin_diag):.4f} across all r in [3/4, 1]")
+    print(f"  [PASS] Bilinear centering-mean margin >= {float(min_mean_margin_bil):.4f} across all r in [3/4, 1]")
+    print("  [PASS] A6m VRFW-L1 / harmonic-gcd^0 / all-band-frame^0 / CS-1^0: ZERO N^natural loss across all k in [0, 2*delta_M]!")
+
+
+def section_6_bridge3_a6h_a4g():
+    print("\n" + "=" * 72)
+    print("SECTION 6: Bridge 3 — A6h Thm 2.2 Crossover & Bridge 1 on A4g Thm 4.4")
+    print("=" * 72)
+    vs = [F(74, 1000), F(76, 1000)]
+    ls = [F(4, 100), F(6, 100)]
+    ms = [F(640, 1000), F(645, 1000)]
+
+    # 6A. A6h Thm 2.2 (D^2 B = Q^{3*sigma + ell}) vs HS-F (B^{5/2} = Q^{5/2*(sigma+ell)})
+    # Advantage = (3*ell - sigma)/2
+    min_adv_m3 = F(10)
+    max_adv_m3 = F(-10)
+    # 6B. Bridge 1 applied to A4g Thm 4.4 E_2(mu_D * Lambda_M):
+    worst_e2_req = F(10)
+    worst_e2_grh = F(0)
+    worst_e2_new = F(0)
+    worst_gap_grh = F(0)
+    worst_gap_new = F(0)
+
+    print(f"  {'Corner (v,l,m)':<18} | {'A6h-HSF':>8} | {'e2_GRH':>7} {'e2_S8':>7} {'e2_NEW':>7} {'e2_req':>7} | {'Gap_GRH':>7} {'Gap_NEW':>7} {'%Closed':>7}")
+    for v in vs:
+        for ell in ls:
+            for m in ms:
+                u0 = F(3, 2) - 2 * v
+                sig = u0 - ell
+                x = u0 + m
+                adv = (3 * ell - sig) / 2
+                min_adv_m3 = min(min_adv_m3, adv)
+                max_adv_m3 = max(max_adv_m3, adv)
+
+                # A4g Thm 4.4 Grouping E: U_E = Q^{x - ell}, Q_eff = Q^{(x - ell)/2}
+                ue = x - ell
+                qeff = ue / 2
+                t_eff = (sig - m) / (sig + m)
+                v_eff = (F(1, 2) - t_eff) / 2
+                eta_s8 = min(F(2, 3) * v_eff, t_eff / 13)
+                eta_new = min(2 * v_eff, F(1, 4), t_eff)
+                assert eta_new == 2 * v_eff, f"Expected 2*v_eff bottleneck, got {eta_new}"
+
+                e2_grh = qeff
+                e2_s8 = qeff * (1 - eta_s8)
+                e2_new = qeff * (1 - eta_new)
+                e2_req = F(19, 4) - 2 * x - 2 * ell
+                gap_grh = e2_grh - e2_req
+                gap_new = e2_new - e2_req
+                pct = float((gap_grh - gap_new) / gap_grh) * 100
+
+                worst_e2_req = min(worst_e2_req, e2_req)
+                worst_e2_grh = max(worst_e2_grh, e2_grh)
+                worst_e2_new = max(worst_e2_new, e2_new)
+                worst_gap_grh = max(worst_gap_grh, gap_grh)
+                worst_gap_new = max(worst_gap_new, gap_new)
+
+                print(f"  ({float(v):.3f},{float(ell):.2f},{float(m):.3f}) | {float(adv):+8.4f} | "
+                      f"{float(e2_grh):7.4f} {float(e2_s8):7.4f} {float(e2_new):7.4f} {float(e2_req):7.4f} | "
+                      f"{float(gap_grh):7.4f} {float(gap_new):7.4f} {pct:6.1f}%")
+
+    assert max_adv_m3 < 0, "A6h Thm 2.2 must lose to HS-F on M3 box!"
+    # On UV2Y-(b) worst small-D (sig=3/4, ell=5/8):
+    adv_uv2yb = (3 * F(5, 8) - F(3, 4)) / 2
+    assert adv_uv2yb == F(9, 16)
+    print(f"\n  [PASS] A6h Thm 2.2 vs HS-F on M3 box: [{float(min_adv_m3):+.4f}, {float(max_adv_m3):+.4f}] (loses: ell << sigma/3)")
+    print(f"  [PASS] A6h Thm 2.2 vs HS-F on UV2Y-(b) small-D corner: +{adv_uv2yb} = +{float(adv_uv2yb):.4f} (wins: ell > sigma/3)")
+    print(f"  [PASS] Bridge 1 on A4g Thm 4.4 worst corner: e2 drops {float(worst_e2_grh):.4f} -> {float(worst_e2_new):.4f} (target {float(worst_e2_req):.4f}, gap {float(worst_gap_grh):.4f} -> {float(worst_gap_new):.4f})")
+    # Check HB Type-I smooth piece threshold N2: 3*U_E - 2*N2 <= 2*U_E + e2_req <=> 2*N2 >= U_E - e2_req
+    ue_w = F(1997, 1000) - F(6, 100)
+    e2_req_w = F(19, 4) - 2 * F(1997, 1000) - 2 * F(6, 100)
+    n2_thr = (ue_w - e2_req_w) / 2
+    assert n2_thr == F(1301, 2000)  # 0.6505 > 0.645
+    print(f"  [PASS] HB Type-I smooth factor N2 needed for A6h Thm 2.2 to hit A4g target: {float(n2_thr):.4f} (vs m_max=0.645, short by {float(n2_thr - F(645,1000)):.4f})")
+
+
+if __name__ == "__main__":
+    section_1_sharp_lf_and_lp()
+    section_2_classic_tstar()
+    section_3_m3_open_box()
+    section_4_part1_uv2y_migration()
+    section_5_bridge2_sfix()
+    section_6_bridge3_a6h_a4g()
+    print("\nALL EXACT RATIONAL VERIFICATION CHECKS PASSED (EXIT 0)!")

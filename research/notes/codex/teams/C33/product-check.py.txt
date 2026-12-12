@@ -1,0 +1,77 @@
+from fractions import Fraction as F
+from random import Random
+from cmath import exp,pi
+from math import factorial
+from collections import defaultdict,Counter
+rng=Random(1226151)
+delta=F(23,900)
+assert F(1,25*6)+F(5,6)*((3+delta)/5+F(7,2)+delta)==F(7,2)-F(23,300)+delta
+assert F(23,600)-delta/2==delta
+assert delta-F(1,200)>F(1,50)
+assert F(1,4)-F(1,12)==F(1,6)
+def close(x,y):
+    assert abs(x-y)<=1e-8*(1+abs(x)+abs(y)),(x,y)
+nform=ntrue=nzero=0
+for A,prime in [(3,[3,5,7]),(5,[5,7,11]),(7,[7,11,13])]:
+ for trial in range(12):
+    B=A**3
+    X=A**4
+    c=[1,2,A][trial%3]
+    # non-units allowed. The triple incidence uses true ps theta, with no c.
+    obs=rng.sample(range(X),min(X,4*A))
+    inc=defaultdict(dict)
+    inv=set()
+    for n in obs:
+        for p in prime:
+            y=(n*p%X)//A
+            if (p,y) in inv or y in inc[n].values():continue
+            inv.add((p,y))
+            inc[n][p]=y
+    Y=set(y for pairs in inc.values() for y in pairs.values())
+    def cnum():
+        return complex(rng.randrange(-3,4),rng.randrange(-3,4))
+    a={p:cnum() for p in prime}
+    b={p:cnum() for p in prime}
+    g={y:cnum() for y in Y}
+    h={y:cnum() for y in Y}
+    U={};V={}
+    for n,row in inc.items():
+        for p,y in row.items():
+            U[n,p]=(b[p]*g[y]).conjugate()
+            V[n,p]=a[p]*h[y]
+    J=A*A
+    loc=[defaultdict(Counter) for _ in range(J)]
+    other=[0j]*J
+    for n,row in inc.items():
+        for p,y in row.items():
+            for s,w in row.items():
+                if p==s:continue
+                z=(n*p*s%X)*J//X
+                loc[z][s,y][p,w]+=1
+                other[z]+=U[n,p]*V[n,s]
+    for z,T in enumerate(loc):
+        v=sum(a[s]*g[y].conjugate()*b[p].conjugate()*h[w]*m
+              for (s,y),d in T.items() for (p,w),m in d.items())
+        close(v,other[z])
+        nform+=1
+    close(sum(t-sum(other)/J for t in other),0)
+    nzero+=1
+    K=2*J
+    L=1+int(2*pi*K*c*max(prime)/B)
+    B1=B*L
+    coeff={j:cnum()/(10*K) for j in range(-K,K+1) if j}
+    for n,row in inc.items():
+        for p,y in row.items():
+            ix=(p*n%X)*B1//X
+            off=(p*n%X)*B1/X-ix
+            s=rng.choice(prime)
+            lhs=sum(t*exp(2j*pi*c*s*l*(p*n%X)/X) for l,t in coeff.items())
+            rhs=0
+            for l,t in coeff.items():
+                z=2j*pi*c*s*l*off/B1
+                assert abs(z)<=1.000001
+                rhs+=t*exp(2j*pi*c*s*l*ix/B1)*sum(z**j/factorial(j) for j in range(24))
+            close(lhs,rhs)
+            ntrue+=1
+print('exact exponent checks passed')
+print('true offset expansions',ntrue,'local crossed forms',nform,'total discrepancies',nzero)

@@ -1,0 +1,272 @@
+"""
+Independent red-team verification script for A6m (audit of A6i Centered P31X-1^0,
+Centered Prop. 7.6^0, Single-Point Qualified Centered CT-M^+, SYNC-n S4 closure,
+A5o L_gamma^chi iron-law intersection, and A6i Part 1).
+Pure Python stdlib, <5s runtime.
+"""
+
+import cmath
+import math
+import random
+from fractions import Fraction
+
+
+def mobius_sieve(n_max):
+    mu = [1] * (n_max + 1)
+    mu[0] = 0
+    is_prime = [True] * (n_max + 1)
+    for p in range(2, n_max + 1):
+        if is_prime[p]:
+            for m in range(p, n_max + 1, p):
+                is_prime[m] = False
+                mu[m] = -mu[m]
+            p2 = p * p
+            for m in range(p2, n_max + 1, p2):
+                mu[m] = 0
+    return mu
+
+
+def euler_phi(n):
+    res = n
+    x = n
+    p = 2
+    while p * p <= x:
+        if x % p == 0:
+            while x % p == 0:
+                x //= p
+            res -= res // p
+        p += 1
+    if x > 1:
+        res -= res // x
+    return res
+
+
+def divisors(n):
+    ds = []
+    d = 1
+    while d * d <= n:
+        if n % d == 0:
+            ds.append(d)
+            if d * d != n:
+                ds.append(n // d)
+        d += 1
+    return sorted(ds)
+
+
+def test_1_exact_exponents():
+    print("=== [1] Exact Rational Checks: SYNC-n S4, Shell-Adaptive Single-Point, A5o L_gamma^chi ===")
+
+    # 1a. SYNC-n S4 exact formula: 1 + (1-theta)/4 <= (1-k)(3+theta)/2 <=> k <= (1+3*theta)/(6+2*theta)
+    for theta in [Fraction(1, 100), Fraction(1, 20), Fraction(1, 10), Fraction(1, 5)]:
+        dM = (1 - theta) / 8
+        dV = dM / 2
+        c = (1 - theta) / 4
+        k_crit = (1 + 3 * theta) / (6 + 2 * theta)
+        lhs = 1 + 4 * dV  # log_Q(A(1+N^nat)) worst case for small-D (b)/(c)
+        rhs = (1 - k_crit) * (2 - 2 * c)
+        assert lhs == rhs, f"S4 mismatch at theta={theta}: {lhs} != {rhs}"
+        assert (k_crit < 2 * dM) == (float(theta) < math.sqrt(17.0) - 4.0), f"S4 window equivalence failed at theta={theta}"
+    # Ray bound h < 5 - sqrt(17): h^2 - 10h + 8 > 0
+    h_crit = 5.0 - math.sqrt(17.0)
+    assert abs(h_crit * h_crit - 10 * h_crit + 8) < 1e-12
+    assert 0.8768 < h_crit < 0.8770
+
+    # 1b. Single-point shell-adaptive Qualified Centered (BC^0*) at delta_M = 1/8 - gamma
+    for gamma in [Fraction(1, 800), Fraction(1, 100), Fraction(1, 40)]:
+        eta0 = Fraction(1, 100000)
+        eps = Fraction(1, 100000)
+        dM = Fraction(1, 8) - gamma
+        dV = dM / 2
+        k0 = Fraction(1, 2) - 2 * dV
+        assert k0 > 2 * dM  # ZERO low band shells for delta_M < 1/8!
+        for k in [Fraction(0), Fraction(1, 16), Fraction(1, 8), Fraction(3, 16), 2 * dM]:
+            dprime_k = (2 * dM - k + 8 * eta0) / (1 - k)
+            h_single_k = 4 * dprime_k
+            logQ_thr_K = (1 - k) * (1 - h_single_k - eps) - 8 * eta0
+            logQ_ratio = logQ_thr_K - 2 * k
+            expected = 8 * gamma + k - 40 * eta0 - (1 - k) * eps
+            assert logQ_ratio == expected, f"Mismatch: {logQ_ratio} != {expected}"
+            assert logQ_ratio > 0
+
+    # 1c. A5o Theorem 1.1 (L_gamma^chi iron law) vs Centered Prop. 7.6^0
+    # Along C(delta_S) at K=1, Lambda_1 ~ 1, tilde_K = 2:
+    # log_Q R_1(2) = 3/2 - delta_S - 4*eta0 - eps/2
+    # Iron-law cutoff: 1 + delta_S
+    # Crossover: 3/2 - delta_S = 1 + delta_S <=> delta_S = 1/4 (delta_M = 1/8)
+    for dS in [Fraction(1, 8), Fraction(1, 5), Fraction(24, 100), Fraction(1, 4), Fraction(1, 3), Fraction(2, 5)]:
+        eta0 = Fraction(1, 10000)
+        eps = Fraction(1, 10000)
+        logQ_R1 = Fraction(3, 2) - dS - 4 * eta0 - eps / 2
+        iron_law = 1 + dS
+        gap = logQ_R1 - iron_law
+        assert gap == Fraction(1, 2) - 2 * dS - 4 * eta0 - eps / 2
+        if dS < Fraction(1, 4) - Fraction(1, 1000):
+            assert gap > 0  # Regime 1: strictly beats iron law!
+        elif dS > Fraction(1, 4):
+            assert gap < 0  # Regime 3: macroscopic unexcluded window (1/2 - dS, dS)
+
+    # Literal delta_M = 1/8 => delta_S = 1/4 + 8*eta0:
+    eta0 = Fraction(1, 10000)
+    eps = Fraction(1, 10000)
+    dS_lit = Fraction(1, 4) + 8 * eta0
+    logQ_R1_lit = Fraction(3, 2) - dS_lit - 4 * eta0 - eps / 2
+    assert logQ_R1_lit == Fraction(5, 4) - 12 * eta0 - eps / 2
+    sliver_width = (1 + dS_lit) - logQ_R1_lit
+    assert sliver_width == 20 * eta0 + eps / 2
+
+    # Shell-adaptive higher shells k in [0, 1/4] at literal delta_M = 1/8:
+    for k in [Fraction(0), Fraction(1, 100), Fraction(1, 16), Fraction(1, 8), Fraction(1, 4)]:
+        dS_k = (Fraction(1, 4) - k + 8 * eta0) / (1 - k)
+        logQ_thr_K = (1 - k) * (1 - 2 * dS_k) - 8 * eta0
+        assert logQ_thr_K == Fraction(1, 2) + k - 24 * eta0
+        logQ_R1_k = (1 - k) + logQ_thr_K / 2
+        assert logQ_R1_k == Fraction(5, 4) - k / 2 - 12 * eta0
+        shell_iron_law = (1 - k) * (1 + dS_k)
+        assert shell_iron_law == Fraction(5, 4) - 2 * k + 8 * eta0
+        assert logQ_R1_k - shell_iron_law == Fraction(3, 2) * k - 20 * eta0
+        if k > Fraction(40, 3) * eta0:
+            assert logQ_R1_k > shell_iron_law
+
+    # 1d. Global R_1 <= Y check for all delta_V < 1/4: 4 * 129 = 516 => sqrt(516) < 23
+    assert 22 * 22 < 516 < 23 * 23
+    assert 23 * (279841 ** 0.75) <= 279841 + 1e-9
+
+    print("  ALL exact rational exponent checks PASSED!")
+
+
+def test_2_stress_ramanujan_and_gcd():
+    print("=== [2] Stress Tests: Exact GCD / Pillai, Ramanujan with p^2|r0, d>D, Twists & Cutoffs ===")
+    mu = mobius_sieve(600)
+
+    # 2a. Exact GCD sum & Pillai identity including N = 0
+    for q in range(1, 121):
+        ds = divisors(q)
+        tau_q = len(ds)
+        for N in [0, 1, 2, 3, 7, 15, 60, 120, 250]:
+            s_gcd = sum(math.gcd(m, q) for m in range(1, N + 1))
+            s_pillai = sum(euler_phi(d) * (N // d) for d in ds)
+            s_div_upper = sum(g * (N // g) for g in ds)
+            assert s_gcd == s_pillai, f"Pillai failed at q={q}, N={N}"
+            assert s_gcd <= s_div_upper <= N * tau_q
+    print("  [2a] Exact GCD & Pillai identities verified on 1080 (q, N) pairs (including N=0, N<q, N>q)!")
+
+    # 2b. Stress Ramanujan identity on r_0=1, p^2|r_0, d>D (B/d < N^nat), smooth w, large tau, sharp cutoff
+    D, L_prime = 8, 25  # D < L_prime so d in (D, L_prime] has B/d < N^nat!
+    B = D * L_prime
+    y1, y2 = int(1.13 * B), int(1.89 * B)
+    tau_twist = 137.419
+    beta = {}
+    for d in range(D, 2 * D):
+        if mu[d] == 0:
+            continue
+        for l in range(L_prime, 2 * L_prime):
+            n = d * l
+            if y1 <= n < y2:
+                w_val = 0.5 + 0.5 * math.cos(math.pi * (n - B) / B)  # non-constant smooth BV weight
+                beta[n] = beta.get(n, 0j) + mu[d] * w_val * cmath.exp(1j * tau_twist * math.log(n / B))
+
+    items = list(beta.items())
+    # Test q with square prime factors (4, 8, 9, 12, 16, 18, 24, 25, 36, 48, 72) and m hitting r_0=1 and d>D
+    max_err = 0.0
+    for q in [4, 8, 9, 12, 16, 18, 24, 25, 36, 48, 72]:
+        units = [a for a in range(1, q + 1) if math.gcd(a, q) == 1]
+        for m in [1, 2, 3, 4, 6, 9, 12, q // 2, q, 2 * q, q + 1]:
+            direct = sum(
+                sum(bn * cmath.exp(2j * math.pi * ((m * a * n) % q) / q) for n, bn in items)
+                for a in units
+            ) / len(units)
+            g = math.gcd(m, q)
+            r0 = q // g
+            ram = sum(
+                d * mu[r0 // d] * sum(bn for n, bn in items if n % d == 0)
+                for d in divisors(r0)
+                if mu[r0 // d] != 0
+            ) / euler_phi(r0)
+            err = abs(direct - ram)
+            max_err = max(max_err, err)
+            assert err < 1e-11, f"Ramanujan failed at q={q}, m={m}, r0={r0}: err={err}"
+    print(f"  [2b] Stress Ramanujan (r0=1, p^2|r0, d>D, BV weight, tau=137.4, sharp cutoff): max err = {max_err:.2e}")
+
+    # 2c. Explicit d > D check for beta = mu_D * 1_{L'}: verify |sum_{d|n} beta_n| <= sqrt(B/d)*sqrt(N^nat) * C
+    D2, L2 = 16, 64  # L2 = 4*D2
+    B2 = D2 * L2
+    beta2 = {}
+    for u in range(D2, 2 * D2):
+        if mu[u] == 0:
+            continue
+        for l in range(L2, 2 * L2):
+            n = u * l
+            beta2[n] = beta2.get(n, 0) + mu[u]
+    max_norm_ratio = 0.0
+    for d in [1, 2, 4, 8, 16, 17, 24, 32, 48, 64, 96, 128]:
+        val = abs(sum(v for n, v in beta2.items() if n % d == 0))
+        hs_bound = math.sqrt(B2 / d) * math.sqrt(L2)
+        max_norm_ratio = max(max_norm_ratio, val / hs_bound)
+    print(f"  [2c] d > D check (D={D2}, L'={L2}, d up to 128): max |sum_{{d|n}} beta_n| / sqrt((B/d)N^nat) = {max_norm_ratio:.4f}")
+
+
+def test_3_loewner_and_l_gamma_chi():
+    print("=== [3] Loewner Order (V-M)(V-M)* <= 2VV* + 2MM* & Finite-Scale L_gamma^chi / Prop 1.4 Check ===")
+    rng = random.Random(2026)
+
+    # 3a. Exact Loewner order test: 2VV* + 2MM* - (V-M)(V-M)* = (V+M)(V+M)* >= 0
+    m_dim, n_dim = 8, 12
+    V = [[complex(rng.gauss(0, 1), rng.gauss(0, 1)) for _ in range(n_dim)] for _ in range(m_dim)]
+    M = [[complex(rng.gauss(0, 1), rng.gauss(0, 1)) for _ in range(n_dim)] for _ in range(m_dim)]
+    for _ in range(50):
+        x = [complex(rng.gauss(0, 1), rng.gauss(0, 1)) for _ in range(m_dim)]
+        # Compute x^* A x = ||A_root^* x||^2
+        def qform(A):
+            y = [sum(A[i][j].conjugate() * x[i] for i in range(m_dim)) for j in range(n_dim)]
+            return sum(abs(v) ** 2 for v in y)
+        VmM = [[V[i][j] - M[i][j] for j in range(n_dim)] for i in range(m_dim)]
+        VpM = [[V[i][j] + M[i][j] for j in range(n_dim)] for i in range(m_dim)]
+        diff = 2 * qform(V) + 2 * qform(M) - qform(VmM) - qform(VpM)
+        assert abs(diff) < 1e-9
+        assert qform(VmM) <= 2 * qform(V) + 2 * qform(M) + 1e-9
+    print("  [3a] Exact parallelogram Loewner identity (V-M)(V-M)* + (V+M)(V+M)* = 2VV* + 2MM* verified!")
+
+    # 3b. Finite-scale check of Prop 1.4 Bezout phase coherence: q0 in (R, 2R) vs q0 in [100R, 200R]
+    # Check max mn/(q*q0) oscillation
+    R = 40
+    # Case A: q0 = 47 in (R, 2R), q = 21 in (R/2, R], m, n in [R, 2R)
+    osc_small = (2 * R) * (2 * R) / ((R / 2) * 47)
+    # Case B: q0 = 4001 in [100R, 200R], q = 21
+    osc_large = (2 * R) * (2 * R) / ((R / 2) * 4001)
+    assert osc_small > 6.0  # > 6 full turns of phase oscillation!
+    assert osc_large < 0.08  # < 0.08 turns => Re(e(mn/(q*q0))) > 0.87 everywhere!
+    print(f"  [3b] Prop 1.4 Bezout phase turn check: q0~1.2R gives {osc_small:.2f} turns (oscillates!), "
+          f"q0~100R gives {osc_large:.4f} turns (Re > {math.cos(2*math.pi*osc_large):.3f}!)")
+
+    # 3c. Finite-scale L_gamma^chi rank-1 check on prime N_0 = 101, Q = 32 (N_0 ~ Q^1.33, D = 128, A = 8)
+    # Legendre symbol mod N_0 = 101
+    N0 = 101
+    chi = [0] * N0
+    for x in range(1, N0):
+        chi[x] = 1 if pow(x, (N0 - 1) // 2, N0) == 1 else -1
+    D = 128
+    A = 8
+    Q = 32
+    Q_K = [q for q in range(Q // 2 + 1, Q + 1) if math.gcd(q, N0) == 1]
+    # a_q = N_0^{-1} mod q => a_q * N_0 - k_q * q = 1 => a_q / q = k_q / N_0 + 1 / (q * N_0)
+    a_sel = {q: pow(N0, -1, q) for q in Q_K}
+    # Verify K_tilde_{N_0}(q) <= 2
+    max_Ktilde = 0.0
+    for q in Q_K:
+        frac = (N0 * a_sel[q]) / q
+        dist = abs(frac - round(frac))
+        kt = max(1.0, Q * dist)
+        max_Ktilde = max(max_Ktilde, kt)
+    assert max_Ktilde <= 2.0 + 1e-12
+    # Check Phi_1^nat upper bound at r = N0 vs (N0/Q)^2
+    phi_at_N0 = max_Ktilde * (1 + N0 / Q) * (max_Ktilde + N0 / Q + 2 * A / Q)
+    ratio_phi = phi_at_N0 / ((N0 / Q) ** 2)
+    print(f"  [3c] L_gamma^chi (N0={N0}, Q={Q}): max tilde_K_{{N0}} = {max_Ktilde:.4f} <= 2, "
+          f"Phi_1^nat(at N0) / (N0/Q)^2 = {ratio_phi:.3f}")
+
+
+if __name__ == "__main__":
+    test_1_exact_exponents()
+    test_2_stress_ramanujan_and_gcd()
+    test_3_loewner_and_l_gamma_chi()
+    print("\nALL A6m RED-TEAM VERIFICATIONS PASSED!")

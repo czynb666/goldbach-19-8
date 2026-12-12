@@ -1,0 +1,213 @@
+"""Integer Fourier coefficients and certified drift integrals for the C26.5 test."""
+
+from fractions import Fraction as F
+from math import gcd
+
+
+def mu(n):
+    p, sign = 2, 1
+    while p * p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            sign = -sign
+        p += 1
+    return -sign if n > 1 else sign
+
+
+def ram(q, r):
+    g = gcd(q, r)
+    return sum(d * mu(q // d) for d in range(1, g + 1) if g % d == 0)
+
+
+def arctan_inv(d, terms=18):
+    v = sum(F((-1) ** k, (2 * k + 1) * d ** (2 * k + 1)) for k in range(terms))
+    w = v + F((-1) ** terms, (2 * terms + 1) * d ** (2 * terms + 1))
+    return min(v, w), max(v, w)
+
+
+TRIG = 10**17
+OUT = 10**8
+
+
+def sines(S):
+    # Machin's identity and the alternating arctan bounds certify the pi input.
+    pi0 = F(3141592653589793238, 10**18)
+    a, b = arctan_inv(5)
+    c, d = arctan_inv(239)
+    assert pi0 < 16 * a - 4 * d and 16 * b - 4 * c < pi0 + F(1, 10**18)
+    assert S % 4 == 0
+    quarter = []
+    for r in range(S // 4 + 1):
+        x = 2 * pi0 * r / S
+        term = total = x
+        for j in range(1, 12):
+            term *= -x * x / ((2 * j) * (2 * j + 1))
+            total += term
+        tail = abs(term * x * x / (24 * 25))
+        # x has error <= 1/(2*10^18), and 1/pi has error < 1/(9*10^18).
+        assert tail / 3 + F(1, 6 * 10**18) + F(1, 9 * 10**18) < F(1, TRIG)
+        quarter.append((TRIG * total) // pi0)
+    tab = []
+    for r in range(S):
+        k = min(r, S - r)
+        tab.append((1 if 2 * r <= S else -1) * quarter[min(k, S // 2 - k)])
+    return tab  # |tab[r]/TRIG - sin(2*pi*r/S)/pi| <= 2/TRIG
+
+
+def bias(n, word):
+    return int.from_bytes((b'\x00' * (word - 1) + b'\x80') * n, 'little')
+
+
+def pack(seq, word):
+    half = 1 << (8 * word - 1)
+    return int.from_bytes(b''.join((v + half).to_bytes(word, 'little') for v in seq),
+                          'little') - bias(len(seq), word)
+
+
+def unpack(value, n, word):
+    half = 1 << (8 * word - 1)
+    data = (value + bias(n, word)).to_bytes(n * word, 'little')
+    return [int.from_bytes(data[k:k + word], 'little') - half for k in range(0, len(data), word)]
+
+
+def cyclic_square(x):
+    q = len(x)
+    y = [0] * q
+    for i in range(q):
+        for j in range(i + 1):
+            y[(i + j) % q] += (1 if i == j else 2) * x[i] * x[j]
+    return y
+
+
+def fourier(c, n0, q):
+    # F(X,T) = sum c_n X^(n-n0) (phi*T^(n mod q) - c_q(n)), T^q = 1.
+    rq = [ram(q, j) for j in range(q)]
+    phi, N = rq[0], len(c) - 1
+    norm = 2 * phi * sum(map(abs, c))
+    word = ((2 * phi * norm**4 + 1).bit_length() + 7) // 8
+    by_r = [[0] * len(c) for _ in range(q)]
+    for j, v in enumerate(c):
+        r = (n0 + j) % q
+        by_r[r][j] += phi * v
+        by_r[0][j] -= rq[r] * v
+    x = [pack(z, word) for z in by_r]
+    xr = [pack(z[::-1], word) for z in by_r]
+    for m in (1, 2):
+        if m == 2:
+            x, xr = cyclic_square(x), cyclic_square(xr)
+        # Unit trace of F^m times its conjugate, shifted by X^(m*N).
+        value = sum(x[i] * sum(rq[(i - j) % q] * xr[j] for j in range(q)) for i in range(q))
+        a = unpack(value, 2 * m * N + 1, word)
+        assert a == a[::-1] and a[m * N] >= 0
+        yield m, a[m * N:], phi ** (2 * m)
+
+
+def ceildiv(a, b):
+    return -(-a // b)
+
+
+def moment(a, div, u, v, sine):
+    S = len(sine)
+    num, den = OUT * (v - u) * a[0], S * div
+    lo, hi = num // den, ceildiv(num, den)
+    for h, z in enumerate(a[1:], 1):
+        if z:
+            diff = sine[(v * h) % S] - sine[(u * h) % S]
+            num, err, den = OUT * z * diff, OUT * abs(z) * 4, TRIG * h * div
+            lo += (num - err) // den
+            hi += ceildiv(num + err, den)
+    return 2 * lo, 2 * hi  # symmetric drift, not normalized arc measure
+
+
+def display(lo, hi):
+    def milli(k):
+        return f'{k // 1000}.{k % 1000:03d}'
+    return f'[{milli(lo // (OUT // 1000))},{milli(ceildiv(hi, OUT // 1000))}]'
+
+
+def farey_neighbors(a, q, N):
+    ai = pow(a, -1, q)
+    return tuple(N - (N - s) % q for s in (ai, -ai))  # q_- and q_+
+
+
+def common_chirp():
+    t = 128
+    Q, R, h, N, B = t**4, t**2, 2*t, t**3, t//2
+    L, S, c = R, Q*R, F(1, 100)
+    peak_units, moduli = 0, 0
+    weakest = F(1)
+    for q in range(R + 1, 9*R//8 + 1, h):
+        m, nu = (q - 1)//h, F(q, 4*R)
+        delta = (1 + nu)/(h*q)
+        phi = sum(gcd(a, q) == 1 for a in range(q))
+        assert q*(2*L*(F(5, 4)*B + c)/S + delta) < F(1, 2)
+        # Every nonexceptional ell is bounded by q/k at signed residue distance k.
+        tail = 2*q*(1 + q.bit_length())
+        # The exceptional part of the unit mean is <= (Q + H_(L-1)/gamma)/phi.
+        lb = F(9, 10) - F(2*tail, Q) - F(Q + S*L.bit_length()//B, Q*phi)
+        assert lb > F(1, 2)
+        weakest = min(weakest, lb)
+        seen = set()
+        for ell in range(L, 17*L//16 + 1):
+            if gcd(ell, q) != 1:
+                continue
+            a = m*pow(ell, -1, q) % q
+            u = S*delta/ell
+            assert u - c >= B and 1 + u + c < 2*B and u <= F(5, 4)*B
+            assert q*N*N*(u + c) < S*(N - q)  # no second legal Farey label
+            assert a not in seen and gcd(a, q) == 1
+            seen.add(a)
+        peak_units += len(seen)
+        moduli += 1
+    assert (moduli, peak_units) == (8, 6519)
+    print(f'common chirp: {moduli} moduli, {peak_units} unit windows, '
+          f'|D|/Q > {(1000*weakest)//1}/1000 throughout')
+
+
+def main():
+    Q, L, N = 100, 10, 31
+    S = Q * L
+    assert N**4 <= Q**3 < (N + 1)**4
+    sine = sines(S)
+    c = [0] * ((2 * Q - 1) * (2 * L - 1) - S + 1)
+    for d in range(Q, 2 * Q):
+        for ell in range(L, 2 * L):
+            c[d * ell - S] += mu(d)
+    totals = [[0, 0] for _ in range(4)]
+    print('q | sum_a |D(a,0)|^2 | p=2 J0, J1 | p=4 J0, J1')
+    for q in range(4, 8):
+        for a in range(1, q):
+            if gcd(q, a) == 1:
+                for qp in farey_neighbors(a, q, N):
+                    assert q + qp > N and 3 * q * (q + qp) < S
+                assert 3*q*N*N < S*(N - q)
+        ans = []
+        for m, coeff, div in fourier(c, S, q):
+            center = F(2 * sum(coeff) - coeff[0], div)
+            if m == 1:
+                center2 = center
+                by_r = [sum(c[j] for j in range((r - S) % q, len(c), q)) for r in range(q)]
+                exact = sum(x * y * (ram(q, r - t) - F(ram(q, r) * ram(q, t), ram(q, 0)))
+                            for r, x in enumerate(by_r) for t, y in enumerate(by_r))
+                assert center2 == exact
+            assert center >= 0
+            if q == 5:
+                assert center == 0  # L full periods mod 5, all coefficients allowed
+            for u, v in ((0, 1), (1, 3)):
+                lo, hi = moment(coeff, div, u, v, sine)
+                assert 0 < lo <= hi
+                k = len(ans)
+                totals[k][0] += lo
+                totals[k][1] += hi
+                ans.append(display(lo, hi))
+        print(q, center2, *ans, sep=' | ')
+    print('whole shell:', *(display(*z) for z in totals))
+    # The nonzero nonunit frequency n=3 is also constant on U_6, but not on Z/6.
+    assert ram(6, 3) == -ram(6, 0) == -2
+    common_chirp()
+
+
+if __name__ == '__main__':
+    main()

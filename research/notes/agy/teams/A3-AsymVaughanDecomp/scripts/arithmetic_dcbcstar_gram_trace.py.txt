@@ -1,0 +1,573 @@
+"""
+Exact Rational Exponent & Finite-R Algebraic Identity Verifier for R5-A3ak:
+  Arithmetic Selectors (S1: mu_D, S2: mu_D * 1_{L'}, S3: Vaughan(mu))
+  in DC-BC* Tr(G_off^2) << B^2 R^{7/2 - 16*eta_0} and A6k O_m.
+
+Strict Mertens-rule compliance:
+  - Part 1: 100% exact fractions.Fraction verification of all exponents,
+            thresholds, Vaughan Type I cutoffs, Parseval feasibility,
+            and S1/S2/S3 comparison table.
+  - Part 2: Finite-R (R <= 20) EXACT algebraic identity verification ONLY
+            (error < 1e-12); ZERO asymptotic extrapolations from small R!
+"""
+
+import cmath
+import math
+import time
+from fractions import Fraction
+
+
+def mobius_sieve(n_max: int):
+    mu = [0] * (n_max + 1)
+    mu[1] = 1
+    primes = []
+    is_comp = [False] * (n_max + 1)
+    for i in range(2, n_max + 1):
+        if not is_comp[i]:
+            primes.append(i)
+            mu[i] = -1
+        for p in primes:
+            if i * p > n_max:
+                break
+            is_comp[i * p] = True
+            if i % p == 0:
+                mu[i * p] = 0
+                break
+            else:
+                mu[i * p] = -mu[i]
+    return mu
+
+
+def ramanujan_sum(q: int, h: int) -> int:
+    # c_q(h) = sum_{d | gcd(q, h)} d * mu(q / d)
+    # Using exact sum over (a, q) = 1 is also O(q), here direct formula:
+    g = math.gcd(q, abs(h))
+    # compute mu via direct factorization of q // d
+    total = 0
+    for d in range(1, g + 1):
+        if g % d == 0:
+            m = q // d
+            # squarefree check & prime count
+            tmp = m
+            mu_m = 1
+            p = 2
+            while p * p <= tmp:
+                if tmp % p == 0:
+                    tmp //= p
+                    if tmp % p == 0:
+                        mu_m = 0
+                        break
+                    mu_m = -mu_m
+                p += 1
+            if mu_m != 0 and tmp > 1:
+                mu_m = -mu_m
+            total += d * mu_m
+    return total
+
+
+def vaughan_mu_decomp(d_lo: int, d_hi: int, u0: int, mu):
+    """
+    Exact Vaughan identity for mu(d) on [d_lo, d_hi) with cutoff u0 < d_lo:
+      mu(d) = beta_I(d) + beta_II(d), where:
+      - beta_I(d) = - sum_{d1<=u0, d2<=u0, d1*d2 | d} mu(d1)*mu(d2)
+                    (equivalently -(mu_{<=u0} * mu_{<=u0} * 1)(d))
+      - beta_II(d) = - sum_{r>u0, s>u0, r*s=d} mu(r) * (sum_{t<=u0, t|s} mu(t))
+    Wait: check exact algebraic identity!
+      Let M(s) = sum_{n<=u0} mu(n) n^{-s}, zeta(s) = sum 1*n^{-s}.
+      1/zeta = 2M - M^2 * zeta + (1/zeta - M)*(1 - M*zeta).
+      For d > u0: coeff of d^{-s} in 2M is 0!
+      Coeff of d^{-s} in (-M^2 * zeta) is:
+        - sum_{d1<=u0, d2<=u0, d1*d2*l0 = d} mu(d1)*mu(d2) =: beta_I(d).
+      Coeff of d^{-s} in (1/zeta - M)*(1 - M*zeta):
+        (1/zeta - M) has coeff mu(r) for r > u0 (0 for r <= u0).
+        (1 - M*zeta) has coeff (1[s=1] - sum_{t<=u0, t|s} mu(t)).
+        Since sum_{t|s} mu(t) = 1[s=1], for s <= u0 we have 1[s=1] - sum_{t|s} mu(t) = 0!
+        So (1 - M*zeta) is supported strictly on s > u0, with coeff -sum_{t<=u0, t|s} mu(t)!
+      Hence for ALL d > u0:
+        mu(d) = beta_I(d) + beta_II(d) IDENTICALLY!
+    """
+    assert u0 < d_lo, "Need u0 < d_lo so 2M term vanishes identically"
+    # Precompute c_I(k) = sum_{d1<=u0, d2<=u0, d1*d2=k} mu(d1)*mu(d2)
+    c_I = {}
+    for d1 in range(1, u0 + 1):
+        if mu[d1] == 0:
+            continue
+        for d2 in range(1, u0 + 1):
+            if mu[d2] == 0:
+                continue
+            k = d1 * d2
+            c_I[k] = c_I.get(k, 0) + mu[d1] * mu[d2]
+
+    # Precompute b_II(s) = - sum_{t<=u0, t|s} mu(t) for s > u0
+    b_II = [0] * d_hi
+    for s in range(u0 + 1, d_hi):
+        acc = 0
+        for t in range(1, min(u0, s) + 1):
+            if s % t == 0:
+                acc += mu[t]
+        b_II[s] = -acc
+
+    beta_I = {}
+    beta_II = {}
+    for d in range(d_lo, d_hi):
+        v1 = 0
+        for k, ck in c_I.items():
+            if k <= d and d % k == 0:
+                v1 -= ck
+        v2 = 0
+        for r in range(u0 + 1, d // (u0 + 1) + 1):
+            if d % r == 0:
+                s = d // r
+                if s > u0:
+                    v2 += mu[r] * b_II[s]
+        beta_I[d] = v1
+        beta_II[d] = v2
+        assert v1 + v2 == mu[d], f"Vaughan identity failed at d={d}: {v1}+{v2}!={mu[d]}"
+    return beta_I, beta_II
+
+
+def fmt_s(f: Fraction) -> str:
+    return f"+{f}" if f > 0 else str(f)
+
+
+def part1_exact_fractions():
+    print("=" * 78)
+    print("PART 1: EXACT fractions.Fraction EXPONENT & THRESHOLD VERIFICATION")
+    print("=" * 78)
+
+    # 1.1 Shell-adaptive delta_S(k) and k-invariance of R^{2 - 2*delta_S(k)}
+    print("\n[1.1] Shell-adaptive DC-BC* target normalization (k in [0, 1/4]):")
+    for k in [Fraction(0), Fraction(1, 16), Fraction(1, 8), Fraction(3, 16), Fraction(1, 4)]:
+        r = 1 - k
+        # Ignoring eta_0 (tracked symbolically: -16*eta_0)
+        delta_S = (Fraction(1, 4) - k) / r
+        h_k = 2 * delta_S
+        r_pow_target = r * (2 - 2 * delta_S)
+        r_pow_triv = 2 * r
+        r_pow_diag = r
+        assert r_pow_target == Fraction(3, 2), f"k-invariance failed at k={k}"
+        print(
+            f"  k={str(k):>4s}: r={str(r):>4s}, delta_S(k)={str(delta_S):>4s}, "
+            f"h(k)={str(h_k):>4s}, log_Q(R^(2-2*delta_S))={r_pow_target} (exact 3/2!)"
+        )
+
+    # 1.2 Linear-Gram vs Bilinear-Gram normalization check
+    print("\n[1.2] Linear-Gram (brief sketch) vs Verbatim CT-M Bilinear-Gram:")
+    # All-arcs linear Gram: |C| ~ R^2, diag h=0 gives B*R^4; off-diag h!=0 gives B^2*R^2.
+    # Compare against target B^2 * R^{7/2}:
+    for name, b_exp in [("Balanced M2 (b=1)", Fraction(1)), ("Corner C1/C2 (b=11/8)", Fraction(11, 8)), ("G-slope (b=3/2)", Fraction(3, 2))]:
+        lin_h0 = b_exp + 4
+        lin_hne0 = 2 * b_exp + 2
+        target = 2 * b_exp + Fraction(7, 2)
+        margin_h0 = target - lin_h0
+        margin_hne0 = target - lin_hne0
+        assert margin_h0 > 0 and margin_hne0 > 0
+        print(
+            f"  {name:24s}: Lin(h=0)=Q^{lin_h0}, Lin(h!=0)=Q^{lin_hne0}, "
+            f"Target=Q^{target} -> ALWAYS PAID (margins +{margin_h0}, +{margin_hne0})"
+        )
+
+    # 1.3 Benchmark table: S1 vs S2 vs S3 (k = 0, R = Q)
+    print("\n[1.3] Exact Side-by-Side Exponent Table (k = 0, R = Q, neglecting O(eta_0)):")
+    benchmarks = [
+        ("G-slope / Relabel M2", Fraction(1), Fraction(1, 2), Fraction(1, 2)),
+        ("Balanced M2 (l=0)",    Fraction(1), Fraction(1),    Fraction(0)),
+        ("Corner C1 (1,5/8,3/8)", Fraction(1), Fraction(5, 8), Fraction(3, 8)),
+        ("Corner C2 (5/4,5/8,1/8)", Fraction(5, 4), Fraction(5, 8), Fraction(1, 8)),
+        ("Small-D (b) (3/4,5/8,5/8)", Fraction(3, 4), Fraction(5, 8), Fraction(5, 8)),
+        ("Small-A (b) (1,3/8,5/8)", Fraction(1), Fraction(3, 8), Fraction(5, 8)),
+        ("Sub-crit (3/4,9/16,5/8)", Fraction(3, 4), Fraction(9, 16), Fraction(5, 8)),
+    ]
+
+    for name, sig, m, ell in benchmarks:
+        x = sig + m + ell
+        # S1 grouping: B1 = D = Q^sig, A1 = M*L' = Q^{m+ell}
+        b1 = sig
+        a1 = m + ell
+        t_hs1 = 2 * b1 + Fraction(7, 2)
+        # S1 D_m via A6k Thm 2.1 (HS-F): B1^{5/2} Q^3
+        dm1_excess = (Fraction(5, 2) * b1 + 3) - t_hs1
+        # S1 Parseval trace Q*A1*B1 vs sqrt(T_HS1) = B1 * Q^{7/4}
+        tr1_parseval_gap = (1 + a1 + b1) - (b1 + Fraction(7, 4))  # = a1 - 3/4
+        # S1 mult diag h=0: B1^2 * Q^2 * A1 vs T_HS1
+        h0_1_margin = t_hs1 - (2 * b1 + 2 + a1)  # = 3/2 - a1
+
+        # S2 grouping: B2 = D*L' = Q^{sig+ell}, A2 = M = Q^m
+        b2 = sig + ell
+        a2 = m
+        t_hs2 = 2 * b2 + Fraction(7, 2)
+        sqrt_ths2 = b2 + Fraction(7, 4)
+
+        # Unsigned Case B trace (eq 2.5): Q^{max(1+x, 3)} = Q^3 (for x <= 2)
+        tr_B_unsign = max(1 + x, Fraction(3))
+        caseB_trace_margin = sqrt_ths2 - tr_B_unsign  # > 0 iff b2 > 5/4
+        # Zero-det slice of Tr(G_C) (eq 4.6): Q^3
+        zerodet_tr_margin = sqrt_ths2 - max(1 + x, Fraction(3))
+        # A6p Thm 2.3 O_m^{Delta=0}: Q^6 vs T_HS2
+        delta0_Om_margin = t_hs2 - 6
+
+        # Unsigned Case C trace (eq 2.7): Q*A2*D^2 = Q^{1 + m + 2*sig}
+        tr_C_unsign = 1 + m + 2 * sig
+        # Unsigned S2 Tr(G_C^2) excess over T_HS2 (eq 2.9): 2*tr_C_unsign - t_hs2 = 2x - 4*ell - 3/2
+        s2_unsign_excess = 2 * tr_C_unsign - t_hs2
+        assert s2_unsign_excess == 2 * x - 4 * ell - Fraction(3, 2)
+        assert s2_unsign_excess == 2 * sig + 2 * m - 2 * ell - Fraction(3, 2)
+
+        # S2 D_m: min(A2*(Q*D^2)^2, (Q*D^2)*(B2*Q^2), B2^{5/2}*Q^3)
+        dm2_typeI = min(a2 + 2 * (1 + 2 * sig), (1 + 2 * sig) + (b2 + 2))
+        dm2_hsf = Fraction(5, 2) * b2 + 3
+        dm2_best_excess = min(dm2_typeI, dm2_hsf) - t_hs2
+
+        # S2 Parseval trace Q*A2*B2 vs sqrt(T_HS2) = B2 * Q^{7/4}: gap = m - 3/4
+        tr2_parseval_gap = (1 + a2 + b2) - sqrt_ths2
+        assert tr2_parseval_gap == m - Fraction(3, 4)
+        trace_feasible = (tr2_parseval_gap < 0)
+
+        # Signed cancellation needed in bilinear trace (4.7) / C_{Delta!=0}:
+        delta_C_need = max(Fraction(0), s2_unsign_excess / 2)
+        delta_v_trace = delta_C_need / 2
+        delta_v_ideal = (sig - ell) / 2
+        assert (delta_v_trace <= delta_v_ideal) == (m <= Fraction(3, 4))
+        theta_need = delta_C_need / (2 * sig)
+
+        # S3 Vaughan(mu) Type I unconditional trace-closure cutoff u_max (eq 3.3):
+        # 1 + m + 4u + 2*ell <= b2 + 7/4  <=>  4u <= 2*sig - x + 3/4
+        # (valid when Case B <= sqrt_ths2, i.e. b2 > 5/4)
+        u_max = (2 * sig - x + Fraction(3, 4)) / 4
+        if caseB_trace_margin > 0 and u_max > 0:
+            # Verify D_eff = U_0^2 * L' gives exact hit Q*A2*(U_0^2*L')^2 == sqrt_ths2
+            assert 1 + m + 4 * u_max + 2 * ell == sqrt_ths2
+            # Also verify U_0^2 <= D (since 2*u_max = sig - x/2 + 3/8 < sig for x > 3/4)
+            assert 2 * u_max < sig
+            s3_typeI_str = f"u < {u_max} (D_I <= Q^{2*u_max})"
+        else:
+            s3_typeI_str = "NO trace closure (b<=5/4 or u<=0)"
+
+        # Cross-conductor F_1 = A^{-1/2} R^{3/2} (A6k Thm 2.3)
+        f1_s1 = Fraction(3, 2) - a1 / 2
+        f1_s2 = Fraction(3, 2) - a2 / 2
+
+        print(f"\n  >>> {name} | (sig={sig}, m={m}, ell={ell}, x={x})")
+        print(f"      [S1] B={b1}, A={a1}, T_HS=Q^{t_hs1}, D_m_exc={dm1_excess}, "
+              f"h0_margin={fmt_s(h0_1_margin)}, Parseval_trace_gap={fmt_s(tr1_parseval_gap)}, F1=Q^{f1_s1}")
+        print(f"      [S2] B={b2}, A={a2}, T_HS=Q^{t_hs2}, D_m_best_exc={dm2_best_excess}, "
+              f"CaseB_tr_mgn={fmt_s(caseB_trace_margin)}, Delta0_Om_mgn={fmt_s(delta0_Om_margin)}")
+        print(f"      [S2] Unsign Tr(G_C^2) exc={fmt_s(s2_unsign_excess)}, Trace_Parseval_gap={fmt_s(tr2_parseval_gap)} "
+              f"(feasible={trace_feasible}), delta_C_need={delta_C_need}, theta_need={theta_need}, F1=Q^{f1_s2}")
+        print(f"      [S3] Vaughan(mu) Type I uncond. closed: {s3_typeI_str}")
+
+    # 1.4 Verify exact closure region inequalities at x=2 and x=1.90
+    print("\n[1.4] Exact unsigned S2 closure threshold ell > x/2 - 3/8:")
+    for x in [Fraction(19, 10), Fraction(31, 16), Fraction(2)]:
+        ell_crit = x / 2 - Fraction(3, 8)
+        print(f"  x = {str(x):>5s} ({float(x):.4f}): unsigned S2 closes iff ell > {ell_crit} ({float(ell_crit):.4f})")
+    assert Fraction(19, 10) / 2 - Fraction(3, 8) == Fraction(23, 40)
+    assert Fraction(31, 16) / 2 - Fraction(3, 8) == Fraction(19, 32)
+    assert Fraction(2) / 2 - Fraction(3, 8) == Fraction(5, 8)
+    print("  ALL PART 1 EXACT FRACTION ASSERTIONS PASSED!")
+
+
+def smooth_w0(u: float) -> float:
+    """Simple smooth-like compactly supported bump on [1/2, 3], = 1 on [1, 2]."""
+    if u <= 0.5 or u >= 3.0:
+        return 0.0
+    if 1.0 <= u <= 2.0:
+        return 1.0
+    if 0.5 < u < 1.0:
+        t = (u - 0.5) / 0.5
+        return 0.5 * (1.0 - math.cos(math.pi * t))
+    t = (3.0 - u) / 1.0
+    return 0.5 * (1.0 - math.cos(math.pi * t))
+
+
+def part2_finite_identities():
+    print("\n" + "=" * 78)
+    print("PART 2: FINITE-R EXACT ALGEBRAIC IDENTITY CHECKS (MERTENS-COMPLIANT)")
+    print("  NOTE: Identity verification ONLY (error < 1e-12); ZERO asymptotic claims!")
+    print("=" * 78)
+
+    mu = mobius_sieve(2000)
+
+    # 2.1 Exact Vaughan(mu) identity check on multiple D, U0
+    print("\n[2.1] Exact integer Vaughan(mu) identity mu(d) == beta_I(d) + beta_II(d):")
+    for d_lo, u0 in [(12, 3), (20, 4), (32, 5), (64, 8)]:
+        beta_I, beta_II = vaughan_mu_decomp(d_lo, 2 * d_lo, u0, mu)
+        max_err = max(abs(beta_I[d] + beta_II[d] - mu[d]) for d in range(d_lo, 2 * d_lo))
+        assert max_err == 0
+        print(f"  D={d_lo:2d}, U0={u0}: verified all {d_lo} integers in [{d_lo},{2*d_lo}), max_err = {max_err}")
+
+    # 2.2 Identity A: Linear off-diagonal Gram trace & exact Ramanujan kernel W_off^lin(h)
+    print("\n[2.2] Identity A (1-variable linear off-diag Gram trace & exact Ramanujan kernel):")
+    for R in [10, 14, 18]:
+        Q_set = list(range(R // 2 + 1, R + 1))
+        arcs = [(a, q, a / q) for q in Q_set for a in range(1, q + 1) if math.gcd(a, q) == 1]
+        C_card = len(arcs)
+
+        # Test all three selectors S1 (mu_D), S2 (mu_D * 1_{L'}), S3 (Vaughan Type I & II)
+        D = R
+        Lp = max(2, R // 3)
+        B_s1 = {d: float(mu[d]) for d in range(D, 2 * D)}
+        B_s2 = {}
+        for d in range(D, 2 * D):
+            if mu[d] == 0:
+                continue
+            for l in range(Lp, 2 * Lp):
+                n = d * l
+                B_s2[n] = B_s2.get(n, 0.0) + mu[d]
+        u0 = max(2, int(D ** 0.4))
+        bI, bII = vaughan_mu_decomp(D, 2 * D, u0, mu)
+        B_s3I = {d: float(bI[d]) for d in range(D, 2 * D)}
+
+        # Precompute Ramanujan kernel W_off^lin(h) for needed h values
+        for label, beta_dict in [("S1(mu_D)", B_s1), ("S2(mu_D*1_L')", B_s2), ("S3-I(Vaughan)", B_s3I)]:
+            # Direct LHS: sum_{c1 != c2} |sum_b beta(b) e(b(alpha_1 - alpha_2))|^2
+            # Note: let F_c = sum_b beta(b) e(b alpha_c)? No!
+            # G_lin(c1, c2) = sum_b beta(b) e(b(alpha_c1 - alpha_c2))
+            # Check exact equality with sum_{b1, b2} beta(b1)*conj(beta(b2)) * W_off^lin(b1 - b2)!
+            # Compute W_off^lin(h) BOTH by double sum over arcs AND by Ramanujan formula!
+            keys = sorted(beta_dict.keys())
+            h_set = set(b1 - b2 for b1 in keys for b2 in keys)
+            W_ram = {}
+            for h in h_set:
+                s_q = sum(ramanujan_sum(q, h) for q in Q_set)
+                W_ram[h] = s_q * s_q - C_card
+
+            # Verify W_ram against direct arc sum on a sample of h (including h=0)
+            for h in [0, 1, 2, min(h_set), max(h_set)]:
+                s_arc = sum(cmath.exp(2j * math.pi * h * alpha) for (_, _, alpha) in arcs)
+                w_dir = (abs(s_arc) ** 2) - C_card
+                assert abs(w_dir - W_ram[h]) < 1e-10, f"Ramanujan mismatch at h={h}"
+
+            # Direct LHS sum_{c1 != c2} |G_lin(c1, c2)|^2
+            # Wait: compute |G_lin(c1, c2)|^2 directly for all pairs (c1, c2):
+            lhs = 0.0
+            # Fast exact evaluation of G_lin(c1, c2):
+            # Only run full O(|C|^2 * |B|) at R=10,14; at R=18 use exact factorized sum?
+            # Actually at R=18, |C| ~ 80, |C|^2 = 6400, |B| ~ 30 -> 2e5 ops (< 0.05s)!
+            if R <= 14 or label != "S2(mu_D*1_L')":
+                for i in range(C_card):
+                    ai = arcs[i][2]
+                    for j in range(C_card):
+                        if i == j:
+                            continue
+                        diff = ai - arcs[j][2]
+                        val = sum(v * cmath.exp(2j * math.pi * b * diff) for b, v in beta_dict.items())
+                        lhs += (val.real * val.real + val.imag * val.imag)
+                rhs = 0.0
+                for b1, v1 in beta_dict.items():
+                    for b2, v2 in beta_dict.items():
+                        rhs += v1 * v2 * W_ram[b1 - b2]
+                err = abs(lhs - rhs) / max(1.0, abs(lhs))
+                assert err < 1e-11, f"Identity A failed: {err}"
+                print(f"  R={R:2d} (|C|={C_card:2d}) {label:14s}: LHS={lhs:12.4f}, RHS={rhs:12.4f}, rel_err={err:.2e}")
+
+    # 2.3 Identity B: Verbatim CT-M / DC-BC* Bilinear Gram Trace Tr(G_off^2), Dual D_m + O_m, and K_{S,off}
+    print("\n[2.3] Identity B (Verbatim CT-M / DC-BC* Bilinear Gram Tr(G_off^2) & Dual D_m + O_m):")
+    for R in [10, 14, 18, 20]:
+        Q_set = list(range(R // 2 + 1, R + 1))
+        N_K = len(Q_set)
+        # Off-shell prime q0 > R (SYNC-v S4 selector a_q = q0^{-1} mod q)
+        q0 = R + 1
+        while any(q0 % p == 0 for p in range(2, int(q0 ** 0.5) + 1)):
+            q0 += 1
+        theta_S = {q: (pow(q0, -1, q) / q) for q in Q_set}
+
+        # Parameters: A ~ R/2, D ~ R, L' ~ 3 (keep small for exact 4-sum verification)
+        A = max(4, R // 2)
+        m_vals = [m for m in range(max(1, A // 2), 3 * A) if smooth_w0(m / A) > 0]
+        w_m = {m: smooth_w0(m / A) for m in m_vals}
+
+        D = max(6, R // 2)
+        Lp = 2
+        # Build S1, S2, S3 (Vaughan I + II = mu_D exact!)
+        u0 = max(2, int(D ** 0.45))
+        bI, bII = vaughan_mu_decomp(D, 2 * D, u0, mu)
+
+        beta_S1 = {d: float(mu[d]) for d in range(D, 2 * D)}
+        beta_S2 = {}
+        beta_S3I = {}
+        beta_S3II = {}
+        for d in range(D, 2 * D):
+            for l in range(Lp, 2 * Lp):
+                n = d * l
+                beta_S2[n] = beta_S2.get(n, 0.0) + mu[d]
+                beta_S3I[n] = beta_S3I.get(n, 0.0) + bI[d]
+                beta_S3II[n] = beta_S3II.get(n, 0.0) + bII[d]
+        # Verify S3I + S3II == S2 identically!
+        for n in set(beta_S2) | set(beta_S3I) | set(beta_S3II):
+            assert abs((beta_S3I.get(n, 0.0) + beta_S3II.get(n, 0.0)) - beta_S2.get(n, 0.0)) == 0.0
+
+        for label, beta_dict in [("S1(mu_D)", beta_S1), ("S2(mu_D*1_L')", beta_S2), ("S3-I*1_L'", beta_S3I)]:
+            # Compute F(m * theta_q) and centered v_q^0(m)
+            F_qm = {}
+            v0_qm = {}
+            for q in Q_set:
+                units = [a for a in range(1, q + 1) if math.gcd(a, q) == 1]
+                phi_q = len(units)
+                for m in m_vals:
+                    tq = theta_S[q]
+                    val = sum(bn * cmath.exp(2j * math.pi * n * m * tq) for n, bn in beta_dict.items())
+                    F_qm[(q, m)] = val
+                    # Exact centering mean over U_q
+                    mean_val = sum(
+                        sum(bn * cmath.exp(2j * math.pi * n * m * (a / q)) for n, bn in beta_dict.items())
+                        for a in units
+                    ) / phi_q
+                    v0_qm[(q, m)] = val - mean_val
+
+            # 1) Direct Gram matrix G^w and G^{w,0}
+            tr_full = 0.0
+            tr_diag = 0.0
+            tr_off = 0.0
+            tr0_full = 0.0
+            for q1 in Q_set:
+                for q2 in Q_set:
+                    g12 = sum(w_m[m] * F_qm[(q1, m)] * F_qm[(q2, m)].conjugate() for m in m_vals)
+                    g0_12 = sum(w_m[m] * v0_qm[(q1, m)] * v0_qm[(q2, m)].conjugate() for m in m_vals)
+                    val2 = abs(g12) ** 2
+                    tr_full += val2
+                    tr0_full += abs(g0_12) ** 2
+                    if q1 == q2:
+                        tr_diag += val2
+                    else:
+                        tr_off += val2
+
+            # 2) Dual D_m + O_m identity (A6k eq 2.1): Tr((G^w)^2) == D_m + O_m and same for G^{w,0}
+            Dm = 0.0
+            Om = 0.0
+            Dm0 = 0.0
+            Om0 = 0.0
+            for m1 in m_vals:
+                for m2 in m_vals:
+                    c12 = sum(F_qm[(q, m1)] * F_qm[(q, m2)].conjugate() for q in Q_set)
+                    c0_12 = sum(v0_qm[(q, m1)] * v0_qm[(q, m2)].conjugate() for q in Q_set)
+                    term = w_m[m1] * w_m[m2] * (abs(c12) ** 2)
+                    term0 = w_m[m1] * w_m[m2] * (abs(c0_12) ** 2)
+                    if m1 == m2:
+                        Dm += term
+                        Dm0 += term0
+                    else:
+                        Om += term
+                        Om0 += term0
+            err_dual = abs(tr_full - (Dm + Om)) / max(1.0, tr_full)
+            err_dual0 = abs(tr0_full - (Dm0 + Om0)) / max(1.0, tr0_full)
+            assert err_dual < 1e-12 and err_dual0 < 1e-12
+
+            # 3) Exact 4-variable selector pair-correlation kernel K_{S,off}(h1, h2) identity (eq 2.13-2.14)
+            # Only on R=10,14 where 4-sum is tiny; for R=18,20 verify factorized W_S(h) identity (eq 1.3c)!
+            if R <= 14 and label == "S1(mu_D)":
+                # Precompute W_S(h) for all needed h
+                n_items = [(n, bn) for n, bn in beta_dict.items() if bn != 0]
+                W_cache = {}
+                def get_WS(h):
+                    if h not in W_cache:
+                        W_cache[h] = sum(cmath.exp(2j * math.pi * h * theta_S[q]) for q in Q_set)
+                    return W_cache[h]
+
+                rhs_off = 0.0 + 0.0j
+                for m1 in m_vals:
+                    for m2 in m_vals:
+                        wm12 = w_m[m1] * w_m[m2]
+                        # Group by h = m1*n1 - m2*n2
+                        R_map = {}
+                        for n1, b1 in n_items:
+                            for n2, b2 in n_items:
+                                h = m1 * n1 - m2 * n2
+                                R_map[h] = R_map.get(h, 0.0) + b1 * b2
+                        # Full term = |sum_h R_map[h] W_S(h)|^2
+                        # Diag term = sum_{h1, h2} R_map[h1] * conj(R_map[h2]) * W_S(h1 - h2)
+                        # Hence off-diag = sum_{h1, h2} R_map[h1] * conj(R_map[h2]) * (W_S(h1)*conj(W_S(h2)) - W_S(h1 - h2))
+                        h_list = list(R_map.items())
+                        acc_m = 0.0 + 0.0j
+                        for h1, r1 in h_list:
+                            w1 = get_WS(h1)
+                            for h2, r2 in h_list:
+                                k_off = w1 * get_WS(h2).conjugate() - get_WS(h1 - h2)
+                                acc_m += r1 * r2 * k_off
+                        rhs_off += wm12 * acc_m
+                assert abs(rhs_off.imag) < 1e-10
+                err_koff = abs(tr_off - rhs_off.real) / max(1.0, abs(tr_off))
+                assert err_koff < 1e-12
+                extra = f", K_Soff_rel_err={err_koff:.2e}"
+            else:
+                # Verify exact eq (1.3c): Tr((G^w)^2) == sum_{m1,m2} w1*w2 * |sum_h R_beta(m1,m2;h) W_S(h)|^2
+                n_items = [(n, bn) for n, bn in beta_dict.items() if bn != 0]
+                W_cache = {}
+                def get_WS(h):
+                    if h not in W_cache:
+                        W_cache[h] = sum(cmath.exp(2j * math.pi * h * theta_S[q]) for q in Q_set)
+                    return W_cache[h]
+                rhs_full = 0.0
+                for m1 in m_vals:
+                    for m2 in m_vals:
+                        R_map = {}
+                        for n1, b1 in n_items:
+                            for n2, b2 in n_items:
+                                h = m1 * n1 - m2 * n2
+                                R_map[h] = R_map.get(h, 0.0) + b1 * b2
+                        s_val = sum(r_val * get_WS(h) for h, r_val in R_map.items())
+                        rhs_full += w_m[m1] * w_m[m2] * (abs(s_val) ** 2)
+                err_13c = abs(tr_full - rhs_full) / max(1.0, tr_full)
+                assert err_13c < 1e-12
+                extra = f", W_S_13c_err={err_13c:.2e}"
+
+            print(
+                f"  R={R:2d} (N_K={N_K:2d}, q0={q0:2d}) {label:13s}: "
+                f"Tr_off={tr_off:10.3f}, dual_err={err_dual:.2e}, dual0_err={err_dual0:.2e}{extra}"
+            )
+
+    # 2.4 Verify exact Poisson & centering cancellation of q | dm on smooth S2
+    print("\n[2.4] Exact Poisson identity & centering cancellation of q | dm on smooth S2:")
+    R = 16
+    D, Lp = 12, 4
+    # Smooth Gaussian bump psi_sm(u) = exp(-4*pi*(u - 1.5)^2) with exact closed-form FT:
+    # psi_hat(xi) = int_R exp(-4*pi*(u-1.5)^2) e(-u*xi) du = 0.5 * e(-1.5*xi) * exp(-pi*xi^2 / 4)
+    def psi_sm(u):
+        return math.exp(-4.0 * math.pi * (u - 1.5) ** 2)
+
+    def psi_hat(xi):
+        return 0.5 * cmath.exp(-2j * math.pi * 1.5 * xi) * math.exp(-math.pi * (xi ** 2) / 4.0)
+
+    max_pois_err = 0.0
+    max_div_cancel_err = 0.0
+    for q in [11, 12, 15]:
+        a_q = 1
+        units = [a for a in range(1, q + 1) if math.gcd(a, q) == 1]
+        for m in [3, 4, 5]:
+            F_dir = 0.0 + 0.0j
+            F_pois = 0.0 + 0.0j
+            for d in range(D, 2 * D):
+                if mu[d] == 0:
+                    continue
+                th = (d * m * a_q) / q
+                # Sum over l in [-20, 40] (tail < 1e-100)
+                g_dir = sum(psi_sm(l / Lp) * cmath.exp(2j * math.pi * l * th) for l in range(-20, 41))
+                g_pois = Lp * sum(psi_hat(Lp * (h - th)) for h in range(-15, 16))
+                F_dir += mu[d] * g_dir
+                F_pois += mu[d] * g_pois
+            max_pois_err = max(max_pois_err, abs(F_dir - F_pois) / max(1.0, abs(F_dir)))
+
+            # Exact centering cancellation of q | dm
+            F_div_vals = []
+            for a in units:
+                f_div = sum(
+                    mu[d] * sum(psi_sm(l / Lp) * cmath.exp(2j * math.pi * l * d * m * a / q) for l in range(-20, 41))
+                    for d in range(D, 2 * D)
+                    if (d * m) % q == 0
+                )
+                F_div_vals.append(f_div)
+            mean_div = sum(F_div_vals) / len(F_div_vals)
+            max_div_cancel_err = max(max_div_cancel_err, max(abs(v - mean_div) for v in F_div_vals))
+
+    assert max_pois_err < 1e-13
+    assert max_div_cancel_err < 1e-12
+    print(f"  Smooth-1_L' Poisson max_rel_err = {max_pois_err:.2e}, q|dm centering cancel err = {max_div_cancel_err:.2e}")
+    print("  ALL PART 2 EXACT ALGEBRAIC IDENTITY ASSERTIONS PASSED!")
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    part1_exact_fractions()
+    part2_finite_identities()
+    elapsed = time.time() - t0
+    print(f"\nDONE in {elapsed:.3f}s — ALL ASSERTIONS PASSED (rc=0).")

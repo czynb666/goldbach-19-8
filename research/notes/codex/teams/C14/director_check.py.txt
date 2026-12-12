@@ -1,0 +1,240 @@
+"""Finite prime-row checks of C14/director formulae. Diagnostics, not asymptotics."""
+import cmath
+import math
+from fractions import Fraction as F
+from itertools import product
+
+
+def e(x):
+    return cmath.exp(2j * math.pi * float(x))
+
+
+def prime(n):
+    return n >= 2 and all(n % i for i in range(2, math.isqrt(n) + 1))
+
+
+def mu(n):
+    s = 1
+    for p in range(2, math.isqrt(n) + 1):
+        if n % p == 0:
+            n //= p
+            s = -s
+            if n % p == 0:
+                return 0
+    return s if n == 1 else -s
+
+
+def mangoldt(n):
+    for p in range(2, n + 1):
+        if n % p == 0:
+            while n % p == 0:
+                n //= p
+            return math.log(p) if n == 1 else 0.0
+    return 0.0
+
+
+def ram(q, t):
+    return q - 1 if t % q == 0 else -1
+
+
+def four_kernel(q, nn):
+    # Normalized unit mean, including all 16 signed subset contributions.
+    if any(x % q == 0 for x in nn):
+        return F(0)
+    g = q - 1
+    signs = (1, -1, 1, -1)
+    ans = F(0)
+    for mask in range(16):
+        inds = [i for i in range(4) if mask >> i & 1]
+        ans += F(ram(q, sum(signs[i] * nn[i] for i in inds)), g ** (5 - len(inds)))
+    return ans
+
+
+kernel_error = 0.
+count = 0
+for q in (3, 5, 7):
+    for nn in product(range(q), repeat=4):
+        z = 0j
+        for a in range(1, q):
+            v = [e(F(a * n % q, q)) - F(ram(q, n), q - 1) for n in nn]
+            z += v[0] * v[1].conjugate() * v[2] * v[3].conjugate()
+        kernel_error = max(kernel_error, abs(z / (q - 1) - float(four_kernel(q, nn))))
+        count += 1
+assert kernel_error < 1e-12
+
+# True mu, von Mangoldt, rounded db cell and positive b outputs. A finite grid
+# models an even annular trig multiplier to test the ALGEBRA only: this finite
+# grid and the finite carrier slice are not the smooth asymptotic window.
+q, L, Q = 23, 6, 24
+D, M, grid = 16, 4, 96
+kset = list(range(-3, 10))
+f = []
+for j in range(grid):
+    u = L * min(j, grid - j) / grid
+    t = (u - 1.5) / .5
+    f.append(math.exp(-1. / (1. - t*t)) if abs(t) < 1. else 0.)
+hat = {i: sum(f[j] * e(F(-i*j, grid)) for j in range(grid))/grid for i in range(-20, 16)}
+cs = []
+for d in range(D, 2 * D):
+    for m in range(M, 2 * M):
+        w = mu(d) * mangoldt(m)
+        if w:
+            bs = [b for b in range(L, 2 * L) if D * L <= d*b < 2*D*L]
+            for k in kset:
+                coeff = w * sum(hat[k-b] for b in bs)
+                cs.append((k, k*d*m, coeff))
+
+
+def gram_at(beta):
+    from collections import defaultdict
+    x = {(a,k): 0j for a in range(1,q) for k in kset}
+    for k,n,c in cs:
+        v = c * e(beta*n)
+        for a in range(1, q):
+            x[a,k] += v * e(F(a*n % q, q))
+    avg = {k: sum(x[a,k] for a in range(1,q))/(q-1) for k in kset}
+    y = {(a,k): x[a,k] - avg[k] for a in range(1,q) for k in kset}
+    hs = range(min(kset)-max(kset), max(kset)-min(kset)+1)
+    T = {(a,h): sum(y[a,k] * y.get((a,k+h),0j).conjugate() for k in kset) for a in range(1,q) for h in hs}
+    BT = {h: defaultdict(complex) for h in hs}
+    for k1,n1,c1 in cs:
+        if n1 % q:
+            for k2,n2,c2 in cs:
+                if n2 % q:
+                    BT[k2-k1][(n1-n2) % q] += c1*c2.conjugate()*e(beta*(n1-n2))
+    # The uncentered active row U excludes every q|n, no 1/(q-1) correction.
+    u0 = sum(c*e(beta*n) for k,n,c in cs if n%q)
+    v = [sum(y[a,k] for k in kset) for a in range(1,q)]
+    u = [sum(c*e(beta*n)*e(F(a*n%q,q)) for k,n,c in cs if n%q) for a in range(1,q)]
+    err = max(abs(vv-uu-u0/(q-1)) for vv,uu in zip(v,u))
+    b = [sum(BT[h][r] for h in hs) for r in range(q)]
+    pos = q*sum(abs(z)**2 for z in b)
+    neg = abs(sum(b))**2
+    direct = sum(abs(z)**4 for z in u)
+    assert math.isclose(pos-neg, direct, rel_tol=1e-12, abs_tol=1e-8)
+    assert math.isclose(neg,abs(u0)**4,rel_tol=1e-12,abs_tol=1e-8)
+    proj = sum(abs(z)**4 for z in v)
+    tr = sum(abs(t)**2 for t in T.values())
+    off = sum(2*(T[a,h]*T[a,j].conjugate()).real for a in range(1,q) for h in hs for j in hs if h<j)
+    assert math.isclose(proj, tr+off, rel_tol=1e-12, abs_tol=1e-8)
+    assert err < 1e-11
+    # Zero-extend projected rows to a=0. Check cyclic pair bins separately
+    # against the direct DFT of each lag; no unprojected raw-q selector.
+    z = {k: [0j]*q for k in kset}
+    for k,n,c in cs:
+        z[k][n%q] += c * e(beta*n)
+    xk = {k: [0j]+[t-sum(z[k][1:])/(q-1) for t in z[k][1:]] for k in kset}
+    ds = {}
+    for h in hs:
+        for r in range(q):
+            ds[h,r] = sum(xk[k][u]*xk[k+h][(u-r)%q].conjugate() for k in kset if k+h in xk for u in range(q))
+            dft = sum(T[a,h]*e(F((-a*r)%q,q)) for a in range(1,q))/q
+            assert abs(dft-ds[h,r]) < 1e-11
+    dr = [sum(ds[h,r] for h in hs) for r in range(q)]
+    d0 = sum(abs(zv)**2 for zv in v)/q
+    assert abs(d0-dr[0]) < 1e-11 and max(map(abs,dr)) < d0+1e-11
+    assert math.isclose(q*sum(abs(d)**2 for d in dr),proj,rel_tol=1e-12)
+    assert math.isclose(q*sum(abs(d)**2 for d in ds.values()),tr,rel_tol=1e-12)
+    bins = [0,1,q-1]
+    select = q*sum(abs(dr[r])**2 - sum(abs(ds[h,r])**2 for h in hs) for r in bins)
+    full_selected = q*sum(abs(dr[r])**2 for r in bins)
+    assert select <= full_selected+1e-12 and full_selected <= q*len(bins)*d0**2+1e-12
+    print(f'  centered bins R=0,±1: signed off={select:.8g}, norm={full_selected:.8g}, pointwise-price ceiling={q*len(bins)*d0**2:.8g}')
+    return err, pos, neg, direct, proj, tr, off
+
+print(f'Exhaustive centered kernels: {count}; max complex error {kernel_error:.2e}')
+for beta in (F(0), F(1,3*q*Q), F(-1,q*Q)):
+    err,pos,neg,du,dp,tr,off = gram_at(beta)
+    print(f'beta={beta}: projection err={err:.2e}; residue positive={pos:.8g}, subtraction={neg:.8g}, U^4={du:.8g}; projected={dp:.8g}, trace={tr:.8g}, signed off={off:.8g}')
+# Finite exact audit of the separate fixed-INTEGER-defect coefficient proof.
+# Signed (k,d,m) data from the genuine q=1009 parent rectangle in C11:71-75;
+# use integer weights here only to test the algebra of (7), not its exponent.
+qp = 1009
+slots = [(10,10*689*31,1), (13,13*530*31,-1), (14,14*629*29,2),
+         (9,9*1018*23,1), (15,15*870*19,-2), (10,10*1009*31,5)]
+slots = [s for s in slots if s[1] % qp]  # exact projected cofactor rule
+G = qp-1
+sig = (1,-1,1,-1)
+from collections import defaultdict
+coeff = defaultdict(F)
+for quartet in product(slots,repeat=4):
+    n = tuple(s[1] for s in quartet)
+    kk = tuple(s[0] for s in quartet)
+    N = sum(s*t for s,t in zip(sig,n))
+    r = sum(s*t for s,t in zip(sig,kk))  # j - h
+    weight = math.prod(s[2] for s in quartet)
+    coeff[N,r] += G*four_kernel(qp,n)*weight
+
+def mul(x,y):
+    dest = defaultdict(int)
+    for (n,k),v in x.items():
+        for (m,l),w in y.items():
+            dest[n+m,k+l] += v*w
+    return dest
+
+def slotpoly(sign):
+    res=defaultdict(int)
+    for k,n,c in slots:
+        res[sign*n,sign*k] += c
+    return res
+
+test = defaultdict(F)
+for mask in range(16):
+    inside={(0,0):1}; outside={(0,0):1}
+    for i,sign in enumerate(sig):
+        if mask >> i & 1:
+            inside=mul(inside,slotpoly(sign))
+        else:
+            outside=mul(outside,slotpoly(sign))
+    # q*Pi A_I - A_I acts on the INTEGER variable, not the modulation variable.
+    completed = {key: ram(qp,key[0])*v for key,v in inside.items()}
+    for key,v in mul(completed,outside).items():
+        test[key] += F(v,G**(4-mask.bit_count()))
+assert coeff == test
+nonzero = sorted({n for n,r in coeff if n})
+assert any(sum(coeff[n,r] for nn,r in tuple(coeff) if nn==n and r!=0) !=0 for n in nonzero)
+print(f'Integer-defect projection and common-modulation audit: {len(nonzero)} nonzero N; {len(test)} (N,j-h) coefficients agree exactly.')
+
+# Sorrel: the physical Fejer weight is a different, one-sided test. Check the
+# earlier full-subset scalars, then the exact missing-row cancellation numerically.
+from math import sin
+pqs=[p for p in range(128,256) if prime(p)]
+for N in (131*137,1):
+    def sk(q,drift):
+        x=2*math.pi*N/(128*q)
+        return (int(N%q==0)-1/q)*(sin(x)/x if drift else 1)
+    xc=sum(sk(p,False) for p in pqs); xp=sum(sk(p,True) for p in pqs)
+    print(f'Sorrel full-subset scalar N={N}: weighted center={xc:.9f}, physical={xp:.9f}')
+    assert math.isclose(xc,1.874031406 if N==131*137 else -.125968594,abs_tol=1e-9)
+    assert math.isclose(xp,.102384595 if N==131*137 else -.125968592,abs_tol=1e-9)
+# Direct integral check of the missing-numerator identity in a short spectrum.
+qf,H,nodes=7,5,256
+poly=[(2,1.5+0.25j),(5,-.4j),(8,-1.2+.5j),(-3,2.)]
+theta0=1/91
+uf=lambda theta: sum(c*e(theta*n) for n,c in poly)
+def Phi(fun):
+    return sum((abs(sum(e(j*(i/nodes-theta0)) for j in range(H)))**2/H-1)*fun(i/nodes) for i in range(nodes))/nodes
+lhs=Phi(lambda t: sum(abs(uf(t+a/qf))**4 for a in range(1,qf)))
+rhs=-Phi(lambda t: abs(uf(t))**4)
+assert abs(lhs-rhs)<1e-8 and abs(lhs)>1e-3
+print(f'Fejer missing-numerator identity, H={H}<q={qf}: residual {abs(lhs-rhs):.1e}.')
+
+# Independent elementary verification of Rowan's mixed primitive gcd identities.
+from itertools import combinations
+box=[i for i in range(-30,31) if i]
+edges=list(combinations(range(4),2)); gcases=degenerate=0
+for a,b,c in product(box,repeat=3):
+    d=-a-b-c
+    if d==0 or abs(d)>30: continue
+    xs=(a,b,c,d); eg=math.gcd(*xs); ys=[x//eg for x in xs]
+    es=[math.gcd(ys[i],ys[j]) for i,j in edges]
+    assert all(math.gcd(x,y)==1 for x,y in combinations(es,2))
+    assert math.prod(es)*eg**2==eg*math.lcm(*(math.gcd(xs[i],xs[j]) for i,j in edges))
+    gcases+=1; degenerate+=any(xs[i]+xs[j]==0 for i,j in edges)
+print(f'Primitive six-edge identities: {gcases} zero-sum quartets, including {degenerate} zero pair-sum cases.')
+
+# Exact exponents for centered ADDITIVE PAIR BINS, not a mask on integer N.
+row_mean_square = F(2)
+assert F(5,8) + 2*row_mean_square == F(37,8)
+assert F(3,4) + 2*row_mean_square == F(19,4)
+print('Across all lags, <=Q^(5/8) centered pair bins: Q^(37/8+eps), a 1/8 margin. This is not a mask on |N|.')

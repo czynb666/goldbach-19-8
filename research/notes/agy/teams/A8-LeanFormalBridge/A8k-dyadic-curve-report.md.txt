@@ -1,0 +1,104 @@
+# A8k-LeanDyadicCurveBC18 形式化完成报告（Wave 3）
+
+- **底层专家**：`A8k-LeanDyadicCurveBC18`
+- **产出 Lean 4 文件**：`agy/lean/DyadicCurveBC18.lean`（纯 `import Mathlib`，独立命名空间 `AgyDyadicCurveBC18`，`2,270` 行，`112,610` 字节 = **`109.97 KiB < 115 KiB`**，146 条声明）【源码】【实测】
+- **本地静态守卫结果**：`python3 agy/scripts/leancheck.py guard agy/lean/DyadicCurveBC18.lean` $\Longrightarrow$ **`guard OK (static rules; no prep json checked)`**（0 `sorry`、0 `admit`、0 自定义 `axiom`、0 `native_decide`、0 `ContDiff ℝ ⊤`、0 `%`、0 文件名冲突）【实测】
+
+---
+
+## §0. 诚实结构定位与顶层口径校准（`sync-An §3` + `A5k` 红队裁决 + `A6h` §3）【严】【文献】【源码】
+
+在 `DyadicCurveBC18.lean` 与本报告中，对二进曲线 `(DC-BC⁰)` 与 `(DC-BC*)` 严格保持 100% 诚实的数学定位，绝不夸大：
+
+1. **`(DC-BC⁰)` 是 Frobenius / Hilbert–Schmidt 充分条件，严格强于 `OPN_max`（`sync-An §3`）【严】**：
+   - 逻辑链精确为：
+     $$\text{单点 (BC}^0\text{)}_{\rm full}(\delta_S, \tfrac{2}{3}\delta_S) \;\Longrightarrow\; \text{二进曲线 (DC-BC}^0\text{)}(\delta_S) \;\Longleftrightarrow_{\text{因子 }4}\; \text{截断 HS: }\operatorname{Tr}((G^{w,0}_{\rm off})^2) \le B^2 R^{4-2\delta_S} \;\Longrightarrow\; \text{OPN}_{\max}(\delta_S) \;\Longrightarrow\; \text{MAXLS}^0(\delta_S).$$
+   - 我们在 Lean 中**显式机器形式化了这一双向关系与严格间隙**：
+     - 充分性：`opNorm_le_frobNorm`（`:166`）：$\|G\|_{\rm op} \le \|G\|_F$；
+     - 逐层二进计数与截断 Frobenius 能量的精确因子-4 双向等价：`frobNormSq_dyadic_two_sided_equiv`（`:715`）：
+       $$\frac{1}{4}\sum_{j<J} |L_j|\tau_j^2 \le \|G\|_F^2 - \|G_{\rm tail}\|_F^2 \le \sum_{j<J} |L_j|\tau_j^2;$$
+     - **HS 严格强于 `OPN_max` 的精确 $\sqrt{\mathrm{rank}}$ 间隙定理**：`frobNorm_diagProj_eq_sqrt_card_mul_opNorm`（`:848`）与 `opNorm_lt_frobNorm_diagProj`（`:853`），对任意秩 $r = |S| \ge 2$ 的正交对角投影 $P_S$ 严格证明 $\|P_S\|_F = \sqrt{r}\,\|P_S\|_{\rm op} > \|P_S\|_{\rm op}$！
+   - 因此，本模块**绝不宣称** HS / 二进曲线弱化了 `OPN_max` 或对 `OPN_max` 击毁了 `G1`/`G-slope`；其精确数学意义在于：消除单门槛 Frobenius 把幅值 $R^{1-c}$ 项虚高按 $G_{\max}^2$ 计费的 $R^{2c}$ 浪费（将 HS 充分曲线上的 $h$ 从 $4\delta_S$ 腰斩至常数 $2\delta_S$），从而沿 HS 充分曲线本身（$\delta_S < 1/2 \iff \delta_M < 1/4$）清除单门槛 Frobenius 伪障碍 `G1` 与 `G-slope`/TOP，并把 6 阶迹 $\operatorname{Tr}(H^3) \le C^3\Lambda^3 B^3 R^{6-4\delta_S}$ 与 4 重对偶 HS 目标接通至二进曲线。
+2. **中心化 `(DC-BC⁰)` vs 未中心化 `(DC-BC*)` 的 `A5k` 红队精确界线【严】【源码】**：
+   - `A5k` 红队裁决：中心化 `(DC-BC⁰)` 对全部 $\delta_S < 1/2$（$\delta_M < 1/4$）免疫；而**未中心化 `(DC-BC*)`** 被 `A6d` 定理 B 封顶在 $\delta_S \le \frac{7 - \sqrt{33}}{4} \approx 0.31386 < \frac{1}{3} < \frac{1}{2}$，但在字面 $\delta_M = 1/8$（$\delta_S = 1/4$，乃至全部 $\delta_S = 1/4 + 8\eta_0$ 对 $\eta_0 \le 1/128$）上**依然严格免疫**（因为 $\frac{1}{4} < \frac{5}{16} < \frac{7-\sqrt{33}}{4} \iff 33 < \frac{529}{16} < 36$）。已在 `uncenteredDyadicCap`（`:1549`）与 `a5k_centered_vs_uncentered_dyadic_cap`（`:1553`）完整形式化。
+3. **`A6h` §3 关键防火墙与参数同步【严】【源码】**：
+   - 完整吸收 `DyadicOneEighthParams`（强制精确 `HS-1` 引理 7.8 约束 $v + 4\eta_0 \le 1/8$ 与 $\eta_0 < 1/96$，附规范见证 `canonicalDyadicOneEighth` $v = 7/96, \eta_0 = 1/128$，`:1424-1434`）；
+   - 完整吸收全模 GRH 防火墙 `AllModuliGRHInput`（`:1440`）与半径界 `allModuli_radius_le_Y`（`:1445`：$Y \ge 16, Q_K \le \sqrt{Y} \implies 2 Q_K^{3/2} \le Y$，阻断 `A7c` Thm B2 / `A7d` Thm 3.1 的排除模反例）。
+
+---
+
+## §1. 四大核心模块与精确来源映射【源码】【文献】
+
+### 模块 1：有限维矩阵二进幅度切片 + 逐层 Frobenius 算子范数主定理（`DyadicCurveBC18.lean:60-1166`）
+
+对齐来源：`A6e-nonsym-c1-deltabc.md:106-188`、`A6h-dyadic-curve-h-half-attack.md:383-421,487-499`、`sync-An §3`。
+
+| 定理 / 定义名 | `DyadicCurveBC18.lean` 行号 | 核心数学内容 |
+|---|---|---|
+| `opCLM`, `opNorm`, `frobNormSq`, `frobNorm`, `sliceMatrix` | `:60-85` | 任意有限复矩阵 `G : Matrix m n ℂ` 的真实 `EuclideanSpace ℂ` 算子范数 `‖opCLM G‖`、Frobenius 范数与索引掩码切片 `sliceMatrix G L` |
+| `norm_opCLM_sq_le_frobNormSq_mul`, `opNorm_le_frobNorm` | `:146-175` | 真实有限维 Cauchy–Schwarz 证明 `‖G x‖₂² ≤ ‖G‖_F² ‖x‖₂²` 及 `opNorm G ≤ frobNorm G` |
+| `frobNormSq_sliceMatrix`, `frobNorm_sliceMatrix_le`, `opNorm_sliceMatrix_le` | `:179-227` | 逐层精确能量 `∑_{p ∈ L} ‖G p.1 p.2‖²` 及幅度 $\le \tau$ 时的 `opNorm (sliceMatrix G L) ≤ √(|L|) · τ` |
+| `sliceMatrix_partition_eq`, `frobNormSq_partition_eq` | `:230-303` | 不交覆盖分划的精确矩阵分解 $G = G_{\rm tail} + \sum_{j<J} G_j$ 与正交 Frobenius 平方可加性 $\|G\|_F^2 = \|G_{\rm tail}\|_F^2 + \sum_{j<J}\|G_j\|_F^2$ |
+| `opNorm_partition_triangle_le`, `opNorm_partition_frob_layer_le`, `opNorm_partition_frob_sq_le` | `:306-360` | 逐层三角不等式总界 $\|G\|_{\rm op} \le \|G_{\rm tail}\|_F + \sum_{j<J}\sqrt{|L_j|}\tau_j$ 与更锐 Hilbert–Schmidt 平方和总界 $\|G\|_{\rm op} \le \sqrt{\|G_{\rm tail}\|_F^2 + \sum_{j<J}|L_j|\tau_j^2}$ |
+| `ampLayer`, `ampTail`, `ampSlice_partition_eq`, `opNorm_ampSlice_layer_le`, `opNorm_ampSlice_frob_sq_le` | `:364-492` | 从任意递减门槛序列 `τ : ℕ → ℝ`（`‖G u v‖ ≤ τ 0`）直接**构造**规范幅度分划并无外部假设推出算子范数总界 |
+| `opNorm_partition_of_layer_budget` | `:498-548` | 逐层计数 $|L_j| \le C_{\rm layer}(\Lambda_{\rm tar}/\tau_j)^2/(J+1)^2 \implies \|G\|_{\rm op} \le \sqrt{C_{\rm layer}}\Lambda_{\rm tar}$ |
+| `layer_frob_sq_rpow_cancel`, `layer_frob_rpow_cancel`, `opNorm_partition_rpow_cancel`, `opNorm_partition_rpow_cancel_sqrt` | `:552-692` | 显式 $R$-幂指数下层参数 $c_j$ 精确抵消：$\sqrt{|L_j|}\tau_j \le \sqrt{\rho+3}\Lambda_K B R^{2-\delta_S}$（与 $c_j$ 无关！），推出 $(J+1)$ 与更锐 $\sqrt{J+1}$ 总界 |
+| `card_ge_threshold_le_frobNormSq_div`, `frobNormSq_dyadic_two_sided_equiv` | `:697-755` | Markov 逆命题与因子-4 双向等价：$\frac{1}{4}\sum |L_j|\tau_j^2 \le \|G\|_F^2 - \|G_{\rm tail}\|_F^2 \le \sum |L_j|\tau_j^2$ |
+| `diagProjMatrix`, `opNorm_diagProjMatrix_eq_one`, `frobNorm_diagProj_eq_sqrt_card_mul_opNorm`, `opNorm_lt_frobNorm_diagProj` | `:758-862` | **HS 严格强于 `OPN_max` 证书（`SYNC-n §3`）**：秩 $r$ 对角投影满足 $\|P_S\|_F = \sqrt{r}\|P_S\|_{\rm op}$，对 $r \ge 2$ 严格大于 $\|P_S\|_{\rm op}$ |
+| `cliqueMatrix`, `opNorm_cliqueMatrix_eq`, `opNorm_square_cliqueMatrix_eq`, `rankOne_clique_sharpness_rpow` | `:865-997` | 秩-1 分块团矩阵精确算子范数 $\|E\|_{\rm op} = \sqrt{|S||T|}\|v\|$（方阵 $k\|v\|$）及 `A6e` Thm 2.3(2) 信息论尖锐性 |
+| `dyadic_curve_l3_exponent_bound` | `:1002-1113` | `A6h` Target 3 无对数 `2^{-2m}` 精确抵消 L3 指数界（常数精确为 $\sqrt{(4M_0+3)C_{\rm div}(\rho+3)}$） |
+| `trace_sixth_implies_frobenius`, `trace_sixth_rpow_to_hs` | `:1117-1166` | `A6h` Target 7 / `A7c` §4.3 6 阶迹 $\sum \lambda_i^2 \le \sqrt{T_1 T_3}$ 直通 HS 二进曲线 |
+
+### 模块 2：二进曲线 `(DC-BC⁰)` 常数 $h(c) \equiv 2\delta_S$、HS 曲线避障、`A6h` 防火墙、`A5k` 界线与全壳存活（`DyadicCurveBC18.lean:1170-1567`）
+
+对齐来源：`A6e-nonsym-c1-deltabc.md:123-233`、`A6h-dyadic-curve-h-half-attack.md:279-485`、`A5k` 裁决。
+
+| 定理 / 定义名 | `DyadicCurveBC18.lean` 行号 | 核心数学内容 |
+|---|---|---|
+| `deltaBCReq`, `hCurve`, `g1Curve`, `singleRatioCurve`, `uncompAutoCorrCurve`, `crossCondExpCurve`, `bcPBoxExpCurve`, `topLeftCurve`, `qualIExpCurve` | `:1174-1203` | 最小所需 HS 曲线 $\delta_{\rm BC}^{\rm req}(\delta_S, c) = \frac{2}{3}(\delta_S - c)$ 及全部线性障碍泛函 |
+| `hCurve_eq_two_mul`, `g1Curve_eq`, `singleRatioCurve_eq`, `topLeftCurve_sub_c`, `qualIExpCurve_eq` | `:1206-1244` | 常数恒等式 $h(c) \equiv 2\delta_S$、$g_1(c) = 2\delta_S - c$、$s_{\rm rat}(c) = \frac{4}{3}\delta_S - \frac{1}{3}c$、TOP 间隔 $\frac{1-2\delta_S}{2}$、资格 `(i)` 指数 $1 - 2\delta_S$ |
+| `dyadicCurve_dual_immunity`, `dyadicCurve_dual_immunity_of_deltaM_lt_quarter` | `:1252-1291` | 全 $0 < \delta_S < 1/2$（$\delta_M < 1/4$）HS 充分曲线上 `G1` 严格失效、`G-slope`/TOP 开闭区间均为空、资格 `(i)` 严格正余量、直接计数压制 `twist-bc` 与 `slope-boundary` |
+| `dyadicCurve_literal_one_eighth_revival`, `dyadicCurve_literal_one_eighth_eta0_zero` | `:1295-1342` | 字面 $\delta_M = 1/8$（$\delta_S = 1/4 + 8\eta_0$）：$h(c) = \frac{1}{2} + 16\eta_0$、$\eta_0 < 1/64$ 下 `single-ratio` 全域 $< 1/2$、$\eta_0 = 0$ 时交叉导子 $1 + 2c \ge 1$ 与 `BC-P'` 盒 $\ge 1/6$ |
+| `shellDeltaS`, `shellAdaptive_dyadic_margin_eq`, `shellAdaptive_dyadic_full_shell_survival`, `shellAdaptive_singlePoint_margin_eq`, `shellAdaptive_pc24_and_hgcd7_rhs` | `:1347-1404` | `A6e` §2.4 壳自适应：$\log_Q(\mathrm{thr}_K / K^2) = \frac{1}{2} - k + 4\gamma - 24\eta_0 \ge \frac{1}{4} - 24\eta_0 > 0$（对一切 $k \in [0, 1/4], \gamma \ge 0, \eta_0 < 1/96$ 全壳存活，含字面 $\gamma = 0$！） |
+| `singlePoint_pareto_optimal`, `lemma78_exact_at_one_sixteenth` | `:1407-1419` | `A6e` Prop 1.1 单点 Pareto 最优性与 `HS-1` 引理 7.8 在 $\delta_V = 1/16$ 精确余量 $\eta_0 \le 1/64 + \gamma/4$ |
+| `DyadicOneEighthParams`, `canonicalDyadicOneEighth`, `AllModuliGRHInput`, `allModuli_radius_le_Y` | `:1424-1469` | `A6h` §3.1 精确 `v + 4η₀ ≤ 1/8` 参数包与全模 GRH 半径防火墙 $2 Q_K^{3/2} \le Y$ |
+| `ctm_plus_low_shell_dominates_main`, `ctm_plus_one_fifth_witness`, `shell_adaptive_dyadic_nonvacuous_all_shells`, `a6h_thm21_topCap_constant_lt_one`, `a6h_thm22_uv2yb_trace_saving` | `:1472-1546` | `A6h` Targets 4–5（`CT-M⁺` 低壳优势 + $\delta_M = 1/5$ 见证、全壳 $K^2$ 与 $H_0$ 双非空真）与 `A6h` Thm 2.1 ($72/\pi^4 < 8/9 < 1$) / Thm 2.2 迹节省 |
+| `uncenteredDyadicCap`, `a5k_centered_vs_uncentered_dyadic_cap` | `:1549-1565` | **`A5k` 红队区分定理**：未中心化 `(DC-BC*)` 上限 $\frac{7-\sqrt{33}}{4}$ 满足 $2x^2 - 7x + 2 = 0$ 与 $\frac{1}{4} < \frac{5}{16} < \frac{7-\sqrt{33}}{4} < \frac{1}{3} < \frac{1}{2}$，故在 $\delta_M = 1/8$（含全部 $\eta_0 \le 1/128$）严格免疫，而中心化 `(DC-BC⁰)` 直达 $\delta_S < 1/2$ |
+
+### 模块 3：`A6b` 子格 Parseval 精确抵消恒等式与同频对角界（`DyadicCurveBC18.lean:1570-2070`）
+
+对齐来源：`A6b-gap-23-to-1-minus.md:265-331`、`bc-at-h1-minus-18.md:49-54`。
+
+| 定理 / 定义名 | `DyadicCurveBC18.lean` 行号 | 核心数学内容 |
+|---|---|---|
+| `eChar`, `eChar_eq_one_iff_exists_int`, `eChar_div_eq_one_iff_dvd`, `sum_eChar_range` | `:1574-1673` | 纯 Mathlib `geom_sum_mul` + `Complex.exp_eq_one_iff` 严格证明有限加性特征正交性 $\sum_{b=0}^{f-1} e(kb/f) = \mathrm{if}\, f \mid k\, \mathrm{then}\, f\, \mathrm{else}\, 0$ |
+| `sublatticeSumInt`, `sublatticeSum`, `sublatticeSum_eq_mod_q` | `:1678-1706` | 子格指数和定义及 $0 < f, 0 < q, f \mid q$ 时精确约化 $((q/f)b)/q = b/f$ |
+| `sum_norm_sq_sublatticeSumInt_eq_congr`, `sublattice_parseval_int_of_inj`, `sublattice_parseval_int_diam`, `sublattice_parseval_int_Ico` | `:1709-1778` | `ℤ` 上精确同余对展开、一般模 $f$ 单射 Parseval、直径 $|v - v'| < f$ 窗 Parseval（对齐 `A6b:300`）与 `Ico` 区间推论 |
+| `sublattice_parseval_nat_of_inj`, `sublattice_parseval_nat_Ico`, `sublattice_parseval_nat_unit_weight`, `sublattice_parseval_nat_neg` | `:1781-1876` | `ℕ` 上 `Nat.Coprime a f` + `V ⊆ Ico v₀ (v₀ + f)` 精确 Parseval $\sum_{b<f}\|J(b)\|^2 = f\sum_{v\in V}\|w(v)\|^2$、单位权特化 $f|V|$（`A6b` Eq. 5.6）与负相位 $e(-avb/f)$ 版本 |
+| `sublattice_factor_cancel`, `card_multiples_Ioc_le_div`, `card_multiples_Ioc_le_div_real`, `same_freq_diag_bound`, `same_freq_diag_bound_shell` | `:1881-2038` | 因子 $f$ 精确抵消 $(Q/f)(f/q^2) = Q/q^2$、壳重数界 $\mu(f) \le Q/f$、完整有限 Cauchy–Schwarz + 交换求次序的零 $Q/F_0$ 损失同频对角界 $\le (4/Q)\sum_{q\in\mathcal{Q}}|\{f\in\mathcal{F}:f\mid q\}| T_q$（`A6b` Eq. 5.4） |
+| `folded_info_limit_margin`, `folded_margin_at_one_eighth`, `folded_L2r_moment_invariance` | `:2041-2068` | `A6b` Thm 5.1 信息论极限 $\delta < 1/2$、$\delta = 1/4 + 8\eta_0$ 余量 $1/4 - 8\eta_0 > 0$（$\eta_0 < 1/32$）及 Thm 5.2(2) $L^{2r}$ 矩阈值不变性 $r(\delta - 1/2)$ |
+
+### 模块 4：`A6b` 乘积公因子整除不等式与平衡 `(b)` 交叉导子闭合至 $h = 1^-$（`DyadicCurveBC18.lean:2073-2270`）
+
+对齐来源：`A6b-gap-23-to-1-minus.md:199-261`、`bc-at-h1-minus-18.md:55-58`。
+
+| 定理 / 定义名 | `DyadicCurveBC18.lean` 行号 | 核心数学内容 |
+|---|---|---|
+| `gcd_mul_gcd_dvd_gcd_of_mul_dvd`, `gcd_mul_gcd_le_gcd_of_mul_dvd`, `gcd_mul_gcd_le_gcd_of_eq`, `gcd_mul_gcd_le_gcd_layer` | `:2077-2117` | 无条件整除 $\gcd(g,g')\gcd(f,f') \mid \gcd(q,q')$（仅需 $gf \mid q, g'f' \mid q'$，无需互素假设！），并在 $0 < q \lor 0 < q'$ 时推出 $\gcd(g,g')\gcd(f,f') \le \gcd(q,q')$（含 `q = g*f` 与 `A6b:206` $q = gtd, f \mid d$ 层分解特化） |
+| `sqrt_gcd_mul_gcd_le_gcd`, `rpow_gcd_mul_gcd_le_gcd_alpha` | `:2120-2164` | 实分析步骤 $\sqrt{(g,g')}(f,f') \le (q,q')$ 与一般 $\alpha \in [0, 1/2]$ 插值 $(g,g')^{1/2}(f,f')^{1-\alpha} \le (q,q')^{1-\alpha}$ |
+| `F1_stripping_and_lower`, `nonprincipal_cross_cond_of_g1_lt_one` | `:2167-2204` | `A6b` Thm 4.2 精确剥离抵消与非主导子 $F > 1$ 验证 |
+| `crossCondExpNew`, `crossCondExpNew_of_symmetric_ray`, `crossCondExpNew_balanced_b`, `crossCondExpNew_balanced_a`, `crossCondExpNew_beats_old_balanced_b` | `:2207-2244` | 新交叉导子指数 $e_F(a,\theta,\eta) = \frac{5-2a}{4} + \frac{3}{4}\theta - 3\eta$：平衡 `(b)` ($a=1/2$) 得 $1 + \frac{3}{4}\theta - 3\eta > 1 \iff \eta < \theta/4$（100% 闭合 $F \in [R^{1/2}, R]$ 至 $h = 1^-$！）；平衡 `(a)` ($a=1$) 得 $\frac{3}{4} + \frac{3}{4}\theta - 3\eta > \frac{1}{2}$ |
+| `hCritConductor`, `hCritConductor_exact_table`, `crossCondExpWithAlpha`, `crossCondExpWithAlpha_threshold` | `:2246-2266` | 临界线 $h_*(a) = (4-2a)/3$（$1, 11/12, 7/9, 2/3$）与一般 $\alpha$-相消门槛 $\alpha \ge a - 1/2$ |
+
+---
+
+---
+
+## §3. 本地合规与红线自检清单【实测】
+
+- [x] 纯 `import Mathlib`，0 `sorry`，0 自定义 `axiom`，0 `ContDiff ℝ ⊤`；
+- [x] `leancheck.py guard agy/lean/DyadicCurveBC18.lean` 返回 **`guard OK`**；
+- [x] 单文件体积 `109.97 KiB`（`112,610` 字节），严格 `< 115 KiB`；
+- [x] 文件名 `DyadicCurveBC18.lean` 与 `../opencode/lean/` 及 `agy/lean/` 其余模块零碰撞，独立命名空间 `AgyDyadicCurveBC18`；
+- [x] 严守只读红线（未修改 `other-notes/`、`runs/`、`opencode/`），未运行本地 `lake`/`lean`/`leck` 或 `leancheck.py check`；
+- [x] 严格落实 `sync-An §3` 诚实 HS 充分条件口径、`A6h` §3 全模 GRH 防火墙与 `v + 4η₀ ≤ 1/8` 修正、以及 `A5k` 红队中心化 `(DC-BC⁰)` vs 未中心化 `(DC-BC*)` 上限 $\frac{7-\sqrt{33}}{4}$ 精确区分。

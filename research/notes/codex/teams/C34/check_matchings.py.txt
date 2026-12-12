@@ -1,0 +1,56 @@
+"""Finite identities from PHYSICAL-MATCHINGS.md on composite rows."""
+from collections import Counter, defaultdict
+from itertools import permutations
+from math import gcd
+
+counts = Counter()
+for Q in range(231, 361):
+    labels = [p for p in (7, 11, 13, 17, 19) if Q % p]
+    rows = defaultdict(list)
+    for r in range(70, 101):
+        d = gcd(Q, r)
+        for E in range(-5, 6):
+            if not E or E % d:
+                continue
+            a0 = (E // d) * pow(Q // d, -1, r // d) % (r // d)
+            for a in range(a0, r, r // d):
+                if gcd(a, r) != 1:
+                    continue
+                x = (Q * a - E) // r
+                if gcd(x, Q) != 1:
+                    continue
+                assert E == Q * a - r * x and gcd(E, Q) == d and gcd(E, r) == d
+                for p in labels:
+                    if r % p:
+                        rows[(p * x) % Q].append((r, a, x, E, p))
+    directions = defaultdict(list)
+    for choices in rows.values():
+        for (r, a, x, E, p), (s, b, z, F, t) in permutations(choices, 2):
+            if r == s or t == p:
+                continue
+            assert (p * x - t * z) % Q == 0
+            n = (p * x - t * z) // Q
+            k = p * a * s - t * b * r - n * r * s
+            assert 0 < 2 * abs(k) < r * s
+            assert Q * k == p * s * E - t * r * F
+            assert gcd(k, r) == gcd(k, s) == gcd(r, s)
+            assert (k - p * a * s) % r == (k + t * b * r) % s == 0
+            counts['contacts'] += 1
+            counts['negative k'] += k < 0
+            counts['shared physical gcd'] += gcd(r, s) > 1
+            counts['shared auxiliary gcd'] += gcd(r, Q) > 1
+            if k % p == 0 or k % t == 0:
+                counts['deleted directions'] += 1
+                continue
+            directions[r, a, s].append((p, k))
+            d = gcd(r, s)
+            assert gcd(k // d, (r // d) * (s // d)) == 1
+            assert (s // d * p * a - k // d) % (r // d) == 0
+            assert (r // d * t * b + k // d) % (s // d) == 0
+            counts['primitive'] += 1
+    for (r, a, s), rays in directions.items():
+        for (p, k), (t, h) in permutations(rays, 2):
+            assert (p * h - t * k) % r == 0
+            assert (p * h == t * k) == ((p, k) == (t, h))
+            counts['determinant checks'] += 1
+print(dict(counts))

@@ -1,0 +1,81 @@
+"""Check actual opposite-sign representations in one sharp product cell."""
+
+from cmath import exp
+from collections import defaultdict
+from fractions import Fraction
+from math import gcd, log, tau
+
+
+def main():
+    Q, L = 256, 16
+    S = Q*L
+    mu = [1] * (2*Q)
+    for p in range(2, 2*Q):
+        if any(p % k == 0 for k in range(2, 1 + int(p**0.5))):
+            continue
+        for d in range(p, 2*Q, p):
+            mu[d] *= -1
+        for d in range(p*p, 2*Q, p*p):
+            mu[d] = 0
+    vertices = defaultdict(list)
+    for d in range(Q, 2*Q):
+        for l in range(L, 2*L):
+            if mu[d] and S <= d*l < 2*S:
+                vertices[d*l].append((d, l))
+    pairs, used = [], set()
+    for n, vertices_n in vertices.items():
+        for d, l in vertices_n:
+            if (d, l) in used:
+                continue
+            for v, h in vertices_n:
+                if v <= d or (v, h) in used or mu[v] != -mu[d]:
+                    continue
+                if (v-d)**32 * Q**7 > d**32:
+                    continue
+                assert n == v*h == d*l
+                pairs.append((n, d, l, v, h))
+                used.update(((d, l), (v, h)))
+                break
+    assert len(used) == 2*len(pairs) and pairs
+    raw, keep, net = defaultdict(complex), defaultdict(complex), defaultdict(complex)
+    t, tp = 1/4, -2/7
+    for n, vertices_n in vertices.items():
+        for d, l in vertices_n:
+            val = mu[d]*exp(-1j*(tp*log(d)+t*log(l)))
+            raw[n] += val
+            if (d, l) not in used:
+                keep[n] += val
+    max_pair = 0
+    for n, d, l, v, h in pairs:
+        # At equal twists the integer Mobius coefficient of n^(-it) is zero.
+        assert mu[d] + mu[v] == 0
+        first = mu[d]*exp(-1j*(tp*log(d)+t*log(l)))
+        pair = first*(1-exp(1j*(t-tp)*log(v/d)))
+        assert abs(pair) <= abs(t-tp)*log(v/d) + 1e-14
+        net[n] += pair
+        max_pair = max(max_pair, abs(pair))
+    err = max(abs(raw[n]-keep.get(n, 0)-net.get(n, 0)) for n in raw)
+    assert err < 1e-12
+
+    def value(c, x):
+        return sum(v*exp(1j*tau*((n*x.numerator % x.denominator)/x.denominator))
+                   for n, v in c.items())
+
+    count = 0
+    for q in (18, 23, 27, 32):
+        gamma = Fraction(-1, 3*q*64)
+        for a in range(1, q):
+            if gcd(a, q) != 1:
+                continue
+            x = Fraction(a, q) + gamma
+            err = max(err, abs(value(raw, x)-value(keep, x)-value(net, x)))
+            count += 1
+    assert err < 1e-9
+    print(f"opposite-sign disjoint pairs={len(pairs)}, original terms="
+          f"{sum(map(len, vertices.values()))}, exact equal-twist cancellations={len(pairs)}")
+    print(f"max unequal-twist pair modulus={max_pair:.6g}, "
+          f"actual samples={count}, max reconstruction error={err:.3g}")
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,164 @@
+"""Exact algebra checks for AF long thinning and multiplicative colors, not bounds."""
+
+from collections import defaultdict
+from fractions import Fraction
+from itertools import product
+from math import gcd
+
+
+FIELD, PERIOD, L = 241, 40, 5
+GEN = next(g for g in range(2, FIELD) if
+           all(pow(g, (FIELD-1)//p, FIELD) != 1 for p in (2, 3, 5)))
+ROOT = pow(GEN, (FIELD-1)//PERIOD, FIELD)
+COLOR_ROOT = pow(GEN, (FIELD-1)//L, FIELD)
+W = {2: 1, 3: 2, 4: 1, 5: 3}
+X, Y = 15, 28  # 3/8 and 7/10 in units of 1/40.
+
+
+def squarefree_factors(n):
+    factors = []
+    for p in range(2, n+1):
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return None
+            factors.append(p)
+    return factors
+
+
+FACT = {n: f for n in range(6, 12) if (f := squarefree_factors(n)) is not None}
+MU = {n: (-1)**len(f) for n, f in FACT.items()}
+
+
+def phase(t):
+    return pow(ROOT, t % PERIOD, FIELD)
+
+
+def raw(left, right, sign=1):
+    return sum(w * sum(MU[n]*phase(sign*m*n*X) for n in left)
+               * sum(MU[n]*phase(-sign*m*n*Y) for n in right)
+               for m, w in W.items()) % FIELD
+
+
+def terms(sign):
+    return {(n, m): MU[n]*MU[m]*sum(w*phase(sign*i*(n*X-m*Y))
+                                      for i, w in W.items()) % FIELD
+            for n, m in product(MU, repeat=2)}
+
+
+def ratios(entries):
+    grouped = defaultdict(int)
+    for (n, m), val in entries.items():
+        grouped[Fraction(n, m)] += val
+    return {r: v % FIELD for r, v in grouped.items()}
+
+
+def thinning_check():
+    masks = [tuple(n for n, bit in zip(MU, bits) if bit)
+             for bits in product((0, 1), repeat=len(MU))]
+    g = raw(MU, MU)
+    diag = {n: raw([n], [n]) for n in MU}
+    mean = lambda z, count: z*pow(count, -1, FIELD) % FIELD
+    one = sum(4*raw(s, s) for s in masks)
+    correction = sum(2*sum(diag[n] for n in s) for s in masks)
+    two = sum(4*raw(s, t) for s, t in product(masks, repeat=2))
+    assert sum(diag.values()) % FIELD != 0
+    assert mean(one, len(masks)) == (g+sum(diag.values())) % FIELD
+    assert mean(one-correction, len(masks)) == mean(two, len(masks)**2) == g
+    return len(masks), g, sum(diag.values()) % FIELD
+
+
+def color_check():
+    orig, star = terms(1), terms(-1)
+    c, cstar = ratios(orig), ratios(star)
+    assert sum(c.values()) % FIELD == raw(MU, MU)
+    assert sum(cstar.values()) % FIELD == raw(MU, MU, -1)
+    energy = sum(val*cstar[r] for r, val in c.items()) % FIELD
+    pp, pm = defaultdict(int), defaultdict(int)
+    for r, s in product(c, repeat=2):
+        pp[r*s] += c[r]*c[s]
+        pm[r*s] += cstar[r]*cstar[s]
+    fourth = sum(val*pm[r] for r, val in pp.items()) % FIELD
+
+    primes = sorted({p for f in FACT.values() for p in f})
+    rep = {Fraction(n, m): (n, m) for n, m in orig}
+    total_2, total_4, count = 0, 0, 0
+    for assignment in product(range(L), repeat=len(primes)):
+        labels = dict(zip(primes, assignment))
+        colors = {n: sum(labels[p] for p in fs) % L for n, fs in FACT.items()}
+        cr = {r: (colors[n]-colors[m]) % L for r, (n, m) in rep.items()}
+        assert all(cr[Fraction(n, m)] == (colors[n]-colors[m]) % L for n, m in orig)
+        t = sum(c[r]*pow(COLOR_ROOT, cr[r], FIELD) for r in c) % FIELD
+        ts = sum(cstar[r]*pow(COLOR_ROOT, -cr[r], FIELD) for r in c) % FIELD
+        total_2 += t*ts
+        total_4 += (t*ts)**2
+        count += 1
+
+        if assignment == tuple(i % L for i in range(len(primes))):
+            modes = []
+            for j in range(L):
+                plus = sum(c[r]*pow(COLOR_ROOT, j*cr[r], FIELD) for r in c)
+                minus = sum(cstar[r]*pow(COLOR_ROOT, -j*cr[r], FIELD) for r in c)
+                modes.append(plus*minus % FIELD)
+            by_color = [0]*L
+            for (a, b), (d, e) in product(orig, repeat=2):
+                h = (colors[a]+colors[e]-colors[b]-colors[d]) % L
+                if h:
+                    assert a*e != b*d
+                by_color[h] += orig[a, b]*star[d, e]
+            assert by_color[1] % FIELD != by_color[-1] % FIELD  # Orientation is visible.
+            for h, val in enumerate(by_color):
+                assert L*val % FIELD == sum(modes[j]*pow(COLOR_ROOT, -j*h, FIELD)
+                                            for j in range(L)) % FIELD
+    assert gcd(count, FIELD) == 1
+    assert total_2 % FIELD == count*energy % FIELD
+    assert total_4 % FIELD == count*fourth % FIELD
+    return count, energy, fourth
+
+
+def defect_check():
+    allowed_big, allowed_small = {5, 7, 11}, {2}
+    pairs = list(product(MU, repeat=2))
+    orig, star = terms(1), terms(-1)
+
+    def stripped(n):
+        for p in allowed_big | allowed_small:
+            while n % p == 0:
+                n //= p
+        return n
+
+    def fiber(r):
+        return Fraction(stripped(r.numerator), stripped(r.denominator))
+
+    def block(entries, slots):
+        fs = defaultdict(int)
+        for r, val in ratios(entries).items():
+            n_large = sum((r.numerator*r.denominator) % p == 0 for p in allowed_big)
+            if n_large in slots:
+                fs[fiber(r)] += val
+        return fs
+
+    f, fstar = block(orig, {0, 1, 2}), block(star, {0, 1, 2})
+    pieces = [block(orig, {s}) for s in (0, 1, 2)]
+    assert all(pieces) and len(f) > 1
+    assert all(val == sum(part.get(key, 0) for part in pieces) for key, val in f.items())
+    direct = 0
+    for (a, b), (d, e) in product(pairs, repeat=2):
+        defect = Fraction(a*e, b*d)
+        if stripped(defect.numerator) == stripped(defect.denominator) == 1:
+            direct += orig[a, b]*star[d, e]
+    assert sum(val*fstar[key] for key, val in f.items()) % FIELD == direct % FIELD
+    goal = Fraction(351, 64)
+    assert goal-max(5, 6-Fraction(7, 8), 6+2*(Fraction(19, 32)-Fraction(7, 8))) == Fraction(3, 64)
+    assert goal-(6-Fraction(5, 8)) == Fraction(7, 64)
+    density, colors = Fraction(1, 8), Fraction(7, 32)
+    assert goal-(5+2*density+colors) == Fraction(1, 64)
+    assert 2-4*density-colors == Fraction(41, 32)
+    assert goal-4*density-colors == Fraction(305, 64)
+    return len(f), direct % FIELD
+
+
+if __name__ == '__main__':
+    print('Masks, true Gram, nonzero repeat-index bias:', *thinning_check())
+    print('Prime-label assignments, ratio energy, fourth moment:', *color_check())
+    print('Outside-ratio fibers, full signed defect statistic:', *defect_check())

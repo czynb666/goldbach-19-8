@@ -1,0 +1,91 @@
+"""Finite checks of imprimitive Gauss folding and two-parameter CRT counts."""
+
+from cmath import exp
+from collections import defaultdict
+from itertools import product
+from math import gcd, isqrt, lcm, tau
+
+
+def divisors(n):
+    return [d for d in range(1, n + 1) if n % d == 0]
+
+
+def mobius(n):
+    sign = 1
+    for p in range(2, isqrt(n) + 1):
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            sign = -sign
+    return -sign if n > 1 else sign
+
+
+def character(f, n):
+    if gcd(f, n) > 1:
+        return 0
+    if f == 1:
+        return 1
+    if f == 4:
+        return 1 if n % 4 == 1 else -1
+    return 1 if pow(n, (f - 1) // 2, f) == 1 else -1
+
+
+def phase(n, r):
+    return exp(1j * tau * ((n % r) / r))
+
+
+def check_gauss():
+    count, error = 0, 0.0
+    for f in (1, 3, 4, 5):
+        primitive = sum(character(f, v) * phase(v, f) for v in range(f))
+        for r in range(f, 65, f):
+            units = [v for v in range(r) if gcd(v, r) == 1]
+            for n in range(2 * r + 1):
+                raw = sum(character(f, v) * phase(n * v, r) for v in units)
+                folded = 0j
+                for h in divisors(r):
+                    if gcd(h, f) > 1:
+                        continue
+                    g = r // (h * f)
+                    if n % g == 0:
+                        folded += mobius(h) * character(f, h) * g * primitive * character(f, n // g)
+                error = max(error, abs(raw - folded))
+                count += 1
+    assert error < 1e-10
+    print(f'{count} principal/imprimitive/primitive Gauss identities; max error {error:.2e}')
+
+
+def primes(a, b):
+    return [n for n in range(a, b + 1) if n > 1 and all(n % d for d in range(2, isqrt(n) + 1))]
+
+
+def check_crt(R, C, Z):
+    source_pairs = list(product(primes(C, 2 * C), primes(Z, 2 * Z)))
+    counts, repeated, fallback = 0, 0, 0
+    for q, p in product(range(R // 2 + 1, R + 1), repeat=2):
+        D = lcm(q, p)
+        bins = defaultdict(list)
+        for c, s in source_pairs:
+            if q % c == 0 or p % c == 0:
+                fallback += 1
+                continue
+            a, b = c * pow(s, -1, q) % q, c * pow(s, -1, p) % p
+            assert gcd(a, q) == gcd(b, p) == 1 and (a - b) % gcd(q, p) == 0
+            bins[a, b].append((c, s))
+        for labels in bins.values():
+            assert len(labels) <= 1 + 8 * C * Z // D
+            for i, (c1, s1) in enumerate(labels):
+                for c2, s2 in labels[:i]:
+                    determinant = c1 * s2 - c2 * s1
+                    assert determinant != 0 and determinant % D == 0
+                    repeated += 1
+            counts += len(labels)
+    print(f'R={R}, C={C}, Z={Z}: {counts} valid source-edge tuples, '
+          f'{fallback} fallback tuples, {repeated} repeated-label determinants')
+
+
+if __name__ == '__main__':
+    check_gauss()
+    check_crt(24, 5, 71)
+    check_crt(40, 11, 127)

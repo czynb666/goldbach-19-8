@@ -1,0 +1,133 @@
+"""Sanity checks for (265), (269)-(272) on actual composite fractions."""
+from fractions import Fraction as F
+from math import gcd,lcm
+from cmath import exp,pi
+from collections import Counter
+from random import Random
+from itertools import combinations
+rng=Random(32272)
+ct=Counter()
+
+def unit(q):
+    x=rng.randrange(1,q)
+    while gcd(x,q)!=1:x=x%q+1
+    return x
+
+def close(t,q):
+    return t-q*((t+q//2)//q)
+
+def cross(v,w):
+    i,j,k=v
+    a,b,c=w
+    return j*c-k*b,k*a-i*c,i*b-j*a
+
+def rank(pts):
+    if not pts:return 0,None
+    v=pts[0]
+    n=next((cross(v,w) for w in pts[1:] if any(cross(v,w))),None)
+    if n is None:return 1,None
+    if any(sum(a*b for a,b in zip(n,w)) for w in pts):return 3,None
+    return 2,tuple(t//gcd(*n) for t in n)
+
+def sample():
+    q0=rng.choice([126,164,196,225,248,256])
+    q=rng.choice([128,135,154,185,202,220,255])
+    M=lcm(q0,256*q)
+    alpha=unit(q0)*(M//q0)
+    x=unit(q)*(M//q)+rng.choice([-1,1])*(M//(256*q))
+    return M,alpha,x
+
+def count():
+    for _ in range(700):
+        M,alpha,x=sample()
+        d=rng.choice([2,3,4,6,8])
+        R=112//d
+        N=599
+        raw=[]
+        for i in range(1,R+1):
+            for j in range(-R,R+1):
+                if not j:continue
+                y=d*(-i*alpha+j*x)
+                if abs(close(y,M))*N<=M:raw.append((i,j,(y+M//2)//M))
+        for c in range(1,d+1):
+            if d%c:continue
+            g=d//c
+            points=[(i,j,z//c) for i,j,z in raw if z%c==0]
+            assert all(abs(g*(-i*alpha+j*x)-M*z)*N*c<=M for i,j,z in points)
+            ct['unrestricted']+=len(raw)
+            ct['retained']+=len(points)
+            r,n=rank(points)
+            ct['primal_rank'+str(r)]+=1
+            if r==2:
+                m=abs(n[-1])
+                assert m and m*len(points)<20*R**2
+                for y in [alpha,x]:
+                    assert abs(close(m*g*y,M))*N*c*len(points)<20*R*M
+            if r==1:
+                i,j,z=points[0]
+                g0=gcd(i,j,z)
+                assert max(abs(i),abs(j))*len(points)<=R*g0
+                assert abs(g*(-i*alpha+j*x)-M*z)*N*c*len(points)<=M*g0
+
+def dual():
+    worst=F()
+    for _ in range(4500):
+        M,alpha,x=sample()
+        u=rng.randint(1,32)
+        b=rng.randint(1,19)
+        P=rng.randint(20,1150)
+        H=rng.randint(1,5)
+        T=int((12*P*u*b*H**2)**.5)+1
+        assert 6*P*u*b*H**2<T**2 and 2*H*max(u,b)<T
+        pts=[]
+        for p in range(1,P+1):
+            y,z=close(u*p*alpha,M),close(b*p*x,M)
+            if abs(y)*T>M*u*H or abs(z)*T>M*b*H:continue
+            h=((u*p*alpha-y)//M)%u
+            l=(-((b*p*x-z)//M))%b
+            assert [h]==[a for a in range(u) if abs(close(u*p*alpha-a*M,u*M))*T<=M*u*H]
+            assert [l]==[a for a in range(b) if abs(close(b*p*x+a*M,b*M))*T<=M*b*H]
+            pts.append((p,y,z))
+        r,n=rank(pts)
+        ct["dual_rank"+str(r)]+=1
+        ct["dual_hits"]+=len(pts)
+        if r==3:raise AssertionError
+        if not pts:continue
+        if len(pts)>1:ct["dual_multiple"]+=1
+        ratio=min(max(F(p-q,P),F(abs(y-y2)*T,M*u*H),F(abs(z-z2)*T,M*b*H))
+                  for (q,y2,z2),(p,y,z) in combinations([(0,0,0)]+pts,2))
+        worst=max(worst,len(pts)*ratio**2)
+        assert worst<24
+    print("packing ratio squared",float(worst))
+
+count()
+dual()
+print(ct)
+
+
+def parseval_and_powers():
+    error=0.
+    for _ in range(90):
+        u,b=rng.randint(1,16),rng.randint(1,12)
+        z=[[rng.choice([1+0j,-1j,0,1j,-1+0j]) for j in range(b)] for i in range(u)]
+        a=[[sum(z[i][j]*exp(-2j*pi*(i*h/u+j*l/b)) for i in range(u) for j in range(b))/(u*b)
+                       for l in range(b)] for h in range(u)]
+        error=max(error,abs(sum(abs(v)**2 for row in a for v in row)-sum(abs(v)**2 for row in z for v in row)/(u*b)))
+        assert error<1e-12
+    gap=F(10)
+    for i in range(1025):
+        r=F(173,256)+F(25*i,768*1024)
+        E=5*r-F(865,256)
+        V=3*r-1
+        K=1-r
+        gap=min(gap,V-E-F(11,12))
+        assert 2*K+F(3,8)>=F(11,12) and K+F(3,8)>=F(2,3)
+        for _ in range(15):
+            u,d,j,t=(F(rng.randrange(0,2048),2048) for _ in range(4))
+            h=min(0,2*j-2*t)+min(u-3*j/2,2*d+4*t)
+            assert h<=min(u-3*j/2,d+u/2+5*j/4)<=F(8,11)*u+F(6,11)*d
+        for u,b in [(F(11,12),0),(F(22,57),F(22,57)),(0,F(2,3))]:
+            assert u+b<=F(11,12) and u*F(8,11)+b<=F(2,3)
+    print("parseval",error,"gap",gap,"interpolation cases",15*1025)
+    assert gap==F(35,768)
+parseval_and_powers()

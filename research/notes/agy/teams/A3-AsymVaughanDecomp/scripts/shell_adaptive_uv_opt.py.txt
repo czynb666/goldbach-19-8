@@ -1,0 +1,416 @@
+"""
+Exact rational verification and polytope optimization for A3b-ShellAdaptiveUV.
+Computes exact thresholds, 2D (x=2) areas, 3D residual polytope volumes,
+branch dominance checks (B1..B6), Lemma 7.8 exponents, and explicit witnesses
+for static vs shell-adaptive vs reverse-tuned vs super-critical pure-5.3(a) (U_K, V_K).
+"""
+
+from fractions import Fraction
+import math
+
+def F(x):
+    if isinstance(x, Fraction):
+        return x
+    if isinstance(x, int):
+        return Fraction(x, 1)
+    if isinstance(x, str):
+        return Fraction(x)
+    return Fraction(x).limit_denominator(10**9)
+
+def l_phys(x, k, eta0):
+    """Exact B2-chi (physical Type I sup x min(Parseval, B12-1')) threshold for ell."""
+    kp = max(F(0), k - 4 * eta0)
+    if x >= 2 - k:
+        return Fraction(3, 2) * x - Fraction(19, 8) - kp / 2
+    elif x >= 2 - 2 * k + 4 * eta0:
+        return x - Fraction(11, 8) - k + 2 * eta0
+    else:
+        return Fraction(3, 2) * x - Fraction(19, 8)
+
+def l_wpti(x, k, eta0):
+    """WP-TI (B1) threshold theta_k(x) + 2*eta0."""
+    return x - Fraction(11, 8) - k / 2 + 2 * eta0
+
+def l_interval_I_sharp(x, k, eta0):
+    """MAXLS0 interval criterion (I) using sharp shell-dependent delta_S(k) = (1/4-k+8eta0)/(1-k)."""
+    r = 1 - k
+    g = max(F(0), r - x / 2)
+    return x / 2 - Fraction(3, 8) + k / 2 + 2 * eta0 - g / 2
+
+def l_sup_S_sharp(x, k, eta0):
+    """MAXLS0 sup criterion (S) w-branch using sharp delta_S(k)."""
+    r = 1 - k
+    g = max(F(0), r - x / 2)
+    return x / 2 - Fraction(3, 8) + 2 * eta0 - g / 2
+
+def x_B3(k, eta0):
+    """Exact B3 (three-atom physical sup x min(Parseval, B12-1')) x-coverage threshold."""
+    # Solve (3/2)x + min(x, 1-k + max(x-1, 1-k) + 4*eta0) < 19/4
+    # Branch 1 (Parseval): (5/2)x < 19/4 => x < 19/10
+    # Branch 2a (x <= 2-k, GRH): (3/2)x + 2 - 2k + 4eta0 < 19/4 => x < 11/6 + 4k/3 - 8eta0/3
+    # Branch 2b (x >= 2-k, GRH): (5/2)x - k + 4eta0 < 19/4 => x < 19/10 + 2k/5 - 8eta0/5
+    k1 = Fraction(1, 20) + 2 * eta0
+    k2 = Fraction(1, 14) + Fraction(8, 7) * eta0
+    if k <= k1:
+        return Fraction(19, 10)
+    elif k <= k2:
+        return Fraction(11, 6) + Fraction(4, 3) * k - Fraction(8, 3) * eta0
+    else:
+        return Fraction(19, 10) + Fraction(2, 5) * k - Fraction(8, 5) * eta0
+
+def x_B4(k, eta0):
+    """Exact B4 (short-product Fourier) x-coverage threshold."""
+    # x + 3(1-k) + 2(x - 2 + k)_+ + 8eta0 < 19/4
+    # If x <= 2-k: x < 7/4 + 3k - 8eta0
+    # If x >= 2-k: 3x - 1 - k + 8eta0 < 19/4 => x < 23/12 + k/3 - 8eta0/3
+    # Crossover at 7/4 + 3k - 8eta0 = 2 - k => 4k = 1/4 + 8eta0 => k = 1/16 + 2eta0
+    if k <= Fraction(1, 16) + 2 * eta0:
+        return Fraction(7, 4) + 3 * k - 8 * eta0
+    else:
+        return Fraction(23, 12) + k / 3 - Fraction(8, 3) * eta0
+
+def x_floor(k, eta0):
+    return max(Fraction(19, 12), x_B3(k, eta0), x_B4(k, eta0))
+
+def u_K_max(k, eta, eta0):
+    return Fraction(11, 8) + max(F(0), k - 4 * eta0) / 2 - eta
+
+def area_polygon_2d_box_cut(m_max, l_max, sum_min, sum_max=None):
+    """
+    Exact area of {(m, l) : 0 <= m <= m_max, 0 <= l <= l_max, sum_min <= m + l <= sum_max}.
+    """
+    if m_max <= 0 or l_max <= 0:
+        return F(0)
+    def area_le(S):
+        """Area of [0, m_max] x [0, l_max] with m + l <= S."""
+        if S <= 0:
+            return F(0)
+        if S >= m_max + l_max:
+            return m_max * l_max
+        # Inclusion-exclusion for triangle m+l <= S minus corners m > m_max, l > l_max
+        a = S * S / 2
+        if S > m_max:
+            a -= (S - m_max) ** 2 / 2
+        if S > l_max:
+            a -= (S - l_max) ** 2 / 2
+        return a
+    tot = m_max * l_max
+    hi = tot if sum_max is None else area_le(sum_max)
+    lo = area_le(sum_min)
+    return max(F(0), hi - lo)
+
+def integrate_3d_volume(x0, x1, k, u_K, v_K, eta0, mode="all"):
+    """
+    Exact 3D volume in (sigma, m, ell) (equivalently dx dm dl since Jacobian = 1!)
+    of {(x, m, ell): x in [x0, x1], 0 <= m <= v_K, 0 <= ell <= l_phys(x, k, eta0),
+        x - u_K <= m + ell <= x, plus optional 5.3(a)/5.3(b) split}.
+    Because l_phys(x,k) is piecewise linear in x, area(x) is piecewise quadratic in x,
+    so Simpson's rule on each smooth subinterval is 100% EXACT in rational arithmetic!
+    """
+    if x1 <= x0:
+        return F(0)
+    # Collect all possible breakpoint x-values where piecewise linear bounds change
+    pts = {x0, x1}
+    # Breakpoints of l_phys(x, k, eta0)
+    pts.add(2 - k)
+    pts.add(2 - 2 * k + 4 * eta0)
+    # Breakpoints where l_phys(x) = 0, or sum_min / sum_max cross 0, v_K, l_max, v_K+l_max
+    # Also where 5.3(a)/(b) boundary sigma = 1+k (i.e. m+l = x - 1 - k) crosses corners
+    # Generate dense candidate linear intersection points on each segment of l_phys
+    kp = max(F(0), k - 4 * eta0)
+    # l_phys = a*x + b on each piece:
+    pieces = [
+        (F(0), 2 - 2 * k + 4 * eta0, Fraction(3, 2), -Fraction(19, 8)),
+        (2 - 2 * k + 4 * eta0, 2 - k, F(1), -Fraction(11, 8) - k + 2 * eta0),
+        (2 - k, F(2), Fraction(3, 2), -Fraction(19, 8) - kp / 2),
+    ]
+    for lo_p, hi_p, a, b in pieces:
+        # Critical linear combinations of l_max(x) = a*x+b, v_K, s1 = x - u_K, s2 = x - 1 - k, s3 = x
+        # We need roots of: l_max = 0, s = 0, s = v_K, s = l_max, s = v_K + l_max
+        for s_a, s_b in [(F(1), -u_K), (F(1), -(1 + k)), (F(1), F(0))]:
+            for rhs_a, rhs_b in [(F(0), F(0)), (F(0), v_K), (a, b), (a, b + v_K)]:
+                if s_a != rhs_a:
+                    xr = (rhs_b - s_b) / (s_a - rhs_a)
+                    if x0 < xr < x1:
+                        pts.add(xr)
+        if a != 0:
+            xr = -b / a
+            if x0 < xr < x1:
+                pts.add(xr)
+
+    sorted_pts = sorted(p for p in pts if x0 <= p <= x1)
+
+    def slice_area(x):
+        lmax = l_phys(x, k, eta0)
+        if lmax <= 0:
+            return F(0)
+        s_lo = max(F(0), x - u_K)
+        s_hi = x
+        if mode == "53a":
+            # sigma >= 1+k <=> m + l <= x - (1+k)
+            s_hi = min(s_hi, x - (1 + k))
+        elif mode == "53b":
+            # sigma < 1+k <=> m + l > x - (1+k)
+            s_lo = max(s_lo, x - (1 + k))
+        if s_hi <= s_lo:
+            return F(0)
+        return area_polygon_2d_box_cut(v_K, lmax, s_lo, s_hi)
+
+    vol = F(0)
+    for i in range(len(sorted_pts) - 1):
+        p, q = sorted_pts[i], sorted_pts[i + 1]
+        mid = (p + q) / 2
+        # Exact Simpson for degree <= 2 polynomial on [p, q]
+        vol += (q - p) * (slice_area(p) + 4 * slice_area(mid) + slice_area(q)) / 6
+    return vol
+
+def check_branch_dominance():
+    """Verify B2 dominates B1, (I), (S) over grid of (k, x) with x in [19/12, 2]."""
+    eta0 = Fraction(1, 500) # 0.002
+    max_diff_b1 = F(-10)
+    max_diff_I = F(-10)
+    max_diff_S = F(-10)
+    for ki in range(0, 26):
+        k = Fraction(ki, 100)
+        for xi in range(158, 201):
+            x = Fraction(xi, 100)
+            lp = l_phys(x, k, eta0)
+            lb1 = l_wpti(x, k, eta0)
+            lI = l_interval_I_sharp(x, k, eta0)
+            lS = l_sup_S_sharp(x, k, eta0)
+            # Smaller threshold => larger covered region! Check lp <= lb1, lp <= lI, lp <= lS
+            max_diff_b1 = max(max_diff_b1, lp - lb1)
+            max_diff_I = max(max_diff_I, lp - lI)
+            max_diff_S = max(max_diff_S, lp - lS)
+    print("=== BRANCH DOMINANCE CHECK (eta0 = 0.002, k in [0, 0.25], x in [1.58, 2.00]) ===")
+    print(f"max(l_phys - l_WPTI)     = {float(max_diff_b1):.6f} (exact {max_diff_b1})  [<=0 means B2 >= B1]")
+    print(f"max(l_phys - l_I_sharp)  = {float(max_diff_I):.6f} (exact {max_diff_I})  [<=0 means B2 >= (I)]")
+    print(f"max(l_phys - l_S_sharp)  = {float(max_diff_S):.6f} (exact {max_diff_S})  [<=0 means B2 >= (S)]")
+    # Also check eta0 = 0
+    max_b1_0 = max(l_phys(Fraction(xi, 100), Fraction(ki, 100), F(0)) - l_wpti(Fraction(xi, 100), Fraction(ki, 100), F(0))
+                   for ki in range(26) for xi in range(158, 201))
+    max_I_0 = max(l_phys(Fraction(xi, 100), Fraction(ki, 100), F(0)) - l_interval_I_sharp(Fraction(xi, 100), Fraction(ki, 100), F(0))
+                  for ki in range(26) for xi in range(158, 201))
+    max_S_0 = max(l_phys(Fraction(xi, 100), Fraction(ki, 100), F(0)) - l_sup_S_sharp(Fraction(xi, 100), Fraction(ki, 100), F(0))
+                  for ki in range(26) for xi in range(158, 201))
+    print(f"At eta0=0: max(lp-lB1)={max_b1_0}, max(lp-lI)={max_I_0}, max(lp-lS)={max_S_0}\n")
+
+def print_shell_table(eta, eta0, label):
+    print(f"==========================================================================")
+    print(f"TABLE: {label} (eta={eta}, eta0={eta0})")
+    print(f"==========================================================================")
+    ks = [F(0), Fraction(1, 50), Fraction(1, 20), Fraction(1, 16), Fraction(1, 14),
+          Fraction(1, 10), Fraction(1, 8), Fraction(3, 20), Fraction(1, 5),
+          Fraction(6, 25), Fraction(1, 4)]
+    u_stat = Fraction(11, 8) - eta
+    v_stat = Fraction(5, 8) + eta
+
+    header = (f"{'k':>6} | {'u_K':>7} {'v_K':>7} | {'x_flr':>7} {'win':>3} | "
+              f"{'sig_st':>7} {'sig_ad':>7} | "
+              f"{'A2_tot':>7} {'A2b_st':>7} {'A2b_ad':>7} {'red_b':>6} | "
+              f"{'V3_st':>9} {'V3_ad':>9} {'V3b_st':>9} {'V3b_ad':>9}")
+    print(header)
+    print("-" * len(header))
+
+    for k in ks:
+        u_ad = u_K_max(k, eta, eta0)
+        v_ad = 2 - u_ad
+        xb3 = x_B3(k, eta0)
+        xb4 = x_B4(k, eta0)
+        xf = x_floor(k, eta0)
+        win = "B3" if xb3 >= xb4 else "B4"
+
+        l2 = l_phys(F(2), k, eta0)
+        sig_min_st = 2 - v_stat - l2
+        sig_min_ad = 2 - v_ad - l2
+
+        # 2D areas at x=2
+        A2_tot_st = area_polygon_2d_box_cut(v_stat, l2, 2 - u_stat, F(2))
+        A2_tot_ad = area_polygon_2d_box_cut(v_ad, l2, 2 - u_ad, F(2))
+        A2b_st = area_polygon_2d_box_cut(v_stat, l2, max(2 - u_stat, 1 - k), F(2))
+        A2b_ad = area_polygon_2d_box_cut(v_ad, l2, max(2 - u_ad, 1 - k), F(2))
+        red_b = (1 - float(A2b_ad) / float(A2b_st)) * 100 if A2b_st > 0 else 0.0
+
+        # 3D volumes for x in [xf, 2]
+        V3_st = integrate_3d_volume(xf, F(2), k, u_stat, v_stat, eta0, "all")
+        V3_ad = integrate_3d_volume(xf, F(2), k, u_ad, v_ad, eta0, "all")
+        V3b_st = integrate_3d_volume(xf, F(2), k, u_stat, v_stat, eta0, "53b")
+        V3b_ad = integrate_3d_volume(xf, F(2), k, u_ad, v_ad, eta0, "53b")
+
+        print(f"{float(k):6.4f} | {float(u_ad):7.4f} {float(v_ad):7.4f} | {float(xf):7.4f} {win:>3} | "
+              f"{float(sig_min_st):7.4f} {float(sig_min_ad):7.4f} | "
+              f"{float(A2_tot_ad):7.5f} {float(A2b_st):7.5f} {float(A2b_ad):7.5f} {red_b:5.1f}% | "
+              f"{float(V3_st):9.6f} {float(V3_ad):9.6f} {float(V3b_st):9.6f} {float(V3b_ad):9.6f}")
+    print()
+
+def check_exact_formulas_limit():
+    """Print exact rational values at eta=0, eta0=0 for key shells k=0, 1/8, 1/4."""
+    print("=== EXACT RATIONAL VALUES AT (eta=0, eta0=0) ===")
+    for k in [F(0), Fraction(1, 16), Fraction(1, 14), Fraction(1, 8), Fraction(1, 5), Fraction(1, 4)]:
+        u_ad = u_K_max(k, F(0), F(0))
+        v_ad = 2 - u_ad
+        u_st = Fraction(11, 8)
+        v_st = Fraction(5, 8)
+        xf = x_floor(k, F(0))
+        l2 = l_phys(F(2), k, F(0))
+        A2_ad = area_polygon_2d_box_cut(v_ad, l2, 2 - u_ad, F(2))
+        A2b_st = area_polygon_2d_box_cut(v_st, l2, max(2 - u_st, 1 - k), F(2))
+        A2b_ad = area_polygon_2d_box_cut(v_ad, l2, max(2 - u_ad, 1 - k), F(2))
+        A2a_st = A2_ad - A2b_st
+        A2a_ad = A2_ad - A2b_ad
+        V3_st = integrate_3d_volume(xf, F(2), k, u_st, v_st, F(0), "all")
+        V3_ad = integrate_3d_volume(xf, F(2), k, u_ad, v_ad, F(0), "all")
+        V3b_st = integrate_3d_volume(xf, F(2), k, u_st, v_st, F(0), "53b")
+        V3b_ad = integrate_3d_volume(xf, F(2), k, u_ad, v_ad, F(0), "53b")
+        print(f"k={str(k):>4}: u_K={str(u_ad):>5}, v_K={str(v_ad):>5}, x_flr={str(xf):>6}, "
+              f"A2={str(A2_ad):>7}, A2b_st={str(A2b_st):>7}, A2b_ad={str(A2b_ad):>7}, "
+              f"A2a_st={str(A2a_st):>7}, A2a_ad={str(A2a_ad):>7}")
+        print(f"       V3_st={V3_st} ({float(V3_st):.7f}), V3_ad={V3_ad} ({float(V3_ad):.7f}), "
+              f"V3b_st={V3b_st} ({float(V3b_st):.7f}), V3b_ad={V3b_ad} ({float(V3b_ad):.7f})")
+    print()
+
+def check_pure_53a_regime():
+    """Verify super-critical pure-5.3(a) choice u_K = 13/8 + k/2 + 2eta0 + eta."""
+    print("=== SUPER-CRITICAL PURE-5.3(a) REGIME VERIFICATION (eta=0.005, eta0=0.002) ===")
+    eta = Fraction(1, 200)
+    eta0 = Fraction(1, 500)
+    for k in [F(0), Fraction(1, 8), Fraction(1, 5), Fraction(6, 25), Fraction(1, 4)]:
+        u_p = Fraction(13, 8) + k / 2 + 2 * eta0 + eta
+        v_p = 2 - u_p
+        xf = x_floor(k, eta0)
+        V3_all = integrate_3d_volume(xf, F(2), k, u_p, v_p, eta0, "all")
+        V3_53b = integrate_3d_volume(xf, F(2), k, u_p, v_p, eta0, "53b")
+        l2 = l_phys(F(2), k, eta0)
+        sig_min = 2 - v_p - l2
+        a_min_T3 = xf - u_p
+        print(f"k={float(k):.3f}: u_p={float(u_p):.4f}, v_p={float(v_p):.4f}, sig_min={float(sig_min):.4f} vs 1+k={float(1+k):.4f}, "
+              f"A_min={float(a_min_T3):.4f}, V3_all={float(V3_all):.7f}, V3_53b={V3_53b}")
+    print()
+
+def check_witnesses():
+    """Verify explicit residual witnesses at k=0, 1/8, 0.24, 1/4 against all 6 known branches."""
+    print("=== EXPLICIT WITNESS AUDIT (eta=0.005, eta0=0.002) ===")
+    eta = Fraction(1, 200)
+    eta0 = Fraction(1, 500)
+    witnesses = [
+        ("W0: k=0 strict 5.3(b)", F(0), Fraction(19, 20), Fraction(21, 40), Fraction(21, 40)),
+        ("W1: k=0 balanced boundary", F(0), F(1), Fraction(1, 2), Fraction(1, 2)),
+        ("W2: k=0 T* 5.3(a)", F(0), Fraction(13, 10), Fraction(3, 5), Fraction(1, 10)),
+        ("W3: k=1/8 adaptive 5.3(b)", Fraction(1, 8), Fraction(1, 1), Fraction(1, 2), Fraction(1, 2)),
+        ("W4: k=1/8 adaptive 5.3(a)", Fraction(1, 8), Fraction(11, 8), Fraction(2, 5), Fraction(9, 40)),
+        ("W5: k=0.24 near-top 5.3(b)", Fraction(6, 25), Fraction(11, 10), Fraction(9, 20), Fraction(9, 20)),
+        ("W6: k=0.24 near-top 5.3(a)", Fraction(6, 25), Fraction(7, 5), Fraction(2, 5), Fraction(1, 5)),
+        ("W7: k=1/4 top-shell 5.3(b)", Fraction(1, 4), Fraction(11, 10), Fraction(9, 20), Fraction(9, 20)),
+        ("W8: k=1/4 top-shell 5.3(a)", Fraction(1, 4), Fraction(7, 5), Fraction(2, 5), Fraction(1, 5)),
+    ]
+    for name, k, sig, m, ell in witnesses:
+        x = sig + m + ell
+        r = 1 - k
+        u_ad = u_K_max(k, eta, eta0)
+        v_ad = 2 - u_ad
+        in_T3 = (0 <= sig <= u_ad) and (0 <= m <= v_ad) and (x <= 2)
+        grp = "5.3(a)" if sig >= 1 + k else "5.3(b)"
+        # Compute exponents of B1..B5
+        L2 = min(x, r + max(x - 1, r) + 4 * eta0)
+        # B1 (WP-TI)
+        E_B1 = 2 * (x - ell) + (2 - k + 4 * eta0)
+        # B2 (B2-chi)
+        E_B2 = 2 * max(x - ell, F(1), x - r) + L2
+        # B3 (B3-chi)
+        E_B3 = Fraction(3, 2) * x + L2
+        # B4 (short-product Fourier)
+        E_B4 = x + 3 * r + 2 * max(F(0), x - 2 + k) + 8 * eta0
+        # B5 (5a)
+        E_B5 = 3 * x
+        # B6 (F, S, I) against budget B = x + (2 - delta_S(k))r + 4eta0 + (r - x/2)_+
+        B_bud = x + Fraction(7, 4) - k - 4 * eta0 + max(F(0), r - x / 2)
+        E_F = x + max(x, 2 * r)
+        E_S = r + 2 * min(max(x - ell, F(1), x - r), max(Fraction(3, 4) * x, x - sig / 2))
+        E_I = 2 * max(x - ell, r) + min(k, ell) + r # Wait: check (I) vs B_bud: (I) has lhs = 2max(x-l,r)+min(k,l), rhs = B_bud - r
+        rhs_I = B_bud - r
+        lhs_I = 2 * max(x - ell, r) + min(k, ell)
+
+        print(f"{name} ({grp}): (sig,m,l)=({float(sig):.3f},{float(m):.3f},{float(ell):.3f}), x={float(x):.3f}, in_T3={in_T3}")
+        print(f"   B1={float(E_B1):.4f} B2={float(E_B2):.4f} B3={float(E_B3):.4f} B4={float(E_B4):.4f} B5={float(E_B5):.4f} [target < 4.7500]")
+        print(f"   (F)={float(E_F):.4f} (S)={float(E_S):.4f} [vs B={float(B_bud):.4f}]; (I)={float(lhs_I):.4f} [vs B-r={float(rhs_I):.4f}]")
+        all_fail = (E_B1 >= Fraction(19,4) and E_B2 >= Fraction(19,4) and E_B3 >= Fraction(19,4) and
+                    E_B4 >= Fraction(19,4) and E_B5 >= Fraction(19,4) and E_F >= B_bud and E_S >= B_bud and lhs_I >= rhs_I)
+        print(f"   => ALL 6 BRANCHES FAIL? {all_fail}\n")
+
+def check_reverse_tuning():
+    """Compare u_K across [1+k, u_K_max] at k=0, 1/8, 1/4 (eta=0, eta0=0)."""
+    print("=== REVERSE TUNING COMPARISON AT k=1/4 (eta=0, eta0=0, x=2 slice) ===")
+    k = Fraction(1, 4)
+    l2 = l_phys(F(2), k, F(0)) # 1/2
+    for u_val in [Fraction(5, 4), Fraction(11, 8), Fraction(23, 16), Fraction(3, 2)]:
+        v_val = 2 - u_val
+        sig_min = 2 - v_val - l2
+        A_min_b = max(F(0), u_val - (1 + k))
+        N2_margin = (1 - k) - v_val
+        A2_tot = area_polygon_2d_box_cut(v_val, l2, 2 - u_val, F(2))
+        A2_b = area_polygon_2d_box_cut(v_val, l2, max(2 - u_val, 1 - k), F(2))
+        A2_a = A2_tot - A2_b
+        E78_bb = Fraction(9, 2) + (v_val - Fraction(1, 2)) # 1 + k + 2 + (1-k) + v = 4 + v
+        E78_ex = 1 + k + 2 + (v_val + l2) # 3 + k + v + l2
+        print(f"u={str(u_val):>5} ({float(u_val):.4f}), v={str(v_val):>5}: sig_min={str(sig_min):>4}, "
+              f"A_min_b={str(A_min_b):>4}, N2_mrg={str(N2_margin):>4}, "
+              f"A2_b={str(A2_b):>6} ({float(A2_b):.5f}), A2_a={str(A2_a):>6} ({float(A2_a):.5f}), "
+              f"E78_bb={str(E78_bb):>5}, E78_ex={str(E78_ex):>5}")
+    print()
+
+def check_4d_hypervolume_and_subcritical():
+    """Integrate 3D volumes over k in [0, 1/4] (composite Simpson, exact on smooth pieces) and test sub-critical T4."""
+    print("=== 4D (k, sigma, m, ell) INTEGRATED RESIDUAL HYPERVOLUME over k in [0, 1/4] ===")
+    for label, eta, eta0 in [("eta=0, eta0=0", F(0), F(0)),
+                             ("eta=0.005, eta0=0.002", Fraction(1, 200), Fraction(1, 500)),
+                             ("eta=0.015, eta0=0.005", Fraction(3, 200), Fraction(1, 200))]:
+        # Fine uniform Simpson grid in k (N=100 subintervals on [0, 1/4], exact piecewise breakpoints checked)
+        N = 100
+        h = Fraction(1, 4 * N)
+        u_st = Fraction(11, 8) - eta
+        v_st = Fraction(5, 8) + eta
+        tot_st = F(0); tot_ad = F(0); b_st = F(0); b_ad = F(0)
+        for i in range(N + 1):
+            k = i * h
+            w = 1 if (i == 0 or i == N) else (4 if i % 2 == 1 else 2)
+            xf = x_floor(k, eta0)
+            u_ad = u_K_max(k, eta, eta0)
+            v_ad = 2 - u_ad
+            tot_st += w * integrate_3d_volume(xf, F(2), k, u_st, v_st, eta0, "all")
+            tot_ad += w * integrate_3d_volume(xf, F(2), k, u_ad, v_ad, eta0, "all")
+            b_st += w * integrate_3d_volume(xf, F(2), k, u_st, v_st, eta0, "53b")
+            b_ad += w * integrate_3d_volume(xf, F(2), k, u_ad, v_ad, eta0, "53b")
+        tot_st *= h / 3; tot_ad *= h / 3; b_st *= h / 3; b_ad *= h / 3
+        red = (1 - float(b_ad) / float(b_st)) * 100
+        print(f"{label:24s}: V4_tot_st={float(tot_st):.7f}, V4_tot_ad={float(tot_ad):.7f} | "
+              f"V4_53b_st={float(b_st):.7f}, V4_53b_ad={float(b_ad):.7f} (5.3(b) reduction: -{red:.2f}%)")
+    print()
+
+    print("=== SUB-CRITICAL U_K * V_K < Y (T4 BOUNDARY WITNESS AUDIT) ===")
+    eta = Fraction(1, 200)
+    eta0 = Fraction(1, 500)
+    for k in [F(0), Fraction(1, 8), Fraction(6, 25)]:
+        u_ad = u_K_max(k, eta, eta0)
+        ell0 = Fraction(1, 20)
+        sig = u_ad - ell0
+        m = 2 - u_ad
+        x = F(2)
+        r = 1 - k
+        L2 = min(x, r + max(x - 1, r) + 4 * eta0)
+        E_B2 = 2 * max(x - ell0, F(1), x - r) + L2
+        E_B3 = Fraction(3, 2) * x + L2
+        E_B4 = x + 3 * r + 2 * max(F(0), x - 2 + k) + 8 * eta0
+        print(f"k={float(k):.2f}, u_K={float(u_ad):.4f}: T4 boundary point (sig={float(sig):.4f}, m={float(m):.4f}, ell=0.05) => "
+              f"B2={float(E_B2):.4f}, B3={float(E_B3):.4f}, B4={float(E_B4):.4f} [all > 4.75]")
+    print()
+
+if __name__ == "__main__":
+    check_branch_dominance()
+    check_exact_formulas_limit()
+    print_shell_table(F(0), F(0), "Asymptotic limit")
+    print_shell_table(Fraction(1, 200), Fraction(1, 500), "Fine positive params")
+    print_shell_table(Fraction(3, 200), Fraction(1, 200), "Standard positive params")
+    check_reverse_tuning()
+    check_pure_53a_regime()
+    check_4d_hypervolume_and_subcritical()
+    check_witnesses()

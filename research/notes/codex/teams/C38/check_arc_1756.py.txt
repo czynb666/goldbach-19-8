@@ -1,0 +1,207 @@
+"""Finite regressions for ARC-ENERGY and ARC-DYADIC. Run with python3 -B."""
+from fractions import Fraction
+from math import gcd, log, isqrt, sqrt, pi, ceil, cos
+from cmath import exp
+from collections import Counter
+
+def e(x):
+    return exp(2j*pi*x)
+
+def primes(n):
+    mask = [False,False]+[True]*(n-1)
+    for p in range(2,isqrt(n)+1):
+        if mask[p]:
+            for k in range(p*p,n+1,p):
+                mask[k]=False
+    return [p for p in range(n+1) if mask[p]]
+
+def mu(q):
+    z=1
+    for p in primes(q):
+        if q%p==0:
+            if q%(p*p)==0:
+                return 0
+            z=-z
+    return z
+
+def conv(u,v):
+    a=[0]*(len(u)+len(v)-1)
+    for j,x in enumerate(u):
+        if x:
+            for k,y in enumerate(v):
+                a[j+k]+=x*y
+    return a
+
+def poly(a,x):
+    z=e(x)
+    r=0
+    for t in reversed(a):
+        r=z*r+t
+    return r
+
+def check_energies():
+    cnt=Counter()
+    err=0.
+    for X in [1,2,3,4,5,7,8,12,15,16,17,23,24,25,26,29,36,40,48,55,60,64]:
+        Y=4*X
+        Q=isqrt(Y)
+        R=2*Y
+        PS=primes(Y-1)
+        a=[0.]*Y
+        b=[0]+[min(1,2*(1-n/Y)) for n in range(1,Y)]
+        v=[0.]*Y
+        for p in PS:
+            n=p
+            while n<Y:
+                v[n]=log(p)*b[n]
+                n*=p
+            if p>Q:
+                a[p]=v[p]
+        assert sum(x-y for x,y in zip(v,a))<=Q*log(Y)
+        A,D,H=conv(a,a),conv(a,b),conv(b,b)
+        E=sum(x*x for x in A)
+        C=sum(x*x for x in H)
+        B=sum(x*y for x,y in zip(D,H))
+        B2=sum(a[p]*sum(b[k]*H[p+k] for k in range(1,Y)) for p in PS)
+        assert abs(B-B2)<1e-11*max(1.,B)
+        G=Fraction()
+        centers=[]
+        for q in range(1,Q+1):
+            U=[r for r in range(q) if gcd(q,r)==1]
+            alpha=Fraction(mu(q),len(U))
+            G+=len(U)*alpha**4
+            for p in PS:
+                if p<=Q:
+                    continue
+                ram=sum(l*mu(q//l) for l in range(1,q+1) if gcd(p,q)%l==0)
+                assert alpha**3 * ram == len(U)*alpha**4
+                cnt['prime-modulus identities']+=1
+            centers.extend((q,r,float(alpha),Fraction(r,q)) for r in U)
+        coords=[Fraction(j,R) for j in range(R)]
+        def val(x):
+            return ((x+Fraction(1,2))%1)-Fraction(1,2)
+        # arcCoordinate is (-1/2,1/2], including positive antipodes.
+        def center(x):
+            return min((q*abs(s),s,q,r) for q,r,_,c in centers for s in [-val(c-x)])
+        C4=B4=E4=0.
+        difference=0.
+        for x in coords:
+            s=poly(v,float(x))
+            p=poly(a,float(x))
+            E4+=abs(p)**4
+            choices=[]
+            for q,r,alpha,c in centers:
+                signed=-val(c-x)
+                f=alpha*poly(b,float(signed))
+                C4+=abs(f)**4
+                B4+=(p*f.conjugate()).real*abs(f)**2
+                choices.append((q*abs(signed),signed,q,r,f))
+            i=min(choices)
+            assert i[:4]==center(x)
+            assert sum(1/float(k[0])**2 for k in choices if k!=i)<=32*Q**2
+            cnt['packing grids']+=1
+            cnt['grid ties']+=sum(k[0]==i[0] for k in choices)-1
+            m=i[4]
+            d=p-m
+            z=2*abs(d*m)**2+(abs(d)**2+2*(d*m.conjugate()).real)**2
+            v0=abs(p)**4-4*(p*m.conjugate()).real*abs(m)**2+3*abs(m)**4
+            diff=abs(z-v0)/max(1.,abs(m)**4,abs(p)**4)
+            err=max(err,diff)
+            assert abs(d)**4<=3*z+1e-6
+            difference+=z
+        for actual,expected in [(C4/R,float(G)*C),(B4/R,float(G)*B),(E4/R,E)]:
+            err=max(err,abs(actual-expected)/max(1.,expected))
+        assert abs(E-float(G)*(4*B-3*C)-difference/R)<=640*Y**2*(1+log(Y))**4
+        cnt['integer scales']+=1
+    assert err<2e-11
+    print('ENERGY',dict(cnt),'max normalized discrepancy %.3g'%err)
+
+def rho(x):
+    return min(1,max(0,Fraction(7,2)-4*x))
+
+def chi(x):
+    return rho(x)-rho(2*x)
+
+def psi(x):
+    if x<.5: return 1
+    if x>=1: return 0
+    return .5+.5*cos(pi*(2*x-1))
+
+def taper(x):
+    return (1+e(x/2))*(1-e((x-.25)/2))
+
+def check_dyadic():
+    cnt=Counter()
+    emax=0.
+    for k in range(4,15):
+        Z=2**k
+        R=1
+        while (R+1)**5<=Z**2:
+            R+=1
+        assert R**5<=Z**2<(R+1)**5
+        def cd(j,q):
+            r=q*(4*j+1)%(4*Z)
+            return min(r,4*Z-r)
+        good=[]
+        for j in range(Z):
+            costs=[cd(j,q) for q in range(1,R+1)]
+            good.append(min(costs)>4*R)
+            cnt['selector boundary pairs']+=costs.count(4*R)
+            cnt['tested q,j pairs']+=R
+        old=set()
+        for j in range(Z):
+            assert ((4*j+1)+2+4*(Z-1-j)+1)%(4*Z)==0
+            if good[j] and good[Z-1-j] and good[(j+1)%Z]:
+                cnt['good triples']+=1
+                continue
+            cnt['complement']+=1
+            h=min(range(1,R+1),key=lambda q: cd(j,q))
+            b=(h*(4*j+1)+2*Z)//(4*Z)
+            g=gcd(h,b)
+            q=h//g
+            c=(b//g)%q
+            assert cd(j,q)<=8*R and gcd(c,q)==1
+            old.add((q,c,j))
+        assert len(old)<=R*(5*R)
+        if Z>1024:
+            continue
+        primes0=[p for p in primes(Z) if p>Z//4]
+        w=[log(Z) if n in primes0 else 0. for n in range(Z)]
+        f=[w[n]*taper(n/Z) for n in range(Z)]
+        pts=[(j+.25)/Z for j in range(Z)]
+        P=[poly(w,x) for x in pts]
+        F=[poly(f,x) for x in pts]
+        const=e(-.125)
+        for j,v in enumerate(F):
+            expv=P[j]+(1-const)*P[Z-1-j].conjugate()-const*P[(j+1)%Z]
+            emax=max(emax,abs(expv-v)/max(1,sum(w)))
+        fourth=sum(abs(t)**4 for t in P)/Z
+        coeff=conv(w,w)
+        cont=sum(t*t for t in coeff)
+        emax=max(emax,abs(fourth-cont)/max(cont,1))
+        cnt['prime grids']+=1
+        for Y in [68,124,128,216,256,412]:
+            if Z**3<=Y**2 or Z>=4*Y:
+                continue
+            h=[0j]*Z
+            target=[0.]*Z
+            for n in range(1,Z):
+                x=Fraction(n,Z)
+                if chi(x):
+                    assert 5/16<=x<=7/8
+                    assert abs(taper(float(x)))>=1/32
+                    h[n]=float(chi(x))*psi(n/Y)*log(n)/log(Z)/taper(float(x))
+                    if n in primes0:
+                        target[n]=log(n)*float(chi(x))*psi(n/Y)
+            for y in [0,1/Z,1/3,1/2,.9991]:
+                sample=sum(a*poly(h,y-x) for a,x in zip(F,pts))/Z
+                emax=max(emax,abs(sample-poly(target,y))/max(1.,sum(w)))
+                cnt['transfer samples']+=1
+    for n in range(1,5001):
+        assert sum(chi(Fraction(n,2**k)) for k in range(1,16))==1
+    assert emax<2e-11
+    print('DYADIC',dict(cnt),'partition checks 5000','max normalized discrepancy %.3g'%emax)
+
+if __name__=='__main__':
+    check_energies()
+    check_dyadic()

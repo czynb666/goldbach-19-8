@@ -1,0 +1,127 @@
+"""Certified one-cell integrals of sharp Mobius cross blocks, standard library only."""
+
+from fractions import Fraction as F
+from functools import lru_cache
+from math import gcd
+
+
+Q, L, S, P = 81, 9, 729, 27
+C, OUT = 10**15, 10**11
+PI = 3141592653589793
+
+
+def check_pi():
+    def atan(d):
+        s = sum(F((-1)**i, (2*i+1)*d**(2*i+1)) for i in range(16))
+        return s, s + F(1, 33*d**33)
+
+    lo, hi = atan(5)
+    a, b = atan(239)
+    assert PI < C*(16*lo-4*b) < C*(16*hi-4*a) < PI+1
+
+
+def mu(n):
+    p, sign = 2, 1
+    while p*p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            sign = -sign
+        p += 1
+    return -sign if n > 1 else sign
+
+
+@lru_cache(maxsize=8192)
+def exp_scaled(r):
+    r = (r + F(1, 2)) % 1 - F(1, 2)
+    x = (2*PI*r).__floor__()
+    u, v, re, im = C, 0, C, 0
+    for j in range(1, 33):
+        u, v = -v*x//(j*C), u*x//(j*C)
+        re, im = re+u, im+v
+    # Complex error < 1e-9 after division by C (Taylor proof in the note).
+    return re, im
+
+
+def dot(x, y):
+    return x[0]*y[0]+x[1]*y[1]
+
+
+def check(q, n, h):
+    units = [a for a in range(1, q) if gcd(a, q) == 1]
+    phi = len(units)
+    assert 2*q*(q+P) < S and P**4 == Q**3
+    pieces, breaks = [], {F(1), F(2)}
+    for m in (n, n+h):
+        items = []
+        for d in range(Q, 2*Q):
+            if gcd(d, q) != 1 or not mu(d) or gcd(m, q) != 1:
+                continue
+            a = -m*pow(d, -1, q) % q
+            lo = max(F(1), F(S, d)*(F(m, q)-F(1, L)))
+            hi = min(F(2), F(S, d)*(F(m, q)+F(1, L)))
+            if lo < hi:
+                items.append((d, mu(d), a, lo, hi))
+                breaks.update((lo, hi))
+        pieces.append(items)
+
+    sums = [[0, 0], [0, 0]]
+    edges = sorted(breaks)
+    for lo, hi in zip(edges, edges[1:]):
+        mid, width = (lo+hi)/2, hi-lo
+        active = [[(d, s, a) for d, s, a, u, v in seq if u < mid < v]
+                  for seq in pieces]
+        for d, _, a in active[0]:
+            for e, _, a1 in active[1]:
+                b = e-d
+                assert ((n*b-h*d) % q == 0) == (a == a1)
+                if a == a1:
+                    assert (a*b+h) % q == 0 and gcd(b, q) == gcd(h, q)
+        sizes = [{a: L*sum(b == a for _, _, b in seq) for a in units} for seq in active]
+        mass = sum(sizes[0][a]*sizes[1][a] for a in units)
+        masses = mass, mass+F(sum(sizes[0].values())*sum(sizes[1].values()), phi)
+
+        def value(z):
+            blocks = []
+            for m, seq in zip((n, n+h), active):
+                by_a = {a: [0, 0] for a in units}
+                for d, sign, a in seq:
+                    assert (a*d+m) % q == 0
+                    x = F(d, S)*z-F(m, q)
+                    for ell in range(L, 2*L):
+                        re, im = exp_scaled(ell*x)
+                        by_a[a][0] += sign*re
+                        by_a[a][1] += sign*im
+                blocks.append(by_a)
+            b, c = blocks
+            raw = sum(dot(b[a], c[a]) for a in units)
+            bs, cs = (list(map(sum, zip(*v.values()))) for v in blocks)
+            centered = raw-F(dot(bs, cs), phi)
+            assert centered*phi**2 == sum(dot([phi*x-y for x, y in zip(b[a], bs)],
+                                               [phi*x-y for x, y in zip(c[a], cs)])
+                                           for a in units)
+            return F(raw, C*C), centered/(C*C)
+
+        vals = [value(z) for z in (lo, mid, hi)] if masses[1] else [(0, 0)]*3
+        for i, bound in enumerate(masses):
+            est = width*(vals[0][i]+4*vals[1][i]+vals[2][i])/6
+            err = bound*(3*width/10**9 + width**5*19**4/2880)
+            sums[i][0] += ((est-err)*OUT/S).__floor__()
+            sums[i][1] += ((est+err)*OUT/S).__ceil__()
+    return len(edges)-1, sums
+
+
+def interval(pair):
+    a, b = pair
+    return f'[{a*1000//OUT}/1000, {-(-b*1000//OUT)}/1000]'
+
+
+if __name__ == '__main__':
+    check_pi()
+    for q, n, h, sign in ((7, 1, 1, 1), (7, 2, 1, 1), (8, 1, 1, 0),
+                          (8, 1, 2, 1), (9, 2, 2, -1)):
+        cells, (raw, centered) = check(q, n, h)
+        for lo, hi in (raw, centered):
+            assert lo <= hi and (lo > 0 if sign > 0 else hi < 0 if sign < 0 else lo == hi == 0)
+        print(q, n, h, cells, interval(raw), interval(centered), sep=' | ')

@@ -1,0 +1,567 @@
+# A2f-AuditT2T3AndLeanSpec Wave 2 攻关报告：`A2a` 敌对红队反审、$\mathcal{T}_3$ 无条件闭合与独立强化、及 `Agy/T2T3Unconditional.lean` 纯数学形式化规格
+
+- **输出文件**：`agy/teams/A2-TraceMomentSpectral/A2f-audit-t2t3-and-leanspec.md`
+- **只读依据**：
+  - `teams/A2-TraceMomentSpectral/A2a-two-cycle-backtrack.md:1-364`
+  - `teams/A2-TraceMomentSpectral/A2b-three-four-cycle.md:1-320`（Wave 2 同步交叉核验）
+  - `other-notes/farey-hm-large-values.md:1-49`
+  - `background/sync-Al.md:1-55`
+  - `../opencode/ideas/tstar-18-analysis.md:1-98`、`../opencode/teams/M4-TStar/TSG3-trace-check.md:1-89`、`../opencode/ideas/physical-18-improvements.md:1-207`
+
+---
+
+## §0. 执行摘要（三大模块核心裁决与突破）
+
+1. **模块 1（`A2a-TwoCycleBacktrack` 独立敌对红队反审，`【严】`）**：
+   - **总体结论**：`A2a` 主架构（三维对称凸体免 Minkowski 第二定理格点计数 + $R^{-2}$-Farey 堆积 + 二维行列式 $\mathrm{lcm}(q_1, q_2) > \frac{3}{2}R$ 算术刚性）**100% 稳固成立**，全部核心定理结论（定理 1、推论 1、定理 2、定理 3 及 §4 跨壳 8 项表）均**为真**。
+   - **红队捕获的 3 处真实漏洞与显式反例/即刻修复（含同步 `A5j` P0 附注补正）**：
+     1. **非整数子箱长度 $M' = M/J$ 尾部平凡界漏洞（`A2a:193, 296`）**：当 $J \ge 2$ 且 $J \nmid M$ 时（显式反例：$M = 3, R = 16, J = 2, M' = 1.5$，$I_1 = [3, 4.5)$ 含 $\{3, 4\}$ 共 $2 > 1.5$ 个整数），字面界 $|\mathcal{C}_j^{\alpha,\beta}| \le (M')^2$ 失效；严格修法为 $|I_\alpha \cap \mathbb{Z}| \le \lceil M' \rceil \le 2M' \implies |\mathcal{C}_j^{\alpha,\beta}| \le 4(M')^2$（仅改写隐常数，不改变定理 1 与定理 3 任何阶次）。
+     2. **定理 2 构形 D（`IS-2`）证明实质性错误（`A2a:252-254`）**：对单个非对角元 $H^+_{q_1 q_2}$（$q_1 \neq q_2$），展开为 $d$-和后每项为复数 $w_0(d/D)\Phi_{q_1}(d)\overline{\Phi_{q_2}(d)}$，**严禁仅保留 $N_0 \mid d$ 项**！且我们构造了显式反例对 $(q_1, q_2) = (q_1, q_1 + 1)$（$q_1 \mid (N_0 - 1)$），证明其满足 $N_0 \mid (m q_2 - m' q_1)$ 的碰撞数为**精确的 $0$**，击穿了 `:253` 的逐对一致下界断言。我们给出 **2 行严格修复**：利用全矩阵正二次型 $\sum_{q_1, q_2} H^+_{q_1 q_2} \ge \sum_{q_1, q_2} G^{|\alpha^\circ|}_{q_1 q_2} \gg Q^{7/2+2v}$ 扣去对角 $O(Q^3 L^C)$ 后对非对角做 Hölder，无损恢复 `(2.2)` $\mathcal{T}_2^{\mathrm{abs}}|_{\mathrm{IS\text{-}2}} \gg Q^{8+8v}$！
+     3. **§3.1 附注 `A2a:27, 285` P0 同步补正（`A5j` 捕获，本轮独立复核确认，已在 `A2a:27, 285-287` 修复）**：在全整数模（非仅素模）下的有符号 `IS-2` 中，合数配对 $(q_1, q_2) = (2r, 3r)$（$r \in (Q/4, Q/3]$，共 $\asymp Q/12$ 对）满足 $a_{2r} \equiv a_{3r} \pmod r$，沿 $m = 2t, m' = 3t$ 有 $m\theta_{2r} - m'\theta_{3r} \in \mathbb{Z}$ 且 $\alpha^\circ_{2t}\overline{\alpha^\circ_{3t}} = (-1)(-1) = +1$ 无抵消，故 $|H_{2r, 3r}| \sim \frac{1}{6} Q^2 \implies \mathcal{T}_2|_{\mathrm{IS\text{-}2}} \gg Q^9$（而非原附注所称的 $Q^{8+8\varepsilon}$，后者仅对素模成立）；主定理 1（$\mathcal{T}_2 \ll Q^9 + Q^{8+8v}$）及其 $Q^{8v} \ge Q^{1/2}$ 正幂余量完全不受影响。
+2. **模块 2（$\mathcal{T}_3$ 彻底无条件闭合、对 `A2b` 引理 1.1 的交叉审计与严格强化、$r \sim Q^{1/3}$ 宿主精确相图及 `2N₀` 独立核验，`【严】【实测】`）**：
+   - **独立会师 + 交叉审计 `A2b` 引理 1.1 / 1.2 / 定理 1.1（`A2b:64-116`）：`PASS + STRICT SHARPENING`**：
+     - 我们独立发现了与 `A2b` 完全相同的 10 行 $q_2$-消元机制（对 $\|u_1\theta_{q_1} - v_1\theta_{q_2}\|$ 乘 $q_2$ 模 1 同时消去 $a_{q_2}$ 与 $v_1$）及情形 2(ii) $c_1=c_2=0$ 的 $g = \gcd(q_1, q_2)$ 分层。
+     - **严格强化（消去 `A2b` `(1.3)` 中的全部算术函数 $\sigma(q_1)/q_1$ 与 $\tau(q_1)$！）**：先固定 $u_1$（$1 \le |u_1| \le S$）再取唯一 $g = \gcd(|u_1|, q_1)$，在 $b \neq 0$ 中 $g$ 精确抵消、在 $b = 0$ 中贡献 $\le g - 1 < S$，将 `A2b:68` 的 $4SB\frac{\sigma(q_1)}{q_1} + S\tau(q_1)$ **严格强化为无算术函数版本**：
+       $$|\mathcal{N}_{1,\mathrm{ii}}(q_1; \Delta, L)| \le 4 S B + 2 S^2 \le \frac{8\Delta R^2 M'}{L^2 D} + \frac{12 R (M')^2}{L^2 Q} + \frac{2(M')^2}{L^2},$$
+       使情形 1(ii) 单行能量降至 **$O(\log(2M)(R^2 DM + D^2 M^2))$**（主壳 **$Q^4 \log Q$**、$\mathcal{T}_3^{\mathrm{abs}}$ 情形 1(ii) 降至 **$Q^9 (\log Q)^2$**，**零 $\tau(q_1) = Q^{o(1)}$ 损失且常数对全区间 $v \in (0, 1/4)$ 一致**！），同时附送 $g$-分层对 `A2a` 定理 1 跨壳情形 2(ii)a 的余量升级（$1 - 2k \ge \frac{1}{2} \leadsto \min(1+2k, 2-3k) \ge 1$）。
+   - **无符号 $\mathcal{T}_3^{\mathrm{abs}}$ 的精确尖锐指数与 `farey-hm-large-values.md` 宿主 $r \asymp Q^{1/3}$ 裁决**：
+     - **裁决**：中分母宿主 $r a_q - b_q q = 1$（$r \asymp Q^{1/3}$）**绝不饱和 $Q^{29/3}$**（任何合法选择器均不可突破 $Q^{9+8v}$）；相反，用 3 行物理频率箱 Cauchy 证明对**任意** $1 \le r \le 200 Q$（$\varphi(r)/r \gg 1$，含 $r=1, Q^{1/3}, Q^{2/3}$ 及 `IS-2`），该宿主落入情形 2(ii) 并精确饱和无符号尖锐指数：
+       $$\sup_{\{\theta_q\}} \max_{q_1} E_2^+(q_1) = Q^{4 + 4v + o(1)}, \qquad \sup_{\{\theta_q\}} \mathcal{T}_3^{\mathrm{abs}} = Q^{9 + 8v + o(1)} \qquad \forall\, v \in (0, 1/4).$$
+     - 独立 Python 实测（`probe_t3.py`，`3.16s`，平滑非负 Fejér² 核，$Q=64, 128$，$v=1/15$）：1,232 组主壳 + 96 组 $k>0$ 壳引理校验 **0 违例**（最大实测/上界比 `0.2405`）；所有 $r \sim Q^{1/3}, Q^{2/3}$ 宿主均远低于 $Q^{13/3}/Q^{29/3}$ 并在有符号 $\Lambda^\circ$ 下下降 `0.31–0.44`。
+   - **有符号 $\alpha^\circ$ 相消与 `2N₀` 奇偶偏置独立会师**：情形 1(ii) $L_0$-线已无条件压至 $Q^9 (\log Q)^2$（无需 $\Lambda-1$ 二元关联，而对角线 $m=m'$ 给出有符号下界 $\sup \mathcal{T}_3 \gg Q^9(\log Q)^4$）；交叉核验确认 `A2b:247-260` 中 $r = 2^k \asymp Q^\gamma$ 在 $\gamma = 1/3$ 完全安全（$\|G^{\alpha,\circ}\|_{\mathrm{op}} \ll Q^{13/6-2v}(\log Q)^2 \ll \lambda_{\mathrm{tar}}$），仅于 $\gamma = 7/8$ 越线并于 $r = 2 P_1 \asymp 100Q$（`2N₀`）汇入单谐波中心化证伪（我们独立导出并于 $Q=4000, M=20, D=8\times 10^5$ 实测验证：`2N₀` 瑞利商比 `0.6047` vs 素数 $N_0$ `0.0231` 与 $W$-trick $\Lambda - 2\mathbf{1}_{\mathrm{odd}}$ `0.0491`）。
+3. **模块 3（面向 `A8-LeanFormalBridge` 的 `Agy/T2T3Unconditional.lean` 纯数学 Lean 4 规格，`【严】`）**：
+   - **可行性评估**：**强烈推荐直接合并形式化为 `Agy/T2T3Unconditional.lean`**！因 85% 基础部件（`torusDist`、子箱切分、`Finset`-only 近/远核壳拆解、引理 1–5）完全复用，引入本文无算术函数版 Farey 消元引理（`4SB + 2S^2`，零 `sigma`/`tau` 依赖）与初等调和界 $g$-分层引理仅增约 **+125 LOC**（总计 ~740 LOC，纯 Mathlib、零 GRH、零 `tsum`、零抽象 PID、零 Minkowski 第二定理，全部显式数值常数均经程序核对）。
+
+---
+
+## §1. 模块 1：对 `A2a-TwoCycleBacktrack` 定理 1、2、3 与 §4 的独立敌对红队逐行反审【严】
+
+### 1.1 审计总裁决表
+
+| 审定模块 | 源码位置 | 红队裁决 | 发现问题与修复评级 |
+|---|---|---|---|
+| 参数设定与 §1.1 子箱/核拆解 | `A2a:40-64` | **PASS**（附实参数推广注记） | `(1.1)` $J^6$、`(1.2)` $(4/3,4)$-Hölder（常数 $(\sum 2^{-4j/3})^3 \approx 4.557 < 8$）均精确；可无缝放宽至实数 $R, D, M, Q$。 |
+| **引理 1**（Farey $R^{-2}$-堆积） | `A2a:69-79` | **PASS** | 100% 严密：覆盖 $\ell' = \ell + \frac{4}{RQ} \ge 1$、共享 $\theta_q$ 重数 $\le 5$（实为 $\le 4$）及跨半圆间距。 |
+| **引理 2**（免 Minkowski 第二定理 4 情形计数） | `A2a:83-121` | **PASS** | 100% 严密：贪心极小等价性、$I \ge 2$ 基构造与精确 $\|\mathbf{b}_2\|_K=\lambda_2$、情形 3 不交堆积 $(11/4)^3$ 及半开区间嵌入 $|m-m_0|<M'$（含非整 $M'$）均无漏洞。 |
+| **引理 3**（情形 1 四次矩界） | `A2a:127-152` | **PASS**（1 处笔误） | 全部界与显式常数 $2401, 25000, 20000$ 精确；仅 `:143` 闭弧记号在 $v < 0$ 时左右端点倒置，应改写为 $\frac{\gamma+b}{v} + [-\frac{\varepsilon}{|v|}, \frac{\varepsilon}{|v|}]$。 |
+| **引理 4**（情形 2 通用天花板） | `A2a:158-184` | **PASS** | 100% 严密：$\mathcal{D}=0$（含 $u_0=0$ 或 $v_0=0$）、Cramer 消元符号、$k>0$ 无损 $q_i|\beta_{q_i}| \le 1/Q$、以及对一切实数 $R>0$ 严格成立 $\mathrm{lcm}(q_1,q_2) > \frac{3}{2}R$。 |
+| **引理 5 & 定理 1**（含推论 1） | `A2a:188-217` | **MINOR_FIX** | **真实小漏洞（`:193`）**：当 $M'=M/J$ 非整数时 $|\mathcal{C}_j^{\alpha,\beta}| \le (M')^2$ 字面不成立（如 $M=3,R=16,J=2,M'=1.5$）；修正为 $\lceil M'\rceil^2 \le 4(M')^2$，主定理 `(1.12)` 与推论 1 `(1.13)` 完全不变。 |
+| **定理 2 & §2**（尖锐指数与对抗构形） | `A2a:221-262` | **MINOR_FIX** | **实质性证明错误（`:252-254`）**：构形 D（`IS-2`）不可在单个非对角元 $H^+_{q_1 q_2}$ 内截断 $N_0 \mid d$（项为复数），且逐对一致下界在 $q_1 \mid (N_0-1), q_2=q_1+1$ 处有显式反例；已用“全矩阵正二次型 + 非对角 Hölder”2 行无损修复！另 `:242` 在 $v\in(\frac{3}{20},\frac{1}{4})$ 时应写 $\ll Q^{8+8v}$ 而非 $\ll Q^9$，且定理 2 应明示权非退化条件。 |
+| **§3.1 附注**（有符号 `IS-2` 压缩） | `A2a:27, 285-287` | **MINOR_FIX（已同步修复）** | **同步 `A5j` P0 附注补正（本轮独立复核确认）**：全整数模 `IS-2` 中合数对 $(2r, 3r)$（$r \in (Q/4, Q/3]$）于 $m=2t, m'=3t$ 有 $a_{2r}\equiv a_{3r}\pmod r$ 且 $(-1)(-1)=+1 \implies |H_{2r,3r}| \sim \frac{1}{6}Q^2 \implies \mathcal{T}_2|_{\mathrm{IS\text{-}2}} \gg Q^9$（$Q^{8+8\varepsilon}$ 仅对素模成立）；不影响主定理 1（$\mathcal{T}_2 \ll Q^9 + Q^{8+8v}$），且已在 `A2a:27, 285-287` 完成修补。 |
+| **定理 3**（单行能量 $E_2^+$ 与 $\mathcal{T}_3^{\mathrm{abs}}$） | `A2a:289-310` | **PASS**（附同款尾部注记） | $(2,2)$-Cauchy 与 $L_0$ 平衡在全部三区（$L_0 < 1$、$1 \le L_0 \le M$、$L_0 > M$）无条件成立；仅 `:298`（原 `:296`）尾部平凡界同 `:193` 须改 $4(M')^2$。 |
+| **§4 跨壳 8 项表与全家族对照** | `A2a:314-348` | **PASS** | 全部 8 行 $\log_Q$ 指数、余量公式、$\min(8v+k, 1-2k) \ge 1/2$、`M1` 斜率端及 `UV=2Y` 开盒余量逐项复核 100% 精确。 |
+
+---
+
+### 1.2 逐项高危点深度红队核查细目
+
+#### (1) 引理 1（`A2a:69-79`）——裁决：**PASS**
+- **合法性与去重**：对 $q \neq q' \in \mathcal{Q}_R = \mathbb{Z} \cap (R/2, R]$，由 $(a_q, q) = (a_{q'}, q') = 1$，若 $\frac{a_q}{q} \equiv \frac{a_{q'}}{q'} \pmod 1$ 则 $q \mid a_q q' \implies q \mid q'$ 且对称地 $q' \mid q$，迫使 $q = q'$，矛盾。故所有既约分数 $a_q/q \bmod 1$ 两两互异，且 $\|a_q/q - a_{q'}/q'\| \ge \frac{1}{q q'} \ge \frac{1}{R^2}$。
+- **多个 $q$ 共享完全相同 $\theta_q$**：取闭弧 $I = \{\theta_0\}$（$\ell = 0$）。对每个 $q \in S$，因 $q > R/2$（严格不等！），有 $|\beta_q| \le \frac{1}{qQ} < \frac{2}{RQ}$，故 $a_q/q \in I' = [\theta_0 - \frac{2}{RQ}, \theta_0 + \frac{2}{RQ}]$（长 $\ell' = \frac{4}{RQ}$）。即便所有 $q \in S$ 共享完全相同的 $\theta_q = \theta_0$，对应的 $a_q/q$ 依然两两互异且 $R^{-2}$-分离！当 $\ell' < 1$ 时 $(m-1)R^{-2} < \ell' = \frac{4}{RQ} \implies m < 1 + \frac{4R}{Q} \le 5$，故精确重数甚至 $\le 4 < 5$。
+- **环面排序间距核查（$\ell' < 1$ 与 $\ell' \ge 1$）**：当 $\ell' < 1$ 时，将 $I' = [\alpha, \alpha + \ell'] \bmod 1$ 中的点唯一提升为 $\alpha \le \tilde{x}_1 < \dots < \tilde{x}_m \le \alpha + \ell'$。即便某相邻差 $\tilde{x}_{j+1} - \tilde{x}_j > 1/2$，仍有 $\tilde{x}_{j+1} - \tilde{x}_j \ge \|\tilde{x}_{j+1} - \tilde{x}_j\| = \|x_{j+1} - x_j\| \ge R^{-2}$（因对一切实数 $|t| \ge \|t\|$！），累加即得 $(m-1)R^{-2} \le \tilde{x}_m - \tilde{x}_1 \le \ell'$。当 $\ell' \ge 1$ 时，将全圆上的 $m \ge 2$ 个点升序排列为 $0 \le \tilde{x}_1 < \dots < \tilde{x}_m < 1$，全部 $m$ 个环面间隙之和为 $1$ 且每个间隙 $\ge R^{-2}$，故 $m \le R^2 \le \ell' R^2 = \ell R^2 + \frac{4R}{Q} \le \ell R^2 + 4 < 5 + \ell R^2$（$m \le 1$ 对 $R \ge 1$ 显然成立）。对实数 $R \ge 1$ 亦无例外成立。
+
+#### (2) 引理 2（`A2a:83-121`）——裁决：**PASS**
+- **碰撞集半开区间嵌入与非整 $M'$ 核查（`A2a:50-51, 92-94`）**：
+  - 当 $J = \lceil 8M/R \rceil \ge 2$ 时，设 $x := 8M/R > 1$，则 $J < x + 1 < 2x$，故 $M' = M/J = \frac{R}{8}\frac{x}{J} > \frac{R}{16} \ge 1$（因 $R \ge 16$），且 $M' \le \frac{R}{8}$。
+  - 每个子区间为**左闭右开** $I_\alpha = [a_\alpha, a_\alpha + M')$。对任意两整数 $m, m_0 \in I_\alpha \cap \mathbb{Z}$，直接相减得 $-M' < m - m_0 < M'$，故**即便 $M'$ 为非整数，严格不等式 $|u| < M'$ 与 $|v| < M'$ 亦恒成立**！嵌入 $(m, m') \mapsto (u, v, w) \in K \cap \mathbb{Z}^3$（由 $\|u\theta_{q_1} - v\theta_{q_2}\| \le \eta = \frac{2\Delta}{D} < \frac{1}{2}$ 唯一确定 $w \in \mathbb{Z}$）100% 单射且无差 $1$ 漏洞。
+- **贪心连续极小等价性（`A2a:96-98`）**：对任意 $\lambda > 0$，若 $\lambda K \cap \mathbb{Z}^3$ 含 $k$ 个线性无关向量（$k \in \{1, 2, 3\}$），则其中至少一个不落在 $(k-1)$ 维子空间 $\mathrm{span}_{\mathbb{R}}(\mathbf{e}_1, \dots, \mathbf{e}_{k-1})$ 中，故贪心极小 $\lambda_k \le \lambda$；反之 $\{\mathbf{e}_1, \dots, \mathbf{e}_k\} \subset \lambda_k K \cap \mathbb{Z}^3$ 线性无关，故与标准 Minkowski 连续极小严格相等（且证明全程仅用贪心定义）。
+- **情形 2 基构造与 $|b| \le 2/\lambda_2$（`A2a:111-117`）**：
+  - 饱和子格 $\Lambda_2 = \mathrm{span}_{\mathbb{R}}(\mathbf{e}_1, \mathbf{e}_2) \cap \mathbb{Z}^3$ 秩为 $2$，由 $\mathbf{b}_1 = \mathbf{e}_1$ 本原可补为 $\mathbb{Z}$-基 $\{\mathbf{b}_1, \mathbf{u}_2\}$。写 $\mathbf{e}_2 = m_1 \mathbf{b}_1 + I \mathbf{u}_2$（$I \ge 1$）。当 $I \ge 2$ 时，取 $k_1 \in \mathbb{Z}$ 使 $|\alpha| := |k_1 - m_1/I| \le 1/2$，令 $\mathbf{b}_2 := \mathbf{u}_2 + k_1 \mathbf{b}_1$：
+    - 代数核验：$\mathbf{u}_2 = \frac{1}{I}\mathbf{e}_2 - \frac{m_1}{I}\mathbf{b}_1 \implies \mathbf{b}_2 = \frac{1}{I}\mathbf{e}_2 + (k_1 - \frac{m_1}{I})\mathbf{b}_1 = \frac{1}{I}\mathbf{e}_2 + \alpha \mathbf{b}_1$，符号完全精确。
+    - 基性质：过渡矩阵 $\begin{pmatrix}1 & k_1\\ 0 & 1\end{pmatrix} \in SL_2(\mathbb{Z})$，故 $\{\mathbf{b}_1, \mathbf{b}_2\}$ 确为 $\Lambda_2$ 的 $\mathbb{Z}$-基且 $\mathbf{b}_2 \notin \mathbb{R}\mathbf{b}_1$。
+    - 精确范数：$\lambda_2 \le \|\mathbf{b}_2\|_K \le \frac{1}{I}\lambda_2 + |\alpha|\lambda_1 \le \frac{1}{2}\lambda_2 + \frac{1}{2}\lambda_1 \le \lambda_2 \implies \|\mathbf{b}_2\|_K = \lambda_2$（顺注：当 $I \ge 2$ 时甚至迫使 $I=2, |\alpha|=1/2, \lambda_1=\lambda_2$）。
+  - $|b| \le 2/\lambda_2$ 反证：对 $b \neq 0$（无论正负！），$\mathbf{y} = m\mathbf{b}_1 + \mathbf{b}_2 = \frac{1}{b}(a\mathbf{b}_1 + b\mathbf{b}_2) + (m - \frac{a}{b})\mathbf{b}_1 \in \Lambda_2 \setminus \mathbb{R}\mathbf{b}_1$，故 $\lambda_2 \le \frac{1}{|b|} + \frac{1}{2}\lambda_1 \le \frac{1}{|b|} + \frac{1}{2}\lambda_2 \implies |b| \le \frac{2}{\lambda_2}$，至多 $2\lfloor 2/\lambda_2 \rfloor + 1 \le 5/\lambda_2$ 值；固定 $b$ 时 $|a_1 - a_2|\lambda_1 \le 2$ 给至多 $\lfloor 2/\lambda_1\rfloor + 1 \le 3/\lambda_1$ 值，乘得 $\frac{15}{\lambda_1\lambda_2}$，完全严密。
+- **情形 3 堆积与体积比（`A2a:118-121`）**：
+  - $\{\mathbf{b}_1, \mathbf{b}_2\}$ 构造不依赖 $\lambda_3 > 1$；饱和性给 $\mathbb{Z}^3$ 的基 $\{\mathbf{b}_1, \mathbf{b}_2, \mathbf{u}_3\}$；对 $I \ge 2$，取 $|\alpha_i| = |k_i - m_i/I| \le 1/2$ 令 $\mathbf{b}_3 = \mathbf{u}_3 + k_1\mathbf{b}_1 + k_2\mathbf{b}_2 = \frac{1}{I}\mathbf{e}_3 + \alpha_1\mathbf{b}_1 + \alpha_2\mathbf{b}_2$，仍为 $\mathbb{Z}^3$ 的 $\mathbb{Z}$-基且 $\|\mathbf{b}_3\|_K \le \frac{3}{2}\lambda_3 \le \frac{3}{2}$。
+  - $P_0 = \{t_1\mathbf{b}_1 + t_2\mathbf{b}_2 + t_3\mathbf{b}_3 : t_i \in [-1/2, 1/2)\}$：若 $\mathbf{x} + \mathbf{p} = \mathbf{x}' + \mathbf{p}'$，在基 $\{\mathbf{b}_i\}$ 下系数差 $c_i = t'_i - t_i \in (-1, 1) \cap \mathbb{Z} = \{0\} \implies \mathbf{x} = \mathbf{x}'$，故平移严格两两不交；$\mathrm{Vol}(P_0) = |\det(\mathbf{b}_1, \mathbf{b}_2, \mathbf{b}_3)| = 1$；对 $\mathbf{p} \in P_0$ 有 $\|\mathbf{p}\|_K \le \frac{1}{2}(1 + 1 + \frac{3}{2}) = \frac{7}{4}$，从而 $\mathbf{x} + P_0 \subseteq \frac{11}{4}K$，比较体积得 $(\frac{11}{4})^3 \cdot \frac{16(M')^2\Delta}{D} = \frac{1331}{4}\frac{(M')^2\Delta}{D}$。100% 无漏洞。
+
+#### (3) 引理 3（`A2a:127-152`）——裁决：**PASS**（1 处记号笔误）
+- **子情形 1(i)**：$1 \le |u| \le M' \le R/8$，$q_1 > R/2 \implies 0 < |u| < q_1/4 < q_1$，结合 $(a_{q_1}, q_1) = 1$ 得 $\|u a_{q_1}/q_1\| \ge 1/q_1$；$|u\beta_{q_1}| \le \frac{R/8}{q_1 Q} \le \frac{1}{8 q_1}$（因 $R \le Q$）；反三角不等式得 $\|u\theta_{q_1}\| \ge \frac{7}{8q_1} \ge \frac{7}{8R}$；又 $|u\theta_{q_1} - w| \le \lambda_1\eta < 1/2 \implies \|u\theta_{q_1}\| = |u\theta_{q_1} - w| \le \frac{2\lambda_1\Delta}{D}$，故 $|K \cap \mathbb{Z}^3| \le \frac{3}{\lambda_1} \le \frac{48\Delta R}{7D} < \frac{7\Delta R}{D}$。对至多 $|\mathcal{Q}_R|^2 \le R^2$ 个序对（统一覆盖 $v=0$ 与 $u=0$ 两支）得 $7^4 \Delta^4 R^6 = 2401 \Delta^4 R^6$，精确。
+- **子情形 1(ii)**：二进划分区间 $[L, 2L)$（$L = 2^\ell \in [1, M']$）完整覆盖 $[1, M']$（含右端点 $1/\lambda_1 = M'$ 为 $2$ 的幂情形）；对一切 $|v| \ge 1, L \ge 1, \Delta < D/4$，严格满足 $\varepsilon = \frac{2\Delta}{LD} < \frac{1}{2}$ 且单弧长 $\frac{2\varepsilon}{|v|} = \frac{4\Delta}{|v|LD} < 1$。
+- **笔误注记（`A2a:143`）**：当 $v < 0$ 时，闭弧写成 $[\frac{\gamma+b-\varepsilon}{v}, \frac{\gamma+b+\varepsilon}{v}]$ 会导致左端大于右端，应规范写为 $\frac{\gamma+b}{v} + [-\frac{\varepsilon}{|v|}, \frac{\varepsilon}{|v|}] \bmod 1$（$b = 0, \dots, |v|-1$）。因 $|v|$ 条弧长均为 $\frac{2\varepsilon}{|v|}$，`(1.9)` 及后续常数 $4 \times 625 = 2500$、$\sum_{2^\ell \le M'} 2^\ell \le 2M'$、$25000$、$20000$ 全部精确无误。
+
+#### (4) 引理 4（`A2a:158-184`）——裁决：**PASS**
+- **分支 2(i)（$\mathcal{D} = 0$）**：因 $\eta < 1/2$ 排除 $(u_1, v_1) = (0, 0)$，$d_1 = \gcd(u_1, v_1) \ge 1$，$(u_0, v_0) = (u_1/d_1, v_1/d_1)$ 互素。若 $u_0 = 0$ 则 $|v_0| = 1$ 且 $u_2 = 0$，取 $d_2 = v_2/v_0$ 仍有 $(u_2, v_2) = d_2(u_0, v_0)$（$v_0 = 0$ 对称）；且 $\max(|u_0|, |v_0|) \ge 1 \implies |d_i| \le \lambda_i M'$。代换核验 $d_2 \varepsilon_1 - d_1 \varepsilon_2 = -(d_2 w_1 - d_1 w_2)$，结合线性无关性得 $|d_2 w_1 - d_1 w_2| \ge 1 \implies \frac{1}{\lambda_1\lambda_2} \le \frac{4 M' \Delta}{D}$。
+- **分支 2(ii)（$\mathcal{D} \neq 0$）**：逐项展开检验 Cramer 消元符号：
+  $$v_2\varepsilon_1 - v_1\varepsilon_2 = (u_1 v_2 - u_2 v_1)\theta_{q_1} - (v_2 w_1 - v_1 w_2) = \mathcal{D}\theta_{q_1} - p_1,$$
+  $$u_2\varepsilon_1 - u_1\varepsilon_2 = (u_1 v_2 - u_2 v_1)\theta_{q_2} - (u_2 w_1 - u_1 w_2) = \mathcal{D}\theta_{q_2} - p_2,$$
+  符号完全正确！乘 $q_i$ 后用 $q_i |\beta_{q_i}| \le 1/Q$ 实现 $k > 0$ 零漂移损失。
+- **$\mathrm{lcm}(q_1, q_2) \ge \frac{3}{2} R$ 边界全检**：对**任意实数** $R > 0$ 与两互异整数 $q_1 < q_2 \in (R/2, R]$，设 $g = \gcd(q_1, q_2), q_i = g r_i$（$r_1 < r_2$ 互素）。由 $g r_2 = q_2 \le R < 2 q_1 = 2 g r_1$ 得 $r_2 < 2 r_1$。若 $r_1 = 1$ 则 $1 < r_2 < 2$（无整数解），故必有 $r_1 \ge 2, r_2 \ge 3$，从而严格成立 $\mathrm{lcm}(q_1, q_2) = r_2 q_1 > 3 \cdot \frac{R}{2} = \frac{3}{2} R$（无奇偶与小 $R$ 例外）。
+
+#### (5) 引理 5、定理 1、定理 2、定理 3 与 §4 跨壳表——红队捕获的 2 处真实漏洞及修复
+- **漏洞 1（`MINOR_FIX`，`A2a:193` 及 `A2a:296`）**：
+  - **原文错误**：大距离尾部 $\Delta_j = 2^j \ge D/4$ 声称“对每个序对用平凡界 $|\mathcal{C}_j^{\alpha,\beta}(q_1, q_2)| \le (M')^2$”。
+  - **显式反例**：取 $R = 16, M = 3$，则 $M > R/8 = 2 \implies J = \lceil 24/16 \rceil = 2, M' = 1.5$。首个子区间 $I_1 = [3, 4.5)$ 包含整数 $\{3, 4\}$ 共 $2$ 个，故 $|(I_1 \times I_1) \cap \mathbb{Z}^2| = 4 > (1.5)^2 = 2.25$！
+  - **严格修复**：对任意左闭右开区间 $[a, a + M')$（$M' \ge 1$），设其中最小、最大整数为 $n_0, n_1$，则 $n_1 - n_0 < M' \implies n_1 - n_0 \le \lceil M' \rceil - 1 \implies |[a, a+M') \cap \mathbb{Z}| \le \lceil M' \rceil < M' + 1 \le 2M'$。故平凡界应改为 $|\mathcal{C}_j^{\alpha,\beta}(q_1, q_2)| \le \lceil M' \rceil^2 \le 4(M')^2$。代入 `:194` 得 $\le 256 \cdot \frac{256}{255} (D/4)^{-8} D^4 R^2 (M')^8 \ll D^{-4} R^2 (M')^8 \le R^2 (M')^8$（`:296` 得 $\ll D^{-2} Q (M')^4 \le Q M^4$），仅改隐常数，**定理 1 `(1.12)`、推论 1 `(1.13)` 与定理 3 `(3.1)` 结论 100% 成立**。
+  - **实参数注记**：经逐行检查，定理 1 对实数 $16 \le R \le Q, D \ge 4, 1 \le M \le C_0 R$ 原样成立（§4 跨壳直接引用合法）。
+- **漏洞 2（`MINOR_FIX` 实质性证明错误，`A2a:252-254` 定理 2 构形 D `IS-2`）**：
+  - **原文错误**：`A2a:253` 对单个非对角元 $H^+_{q_1 q_2}$（$q_1 \neq q_2$）写下“仅保留 $d = N_0 r \in [D, 2D)$ 项”并断言对全体 $\asymp Q^2$ 对一致成立 $H^+_{q_1 q_2} \gg Q^{3/2+2v}$。然而对单个 $q_1 \neq q_2$，$H^+_{q_1 q_2} = \sum_d w_0(d/D)\Phi^+_{q_1}(d)\overline{\Phi^+_{q_2}(d)}$ 的各 $d$-项为**复数而非非负实数**，严禁直接舍弃 $N_0 \nmid d$ 项！
+  - **显式反例（击穿 `:253` 逐对一致下界）**：在 `IS-2`（$N_0 \in [100Q, 200Q]$ 素数，$a_q \equiv \overline{N_0} \pmod q$，$N_0 a_q = 1 + k_q q$）中，物理碰撞条件为 $N_0 \mid (m q_2 - m' q_1)$。任取 $q_1 \in (Q/2, Q]$ 满足 $q_1 \mid (N_0 - 1)$（如取 $N_0 = k q_1 + 1$ 素数，Dirichlet 定理保其存在）并令 $q_2 = q_1 + 1$。若 $m(q_1 + 1) - m' q_1 = t N_0 = t(k q_1 + 1)$，由 $m, m' \in [M, 2M)$ 得 $|t| \le \frac{M q_1 + 2M}{N_0} \le \frac{M}{90}$，且模 $q_1$ 迫使 $q_1 \mid (t - m)$。但 $-2M < t - m \le \frac{M}{90} - M < -0.98 M < 0$，对 $M < q_1/3$ 严格有 $0 < |t - m| < q_1$，故 $q_1 \nmid (t - m)$，**该序对 $(q_1, q_1+1)$ 的 $N_0$-碰撞数为精确的 $0$！**
+  - **2 行严格修复（挽救定理 2 结论 `(2.2)`）【严】**：对非负权（设 $\sum_{m \sim M} |\alpha^\circ_m| \gg M$，且核满足 $K_D(x) = \sum_d w_0(d/D) e(dx)$ 满足 $w_0 \ge \mathbf{1}_{[1,2]}$ 及 $|K_D| \ge \Re K_D$，如主线 $K_D \ge 0$），转而考察**全矩阵正二次型**：
+    $$\sum_{q_1, q_2 \in \mathcal{Q}_Q} H^+_{q_1 q_2} \ge \sum_{q_1, q_2 \in \mathcal{Q}_Q} G^{|\alpha^\circ|}_{q_1 q_2} = \sum_{d \in \mathbb{Z}} w_0\!\left(\frac{d}{D}\right) \left|\sum_{q \in \mathcal{Q}_Q}\sum_{m \sim M} |\alpha^\circ_m|\, e\!\left(\frac{d m a_q}{q}\right)\right|^2.$$
+    此时每一 $d$-项严格非负，方可合法仅保留 $d = N_0 r \in [D, 2D)$（共 $\ge \frac{D}{2N_0}$ 项，且 $\Re e(dm a_q/q) \ge \frac{\sqrt{3}}{2}$），得 $\sum_{q_1, q_2} H^+_{q_1 q_2} \gg \frac{D}{N_0} (QM)^2 \asymp Q D M^2 = Q^{7/2+2v}$。扣除对角和 $\sum_q H^+_{qq} \ll Q \cdot DM L^C = Q^3 L^C = o(Q^{7/2+2v})$ 得 $\sum_{q_1 \neq q_2} H^+_{q_1 q_2} \gg Q^{7/2+2v}$；再对至多 $Q^2$ 个非对角元用 Hölder 不等式：
+    $$\mathcal{T}_2^{\mathrm{abs}}\big|_{\mathrm{IS\text{-}2}} = \sum_{q_1 \neq q_2} (H^+_{q_1 q_2})^4 \ge \frac{1}{(Q^2)^3}\left(\sum_{q_1 \neq q_2} H^+_{q_1 q_2}\right)^4 \gg \frac{Q^{14+8v}}{Q^6} = Q^{8+8v}. \qquad \blacksquare$$
+  - **附加精度修注**：(i) `A2a:242` 构形 B 中公因子层给出 $Q^{15/2+10v}$，当 $v \in (3/20, 1/4)$ 时大于 $Q^9$，应写作 $\ll Q^{8+8v}$（因 $(8+8v)-(15/2+10v) = \frac{1}{2}-2v > 0$）；(ii) 定理 2 语句应明示非退化权假设 $\sum_{m\sim M}|\alpha^\circ_m| \gg M$ 与 $\|\alpha^\circ\|_2^2 \gg M$（纯 $\Lambda_M$ 与非空 HB/`UV=2Y` 块均满足）。
+- **漏洞 3（`MINOR_FIX`，已同步修复，`A2a:27, 285-287` — 同步 `A5j` 红队 P0 附注补正）**：
+  - **独立复核确认**：在全整数模 $q \in (Q/2, Q]$ 上的有符号 `IS-2`（$a_q \equiv \overline{N_0} \pmod q, \beta_q = 0$）中，取全部合数配对 $(q_1, q_2) = (2r, 3r)$（$r \in (Q/4, Q/3]$，共 $\asymp Q/12$ 对）。由 $N_0 a_{2r} \equiv 1 \equiv N_0 a_{3r} \pmod r$ 及 $(N_0, r)=1$ 得 $a_{2r} \equiv a_{3r} \pmod r$。对全部 $m = 2t, m' = 3t \in [M, 2M)$（约 $M/6$ 个整数 $t$），精确成立 $m\theta_{2r} - m'\theta_{3r} = t(a_{2r} - a_{3r})/r \in \mathbb{Z}$（$K_D = K_D(0) \asymp D$），且因 $2t, 3t$（除 $O(\log M)$ 个素幂外）全为合数，对纯 $\Lambda_M$ 有 $\alpha^\circ_{2t}\overline{\alpha^\circ_{3t}} = (-1)(-1) = +1$ 无抵消！因此 $|H_{2r, 3r}| \sim \frac{1}{6} Q^2$，迫使全整数模有符号 $\mathcal{T}_2|_{\mathrm{IS\text{-}2}} \gg Q \cdot (Q^2)^4 = Q^9$（原附注的 $Q^{8+8\varepsilon}$ 仅对素模成立）。该现象落入情形 1 的 $Q^9$ 尖锐层，主定理 1（$\mathcal{T}_2 \ll \|\alpha^\circ\|_\infty^8(Q^9+Q^{8+8v})$）及其 $Q^{8v} \ge Q^{1/2}$ 余量不受任何影响；经检查 `A2a:27, 285-287` 现已完成准确修补。
+- **定理 3 边界复核（`A2a:294-305`）**：
+  - $(2,2)$-Cauchy（$\sum_{j \ge 0} 2^{-2j} = 4/3$）完全精确；
+  - 平衡尺度 $L_0 = \Delta^{1/3} M / Q^{1/3}$ 三区检验：主壳下 $L_0 = \Delta^{1/3} Q^{1/6+2v} > 1$；即便一般参数下出现 $L_0 < 1$，亦有 $\sum_{L = 2^\ell \ge 1} \frac{\Delta M^3}{L^3} D^2 L^2 = 2\Delta M^3 D^2 = 2 L_0 \cdot Q D^2 L_0^2 < 2 Q D^2 L_0^2$；而 $L_0 > M$ 时 $\sum_{L \le M} Q D^2 L^2 \le \frac{4}{3} Q D^2 M^2 < \frac{4}{3} Q D^2 L_0^2$。故全三区一致受限于 $\frac{10}{3} Q D^2 L_0^2$，无任何边界漏洞。
+- **§4.1 跨壳 8 项表独立复算（`A2a:325-337`）**：
+  以 $r = 1-k, E_{\mathrm{tgt}} = 23 - 4x - 4\sigma, x \le 2, \sigma = \frac{3}{2} - 2v \in [1+k, \frac{11}{8}), k \in [0, 1/4]$ 逐行独立验证全部 8 行：
+  1. 情形 0（$R^2 D^4$）：$E_1 = 2-2k+4\sigma$，余量 $21+2k-4x-8\sigma \ge 1+16v+2k > 2+2k$（精确）；
+  2. 情形 1(i)（$R^6$）：$E_2 = 6-6k$，余量 $17+6k-4x-4\sigma \ge 3+8v+6k > \frac{7}{2}+6k$（精确）；
+  3. 情形 1(ii)a（$R(DM)^4$）：$E_3 = 1-k+4x$，余量 $22+k-8x-4\sigma \ge 8v+k > \frac{1}{2}+k$（精确）；
+  4. 情形 1(ii)b（$R^3(DM)^3$）：$E_4 = 3-3k+3x$，余量 $20+3k-7x-4\sigma \ge 8v+3k > \frac{1}{2}+3k$（精确）；
+  5. 情形 2(i)（$R^2 M^4$）：$E_5 = 2-2k+4x-4\sigma$，余量 $21+2k-8x \ge 5+2k$（精确）；
+  6. 情形 2(ii)a（$D^4 M^8 / R^2$）：$E_6 = 8x-4\sigma-2+2k$，余量 $25-2k-12x \ge 1-2k \ge \frac{1}{2}$（精确；且见 §2.1 附送升级可提至 $\ge 1$！）；
+  7. 情形 2(ii)b（$R^6 M^4$）：$E_7 = 6-6k+4x-4\sigma$，余量 $17+6k-8x \ge 1+6k \ge 1$（精确）；
+  8. 情形 3 & 尾部（$R^2 M^8$）：$E_8 = 2-2k+8x-8\sigma$，余量 $21+2k+4\sigma-12x \ge 1+6k \ge 1$（精确）。
+  总余量下界 $\min(8v+k, 1-2k) \ge 1/2$、`M1` 斜率端 $\ge \min(9-8a, 13-12a) \ge 1$、`UV=2Y` 开盒余量 $6-4\sigma \in [0.724, 0.848]$ 全部复核通过！
+
+---
+
+## §2. 模块 2：彻底斩杀 $\mathcal{T}_3$ 缺口、交叉审计与强化 `A2b` 引理 1.1、$r \sim Q^{1/3}$ 宿主相图及 `2N₀` 核验
+
+### 2.1 对 `A2b` 引理 1.1 / 1.2 与定理 1.1 的独立发现、交叉审计与**无算术函数严格强化**【严】
+
+我们独立从“星型构形能否在固定 $q_1$ 下击中 $U^3 = Q$ 个中心 $\frac{u\theta_{q_1}+b}{v}$”出发，发现了与 `A2b-three-four-cycle.md:64-116`【源码】完全相同的核心机理：**对 $\|u\theta_{q_1} - v\theta_{q_2}\| \le \frac{2\Delta}{LD}$ 两边同乘 $q_2$，利用 $\theta_{q_2} = \frac{a_{q_2}}{q_2} + \beta_{q_2}$ 在模 $1$ 下彻底消去未知分子 $a_{q_2}$ 与乘子 $v$**！
+
+以下对 `A2b` 引理 1.1、引理 1.2 及定理 1.1 给出独立红队交叉审计，并给出**严格更强、完全免除 $\sigma(q_1)/q_1$ 与 $\tau(q_1)$ 的无算术函数强化版**：
+
+- **对 `A2b` 引理 1.1（`A2b:64-82`）的交叉审计裁决：`PASS + 1 处微精度补正 + 1 项严格强化`**：
+  1. **代数消元核心（`A2b:70-77`）**：完全严密！精确恒等式为
+     $$\frac{q_2 u_1 a_{q_1}}{q_1} - (v_1 a_{q_2} + q_2 w_1) = q_2(u_1\theta_{q_1} - v_1\theta_{q_2} - w_1) + v_1 q_2 \beta_{q_2} - q_2 u_1 \beta_{q_1}.$$
+     由 $q_2 \le R$、$q_1 > R/2 \implies q_2/q_1 < 2$ 及 $q_i|\beta_{q_i}| \le 1/Q$，令整数 $h := q_2 u_1 a_{q_1} - (v_1 a_{q_2} + q_2 w_1) q_1 \in \mathbb{Z}$，严格成立
+     $$q_2 u_1 a_{q_1} \equiv h \pmod{q_1}, \qquad |h| \le B := \frac{2\Delta R^2}{DL} + \frac{3 R M'}{LQ}. \tag{2.1}$$
+  2. **奇数/实数 $R$ 的区间计数微补正（`A2b:79-80`）**：原文写“半开区间 $(R/2, R]$ 长为 $R/2 < q_1 = h(q_1/h)$，其内至多含 $h$ 个同余于固定类模 $q_1/h$ 的整数”。当 $R$ 为奇数（如 $R = 17, \mathcal{Q}_{17} = \{9,\dots,17\}$ 共 $9 > 8.5$ 个整数）时，区间长度 $R/2$ 与整数个数不同，严格表述应基于离散精确不等式：
+     $$|\mathcal{Q}_R| = \lfloor R \rfloor - \lfloor R/2 \rfloor \le \lfloor R/2 \rfloor + 1 \le q_1 = g \cdot (q_1/g) \qquad (\forall\, \text{实数 } R \ge 1,\ \forall\, q_1 \in \mathcal{Q}_R), \tag{2.2}$$
+     由此至多 $g(q_1/g)$ 个连续整数中每个模 $q_1/g$ 剩余类精确至多出现 **$g$ 次**（100% 免疫奇偶与实数 $R$ 边界，直接利于 Lean 4 形式化）。
+  3. **严格强化——彻底消去 $\sigma(q_1)/q_1$ 与 $\tau(q_1)$！**：`A2b:79-80` 先按因子 $h \mid q_1$ 求和，因对同一 $u_1$ 在所有 $d \mid \gcd(u_1, q_1)$ 处重复计数，引入了 $\frac{\sigma(q_1)}{q_1}$ 与 $\tau(q_1) = Q^{o(1)}$（导致 `A2b:108` 中 $Q^{4+4v}$ 的隐常数在 $v \downarrow 0$ 时依赖 $v$）。**改以先固定 $u_1$（$1 \le |u_1| \le S := M'/L$）再取唯一 $g := \gcd(|u_1|, q_1) \le |u_1| \le S$**：
+
+> **引理 2.1（强化版 Farey 分母消元计数引理：零 $\sigma/\tau$ 算术函数依赖）【严】**
+> 在 `A2b` 引理 1.1 全部假设下（$16 \le R \le Q, D \ge 4, 1 \le M' \le R/8, 1 \le \Delta < D/4$，固定 $q_1 \in \mathcal{Q}_R$ 与 $L \in [1, M']$，记 $S := M'/L$），无条件成立
+> $$\left|\mathcal{N}_{1,\mathrm{ii}}(q_1; \Delta, L)\right| \le 2\lfloor S \rfloor (2B + S) \le 4 S B + 2 S^2 = \frac{8\Delta R^2 M'}{L^2 D} + \frac{12 R (M')^2}{L^2 Q} + \frac{2 (M')^2}{L^2} \le \frac{8\Delta R^2 M'}{L^2 D} + \frac{14 (M')^2}{L^2}. \tag{2.3}$$
+
+**证明**：对任意 $q_2 \in \mathcal{N}_{1,\mathrm{ii}}(q_1; \Delta, L)$，存在 $1 \le |u_1| \le S$ 与 $|h| \le B$ 满足 `(2.1)`。**固定 $u_1$**，记 $g := \gcd(|u_1|, q_1) \ge 1$、$q'_1 := q_1 / g$。因 $(a_{q_1}, q_1) = 1$，`(2.1)` 有解必满足 $g \mid h$，且解 $q_2$ 在模 $q'_1$ 下唯一确定。
+- 满足 $|h| \le B$ 且 $g \mid h$ 的整数 $h$（统一含 $h = 0$ 与 $h \neq 0$！）共有 $2\lfloor B/g \rfloor + 1 \le \frac{2B}{g} + 1$ 个；
+- 由 `(2.2)`，对每个 $h \neq 0$ 至多有 $g$ 个 $q_2 \in \mathcal{Q}_R$；对 $h = 0$，因 $q_2 \neq q_1$（$q_1$ 本身满足 $q'_1 \mid q_1$）扣除 $q_1$ 后至多有 $g - 1$ 个 $q_2 \in \mathcal{Q}_R \setminus \{q_1\}$！
+- 合计对单个固定 $u_1$，合法 $q_2$ 总数至多为
+  $$g \cdot \left(2\left\lfloor \frac{B}{g} \right\rfloor\right) + (g - 1) \le 2B + g - 1 < 2B + |u_1| \le 2B + S.$$
+对全部 $2\lfloor S \rfloor \le 2S$ 个非零整数 $u_1$（$1 \le |u_1| \le S$）求和，立得 `(2.3)`！$\blacksquare$
+
+- **对 `A2b` 引理 1.2（`A2b:84-88`，情形 2(ii) $c_1=c_2=0$ 公因子分层）的交叉审计裁决：`PASS` + 初等调和界 & $\mathcal{T}_2$ 跨壳升级红利**：
+  - 逐行核验 `A2b:88`：由 $q_1 \neq q_2 \in (R/2, R]$ 确有 $g = \gcd(q_1, q_2) \le q_1/2 \le R/2 \implies \frac{R}{2g} \ge 1 \implies \lfloor R/g \rfloor - \lfloor R/(2g) \rfloor < \frac{R}{2g} + 1 \le \frac{R}{g}$；且 $q_1 \le R \implies \frac{\sigma(q_1)}{R^3} \le \frac{\sigma(q_1)}{q_1 R^2}$。100% 严密！
+  - **初等免 Robin 界（专供 Lean 4）**：$\frac{\sigma(q_1)}{q_1} = \sum_{d \mid q_1} \frac{1}{d} \le \sum_{d=1}^{q_1} \frac{1}{d} \le 1 + \log R$，直接得 $D^2 \sum_{c_1=c_2=0} |K \cap \mathbb{Z}^3|^2 \le 14400(1 + \log R)\frac{D^2 (M')^4}{R^2}$。
+  - **附送 `A2a` 定理 1（$\mathcal{T}_2$）跨壳强化红利**：对 $p = 4$ 同步做 $g$-分层，情形 2(ii) 中 $c_1 = c_2 = 0$ 项由 $\frac{D^4 M^8}{R^2}$ 降至 $\frac{D^4 M^8}{R^7}\sum_{q_1 \in \mathcal{Q}_R}\sum_{g \mid q_1, g \le R/2} g^3 \le \zeta(3)\frac{D^4 M^8}{R^3}$，而 $\max(|c_1|,|c_2|) \ge 1$ 项为 $\frac{R^2 D^4 M^8}{Q^4}$，将 `A2a` §4.1 跨壳情形 2(ii)a 的余量从 $1 - 2k \ge \frac{1}{2}$ **无条件提升至 $\min(1 + 2k, 2 - 3k) \ge 1$**！
+
+> **定理 2.1（强化版全带壳无条件单行能量 $E_2^+$ 与 $\mathcal{T}_3^{\mathrm{abs}}$ 闭合定理：全 $v \in (0, 1/4)$ 一致常数、零 $\tau(q_1)$ 依赖）【严】**
+> 在 `A2a` 定理 1 全部假设（$16 \le R \le Q, D \ge 4, 1 \le M \le C_0 R, |K_D(x)| \le C_K D(1+D\|x\|)^{-3}$）下，对**任意**合法选择器 $\{\theta_q\}$、**任意**短 twist $t \in \mathbb{R}$、**任意** $\alpha^\circ$ 及**任意** $q_1 \in \mathcal{Q}_R$，无条件成立：
+> $$E_2^+(q_1) \ll_{C_0, C_K} \|\alpha^\circ\|_\infty^4 \Bigg( R D^2 + R^3 + \underbrace{\log(2M)\big(R^2 D M + D^2 M^2\big)}_{\text{情形 1(ii)，零 }\sigma/\tau\text{！}} + R^3 M^2 + \frac{R D^2 M^4}{Q^2} + (1 + \log R)\frac{D^2 M^4}{R^2} + R M^4 \Bigg). \tag{2.4}$$
+> 特别在主壳 $k = 0$（$R = Q, D = Q^{3/2-2v}, M = Q^{1/2+2v}, DM = Q^2$）上，**对全部 $v \in (0, 1/4)$ 以绝对一致的隐常数**成立：
+> $$\max_{q_1 \in (Q/2, Q]} E_2^+(q_1) \ll \|\alpha^\circ\|_\infty^4 \Big(Q^4 \log Q + Q^{4 + 4v}\Big), \qquad \mathcal{T}_3 \le \mathcal{T}_3^{\mathrm{abs}} \ll \|\alpha^\circ\|_\infty^8 \Big(Q^9 (\log Q)^2 + Q^{9 + 8v}\Big). \tag{2.5}$$
+> （除情形 2(ii) $\max(|c_1|,|c_2|)\ge 1$ 外的全部情形均严格 $\ll Q^9(\log Q)^2 + Q^{7+16v}$，相对目标 $Q^{9+8v}$ 留有 $\ge Q^{\min(8v, 2-8v)-o(1)} \ge Q^{1/2-o(1)}$ 无条件正幂余量；在全部跨壳 $k \in (0, 1/4]$ 或 $x < 2$ 上，连情形 2(ii) 亦获严格正幂余量 $\Delta_{\mathrm{margin}}(\mathcal{T}_3^{\mathrm{abs}}) \ge \min(8v+k, 3k + 8(2-x))$！）
+
+---
+
+### 2.2 无符号 $\mathcal{T}_3^{\mathrm{abs}}$ 的精确尖锐指数与 `farey-hm-large-values.md` 宿主 $r \asymp Q^{1/3}$ 裁决【严】【实测】
+
+针对契约核心问题“中分母宿主 $r a_q - b_q q = 1$（$r \asymp Q^{1/3}$）是否饱和 `A2a` 定理 3 的 $Q^{29/3}$”：
+1. **严格否定 $Q^{29/3}$**：由定理 2.1 `(2.5)`，**不存在任何合法选择器**能使 $\mathcal{T}_3^{\mathrm{abs}}$ 超过 $Q^{9+8v}$（或 $E_2^+(q_1)$ 超过 $Q^{4+4v}$）。原 `A2a` 定理 3 卡在 $Q^{29/3}$ 的唯一原因是 `(1.9)` 丢弃了 $\theta_{q_2}$ 的分母 $q_2$ 结构。
+2. **中分母宿主 $r a_q - b_q q = 1$（任意 $1 \le r \le 200 Q$）精确饱和无符号尖锐指数 $Q^{4+4v} / Q^{9+8v}$【严】**：
+
+> **定理 2.2（$\mathcal{T}_3^{\mathrm{abs}}$ 与 $\max_{q_1} E_2^+(q_1)$ 全区间精确尖锐指数，及 `farey-hm` 宿主统一归属）【严】**
+> 在主壳 $k = 0$（$D = Q^{3/2-2v}, M = Q^{1/2+2v}, v \in (0, 1/4)$）下，设核 $K_D(x) \ge 0$ 满足 $\|x\| \le c_1/D \implies K_D(x) \ge c_0 D$ 且非退化权满足 $|\alpha^\circ_m| \ge 1$（或纯 $\Lambda_M$）。对**任意**宿主分母 $1 \le r \le 200 Q$（满足 $\frac{\varphi(r)}{r} \gg 1$，含 $r = 1$ 即 $\theta_q = 1/q$、$r = 2^s \asymp Q^{1/3}$、$r \asymp Q^{2/3}$ 及 `IS-2` $r = N_0 \asymp 100 Q$），取 $\mathcal{Q}_r := \{q \in (Q/2, Q] : (q, r) = 1\}$ 及 `farey-hm-large-values.md:29-34`【源码】的合法选择器 $r a_q - b_q q = 1$（$\theta_q = \frac{b_q}{r} + \frac{1}{rq}, \beta_q = 0$），均一致成立
+> $$\max_{q_1} E_2^+(q_1) \gg Q^{4 + 4v}, \qquad \mathcal{T}_3^{\mathrm{abs}} \gg Q^{9 + 8v}, \qquad \mathcal{T}_2^{\mathrm{abs}} \gg Q^{8 + 8v}. \tag{2.6}$$
+> 与定理 2.1 `(2.5)` 合即确定全区间 $v \in (0, 1/4)$ 上的无符号精确尖锐指数：
+> $$\sup_{\{\theta_q\}} \max_{q_1 \in (Q/2, Q]} E_2^+(q_1) = Q^{4 + 4v + o(1)}, \qquad \sup_{\{\theta_q\}} \mathcal{T}_3^{\mathrm{abs}} = Q^{9 + 8v + o(1)}. \tag{2.7}$$
+
+**3 行物理频率箱证明**：对一切 $(q, m) \in \mathcal{Q}_r \times [M, 2M)$，轨道点 $m\theta_q \equiv \frac{m b_q}{r} + \frac{m}{rq} \pmod 1$ 落入 $r$ 个偏移区间 $\frac{j}{r} + [\frac{M}{rQ}, \frac{4M}{rQ}]$（$0 \le j < r$）之并。按 `farey-hm-large-values.md:38`【源码】以步长 $c_1/D$ 覆盖，非空频率箱总数
+$$N_{\mathrm{bins}} \le r\left(\frac{3M/(rQ)}{c_1/D} + 1\right) = \frac{3}{c_1} Q + r \ll Q.$$
+将 $|\mathcal{Q}_r| M \asymp Q M$ 个点投入这 $N_{\mathrm{bins}} \ll Q$ 个箱中，由 Cauchy–Schwarz 得 $\sum_{q_1, q_2 \in \mathcal{Q}_r} |\mathcal{C}_{c_1}(q_1, q_2)| \ge \sum_B N_B^2 \ge \frac{(QM)^2}{N_{\mathrm{bins}}} \gg Q M^2$。扣除对角和 $\sum_q |\mathcal{C}(q, q)| \asymp Q M = o(Q M^2)$ 得 $\sum_{q_1 \neq q_2} H^+_{q_1 q_2} \gg D Q M^2 = Q^{7/2+2v}$。对 $\le Q^2$ 个非对角元做两次 Cauchy–Schwarz 即得：
+$$\sum_{q_1} E_2^+(q_1)^2 \ge \frac{1}{Q}\left(\sum_{q_1 \neq q_2} (H^+_{q_1 q_2})^2\right)^2 \ge \frac{1}{Q^5}\left(\sum_{q_1 \neq q_2} H^+_{q_1 q_2}\right)^4 \gg Q^{9+8v},$$
+扣除 $2\mathcal{T}_2^{\mathrm{abs}} \ll Q^9 + Q^{8+8v} = o(Q^{9+8v})$（对一切 $v > 0$！）立得 $\mathcal{T}_3^{\mathrm{abs}} \gg Q^{9+8v}$ 与 $\max_{q_1} E_2^+(q_1) \gg Q^{4+4v}$。$\blacksquare$
+
+> **几何归属注记**：在 $r a_q - b_q q = 1$ 下，碰撞条件为 $r \mid (m q_2 - m' q_1)$ 且 $|m q_2 - m' q_1| \le r M$，密度乘积 $\frac{1}{r}\cdot \frac{rM}{MQ} = \frac{1}{Q}$ 与 $r$ 完全无关！故无论 $r = 1$、$r \asymp Q^{1/3}$、$r \asymp Q^{2/3}$ 还是 `IS-2`（$r \asymp 100 Q$），均属于**情形 2(ii)（$\mathcal{D} = r, c_i = \pm 1 \neq 0, \lambda_1\lambda_2 \asymp Q/M^2 = Q^{-4v}$）**，而非情形 1(ii)！
+
+#### 小尺度数值交叉核验（``，耗时 `3.16s`）【实测】
+1. **引理 2.1（强化版 Farey 消元计数 `(2.3)`）违例检验**：对 $R \in \{32, 64, 96\}$ 全部 8 类选择器（`host_r=2^k` 于 $Q^{1/3}, Q^{2/3}$、`is2_100Q`、`is2_1Q`、`pair_exact`、`1/q`、`random_maxdrift`、`adversarial_star`）及 $\Delta \in \{1, 2\}$ 共 **1,232 次**检测，外加 $k > 0$ 壳（$R=64, Q=128$）**96 次**检测，**违规数均为 `0`**；实测计数与 `(2.3)` 上界最大比值仅 **`0.2405`**（精确和上界比值 `0.2718`）。
+2. **$Q = 64, 128$ 平滑非负核（Fejér² 核，$K_D(x) = D(\frac{\sin \pi L x}{L\sin \pi x})^4 \ge 0$，$L = \lfloor D/2\rfloor$，衰减 $O((1+D\|x\|)^{-4})$，$v = 1/15$，理论目标 $E_2 \le Q^{4.2667}, \mathcal{T}_3 \le Q^{9.5333}$，旧 `A2a` 界 $Q^{4.3333} / Q^{9.6667}$）**：
+
+| 选择器构形 | $Q=64$ $\log_Q \max E_2^+(1)$ | $Q=64$ $\log_Q \mathcal{T}_3^{\mathrm{abs}}(1)$ | $Q=128$ $\log_Q \max E_2^+(1)$ | $Q=128$ $\log_Q \mathcal{T}_3^{\mathrm{abs}}(1)$ | $Q=128$ $\log_Q \mathcal{T}_3^{\mathrm{abs}}(\Lambda^\circ)$ | $Q=128$ 有符号 $\log_Q \mathcal{T}_3(\Lambda^\circ)$ |
+|---|---|---|---|---|---|---|
+| `host_r=4`（$r \approx Q^{1/3}$） | `3.9236` | `8.6606` | `3.9744` | `8.8059` | `9.3772` | **`8.9939`**（$-0.38$） |
+| `host_r=5`（素 $r \approx Q^{1/3}$） | `3.9569` | `8.7746` | `4.0311` | `8.8996` | `9.3689` | **`8.9978`**（$-0.37$） |
+| `host_r=16 / 32`（$r \approx Q^{2/3}$） | `3.9198` | `8.6270` | `3.9426` | `8.7511` | `9.2478` | **`8.9403`**（$-0.31$） |
+| `is2_1Q`（$r \approx Q$） | `3.9303` | `8.6862` | `3.9873` | `8.8357` | `9.3393` | **`8.9007`**（$-0.44$） |
+| `one_over_q`（$r = 1$） | `4.0128` | `8.8873` | `4.0715` | `9.0139` | `9.4585` | **`9.0187`**（$-0.44$） |
+| `pair_exact`（$\theta_{2k}=\theta_{2k+1}$） | `4.1903` | `9.1873` | `4.1719` | `9.2220` | `9.7728` | **`9.5326`**（仅 $-0.24$） |
+| `adversarial_star`（贪心星型） | `3.7908` | `8.3377` | `3.8419` | `8.3594` | `8.9362` | `8.7348` |
+| `random_maxdrift`（随机最大漂移） | `3.7500` | `8.2611` | `3.8062` | `8.2807` | `8.8454` | `8.6472` |
+
+*(注：参数 $Q=64: D=294, M=14, L_0=3.50$；$Q=128: D=758, M=22, L_0=4.37$；本表仅用于验证不等式紧性与符号压缩方向，不作渐近外推。`pair_exact` 在 $\Lambda^\circ$ 处偏高系 $\|\Lambda-1\|_\infty^8$ 的 $(\log M)^8$ 有限尺度常数及 $m=m'$ 非负对角线所致。)*
+
+---
+
+### 2.3 有符号 $\alpha^\circ$ 在 $L_0$-线与情形 2(ii) 上的真实相消机制，及 `2N₀` 奇偶偏置独立核验【严】【实测】
+
+1. **情形 1(ii) 单共振线 $(m, m') = (m_0, m'_0) + t(u, v)$ 的有符号表达式与机制总结【严】**：
+   沿长度 $t \sim L$ 的单条共振线（$|u|, |v| \asymp M/L$，$\delta_{uv} := u\theta_{q_1} - v\theta_{q_2}$ 满足 $\|\delta_{uv}\| \le \frac{2\Delta}{LD}$），有符号矩阵元为
+   $$H_{q_1 q_2}^{\mathrm{line}} = \sum_{t :\, m_0+tu, m'_0+tv \in [M, 2M)} \alpha^\circ_{m_0+tu,\, t_{\mathrm{tw}}} \overline{\alpha^\circ_{m'_0+tv,\, t_{\mathrm{tw}}}} \, K_D\!\big((m_0\theta_{q_1} - m'_0\theta_{q_2}) + t\,\delta_{uv}\big). \tag{2.8}$$
+   - **战略红利**：由于引理 2.1 与定理 2.1 已**无条件**将全部情形 1(ii) 压至 $E_2^+(q_1) \ll Q^4 \log Q$、$\mathcal{T}_3^{\mathrm{abs}} \ll Q^9(\log Q)^2$（相对目标 $Q^{9+8v}$ 留出 $\ge Q^{1/2}/(\log Q)^2$ 巨额余量），**已完全无需在 `(2.8)` 上动用 $\alpha^\circ$ 相消**——彻底避开了非对角线 $(u, v) \neq (1, 1)$ 上需要 Hardy–Littlewood 移位素数二元关联的开问题！
+   - **有符号下界刚性**：在主对角线 $(u, v) = (1, 1), m_0 = m'_0$（如 $\theta_q = 1/q$ 上连续三元组 $q_1 - 1, q_1, q_1 + 1$，满足 $m|\frac{1}{q_1} - \frac{1}{q_1\pm 1}| \le \frac{8}{D}$），`(2.8)` 退化为严格正和 $\sum_{m\sim M}|\alpha^\circ_m|^2 K_D(m(\theta_{q_1}-\theta_{q_2})) \asymp Q^2 \log Q$，故**即便假设 GRH 与完全多模中心化，有符号 $\mathcal{T}_3$ 亦满足不可压缩下界 $\sup_{\{\theta_q\}} \mathcal{T}_3 \gg Q^9 (\log Q)^4$**（但严格低于目标 $Q^{9+8v}$ 达 $Q^{8v}(\log Q)^{-4}$）。
+2. **情形 2(ii)（唯一到达 $Q^{9+8v}$ 的层）的严格幂省条件与 `2N₀` 奇偶偏置独立验证【严】【实测】**：
+   - **目标达标状态**：对于 `1/8` 预算门槛 $\mathrm{Tr}(H^4) \le Q^{9+8v+o(1)}$（`tstar-18-analysis.md:52`【源码】），定理 2.1 已**完全无条件闭合 $\mathcal{T}_3$（零赤字）**！
+   - **追求严格正幂节省 $\mathcal{T}_3 \ll Q^{9+8v - 2\delta}$（$E_2(q_1) \ll Q^{4+4v-\delta}$）时的唯一锁定区域**：由引理 4（`A2a:171-176`）与定理 2.1，任何在 $E_2^+(q_1)$ 中超过 $Q^{4+4v-\delta}$ 的序对 $(q_1, q_2)$ 必属情形 2(ii)（$\max(|c_1|,|c_2|) \ge 1$）、$\Delta \le Q^{\delta/2}$ 且 $\frac{1}{\lambda_1\lambda_2} \ge Q^{4v-\delta}$，强制存在**公共宿主分母** $\mathcal{D} = u_1 v_2 - u_2 v_1$ 满足
+     $$1 \le |\mathcal{D}| \le 2 Q^{1+\delta}, \qquad \|\mathcal{D}\theta_{q_1}\| \le 4\Delta Q^{-1+\delta}, \qquad \|\mathcal{D}\theta_{q_2}\| \le 4\Delta Q^{-1+\delta}. \tag{2.9}$$
+   - **交叉复核 `A2b:247-260` 中分母宿主 $r = 2^k \asymp Q^\gamma$ 的有符号三段相图（`PASS`）**：
+     我们独立验算了 `A2b` 在 $j = k - 1$（$d = \frac{r}{2} d'$，$d' \in [\frac{2D}{r}, \frac{4D}{r})$ 奇）层上奇偶核 $A_{q,d'} = K_M(\frac{d'}{2q})$ 的行/列 $\ell^1$ 范数与 Schur 测验：
+     - $1 \le r \le D/Q$（含 $r \asymp Q^{1/3}$）：行 $\ell^1$ 范数 $\ll \frac{D}{r}\log Q$，列 $\ell^1$ 范数（因 $t \asymp \frac{D}{rQ}$ 个 $q$-窗口各有宽 $\asymp r$）$\ll Q\log Q$，故 $\|A A^*\|_{\mathrm{op}} \ll \frac{QD}{r}(\log Q)^2 = \frac{Q^{5/2-2v}}{r}(\log Q)^2$；在 $r \asymp Q^{1/3}$ 处给出 **$\|G^{\alpha,\circ}\|_{\mathrm{op}} \ll Q^{13/6-2v}(\log Q)^2 \ll \lambda_{\mathrm{tar}} = Q^{9/4+2v}$**（正余量 $\ge Q^{1/12 + 4v} \in (Q^{1/3}, Q^{5/12})$，完全安全！）；
+     - $D/Q \ll r \ll Q$：线性啁啾向量 $z_q = Q^{-1/2} e(-M d'_0/q)$ 匹配宽 $\Delta d' \asymp \frac{D}{20Q}$ 的列带，给出 $\|G^{\alpha,\circ}\|_{\mathrm{op}} \gg \frac{r^2 Q^2}{20 D} = \frac{1}{20} r^2 Q^{1/2+2v}$，精确于 **$\gamma = 7/8$** 穿越 $\lambda_{\mathrm{tar}}$；
+     - $\gamma = 1$（$r = 2 P_1 \in [200Q, 400Q]$，即 **`2N₀` 构形**）：我们在独立推导 `IS-2` 特征展开时同步发现了同一漏洞——`TSG3-trace-check.md:61-63`【源码】仅检了素数 $N_0$，一旦取偶数 $N_0 = 2 P_1$，主特征 $\chi_0^{(2P_1)}(m) = \mathbf{1}_{2\nmid m}$ 在 $[M, 2M)$ 上不等于 $1$，致使 $\sum_{m\sim M}(\Lambda(m)-1)(-1)^m \approx -M$ 完全不抵消，直接击穿单谐波中心化 $G^{\Lambda,\circ}$ 至 $\|G^{\Lambda,\circ}\|_{\mathrm{op}} \gg Q^{5/2+2v}$、$E_2(q_1) \gg Q^{4+4v}$、$\mathcal{T}_3 \gg Q^{9+8v}$ 与 $\mathcal{T}_4 \gg Q^{10+8v}$！
+   - **独立标度实测确认（`Q=4000, M=20, D=8\times 10^5, DM=Q^2$，抽样 200 个 $(q, N_0)=1$ 模，耗时 `<0.3s`）【实测】**：
+     - 素数 $N_0 \approx 100 Q$ + $\Lambda - 1$：共振瑞利商占无相消天花板 $(\#d_{\mathrm{res}}\cdot N_q M^2)$ 之比 **`0.0231`**（完全抵消）；
+     - **偶数 $N_0 = 2 P_1 \approx 100 Q$ + $\Lambda - 1$**：共振瑞利商占比暴增至 **`0.6047`**（满额饱和 `2N₀` 爆炸！）；
+     - 偶数 $N_0 = 2 P_1$ + 2-进 $W$-trick $\Lambda - 2\mathbf{1}_{\mathrm{odd}}$：占比回落至 **`0.0491`**（精确印证 `A2b` 定理 1.2 与 `A2e` 定理 2.1！）。
+
+---
+
+## §3. 模块 3：面向 `A8-LeanFormalBridge` 的纯数学 Lean 4 规格草稿（`Agy/T2T3Unconditional.lean`）【严】
+
+### 3.1 合并 `T2 + T3` 进入单一模块 `Agy/T2T3Unconditional.lean` 的工程可行性评估
+
+**评估结论：强烈推荐直接合并为 `Agy/T2T3Unconditional.lean`（总规模 ~740 LOC，零外部 Goldbach 依赖，纯 Mathlib 4）！**
+
+| 工程维度 | 仅形式化 `T2`（`A2a` 定理 1） | 合并形式化 `T2 + T3`（`A2a` 定理 1 + 本文强化定理 2.1） |
+|---|---|---|
+| 共享底层（`torusDist`、子箱、`Finset` 核壳、引理 1–5） | ~565 LOC | **100% 复用（0 重复代码）** |
+| 顶层装配与增量引理 | ~50 LOC（`T2` 主定理） | **仅 +125 LOC**：无算术函数版引理 6（~50 LOC，零 `sigma`/`tau`）、初等调和界引理 7（~35 LOC）、`E2⁺`/`T3` 主定理（~40 LOC） |
+| 外部公理 / GRH / 复分析 / `tsum` | 0 | **0**（全 `Finset.sum` 有限和！） |
+| Mathlib 难点消解方案 | 4 项工程降维技巧（见 §3.2） | 完全同一套降维技巧，无新增 Mathlib 难点 |
+
+### 3.2 四项针对 Lean 4 / Mathlib 的关键工程降维技巧（提前扫清全部卡点）
+
+1. **全 `Finset` 有限核壳拆解（彻底消去 `tsum` 与 `Summable`）**：
+   因对一切 $x \in \mathbb{R}$ 恒有 $\mathrm{torusDist}(x) \le \frac{1}{2}$，故 $D \cdot \mathrm{torusDist}(x) \le \frac{D}{2}$。令 $j_{\mathrm{cut}} := \min\{j \in \mathbb{N} : 2^j \ge D/4\}$（$D \ge 4$）。将 $(I_\alpha \times I_\beta)$ 拆为：
+   - **近域**（$j \in \mathrm{Finset.range}(j_{\mathrm{cut}})$，全部满足 $\Delta_j = 2^j < D/4$，直接入引理 2–7）；
+   - **远域**（若 $D = 4$ 则全集；若 $D > 4$ 则 $D\cdot\mathrm{torusDist}(x) > 2^{j_{\mathrm{cut}}-1} \ge D/8$）：每对直接满足 $(1 + D\cdot\mathrm{torusDist}(x))^{-3} \le (D/8)^{-3} = 512 D^{-3}$，结合修复后的非整子箱基数 $|I_\alpha \cap \mathbb{Z}| \le \lceil M' \rceil \le 2M'$，整个远域对 $H^{+,\alpha,\beta}_{q_1 q_2}$ 的贡献直接受限于 $2048 C_K B_\infty^2 D^{-2} (M')^2$，**零无穷级数**！
+2. **显式两步 Bézout $SL_3(\mathbb{Z})$ 基延拓（彻底避开抽象 PID / 无挠商模理论）**：
+   在引理 2 情形 2–3 中，不用抽象商模 `Module.Free.chooseBasis`，直接用初等整数 `Int.gcdA`/`Int.gcdB`：
+   - 步 1：本原 $\mathbf{e}_1 = (x_1, x_2, x_3)$ 经 2 次 2D Bézout 构造 $U \in SL_3(\mathbb{Z})$ 使 $U \mathbf{e}_1^{\mathrm{std}} = \mathbf{e}_1$（~20 LOC）。
+   - 步 2：在 $U^{-1}$ 坐标下 $\mathbf{e}_1 = (1,0,0)$、$\mathbf{e}_2 = (a, b, c)$（$(b,c)\neq (0,0)$），令 $g = \gcd(|b|,|c|)$、$(b',c') = (b/g, c/g)$，Bézout 给 $(r, s)$ 使 $b' s - c' r = 1$；取 $\mathbf{u}_2 = U(0,b',c'), \mathbf{u}_3 = U(0,r,s)$ 即直接给出 $\Lambda_2$ 基 $\{\mathbf{e}_1, \mathbf{u}_2\}$（$I = g \ge 1$）与 $\mathbb{Z}^3$ 基 $\{\mathbf{e}_1, \mathbf{u}_2, \mathbf{u}_3\}$，且 $|\det| = 1$ 一行 `ring` 证毕！
+3. **单位行列式剪切映射 5 行计算 $\mathrm{Vol}(K)$（避开 Fubini 积分）**：
+   定义可逆线性剪切 $T(x, y, z) := (x, y, x\theta_1 - y\theta_2 - z)$（$\det T = -1 \implies |\det T| = 1$），则 $T(K) = [-M', M'] \times [-M', M'] \times [-\eta, \eta]$。由 `MeasureTheory.Measure.addHaar_image_linearMap` 与 `MeasureTheory.volume_pi_Icc` 5 行即证 $\mathrm{volume}(K) = 8(M')^2\eta$。
+4. **实数参数与无算术函数引理 6**：
+   参数 `(R Q D M C0 CK : ℝ)` 全用实数（直接对接 $R = Q^{1-k}, D = Q^\sigma, M = Q^{x-\sigma}$），引理 6 用本文 `(2.3)` 的 `4 S B + 2 S^2`（零 `ArithmeticFunction.sigma` / `divisors.card`），引理 7 仅用 `Finset.sum (Nat.divisors q1)` 与 3 行初等调和不等式 $\sum_{d=1}^n \frac{1}{d} \le 1 + \log n$。
+
+---
+
+### 3.3 `Agy/T2T3Unconditional.lean` 自含纯数学类型与定理规格草稿
+
+> 以下 Lean 4 代码段为**纯数学接口规格草稿**（仅依赖 Mathlib 标准库，未在本地执行 `lake`/`lean`；全部显式常数均已通过 Python 数值核验）。
+
+```lean
+import Mathlib.Data.Real.Basic
+import Mathlib.Data.Int.GCD
+import Mathlib.Data.Finset.Card
+import Mathlib.Algebra.BigOperators.Group.Finset.Basic
+import Mathlib.Analysis.SpecialFunctions.Log.Basic
+import Mathlib.MeasureTheory.Measure.Lebesgue.EqHaar
+
+namespace Agy.T2T3Unconditional
+
+open scoped BigOperators
+open Finset
+
+/-! ### Part 0. Core Definitions (Zero External Goldbach Dependencies) -/
+
+/-- Distance to the nearest integer: `‖x‖_𝕋 = |x - round x| ∈ [0, 1/2]`. -/
+noncomputable def torusDist (x : ℝ) : ℝ := |x - (round x : ℝ)|
+
+/-- Dyadic modulus shell `𝒬_R = ℤ ∩ (R/2, R]` as a `Finset ℕ`. -/
+noncomputable def QShell (R : ℝ) : Finset ℕ :=
+  Finset.Icc (Nat.floor (R / 2) + 1) (Nat.floor R)
+
+/-- Integer interval `[M, 2M) ∩ ℤ` as a `Finset ℕ`. -/
+noncomputable def MBox (M : ℝ) : Finset ℕ :=
+  (Finset.range (Nat.ceil (2 * M) + 1)).filter (fun m : ℕ => M ≤ (m : ℝ) ∧ (m : ℝ) < 2 * M)
+
+/-- Sub-box `I_α = [M + α M', M + (α + 1) M') ∩ ℤ` of real width `M' = M / J`. -/
+noncomputable def subBox (M M' : ℝ) (α : ℕ) : Finset ℕ :=
+  (MBox M).filter (fun m : ℕ =>
+    M + (α : ℝ) * M' ≤ (m : ℝ) ∧ (m : ℝ) < M + ((α + 1 : ℕ) : ℝ) * M')
+
+/-- Admissible per-modulus selector `θ_q = a_q / q + β_q` with `(a_q, q) = 1` and `|β_q| ≤ 1/(qQ)`. -/
+structure AdmissibleSelector (R Q : ℝ) where
+  a : ℕ → ℤ
+  β : ℕ → ℝ
+  coprime : ∀ q ∈ QShell R, Int.gcd (a q) q = 1
+  drift : ∀ q ∈ QShell R, |β q| ≤ 1 / ((q : ℝ) * Q)
+
+noncomputable def AdmissibleSelector.θ {R Q : ℝ} (sel : AdmissibleSelector R Q) (q : ℕ) : ℝ :=
+  (sel.a q : ℝ) / (q : ℝ) + sel.β q
+
+/-- Kernel third-order decay hypothesis `|K_D(x)| ≤ C_K D (1 + D ‖x‖_𝕋)⁻³`. -/
+def KernelDecay3 (D CK : ℝ) (K : ℝ → ℂ) : Prop :=
+  ∀ x : ℝ, ‖K x‖ ≤ CK * D / (1 + D * torusDist x) ^ 3
+
+/-- Unsigned off-diagonal matrix entry `H⁺_{q₁, q₂}` (works identically for any twist `m^{-it}`). -/
+noncomputable def HPlus (M : ℝ) (sel : AdmissibleSelector R Q)
+    (α : ℕ → ℂ) (K : ℝ → ℂ) (q₁ q₂ : ℕ) : ℝ :=
+  ∑ m ∈ MBox M, ∑ m' ∈ MBox M, ‖α m‖ * ‖α m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖
+
+/-- Unsigned 2-cycle backtrack sum `𝒯₂^{abs}` and single-row energy `E₂⁺(q₁)`. -/
+noncomputable def T2Abs (R Q M : ℝ) (sel : AdmissibleSelector R Q)
+    (α : ℕ → ℂ) (K : ℝ → ℂ) : ℝ :=
+  ∑ q₁ ∈ QShell R, ∑ q₂ ∈ (QShell R).erase q₁, (HPlus M sel α K q₁ q₂) ^ 4
+
+noncomputable def E2Plus (R Q M : ℝ) (sel : AdmissibleSelector R Q)
+    (α : ℕ → ℂ) (K : ℝ → ℂ) (q₁ : ℕ) : ℝ :=
+  ∑ q₂ ∈ (QShell R).erase q₁, (HPlus M sel α K q₁ q₂) ^ 2
+
+/-- Sub-box collision set `𝒞^{α,β}(q₁, q₂; Δ)`. -/
+noncomputable def collisionSet (M M' D Δ : ℝ) (sel : AdmissibleSelector R Q)
+    (α β q₁ q₂ : ℕ) : Finset (ℕ × ℕ) :=
+  (subBox M M' α ×ˢ subBox M M' β).filter (fun p =>
+    torusDist ((p.1 : ℝ) * sel.θ q₁ - (p.2 : ℝ) * sel.θ q₂) ≤ Δ / D)
+
+/-- 3D symmetric convex body norm `‖(x, y, z)‖_K` for `K(q₁, q₂; M', η)`. -/
+noncomputable def bodyNorm (θ₁ θ₂ M' η : ℝ) (v : Fin 3 → ℝ) : ℝ :=
+  max (|v 0| / M') (max (|v 1| / M') (|v 0 * θ₁ - v 1 * θ₂ - v 2| / η))
+
+/-- Lattice points in `K ∩ ℤ³` as a `Finset (Fin 3 → ℤ)`. -/
+noncomputable def bodyLatticePts (θ₁ θ₂ M' η : ℝ) : Finset (Fin 3 → ℤ) :=
+  -- Filtered from the explicit bounding box `[-⌈M'⌉, ⌈M'⌉]² × [-B_z, B_z]`
+  sorry
+
+/-! ### Part 1. Elementary `torusDist`, Shell & Sub-Box Helpers (Audit-Fixed) -/
+
+/-- Exact shell cardinality bound (audit fix for odd/real `R`): `|𝒬_R| ≤ q₁` for every `q₁ ∈ 𝒬_R`. -/
+lemma card_QShell_le_mem {R : ℝ} (hR : 1 ≤ R) {q₁ : ℕ} (hq₁ : q₁ ∈ QShell R) :
+    (QShell R).card ≤ q₁ := sorry
+
+lemma card_QShell_le_real {R : ℝ} (hR : 2 ≤ R) : ((QShell R).card : ℝ) ≤ R := sorry
+
+/-- Audit-fixed non-integer sub-box bounds: difference strictly `< M'` AND cardinality `≤ 2 M'`. -/
+lemma subBox_diff_lt {M M' : ℝ} {α m m₀ : ℕ}
+    (hm : m ∈ subBox M M' α) (hm₀ : m₀ ∈ subBox M M' α) :
+    |((m : ℤ) - (m₀ : ℤ) : ℝ)| < M' := sorry
+
+lemma card_subBox_le_two_mul {M M' : ℝ} (hM' : 1 ≤ M') (α : ℕ) :
+    ((subBox M M' α).card : ℝ) ≤ 2 * M' := sorry
+
+/-- `Finset`-only near/far dyadic reduction (`p = 4` for `𝒯₂`, `p = 2` for `E₂⁺`, zero `tsum`). -/
+lemma kernel_dyadic_split_p4 {R Q D M M' CK Binf : ℝ} (hD : 4 ≤ D) (hM' : 1 ≤ M')
+    (hCK : 0 ≤ CK) (hB : 0 ≤ Binf) (sel : AdmissibleSelector R Q)
+    (w : ℕ → ℂ) (hw : ∀ m ∈ MBox M, ‖w m‖ ≤ Binf)
+    (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) (α β q₁ q₂ : ℕ) :
+    let jCut := Nat.clog 2 (Nat.ceil (D / 4))
+    (∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+        ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖) ^ 4 ≤
+      163840 * CK ^ 4 * D ^ 4 * Binf ^ 8 *
+        (∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(8 * (j : ℤ))) *
+          ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q₁ q₂).card : ℝ) ^ 4) +
+      (2 : ℝ) ^ 31 * CK ^ 4 * Binf ^ 8 * M' ^ 8 := sorry
+
+lemma kernel_dyadic_split_p2 {R Q D M M' CK Binf : ℝ} (hD : 4 ≤ D) (hM' : 1 ≤ M')
+    (hCK : 0 ≤ CK) (hB : 0 ≤ Binf) (sel : AdmissibleSelector R Q)
+    (w : ℕ → ℂ) (hw : ∀ m ∈ MBox M, ‖w m‖ ≤ Binf)
+    (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) (α β q₁ q₂ : ℕ) :
+    let jCut := Nat.clog 2 (Nat.ceil (D / 4))
+    (∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+        ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖) ^ 2 ≤
+      256 * CK ^ 2 * D ^ 2 * Binf ^ 4 *
+        (∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(4 * (j : ℤ))) *
+          ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q₁ q₂).card : ℝ) ^ 2) +
+      32768 * CK ^ 2 * Binf ^ 4 * M' ^ 4 := sorry
+
+/-! ### Part 2. Lemma 1 — Farey `R⁻²`-Spacing Packing (`A2a` Lemma 1, PASS) -/
+
+/-- For any center `c` and half-width `h ∈ [0, 1/2]` (arc length `ℓ = 2h`), at most `5 + 2h R²`
+    moduli `q ∈ 𝒬_R` satisfy `‖θ_q - c‖_𝕋 ≤ h` (handles shared `θ_q` and `ℓ' ≥ 1`). -/
+theorem lemma1_farey_arc_packing {R Q c h : ℝ} (hR : 1 ≤ R) (hRQ : R ≤ Q)
+    (hh0 : 0 ≤ h) (hh1 : h ≤ 1 / 2) (sel : AdmissibleSelector R Q) :
+    (((QShell R).filter (fun q => torusDist (sel.θ q - c) ≤ h)).card : ℝ) ≤
+      5 + (2 * h) * R ^ 2 := sorry
+
+/-! ### Part 3. Lemma 2 — Elementary 4-Case 3D Lattice Counting (No Minkowski 2nd Theorem, PASS) -/
+
+/-- Successive minima witness triple `(e₁, e₂, e₃)` with norms `0 < λ₁ ≤ λ₂ ≤ λ₃` and
+    saturated `ℤ`-basis `(b₁, b₂, b₃)` built by explicit 2-step Bezout `SL₃(ℤ)`. -/
+structure SuccessiveMinima3D (θ₁ θ₂ M' η : ℝ) where
+  b₁ b₂ b₃ : Fin 3 → ℤ
+  λ₁ λ₂ λ₃ : ℝ
+  hλ_pos : 0 < λ₁
+  hλ_ord : λ₁ ≤ λ₂ ∧ λ₂ ≤ λ₃
+  hdet : |(Matrix.of ![b₁, b₂, b₃]).det| = 1
+  hb₁_norm : bodyNorm θ₁ θ₂ M' η (fun i => (b₁ i : ℝ)) = λ₁
+  hb₂_norm : bodyNorm θ₁ θ₂ M' η (fun i => (b₂ i : ℝ)) = λ₂
+  hb₃_norm : bodyNorm θ₁ θ₂ M' η (fun i => (b₃ i : ℝ)) ≤ (3 / 2 : ℝ) * λ₃
+  hmin₁ : ∀ v : Fin 3 → ℤ, v ≠ 0 → λ₁ ≤ bodyNorm θ₁ θ₂ M' η (fun i => (v i : ℝ))
+  hmin₂ : ∀ v : Fin 3 → ℤ, (∀ t : ℝ, (fun i => (v i : ℝ)) ≠ t • (fun i => (b₁ i : ℝ))) →
+            λ₂ ≤ bodyNorm θ₁ θ₂ M' η (fun i => (v i : ℝ))
+  hmin₃ : ∀ v : Fin 3 → ℤ,
+            (∀ s t : ℝ, (fun i => (v i : ℝ)) ≠
+              s • (fun i => (b₁ i : ℝ)) + t • (fun i => (b₂ i : ℝ))) →
+            λ₃ ≤ bodyNorm θ₁ θ₂ M' η (fun i => (v i : ℝ))
+
+theorem lemma2_exists_successive_minima {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) :
+    Nonempty (SuccessiveMinima3D θ₁ θ₂ M' η) := sorry
+
+/-- Collision embedding `|𝒞(q₁, q₂; Δ)| ≤ |K ∩ ℤ³|` when `η = 2Δ/D < 1/2`. -/
+theorem lemma2_collision_le_lattice {R Q M M' D Δ : ℝ} (hD : 0 < D) (hΔ : 2 * Δ / D < 1 / 2)
+    (sel : AdmissibleSelector R Q) (α β q₁ q₂ : ℕ) :
+    (collisionSet M M' D Δ sel α β q₁ q₂).card ≤
+      (bodyLatticePts (sel.θ q₁) (sel.θ q₂) M' (2 * Δ / D)).card := sorry
+
+/-- Four-case elementary lattice count (exact constants `1`, `2/λ₁ + 1`, `15/(λ₁ λ₂)`, `(11/4)³ Vol(K)`). -/
+theorem lemma2_four_case_count {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η)
+    (sm : SuccessiveMinima3D θ₁ θ₂ M' η) :
+    let N := ((bodyLatticePts θ₁ θ₂ M' η).card : ℝ)
+    (1 < sm.λ₁ → N = 1) ∧
+    (sm.λ₁ ≤ 1 ∧ 1 < sm.λ₂ → N ≤ 2 / sm.λ₁ + 1) ∧
+    (sm.λ₁ ≤ 1 ∧ sm.λ₂ ≤ 1 ∧ 1 < sm.λ₃ → N ≤ 15 / (sm.λ₁ * sm.λ₂)) ∧
+    (sm.λ₃ ≤ 1 → N ≤ (11 / 4 : ℝ) ^ 3 * (8 * M' ^ 2 * η)) := sorry
+
+/-! ### Part 4. Lemma 3 (`T₂` Case 1) & Lemma 4 (Case 2 Determinant / `lcm > 3R/2`) -/
+
+/-- Exact arithmetic lower bound `lcm(q₁, q₂) > (3/2) R` for distinct `q₁, q₂ ∈ 𝒬_R` (all real `R > 0`). -/
+lemma lcm_gt_three_halves_R {R : ℝ} (hR : 0 < R) {q₁ q₂ : ℕ}
+    (hq₁ : q₁ ∈ QShell R) (hq₂ : q₂ ∈ QShell R) (hne : q₁ ≠ q₂) :
+    (3 / 2 : ℝ) * R < (Nat.lcm q₁ q₂ : ℝ) := sorry
+
+/-- Lemma 3 (`A2a` Lemma 3, PASS with cosmetic `v < 0` arc fix): Case 1 fourth-moment bound. -/
+theorem lemma3_case1_p4 {R Q D M' Δ : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q)
+    (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hM'R : M' ≤ R / 8) (hΔ1 : 1 ≤ Δ) (hΔD : Δ < D / 4)
+    (sel : AdmissibleSelector R Q)
+    (sm : ∀ q₁ q₂, SuccessiveMinima3D (sel.θ q₁) (sel.θ q₂) M' (2 * Δ / D)) :
+    D ^ 4 * ∑ q₁ ∈ QShell R, ∑ q₂ ∈ ((QShell R).erase q₁).filter
+        (fun q₂ => (sm q₁ q₂).λ₁ ≤ 1 ∧ 1 < (sm q₁ q₂).λ₂),
+      ((bodyLatticePts (sel.θ q₁) (sel.θ q₂) M' (2 * Δ / D)).card : ℝ) ^ 4 ≤
+      2401 * Δ ^ 4 * R ^ 6 + 25000 * R * D ^ 4 * M' ^ 4 + 20000 * Δ * R ^ 3 * D ^ 3 * M' ^ 3 := sorry
+
+/-- Lemma 4 (`A2a` Lemma 4, PASS): Pointwise Case 2 bound, keeping `c₁=c₂=0` vs `max|cᵢ|≥1` explicit. -/
+theorem lemma4_case2_pointwise {R Q D M' Δ : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q)
+    (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hM'R : M' ≤ R / 8) (hΔ1 : 1 ≤ Δ) (hΔD : Δ < D / 4)
+    (sel : AdmissibleSelector R Q) {q₁ q₂ : ℕ}
+    (hq₁ : q₁ ∈ QShell R) (hq₂ : q₂ ∈ QShell R) (hne : q₁ ≠ q₂)
+    (sm : SuccessiveMinima3D (sel.θ q₁) (sel.θ q₂) M' (2 * Δ / D))
+    (hcase2 : sm.λ₁ ≤ 1 ∧ sm.λ₂ ≤ 1 ∧ 1 < sm.λ₃) :
+    let 𝒟 : ℤ := sm.b₁ 0 * sm.b₂ 1 - sm.b₂ 0 * sm.b₁ 1
+    let g := Nat.gcd q₁ q₂
+    (𝒟 = 0 → 1 / (sm.λ₁ * sm.λ₂) ≤ 4 * M' * Δ / D) ∧
+    (𝒟 ≠ 0 →
+      (1 / (sm.λ₁ * sm.λ₂) ≤ 8 * (g : ℝ) * M' ^ 2 / R ^ 2) ∨
+      (1 / (sm.λ₁ * sm.λ₂) ≤ 4 * Δ * R * M' / D + 2 * M' ^ 2 / Q)) := sorry
+
+/-! ### Part 5. NEW Lemmas 6–7 (`T₃` Farey Denominator Elimination — Arithmetic-Function-Free!) -/
+
+/-- Lemma 6 (Sharpened `A2b` Lemma 1.1, ZERO `σ`/`τ`!): multiplying by `q₂` eliminates `a_{q₂}` and `v₁`. -/
+theorem lemma6_farey_denom_elim_case1ii {R Q D M' Δ L : ℝ}
+    (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hM'R : M' ≤ R / 8)
+    (hΔ1 : 1 ≤ Δ) (hΔD : Δ < D / 4) (hL1 : 1 ≤ L) (hLM' : L ≤ M')
+    (sel : AdmissibleSelector R Q) {q₁ : ℕ} (hq₁ : q₁ ∈ QShell R)
+    (sm : ∀ q₂, SuccessiveMinima3D (sel.θ q₁) (sel.θ q₂) M' (2 * Δ / D)) :
+    let N1ii := ((QShell R).erase q₁).filter (fun q₂ =>
+      (sm q₂).λ₁ ≤ 1 ∧ 1 < (sm q₂).λ₂ ∧
+      L ≤ 1 / (sm q₂).λ₁ ∧ 1 / (sm q₂).λ₁ < 2 * L ∧ (sm q₂).b₁ 0 ≠ 0)
+    (N1ii.card : ℝ) ≤
+      8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2 := sorry
+
+/-- Lemma 7 (Elementary `g = gcd(q₁, q₂)` stratification for Case 2(ii) `c₁ = c₂ = 0`, using `1 + log R`). -/
+theorem lemma7_case2_gcd_stratification_p2 {R Q D M' Δ : ℝ}
+    (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hM'R : M' ≤ R / 8)
+    (hΔ1 : 1 ≤ Δ) (hΔD : Δ < D / 4) (sel : AdmissibleSelector R Q)
+    {q₁ : ℕ} (hq₁ : q₁ ∈ QShell R)
+    (sm : ∀ q₂, SuccessiveMinima3D (sel.θ q₁) (sel.θ q₂) M' (2 * Δ / D)) :
+    D ^ 2 * ∑ q₂ ∈ ((QShell R).erase q₁).filter (fun q₂ =>
+        (sm q₂).λ₁ ≤ 1 ∧ (sm q₂).λ₂ ≤ 1 ∧ 1 < (sm q₂).λ₃ ∧
+        1 / ((sm q₂).λ₁ * (sm q₂).λ₂) ≤ 8 * (Nat.gcd q₁ q₂ : ℝ) * M' ^ 2 / R ^ 2),
+      ((bodyLatticePts (sel.θ q₁) (sel.θ q₂) M' (2 * Δ / D)).card : ℝ) ^ 2 ≤
+      14400 * (1 + Real.log R) * D ^ 2 * M' ^ 4 / R ^ 2 := sorry
+
+/-! ### Part 6. Main Unconditional Theorems (`𝒯₂` & `E₂⁺ / 𝒯₃`) -/
+
+/-- **Main Theorem 1 (`A2a` Theorem 1, Audit-Fixed)**: Unconditional `𝒯₂^{abs}` bound for all `(R,D,M,Q)`. -/
+theorem T2_abs_unconditional_bound {R Q D M C0 CK Binf : ℝ}
+    (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hC0 : 1 ≤ C0) (hM1 : 1 ≤ M) (hMR : M ≤ C0 * R)
+    (hCK : 0 ≤ CK) (hB : 0 ≤ Binf)
+    (sel : AdmissibleSelector R Q)
+    (α : ℕ → ℂ) (hα : ∀ m ∈ MBox M, ‖α m‖ ≤ Binf)
+    (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) :
+    ∃ C : ℝ, 0 < C ∧  -- explicit polynomial in `⌈8 C₀⌉⁸`, independent of `R, Q, D, M, sel, α`
+      T2Abs R Q M sel α K ≤
+        C * CK ^ 4 * Binf ^ 8 *
+          (R ^ 2 * D ^ 4 + R ^ 6 + R * D ^ 4 * M ^ 4 + R ^ 3 * D ^ 3 * M ^ 3 +
+           D ^ 4 * M ^ 8 / R ^ 2 + R ^ 6 * M ^ 4 + R ^ 2 * M ^ 8) := sorry
+
+/-- **Main Theorem 2 (Sharpened `A2b` Theorem 1.1)**: Unconditional `E₂⁺(q₁)` & `𝒯₃^{abs}` closure. -/
+theorem E2_abs_unconditional_bound {R Q D M C0 CK Binf : ℝ}
+    (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hC0 : 1 ≤ C0) (hM1 : 1 ≤ M) (hMR : M ≤ C0 * R)
+    (hCK : 0 ≤ CK) (hB : 0 ≤ Binf)
+    (sel : AdmissibleSelector R Q)
+    (α : ℕ → ℂ) (hα : ∀ m ∈ MBox M, ‖α m‖ ≤ Binf)
+    (K : ℝ → ℂ) (hK : KernelDecay3 D CK K)
+    {q₁ : ℕ} (hq₁ : q₁ ∈ QShell R) :
+    ∃ C : ℝ, 0 < C ∧  -- explicit polynomial in `⌈8 C₀⌉⁴`, independent of `R, Q, D, M, q₁, sel, α`
+      E2Plus R Q M sel α K q₁ ≤
+        C * CK ^ 2 * Binf ^ 4 *
+          (R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) +
+           R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 +
+           (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 + R * M ^ 4) := sorry
+
+theorem T3_abs_unconditional_bound {R Q D M C0 CK Binf : ℝ}
+    (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hC0 : 1 ≤ C0) (hM1 : 1 ≤ M) (hMR : M ≤ C0 * R)
+    (hCK : 0 ≤ CK) (hB : 0 ≤ Binf)
+    (sel : AdmissibleSelector R Q)
+    (α : ℕ → ℂ) (hα : ∀ m ∈ MBox M, ‖α m‖ ≤ Binf)
+    (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) :
+    ∃ C : ℝ, 0 < C ∧
+      2 * ∑ q₁ ∈ QShell R, (E2Plus R Q M sel α K q₁) ^ 2 ≤
+        C * CK ^ 4 * Binf ^ 8 * R *
+          (R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) +
+           R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 +
+           (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 + R * M ^ 4) ^ 2 := sorry
+
+end Agy.T2T3Unconditional
+```
+
+### 3.4 给 `A8-LeanFormalBridge` 的逐引理依赖图与工期估算
+
+```mermaid
+flowchart TD
+    P0["Part 0-1: torusDist, QShell, subBox (card ≤ 2M'), Finset-only near/far split (~125 LOC)"]
+    L1["Lemma 1: Farey R⁻²-packing (~60 LOC)"]
+    L2["Lemma 2: 2-step Bezout SL₃(ℤ) + shear Vol(K) + 4-case count (~180 LOC)"]
+    L3["Lemma 3: Case 1 p=4 bound (~70 LOC)"]
+    L4["Lemma 4: Case 2 Cramer + lcm > 3R/2 (~90 LOC)"]
+    L6["Lemma 6: Arithmetic-function-free Farey elim 4SB+2S² (~50 LOC)"]
+    L7["Lemma 7: g-stratification + elementary 1+log R (~35 LOC)"]
+    T1["Theorem 1: T2_abs_unconditional_bound (~50 LOC)"]
+    T2["Theorem 2: E2_abs & T3_abs_unconditional_bound (~45 LOC)"]
+
+    P0 --> L1
+    P0 --> L2
+    L1 --> L3
+    L2 --> L3
+    L2 --> L4
+    P0 --> L6
+    L2 --> L6
+    L4 --> L7
+    L2 --> L7
+    L3 --> T1
+    L4 --> T1
+    L2 --> T1
+    L6 --> T2
+    L4 --> T2
+    L7 --> T2
+```
+
+- **总代码量预估**：约 `705–760 LOC`，零外部公理，可拆为 2 个独立并行编译单元（`Part 0–4 + Theorem 1` 与 `Part 5 + Theorem 2`），直接作为 `Agy/T2T3Unconditional.lean` 交付全链。
+
+---
+
+## §4. 战略汇总：对顶层与下游（`A2b` / `A2c` / `A8`）的可直接行动项
+
+2. **给 `A2b` 的 2 项无缝强化**：(i) 将引理 1.1 `(1.3)` 的 $4SB\frac{\sigma(q_1)}{q_1} + S\tau(q_1)$ 替换为本文引理 2.1 `(2.3)` 的 **`4SB + 2S^2`**，彻底清除 $\tau(q_1) = Q^{o(1)}$ 并获得全区间 $v \in (0, 1/4)$ 一致常数；(ii) 将 `:79-80` 奇偶区间长度论述改为离散精确界 `(2.2)` $|\mathcal{Q}_R| \le q_1$。
+3. **给 `A8-LeanFormalBridge`**：直接按 §3.3–§3.4 启动 `Agy/T2T3Unconditional.lean`（合并无条件闭合 $\mathcal{T}_2$ 与 $\mathcal{T}_3$），一次性将 `T★` 四阶迹矩三大分量中的两个（$\mathcal{T}_2, \mathcal{T}_3$）永久机检封顶。

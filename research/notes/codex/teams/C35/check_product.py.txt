@@ -1,0 +1,88 @@
+"""Small arithmetic checks for DIRECTOR (39)–(46)."""
+from check_director import mu, e, Fr, pi, exp, log, gcd, characters
+from check_projection import rel
+from collections import defaultdict
+from functools import cache
+
+
+def test(t):
+    R = 32
+    J = 8
+    b = {n: mu(n) * exp(1j*t*log(n/R))
+         for n in range(R+1, 2*R-2) if mu(n)}
+    coeff = defaultdict(complex)
+    for n, a in b.items():
+        for l, v in b.items():
+            coeff[n-l] += a*v.conjugate()
+
+    @cache
+    def g(y):
+        val = sum(abs(a)**2 * e(h*y) for h, a in coeff.items())
+        assert val.real > -1e-8 and abs(val.imag) < 1e-8
+        return val.real
+
+    def f(y):
+        return abs(sum(a * e(n*y) for n, a in b.items()))**2
+
+    M = range(3, 23)
+    rows = {q: Fr(next(i for i in range(q//3, q) if gcd(i, q) == 1), q)
+            for q in range(R//2+1, R+1)}
+    errors = defaultdict(list)
+    for p in (16, 18, 20, 24):
+        a = 7
+        for beta in (Fr(0), Fr(-1, R*R*J), Fr(3, R*R)):
+            theta = Fr(a, p)+beta
+            rho = {m: f(m*Fr(11, 24))/R**2 for m in M}
+            for m in M:
+                center = Fr((17*m+p) % 23, 23)
+                shifted = sum((1-Fr(abs(k), J))*e(-k*center)*g(k*m*theta)
+                              for k in range(-J+1, J))
+                direct = sum(abs(a0)**2 * abs(sum(e(k*(m*h*theta-center))
+                              for k in range(J)))**2/J for h, a0 in coeff.items())
+                errors['fejer'].append(rel(direct, shifted))
+            sums = defaultdict(complex)
+            split = defaultdict(complex)
+            for m in M:
+                d = gcd(m, p)
+                for j in range(J, 2*J):
+                    l = gcd(j, p//d)
+                    r = p//(d*l)
+                    x = (m//d) % r
+                    y = (j//l) % r
+                    chars = characters(r)
+                    sums[d, l] += rho[m]*g(m*j*theta)
+                    table = {s: g(Fr(a*s, r)+beta*m*j) for s in chars[0]}
+                    split[d, l] += rho[m]*sum(
+                        c[x]*c[y]*sum(c[s].conjugate()*v for s, v in table.items())
+                        for c in chars)/len(chars)
+            for key, val in sums.items():
+                errors['classes'].append(rel(val, split[key]))
+            for m in M:
+                def term(h):
+                    return (abs(m*h*theta-round(m*h*theta)) <= Fr(1, J)
+                            and h and (m+3*h) % 5)
+                edge = {q: e(Fr(p*q, 17)) for q in rows if (p*q+3) % 11 > 1}
+                S = {h: sum(edge[q]*e(m*h*rows[q]) for q in edge)
+                     for h in coeff if term(h)}
+                contracted = sum(coeff[h]*val for h, val in S.items())
+                direct = sum(edge[q]*sum(
+                    x*y.conjugate()*e(m*(n-l)*rows[q])
+                    for n, x in b.items() for l, y in b.items() if term(n-l))
+                    for q in edge)
+                errors['mask'].append(rel(direct, contracted))
+    return errors
+
+
+if __name__ == "__main__":
+    results = defaultdict(list)
+    for j in (-2, 0, 3):
+        for key, data in test(2*pi*j/(log(4)+2)).items():
+            results[key].extend(data)
+    for key, data in results.items():
+        print(key, len(data), max(data))
+        assert max(data) < 1e-9
+    assert Fr(5, 24)/4 - Fr(1, 32) == Fr(1, 12)/4 == Fr(1, 48)
+    assert Fr(1, 48) - Fr(1, 64) == Fr(1, 192)
+    for i in range(97):
+        y = Fr(i, 96)
+        assert min(y/12, (1-y)/4) <= Fr(1, 16)

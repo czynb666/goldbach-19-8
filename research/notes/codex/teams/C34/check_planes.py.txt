@@ -1,0 +1,93 @@
+"""Integer stress tests and exact parameter assertions for UPPER-PLANES.md."""
+from fractions import Fraction as F
+from math import gcd
+from itertools import product
+from collections import Counter
+
+g=F('.0085')
+mins=[]
+for k,x,a,s in product((F('.2499'), F('.25')), (F('1.9005'), F('1.901')),
+                       (F('.1145'), F('.115')), (F('1.2405'), F('1.241'))):
+    r=1-k
+    p=x-s-a
+    h=p+a
+    w=2*r-s
+    o=x-2*r
+    n=max(0,2*a+p+g-r)
+    assert F('.5445')<=p<=F('.546') and F('.6595')<=h<=F('.6605')
+    assert F('.259')<=w<=F('.2597') and n<=F('.034')
+    tests=(r-h-2*g, p+w-r-4*g, w-2*a-3*g,
+           r-o-2*g-6*(2*g+n), r-4*o/3-26*g/3-3*n,
+           r-2*(a+4*g+n), r-o-a-10*g-n, r-2*a-9*g-n,
+           r-p-g, r-2*a-o-3*g, F(95,128)+g-r)
+    assert min(tests)>F(1,4096)
+    mins.append(min(tests))
+print('16 parameter vertices, minimum margin',min(mins))
+
+def cross(v,w):
+    a,b,c=v
+    d,e,f=w
+    return (b*f-c*e,c*d-a*f,a*e-b*d)
+def normal(vs):
+    if not vs: return
+    u=vs[0]
+    for v in vs[1:]:
+        n=cross(u,v)
+        if any(n):
+            if all(sum(a*b for a,b in zip(n,z))==0 for z in vs):
+                return n
+            return False
+def unit(q,t):
+    return next(a for a in range(t,t+q) if gcd(a,q)==1)
+def residue(j,jp):
+    return (s*a*j-q*c*jp+q*s//2)%(q*s)-q*s//2
+def check_normal(n,l,r):
+    assert n[0]%s==n[1]%q==0
+    b=-n[0]//s
+    cp=n[1]//q
+    z=n[2]
+    assert z%(l*r)==0 and b%r==cp%l==0
+    assert (b-a*z)%(q*r)==(cp-c*z)%(s*l)==0
+    assert (b//r-l*a*(z//(l*r)))%q==0
+    assert (cp//l-r*c*(z//(l*r)))%s==0
+    return b,cp,z
+
+counts=Counter()
+for q,s,t,H,W in product(range(13,26),range(13,26),(1,4,9,14),(9,12),(5,9,12)):
+    a,c=unit(q,t),unit(s,t)
+    vs=[(j,k,residue(j,k)) for j in range(1,H+1) for k in range(-H,H+1)
+        if abs(residue(j,k))<=W]
+    if not vs: continue
+    full3=normal(vs) is False
+    left={m:normal([v for v in vs if v[0]%m==0]) for m in range(1,7)}
+    right={m:normal([v for v in vs if v[1]%m==0]) for m in range(1,7)}
+    for m,u in left.items():
+        if not u: continue
+        check_normal(u,m,1)
+        for mp,v in right.items():
+            if not v: continue
+            check_normal(v,1,mp)
+            n=cross(u,v)
+            if any(n):
+                assert all(z%(q*s)==0 for z in n)
+                j,k,w=(z//(q*s) for z in n)
+                assert j%m==k%mp==0 and (w-residue(j,k))%(q*s)==0
+                counts['distinct']+=1
+                counts['line with hit']+=any(jj%m==kk%mp==0 and kk>0 for jj,kk,_ in vs)
+            else:
+                plane=[y for y in vs if sum(ui*yi for ui,yi in zip(u,y))==0]
+                l=gcd(*(y[0] for y in plane))
+                r=gcd(*(y[1] for y in plane))
+                b,cp,z=check_normal(u,l,r)
+                check_normal(v,l,r)
+                counts['same']+=1
+                counts['same rank 3']+=full3
+                counts['zero residues']+=not b or not cp
+                counts['zero z']+=not z
+                counts['unsafe direct cancellation']+=gcd(r,q)>1 or gcd(l,s)>1
+            counts['composite overlaps']+=gcd(q,s)>1
+            counts['nonunit']+=gcd(m,q)>1 or gcd(mp,s)>1
+            counts['nonprimitive normals']+=gcd(*u)>1
+assert min(counts[k] for k in ('distinct','line with hit','same rank 3','zero residues',
+       'unsafe direct cancellation','composite overlaps','nonunit','nonprimitive normals'))>0
+print(counts)

@@ -1,0 +1,111 @@
+"""Finite checks of dual-plane and grouping exponents, and joint witnesses.
+All arithmetic below is integral, with the indicated common denominator.
+Run in codex with python3 -B checks/dual_plane_12g.py.
+"""
+from math import isqrt
+
+
+def exponents():
+    # Units 1/960.  Use four times the unit for comparisons involving /4.
+    d = 960
+    count = 0
+    for p in range(1, d):
+        for v in range(d // 8 + d // 64 + 1):
+            if p >= d - 2*v:
+                continue
+            y1 = min(p, d-p+2*v)  # twice log_R Y1
+            y2 = 2*v
+            assert 2*y1 <= d+2*v and 3*y1 < 2*d and 3*y2 < d
+            a, b, c = 2*d-p+8*v, 2*d-2*p+12*v, 16*v  # twice log_R N
+            peak = max(a, b, c) + 8*d-8*v
+            assert peak == max(10*d-p, 10*d-2*p+4*v, 8*d+8*v)
+            if p >= d//2 and p <= 2*d//3:
+                eta2 = min(p-d//2, d//16)
+                if 4*v <= d//2+eta2:
+                    assert peak <= 19*d//2-eta2
+            if v <= d//10 and p >= 2*d//5:
+                assert peak <= 48*d//5
+                assert peak < 48*d//5 or p == 2*d//5
+            if v <= d//8 and p > d//2:
+                assert peak < 19*d//2
+            count += 1
+    print('height/grouped-length tests', count)
+
+
+def grouping():
+    # Enumerate all partitions surviving the forbidden-subset test.
+    for d in (16, 24, 32, 40, 48, 60, 80):
+        for low, high in ((d//2, 3*d//4), (2*d//5, 4*d//5)):
+            if low != d//2 and d % 5:
+                continue
+            forbidden = (1 << high) - (1 << (low+1))
+            totals = [0, 0, 0]
+
+            def visit(parts, left, bits):
+                if left == 0:
+                    if low != d//2:
+                        assert parts == (2*d//5,)*5
+                        totals[2] += 1
+                    elif all(4*x in (d, 2*d) for x in parts):
+                        totals[0] += 1
+                    else:
+                        big = [x for x in parts if 3*x >= d]
+                        dust = 2*d - sum(big)
+                        assert len(big) == 5 and min(big)+big[-2] >= high
+                        assert 8*dust <= d and max(big)+dust <= low
+                        totals[1] += 1
+                    return
+                for x in range(min(parts[-1] if parts else low, left), 0, -1):
+                    new = bits | (bits << x)
+                    if not (new & forbidden):
+                        visit(parts+(x,), left-x, new)
+            visit((), 2*d, 1)
+            print('partition grid', d, 'gap', low, high, 'four/five/worst', totals)
+
+
+def witnesses():
+    # theta = a/R², phi = b/R². The exact collision window is H/R².
+    by_rank = [0, 0, 0, 0]
+    for r, h in ((9, 3), (11, 5), (14, 5), (18, 7), (22, 8)):
+        x = r*r
+        def norm(t):
+            return abs((t+x//2) % x - x//2)
+        # All slopes including non-units. Signs are immaterial in a symmetric box.
+        for a in range(x//2+1):
+            for b in range(a+1):
+                vec = []
+                hit = False
+                for s in range(h+1):
+                    for t in range(-h if s else 1, h+1):
+                        e = (s*a-t*b+x//2) % x - x//2
+                        if abs(e) <= h:
+                            vec.append((s,t,e))
+                            if s*t:
+                                hit = True
+                if not hit:
+                    continue
+                u,v,w = vec[0]
+                rank = 1
+                for s,t,e in vec[1:]:
+                    normal = v*e-w*t, w*s-u*e, u*t-v*s
+                    if any(normal):
+                        i,j,k = normal
+                        rank = 2 + int(any(i*l+j*m+k*n for l,m,n in vec))
+                        break
+                by_rank[rank] += 1
+                total = 2*len(vec)+1
+                if rank == 1:
+                    limit = isqrt((4*r)**2*h//total)
+                elif rank == 2:
+                    limit = 12*h*h//total
+                else:
+                    continue
+                assert any(max(norm(z*a), norm(z*b)) <= limit
+                           for z in range(1, limit+1)), (r,h,a,b,total,rank)
+    print('exact collision boxes by rank', by_rank)
+
+
+if __name__ == '__main__':
+    exponents()
+    grouping()
+    witnesses()

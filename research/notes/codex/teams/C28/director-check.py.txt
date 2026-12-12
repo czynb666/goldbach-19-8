@@ -1,0 +1,74 @@
+"""Finite integer checks of the two director notes; no asymptotic inputs."""
+
+from collections import Counter
+from itertools import combinations
+from math import gcd, isqrt
+
+
+def centered(n, q):
+    return (n + q // 2) % q - q // 2
+
+
+def is_prime(n):
+    return n > 1 and all(n % d for d in range(2, isqrt(n) + 1))
+
+
+def inverse_family(R, D, primes, mixed):
+    assert all(is_prime(t) and t > D for t in primes)
+    labels = {}
+    for q in range(R // 2 + 1, R + 1):
+        t = primes[q % len(primes)]
+        b = next(b for b in (4, -3, 2, -1) if gcd(b, q) == 1) if mixed else 1
+        a = b * pow(t, -1, q) % q
+        assert gcd(a, q) == 1 and centered(t * a, q) == b
+        labels[q] = t, b, a
+
+    # At each r, the minimal absolute residue gives the shortest possible
+    # normal with that last coordinate. D is below q*p for all these pairs.
+    witnesses = Counter()
+    hits = Counter()
+    for r in range(1, D + 1):
+        candidates = []
+        for q, (t, b, a) in labels.items():
+            j = centered(r * a, q)
+            if (R // 2 + 1) * abs(j) > D:
+                continue
+            assert r * b != j * t and (r * b - j * t) % q == 0
+            assert R * R * abs(j) <= 4 * D * q
+            candidates.append((q, j))
+        for (q, j), (p, k) in combinations(candidates, 2):
+            if (p * j) ** 2 + (q * k) ** 2 + r * r <= D * D:
+                witnesses[q, p] += 1
+                hits[q] += 1
+                hits[p] += 1
+    assert set(hits) == {q for pair in witnesses for q in pair}
+    ordered = 2 * len(witnesses)
+    all_edges = len(labels) * (len(labels) - 1)
+    print(f'R={R}, D={D}, hosts={primes}: {ordered}/{all_edges} plane ordered edges; '
+          f'{2 * witnesses.total()} ordered positive-r witnesses')
+
+
+def dilated_character(R):
+    M = 3 * R // 2
+    ns = range(R + 2, 2 * R, 4)
+    assert len(ns) == R // 4
+    labels = [q for q in range(R // 2 + 1, R + 1) if q % 24 == 7]
+    for q in labels:
+        a = pow(8 * M, -1, q)
+        assert M * a % q == (q + 1) // 8
+        for n in ns:
+            sign = 1 if (n // 2) % 4 == 1 else -1
+            # Exact equality of phases after clearing the denominator 8q:
+            # sign*e(n*M*a/q) = i*e(n/(8q)).
+            assert (n * (8 * M * a - 1) - 2 * sign * q) % (8 * q) == 0
+        assert 4 * (ns[-1] - ns[0]) < 8 * q
+    print(f'R={R}, dilate d=2: {len(ns)} coherent terms x {len(labels)} '
+          f'legal labels = {len(labels) * len(ns)} exact phase checks')
+
+
+if __name__ == '__main__':
+    inverse_family(256, 512, [1031], False)
+    inverse_family(256, 512, [1031, 1033], True)
+    inverse_family(256, 512, [4099], False)
+    for scale in (256, 1024, 4096):
+        dilated_character(scale)

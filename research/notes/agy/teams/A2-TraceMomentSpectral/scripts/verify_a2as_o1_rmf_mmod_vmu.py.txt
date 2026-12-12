@@ -1,0 +1,458 @@
+"""
+Verification script for A2as:
+- Part 1: Exact Fraction verification of all exponents across Wings 1, 2, 3.
+- Part 2: Machine-precision verification of punctured zero-mean kernel and
+          character-factorized phantom-free Gram identity K^{mod, != 0}(q1, q2).
+- Part 3: Finite-Q structural verification (Mertens-compliant: explicit Q, log Y,
+          no asymptotic power-saving extrapolation) of:
+          (a) Spike Family (S) rigorous PSD lower bound;
+          (b) d=0 phantom kill (F^{mod, != 0}_q(0) == 0) & near-zero |d|<=sqrt(Q)
+              phantom on const_1;
+          (c) Extremal single-r selector a_q* = inv(r * g0) mod q.
+"""
+
+import cmath
+import math
+import random
+import time
+from fractions import Fraction
+
+
+def is_prime(n: int) -> bool:
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+
+
+def von_mangoldt(n: int) -> float:
+    if n < 2:
+        return 0.0
+    for p in range(2, int(math.isqrt(n)) + 1):
+        if n % p == 0:
+            m = n
+            while m % p == 0:
+                m //= p
+            return math.log(p) if m == 1 else 0.0
+    return math.log(n)
+
+
+def smooth_bump(x: float) -> float:
+    """Normalized C_c^infty bump supported on (0.5, 2.5), peak 1.0 at x=1.5."""
+    u = x - 1.5
+    if abs(u) >= 1.0:
+        return 0.0
+    return math.exp(1.0 - 1.0 / (1.0 - u * u))
+
+
+def part1_exact_fractions() -> None:
+    print("=== PART 1: Exact Fraction Verification (Wings 1, 2, 3) ===")
+    # Wing 1: O1-GQO-gram R*, R^flat, R-MF (k=3/2, 2, 3)
+    # Spike S: lambda_max >= Q^3 vs R* (|Theta|=Q -> Q^{23/8}) vs GQO^0 (Q^{11/4})
+    assert Fraction(3, 1) > Fraction(23, 8) > Fraction(11, 4)
+    # R-MF general 2k-th moment:
+    # Diagonal = Q^{4k}, Generic = Q^{3k+2}. Equal at k=2.
+    for k in [Fraction(3, 2), Fraction(2, 1), Fraction(3, 1)]:
+        m_exp = max(4 * k, 3 * k + 2)
+        # row sum <= N^{1 - 1/(2k)} Q^{m_exp/(2k)}
+        # N V^2 <= Q * N^{1 - 1/(2k)} Q^{m_exp/(2k)} => N^{1/(2k)} <= Q^{1 + m_exp/(2k)} V^{-2}
+        # => N <= Q^{2k + m_exp} V^{-4k}
+        # Layer N V^4 / Q^2 <= Q^{2k + m_exp - 2} V^{4 - 4k}
+        # Balance with V^2 Q^2: V^{4k - 2} = Q^{2k + m_exp - 4}
+        # => V^2 = Q^{(2k + m_exp - 4)/(2k - 1)}
+        # => I4 <= Q^{2 + (2k + m_exp - 4)/(2k - 1)}
+        i4_exp = Fraction(2, 1) + (2 * k + m_exp - 4) / (2 * k - 1)
+        print(f"  R-MF k={k}: M_2k=Q^{m_exp}, I4_exp=Q^{i4_exp} (target < 19/4={Fraction(19,4)})")
+        if k == Fraction(3, 2):
+            assert i4_exp == Fraction(19, 4)
+        elif k == Fraction(2, 1):
+            assert i4_exp == Fraction(14, 3) and i4_exp < Fraction(19, 4)
+        elif k == Fraction(3, 1):
+            assert i4_exp == Fraction(24, 5) and i4_exp > Fraction(19, 4)
+
+    # R-MF kappa threshold: (14 + kappa)/3 < 19/4 <=> kappa < 1/4
+    assert (Fraction(14, 1) + Fraction(1, 4)) / 3 == Fraction(19, 4)
+    # Pointwise saving gamma: |G^flat| <= Q^{2 - gamma}
+    # R^flat needs gamma > 1/4; R-MF via sup^2 * L^2 gives Q^{2(2-gamma) + 3} = Q^{7 - 2gamma},
+    # i.e. kappa = 1 - 2gamma < 1/4 <=> gamma > 3/8.
+    assert 1 - 2 * Fraction(3, 8) == Fraction(1, 4)
+    # RT-4 floor on alpha_theta * c': M^3 * E2_gauss = Q^{3/2} * Q^3 = Q^{9/2} => kappa = 1/2 > 1/4
+    assert Fraction(3, 2) + Fraction(3, 1) == Fraction(9, 2) > Fraction(17, 4)
+    # Composite r=0 in R-MF: Q^6 * g^2 <= Q^8 for g <= Q
+    assert Fraction(6, 1) + 2 * Fraction(1, 1) == Fraction(8, 1)
+
+    # Wing 2: M^{mod, != 0} regimes on G-slope a in [11/12, 1]
+    for name, a in [("G-slope left a=11/12", Fraction(11, 12)), ("M2 a=1", Fraction(1, 1))]:
+        target = 2 + 4 * a
+        c0_exp = 1 + 4 * a
+        qdiag_exp = 3 + 2 * a
+        rdiag_exp = Fraction(9, 2) + a
+        delta_r_max = Fraction(3, 2) * a - Fraction(5, 4)
+        chi0_exp = 4 * a
+        assert c0_exp == target - 1
+        assert qdiag_exp < target
+        assert rdiag_exp < target
+        assert chi0_exp == target - 2
+        assert 2 * delta_r_max + rdiag_exp == target
+        print(
+            f"  Wing 2 [{name}]: target={target}, c=0:{c0_exp}, q1=q2:{qdiag_exp}, "
+            f"r1=r2:{rdiag_exp} (margin {target-rdiag_exp}), near-diag Delta_r<{delta_r_max}"
+        )
+
+    # Wing 3: Type I closure curves & shrunken corner C_I(u)
+    # A1aj Thm 2.1(2) at M2 (a=1, m=1/2): max(2, 3/2+u, 2, 3/2+2u) < 9/4 <=> u < 3/8
+    assert Fraction(3, 2) + 2 * Fraction(3, 8) == Fraction(9, 4)
+    # Shrunken corner C_I(u): 1 + 2u + s0 + kappa0 < 13/4 (kappa0 <= 3/4) => u_max(s0) = 3/4 - s0/2
+    for label, s0, expected_u in [
+        ("O1-MID endpoint s0=1/2", Fraction(1, 2), Fraction(1, 2)),
+        ("O1-MID Corner C top s0=5/8", Fraction(5, 8), Fraction(7, 16)),
+        ("Top shell s0=3/4", Fraction(3, 4), Fraction(3, 8)),
+    ]:
+        u_max = Fraction(3, 4) - s0 / 2
+        assert u_max == expected_u
+        assert 1 + 2 * u_max + s0 + Fraction(3, 4) == Fraction(13, 4)
+        print(f"  Wing 3 [{label}]: u_max(s0) = {u_max} (exact)")
+
+    # M4^AP(alpha_{Q^u} * w_{Q^{1-u}}; R0): Q^2 + Q^{s0 + 4u} < Q^{9/4} at s0=3/4 <=> u < 3/8
+    assert Fraction(3, 4) + 4 * Fraction(3, 8) == Fraction(9, 4)
+    # O1-MID Lemma P: 1 + 4*pi < 13/4 <=> pi < 9/16; 3/2 + 3*pi < 13/4 <=> pi < 7/12
+    assert 1 + 4 * Fraction(9, 16) == Fraction(13, 4)
+    assert Fraction(3, 2) + 3 * Fraction(7, 12) == Fraction(13, 4)
+    assert Fraction(9, 16) < Fraction(7, 12)
+    print("  [PASS] All exact Fraction identities & thresholds verified 100%.\n")
+
+
+def part2_exact_identities() -> None:
+    print("=== PART 2: Machine-Precision Identity Checks (Wing 2) ===")
+    # 2A: Punctured zero-mean kernel tilde_phi_{q}(m) = phi(m/L') - L' hat_phi(0)/q
+    q = 97
+    Lp = 9.0
+    # Compute hat_phi(xi) via Riemann sum (rapidly convergent for C_c^infty)
+    N_grid = 2000
+    xs = [0.5 + (2.0 * (i + 0.5) / N_grid) for i in range(N_grid)]
+    dx = 2.0 / N_grid
+    vals = [smooth_bump(x) for x in xs]
+
+    def hat_phi(xi: float) -> complex:
+        return sum(v * cmath.exp(-2j * math.pi * x * xi) for x, v in zip(xs, vals)) * dx
+
+    hat0 = hat_phi(0.0).real
+    # Exact sum of phi(m/L') over m in Z matches L'*hat_phi(0) to high accuracy
+    phi_vals = [smooth_bump(m / Lp) for m in range(q)]
+    exact_mean = sum(phi_vals) / q
+    tilde_phi = [phi_vals[m] - exact_mean for m in range(q)]
+    mean_err = abs(sum(tilde_phi))
+    poisson_diff = abs(exact_mean - Lp * hat0 / q)
+
+    # Check DFT at c = 0 and c != 0 (exact identity: DFT(tilde_phi)(c) == DFT(phi)(c) for c != 0,
+    # and == L' sum_j hat_phi(L'(j - c/q)) by 1D Poisson!)
+    dft0 = abs(sum(tilde_phi[m] for m in range(q)))
+    max_dft_err = 0.0
+    max_poisson_err = 0.0
+    for c in range(-15, 16):
+        if c == 0:
+            continue
+        dft_c = sum(tilde_phi[m] * cmath.exp(2j * math.pi * m * c / q) for m in range(q))
+        dft_phi_c = sum(phi_vals[m] * cmath.exp(2j * math.pi * m * c / q) for m in range(q))
+        poisson_c = sum(Lp * hat_phi(Lp * (j - c / q)) for j in range(-15, 16))
+        max_dft_err = max(max_dft_err, abs(dft_c - dft_phi_c))
+        max_poisson_err = max(max_poisson_err, abs(dft_c - poisson_c))
+
+    print(f"  [2A] q={q}, L'={Lp}: |sum tilde_phi|={mean_err:.3e}, |DFT(c=0)|={dft0:.3e}")
+    print(f"       max_{'{1<=|c|<=15}'} |DFT(tilde_phi)-DFT(phi)|={max_dft_err:.3e}, |DFT - Poisson(j in [-15,15])|={max_poisson_err:.3e}")
+    assert mean_err < 1e-13
+    assert dft0 < 1e-13
+    assert max_dft_err < 1e-13
+    assert max_poisson_err < 1e-11
+
+    # 2B: Exact character-factorized identity for K^{mod, != 0}(q1, q2) on primes q1=29, q2=31
+    q1, q2 = 29, 31
+    Q = 30.0
+    Lp2 = math.sqrt(Q)
+    a1, a2 = 7, 11
+    R_list = [r for r in range(3, 12)]
+    G_R = {r: von_mangoldt(r) for r in R_list}
+
+    # Build exact F^{mod, != 0}_q(d) = sum_{r} G(r) sum_{m=0}^{q-1} tilde_phi_q(m) e(r m d a_q / q)
+    def build_tilde(q_mod: int) -> list:
+        pv = [smooth_bump(m / Lp2) for m in range(q_mod)]
+        mu = sum(pv) / q_mod
+        return [pv[m] - mu for m in range(q_mod)]
+
+    tp1, tp2 = build_tilde(q1), build_tilde(q2)
+
+    def F_neq0(q_mod: int, a_mod: int, tp: list, d: int) -> complex:
+        s = 0j
+        for r in R_list:
+            gr = G_R[r]
+            if gr == 0.0:
+                continue
+            c = (r * d * a_mod) % q_mod
+            if c == 0:
+                continue
+            # DFT of tp at c: sum_m tp[m] e(m c / q_mod)
+            inner = sum(tp[m] * cmath.exp(2j * math.pi * m * c / q_mod) for m in range(q_mod))
+            s += gr * inner
+        return s
+
+    # Verify F_neq0(0) == 0 identically!
+    assert F_neq0(q1, a1, tp1, 0) == 0j
+    assert F_neq0(q2, a2, tp2, 0) == 0j
+
+    # Direct d-sum over d in [Q/2, 5Q/2] with (d, q1*q2) == 1
+    K_direct = 0j
+    d_min, d_max = int(0.5 * Q), int(2.5 * Q) + 1
+    for d in range(d_min, d_max + 1):
+        w = smooth_bump(d / Q)
+        if w == 0.0 or math.gcd(d, q1 * q2) != 1:
+            continue
+        K_direct += w * F_neq0(q1, a1, tp1, d) * F_neq0(q2, a2, tp2, d).conjugate()
+
+    # Multiplicative character expansion mod q1, q2
+    def mult_chars(p: int):
+        # Find primitive root g mod p
+        for g in range(2, p):
+            if len({pow(g, k, p) for k in range(p - 1)}) == p - 1:
+                break
+        dlog = {pow(g, k, p): k for k in range(p - 1)}
+        chars = []
+        for j in range(p - 1):
+            ch = [0j] * p
+            for x in range(1, p):
+                ch[x] = cmath.exp(2j * math.pi * j * dlog[x] / (p - 1))
+            chars.append(ch)
+        return chars
+
+    chars1 = mult_chars(q1)
+    chars2 = mult_chars(q2)
+
+    # Precompute hat_F_q(chi) = chi(a) * R_q(chi) * Phi_q^{!= 0}(bar_chi)
+    def hat_F_list(q_mod: int, a_mod: int, tp: list, chars: list) -> list:
+        # Compute DFT(c) for c=1..q-1
+        dfts = [0j] * q_mod
+        for c in range(1, q_mod):
+            dfts[c] = sum(tp[m] * cmath.exp(2j * math.pi * m * c / q_mod) for m in range(q_mod))
+        res = []
+        for ch in chars:
+            R_ch = sum(G_R[r] * ch[r % q_mod] for r in R_list)
+            Phi_bar = sum(dfts[c] * ch[c].conjugate() for c in range(1, q_mod))
+            res.append(ch[a_mod] * R_ch * Phi_bar)
+        return res
+
+    hF1 = hat_F_list(q1, a1, tp1, chars1)
+    hF2 = hat_F_list(q2, a2, tp2, chars2)
+
+    K_char = 0j
+    for i1, ch1 in enumerate(chars1):
+        for i2, ch2 in enumerate(chars2):
+            D_ker = 0j
+            for d in range(d_min, d_max + 1):
+                w = smooth_bump(d / Q)
+                if w == 0.0 or math.gcd(d, q1 * q2) != 1:
+                    continue
+                D_ker += w * ch1[d % q1] * ch2[d % q2].conjugate()
+            K_char += hF1[i1] * hF2[i2].conjugate() * D_ker
+    K_char /= ((q1 - 1) * (q2 - 1))
+
+    rel_err = abs(K_direct - K_char) / max(1e-12, abs(K_direct))
+    print(f"  [2B] Prime pair (q1={q1}, q2={q2}): K_direct={K_direct:.6f}, rel_err(char)={rel_err:.3e}")
+    assert rel_err < 1e-11
+    print("  [PASS] Machine-precision identities verified!\n")
+
+
+def part3_finite_Q_probes() -> None:
+    print("=== PART 3: Mertens-Compliant Finite-Q Structural Probes (Q=64, log Y=8.32) ===")
+    Q = 64
+    logY = 2.0 * math.log(Q)
+    Lp = math.sqrt(Q)  # 8.0
+    M = math.sqrt(Q)   # 8.0 (M2)
+    print(f"  Parameters: Q={Q}, log Y={logY:.2f}, L'={Lp:.2f}, M={M:.2f} (structural check ONLY, no extrapolation)")
+
+    # 3A: Spike Family (S) PSD lower bound with prime d0 in (1.5Q, 1.9Q) -> d0=101
+    d0 = 101
+    assert is_prime(d0) and 1.5 * Q < d0 < 1.9 * Q
+    # Build c' = phi_{L'} * Lambda_M
+    c_prime = {}
+    for l in range(int(0.5 * Lp), int(2.5 * Lp) + 1):
+        wl = smooth_bump(l / Lp)
+        if wl == 0.0:
+            continue
+        for p in range(int(M), int(2 * M) + 1):
+            lp = von_mangoldt(p)
+            if lp == 0.0:
+                continue
+            n = l * p
+            c_prime[n] = c_prime.get(n, 0.0) + wl * lp
+
+    G0 = sum(c_prime.values())
+
+    # Find Theta_{d0} = {m/d0 in top shell q in (Q/2, Q], |m/d0 - a/q| <= 1/(qQ)}
+    theta_list = []
+    for m in range(1, d0):
+        x = m / d0
+        # Check if x is in lower shell 1 <= q <= Q/2
+        in_low = False
+        for q in range(1, Q // 2 + 1):
+            a = round(x * q)
+            if math.gcd(a, q) == 1 and abs(x - a / q) <= 1.0 / (q * Q) + 1e-15:
+                in_low = True
+                break
+        if not in_low:
+            # Find its top shell (q, a)
+            for q in range(Q // 2 + 1, Q + 1):
+                a = round(x * q)
+                if math.gcd(a, q) == 1 and abs(x - a / q) <= 1.0 / (q * Q) + 1e-15:
+                    theta_list.append((x, q, a, x - a / q))
+                    break
+
+    assert len(theta_list) >= int(0.5 * Q) - 1
+    # Check centering term at d0 for each theta in Theta_{d0}
+    max_center_ratio = 0.0
+    T0_d0_sum = 0j
+    for x, q, a, beta in theta_list:
+        # T_theta(d0) = hat_G(d0 * x) = G0
+        # E_{u in U_q} hat_G(d0 * (u/q + beta))
+        u_list = [u for u in range(1, q) if math.gcd(u, q) == 1]
+        # Compute E_u via Ramanujan sum: (1/phi(q)) sum_n c'_n e(n d0 beta) c_q(d0 n)
+        # Since d0 is prime > q, gcd(d0, q) == 1, so c_q(d0 n) = c_q(n)
+        avg = 0j
+        for u in u_list:
+            ph = d0 * (u / q + beta)
+            avg += sum(val * cmath.exp(2j * math.pi * n * ph) for n, val in c_prime.items())
+        avg /= len(u_list)
+        max_center_ratio = max(max_center_ratio, abs(avg) / G0)
+        T0_d0_sum += (G0 - avg)
+    psd_lb = smooth_bump(d0 / Q) * (abs(T0_d0_sum) ** 2) / len(theta_list)
+    print(
+        f"  [3A Spike S] d0={d0} (prime), |Theta_d0|={len(theta_list)} >= {int(0.5*Q)-1}, "
+        f"max|E_u|/G0={max_center_ratio:.4f}, PSD lambda_max LB={psd_lb:.2f} (vs |Theta|*G0^2={len(theta_list)*G0**2:.2f})"
+    )
+    assert max_center_ratio < 0.25
+
+    # 3B: Wing 2 d=0 phantom kill & near-zero |d| <= sqrt(Q) test at Q=64 (M2)
+    q_list = [q for q in range(Q // 2 + 1, Q + 1) if is_prime(q)]  # primes in (32, 64]
+    r_list = [r for r in range(5, 17) if von_mangoldt(r) > 0]
+    G_r = {r: von_mangoldt(r) for r in r_list}
+    rng = random.Random(20261212)
+    sel_rand = {q: rng.randrange(1, q) for q in q_list}
+    sel_const1 = {q: 1 for q in q_list}
+
+    def eval_trace_w(sel: dict, punctured: bool, fejer: bool) -> tuple:
+        # d range: [-3Q, 3Q] for Fejer, [Q/2, 5Q/2] for w0
+        d_lo, d_hi = (-3 * Q, 3 * Q) if fejer else (Q // 2, (5 * Q) // 2)
+        # Precompute DFT table for each q
+        F_mat = {q: {} for q in q_list}
+        for q in q_list:
+            pv = [smooth_bump(m / Lp) for m in range(q)]
+            mu = sum(pv) / q
+            dfts = [0j] * q
+            for c in range(q):
+                if punctured and c == 0:
+                    dfts[c] = 0j
+                else:
+                    if punctured:
+                        dfts[c] = sum((pv[m] - mu) * cmath.exp(2j * math.pi * m * c / q) for m in range(q))
+                    else:
+                        dfts[c] = sum(pv[m] * cmath.exp(2j * math.pi * m * c / q) for m in range(q))
+            aq = sel[q]
+            for d in range(d_lo, d_hi + 1):
+                w = max(0.0, 1.0 - abs(d) / (3.0 * Q)) if fejer else smooth_bump(d / Q)
+                if w == 0.0:
+                    continue
+                val = 0j
+                for r in r_list:
+                    c = (r * d * aq) % q
+                    val += G_r[r] * dfts[c]
+                F_mat[q][d] = math.sqrt(w) * val
+
+        # Check F(0) and near-zero band 1 <= |d| <= int(Lp)
+        f0_max = max(abs(F_mat[q].get(0, 0j)) for q in q_list)
+        # Trace((M M^*)^2) = sum_{q1, q2} |<M_{q1}, M_{q2}>|^2
+        tr = 0.0
+        for q1 in q_list:
+            for q2 in q_list:
+                ip = sum(F_mat[q1][d] * F_mat[q2][d].conjugate() for d in F_mat[q1])
+                tr += abs(ip) ** 2
+        # Also compute trace restricted ONLY to near-zero band 1 <= |d| <= int(Lp)
+        tr_nz = 0.0
+        if fejer:
+            nz_ds = [d for d in range(-int(Lp), int(Lp) + 1) if d != 0]
+            for q1 in q_list:
+                for q2 in q_list:
+                    ip = sum(F_mat[q1].get(d, 0j) * F_mat[q2].get(d, 0j).conjugate() for d in nz_ds)
+                    tr_nz += abs(ip) ** 2
+        return tr, f0_max, tr_nz
+
+    tr_orig_w0, _, _ = eval_trace_w(sel_rand, punctured=False, fejer=False)
+    tr_orig_fej, f0_orig, _ = eval_trace_w(sel_rand, punctured=False, fejer=True)
+    tr_punc_w0, _, _ = eval_trace_w(sel_rand, punctured=True, fejer=False)
+    tr_punc_fej_rand, f0_punc_rand, tr_nz_rand = eval_trace_w(sel_rand, punctured=True, fejer=True)
+    tr_punc_fej_c1, f0_punc_c1, tr_nz_c1 = eval_trace_w(sel_const1, punctured=True, fejer=True)
+    tr_punc_w0_c1, _, _ = eval_trace_w(sel_const1, punctured=True, fejer=False)
+
+    print(f"  [3B Phantom] rand   orig w0={tr_orig_w0:.2e} -> Fejer={tr_orig_fej:.2e} (ratio={tr_orig_fej/tr_orig_w0:.1f}x, max|F(0)|={f0_orig:.2f})")
+    print(f"               rand   punc w0={tr_punc_w0:.2e} -> Fejer={tr_punc_fej_rand:.2e} (ratio={tr_punc_fej_rand/tr_punc_w0:.1f}x, max|F(0)|={f0_punc_rand:.1e}, near0_tr={tr_nz_rand:.2e})")
+    print(f"               const1 punc w0={tr_punc_w0_c1:.2e} -> Fejer={tr_punc_fej_c1:.2e} (ratio={tr_punc_fej_c1/tr_punc_w0_c1:.1f}x, max|F(0)|={f0_punc_c1:.1e}, near0_tr={tr_nz_c1:.2e})")
+    assert f0_punc_rand == 0.0 and f0_punc_c1 == 0.0
+    assert tr_orig_fej / tr_orig_w0 > 5.0  # confirms Fejer jump on unpunctured
+    assert tr_punc_fej_rand < tr_orig_fej * 0.15  # confirms puncturing c=0 kills >85% of Fejer phantom!
+
+    # 3C: Single-r extremal Farey selector a_q* = inv(r0 * g0) mod q (Wing 2 r1=r2 audit)
+    # Test on all coprime q in (Q/2, Q] at Q=128 (L'=11.31) with g0 ~ 4*L' = 45, separating q1=q2 vs q1!=q2!
+    Q2 = 128
+    Lp2 = math.sqrt(Q2)
+    r0 = 7
+    g0 = 43  # prime, ~ 3.8 * L' so d' in [2, 7] hits main lobe |L' d'/q| <= 0.55
+    q_list2 = [q for q in range(Q2 // 2 + 1, Q2 + 1) if math.gcd(q, r0 * g0) == 1]
+    rng2 = random.Random(20261213)
+    sel_rand2 = {q: rng2.choice([u for u in range(1, q) if math.gcd(u, q) == 1]) for q in q_list2}
+    sel_ext2 = {q: pow(r0 * g0, -1, q) for q in q_list2}
+
+    def single_r_trace(sel: dict) -> tuple:
+        d_lo, d_hi = Q2 // 2, (5 * Q2) // 2
+        B_mat = {q: {} for q in q_list2}
+        for q in q_list2:
+            pv = [smooth_bump(m / Lp2) for m in range(q)]
+            mu = sum(pv) / q
+            dfts = [0j] * q
+            for c in range(1, q):
+                dfts[c] = sum((pv[m] - mu) * cmath.exp(2j * math.pi * m * c / q) for m in range(q))
+            aq = sel[q]
+            for d in range(d_lo, d_hi + 1):
+                w = smooth_bump(d / Q2)
+                if w == 0.0:
+                    continue
+                c = (r0 * d * aq) % q
+                B_mat[q][d] = math.sqrt(w) * dfts[c]
+        tr_diag = 0.0
+        tr_off = 0.0
+        for q1 in q_list2:
+            for q2 in q_list2:
+                ip = sum(B_mat[q1][d] * B_mat[q2][d].conjugate() for d in B_mat[q1])
+                if q1 == q2:
+                    tr_diag += abs(ip) ** 2
+                else:
+                    tr_off += abs(ip) ** 2
+        return tr_diag, tr_off
+
+    d_rand, o_rand = single_r_trace(sel_rand2)
+    d_ext, o_ext = single_r_trace(sel_ext2)
+    print(f"  [3C Single-r Q={Q2}, |q|={len(q_list2)}, r0={r0}, g0={g0}]:")
+    print(f"      rand     : diag={d_rand:.2e}, offdiag={o_rand:.2e}, total={d_rand+o_rand:.2e}")
+    print(f"      extremal : diag={d_ext:.2e}, offdiag={o_ext:.2e}, total={d_ext+o_ext:.2e} (offdiag boost={o_ext/o_rand:.2f}x)")
+    assert o_ext > 2.0 * o_rand
+    print("  [PASS] All finite-Q structural probes passed!\n")
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    part1_exact_fractions()
+    part2_exact_identities()
+    part3_finite_Q_probes()
+    print(f"Total runtime: {time.time() - t0:.2f}s — ALL CHECKS PASSED.")

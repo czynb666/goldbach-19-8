@@ -1,0 +1,113 @@
+"""Check (263),(264), primitive line charges and the scale budget."""
+from fractions import Fraction as F
+from random import Random
+from math import gcd,lcm
+from collections import Counter,defaultdict
+rng=Random(32264)
+
+def cross(x,y):
+    a,b,c=x;d,e,f=y
+    return b*f-c*e,c*d-a*f,a*e-b*d
+
+def primitive(v):
+    g=gcd(*v)
+    if v[0]<0:g=-g
+    return tuple(x//g for x in v)
+
+def rank(pts):
+    if not pts: return 0,None
+    v=pts[0]
+    n=next((cross(v,w) for w in pts[1:] if any(cross(v,w))),None)
+    if not n:return 1,None
+    if all(sum(x*y for x,y in zip(n,w))==0 for w in pts):
+        c=gcd(*n)
+        return 2,tuple(x//c for x in n)
+    return 3,None
+
+def norm(z,Q):
+    y=z%Q
+    return min(y,Q-y)
+
+def check():
+    ct=Counter()
+    largest=F(0)
+    for _ in range(175):
+        q0=rng.choice([414,480,500,540,554])
+        q=rng.choice([392,455,496,539,561])
+        a0=rng.randrange(1,q0)
+        while gcd(a0,q0)>1:a0=a0%q0+1
+        at=rng.randrange(1,q)
+        while gcd(at,q)>1:at=at%q+1
+        D=lcm(q0,576*q)
+        alpha=D//q0*a0
+        x=D//q*at+rng.choice([-1,0,1])*(D//(576*q))
+        N=1280
+        U=180
+        d=rng.choice([1,2,3,4])
+        R=U//d
+        # Use i>0 to fix the sign, then restore negatives for sumsets.
+        points=[]
+        for i in range(1,R+1):
+            for j in range(-R,R+1):
+                if not j:continue
+                raw=d*(-i*alpha+j*x)
+                z=(raw+D//2)//D
+                if abs(raw-D*z)*N<=D:points.append((i,j,z))
+        all_lines=Counter(primitive(v) for v in points)
+        ct["positive_i_hits"]+=len(points)
+        ct["lines"]+=len(all_lines)
+        charged=Counter()
+        repeated=Counter()
+        for a in range(1,10):
+            for b in range(1,8):
+                Rpts=[(i//a,j//b,z) for i,j,z in points if i%a==0 and j%b==0]
+                k,n=rank(Rpts)
+                ct["rank_"+str(k)]+=1
+                if k==1:
+                    for I,J,z in Rpts:
+                        charged[(I*a,J*b,z)]+=1
+                    i,j,z=Rpts[0]
+                    repeated[primitive((i*a,j*b,z))]+=1
+                if k==2:
+                    m=abs(n[-1])
+                    assert m>0
+                    count=len(Rpts)
+                    ratio=max(F(m*a*b*count,R*R),
+                       F(norm(m*d*a*alpha,D)*b*N*count,D*R),
+                       F(norm(m*d*b*x,D)*a*N*count,D*R))
+                    largest=max(largest,ratio)
+                    assert ratio<30
+        ct["reused_lines"]+=sum(y>1 for y in repeated.values())
+        for (i,j,z),h in charged.items():
+            assert h<=sum(i%a==0 for a in range(1,10))*sum(j%b==0 for b in range(1,8))
+        ct["charges"]+=sum(charged.values())
+        ct["distinct_charged"]+=len(charged)
+        for k in range(3,9):
+            small=[v for v in points if all_lines[primitive(v)]>=k and gcd(*v)==1]
+            if len(small)<2: continue
+            filt=set(small)|{tuple(-t for t in v) for v in small}|{(0,0,0)}
+            A={(0,0,0)}
+            for _k in range(k):
+                A={tuple(a+b for a,b in zip(x,y)) for x in A for y in filt}
+            assert len(A)<=(2*len(points)+1)
+            assert len(A)>=(len(filt)-2)*(k-1)*(k-2)//2
+            ct["growth"]+=1
+    print(dict(ct),"maximum normal ratio",float(largest))
+
+def scales():
+    mx=[F(-10)]*4
+    n=0
+    for i in range(1025):
+        r=F(173,256)+F(25*i,768*1024)
+        E=5*r-F(865,256)
+        V=3*r-1
+        K=1-r
+        H=K+F(3,8)
+        mx=list(map(max,mx,[H+E/3+F(1,2048)-r,E+H-V,
+                       -H+E/3, -H+3*F(13,64)+E/3]))
+        n+=1
+    print("power endpoints",n,*mx)
+    assert mx[0]==F(3,128)+F(1,2048)
+    assert mx[1]<0 and mx[2]==-F(1411,2304) and mx[3]<0
+check()
+scales()

@@ -1,0 +1,213 @@
+"""Finite arithmetic checks for COVER-ADAPTIVE and COVER-SHARP.
+
+Use python3 -B. No external packages.
+"""
+from cmath import exp
+from math import gcd, isqrt, log, pi
+from collections import Counter
+from fractions import Fraction
+
+cnt = Counter()
+errors = Counter()
+
+def e(x):
+    return exp(2j*pi*x)
+
+def near(label, actual, target, tol=1e-9):
+    err = abs(actual-target)/max(1,abs(target))
+    assert err < tol, (label, actual, target, err)
+    cnt[label]+=1
+    errors[label]=max(errors.get(label,0),err)
+
+def primes(z):
+    b=[False,False]+[True]*(z-2)
+    for n in range(2,isqrt(z)+1):
+        if b[n]:
+            for j in range(n*n,z,n):
+                b[j]=False
+    return [n for n in range(2,z) if b[n]]
+
+def fft(a):
+    n=len(a)
+    if n<2:
+        return a
+    b,c=fft(a[::2]),fft(a[1::2])
+    d=[v*e(j/n) for j,v in enumerate(c)]
+    return [x+y for x,y in zip(b,d)]+[x-y for x,y in zip(b,d)]
+
+def residue(x,q):
+    x%=q
+    return min(x,q-x)
+
+def unit_data(q):
+    mu=1
+    for p in primes(q+1):
+        if q%(p*p)==0:
+            mu=0
+        elif q%p==0:
+            mu=-mu
+    return mu, [a for a in range(q) if gcd(a,q)==1]
+
+def mollify(a,r):
+    p=[0]
+    for x in a:
+        p.append(p[-1]+x)
+    return [p[min(len(a),n+r+1)]-p[max(0,n-r)] for n in range(len(a))]
+
+def rho(x):
+    return min(1., max(0.,3.5-4*x))
+
+def psi(x):
+    return min(1., max(0., 2.-2*x))
+
+def check_small(k):
+    Z=2**k
+    Y=2*Z
+    Q=isqrt(Y)
+    a=[0.]*Z
+    mg=[0.]*Y
+    pp=[0.]*Z
+    for p in primes(Y):
+        if Z//4<p<Z:
+            a[p]=log(Z)
+        n=p
+        r=1
+        while n<Y:
+            mg[n]=log(p)
+            if r>1 and Z//4<n<Z:
+                pp[n]=log(Z)/r
+            n*=p
+            r+=1
+    for n in range(Z//4+1,Z):
+        near("powers",mg[n]*log(Z)/log(n)-pp[n],a[n])
+    qs={q:unit_data(q) for q in range(1,2*isqrt(Z)+3)}
+    cm=[0.]*Z
+    for q in range(1,Q+1):
+        mu,unit=qs[q]
+        for r in range(q):
+            ram=sum(e(-r*b/q) for b in unit)
+            near('ramanujan',ram,round(ram.real))
+            for n in range(r,Z,q):
+                cm[n]+=mu*round(ram.real)/len(unit)
+    proj=[(mg[n]-cm[n])*log(Z)/log(n) if Z//4<n<Z else 0 for n in range(Z)]
+    grid=fft([v*e(n/(4*Z)) for n,v in enumerate(proj)])
+    whole=fft(proj+[0]*Z)
+    near("quartic",sum(abs(v)**4 for v in grid),sum(abs(v)**4 for v in whole)/2)
+    rawgrid=fft([v*e(n/(4*Z)) for n,v in enumerate(a)])
+    assert abs(sum(abs(v)**2 for v in rawgrid)-Z*sum(t*t for t in a))<1e-6*Z
+    for j in range(Z):
+        u=4*j+1
+        g=min(4*h+residue(h*u,4*Z) for h in range(1,isqrt(4*Z)+1))
+        assert g*g<=64*Z
+        full=min(4*q+residue(q*u-4*Z*c,4*q*Z) for q,(_,unit) in qs.items() for c in unit)
+        assert g==full
+        cnt["heights"]+=1
+        for z in [0,(j+3)%Z,Z-1]:
+            y=4*z+1
+            gy=min(4*h+residue(h*y,4*Z) for h in range(1,isqrt(4*Z)+1))
+            assert gy<=(1+residue(j-z,Z))*g
+            cnt["height shifts"]+=1
+        # Scaled-up values exercise both decisions even on small grids.
+        for factor in [1.,256.,8192.]:
+            val=factor*abs(rawgrid[j])/log(Z)
+            for omega in [0,3/16]:
+                active=g*val>128*Z**(1+omega)
+                if active:
+                    assert val>16*Z**(0.5+omega)
+                cnt["active" if active else "inactive"]+=1
+    for Y1 in [Z//2,Z,2*Z,5*Z//2]:
+        h=[(rho(n/Z)-rho(2*n/Z))*psi(n/Y1)*log(n)/log(Z) if n else 0 for n in range(Z)]
+        for f in [0,1/13,0.394,1-1/(7*Z)]:
+            K=fft([v*e(n*(f-1/(4*Z))) for n,v in enumerate(h)])
+            actual=sum(z*K[-j%Z] for j,z in enumerate(rawgrid))/Z
+            expected=sum(w*v*e(n*f) for n,(w,v) in enumerate(zip(a,h)))
+            near("recovery",actual,expected)
+    r,H=Z//(64*k),Z//64
+    m=mollify([int(5*Z//16<=n<=13*Z//16) for n in range(Z)],H)
+    for i in range(k):
+        m=mollify(m,r)
+    den=(2*H+1)*(2*r+1)**k
+    for n,v in enumerate(m):
+        assert 0<=v<=den
+        assert 9*Z<=32*n<=27*Z or v==0
+        assert not 11*Z<=32*n<=25*Z or v==den
+        cnt['kernel frequency']+=1
+    R=1
+    while (R+1)**5<=Z*Z:
+        R+=1
+    for q in range(R+1,2*R+1):
+        mu,unit=unit_data(q)
+        if not mu or 2*R>=Z//4:
+            continue
+        filtered=[v*w/den for v,w in zip(a,m)]
+        rad=[e(n/q) for n in range(q)]
+        by_unit=sum(v*sum(rad[n*c%q] for c in unit) for n,v in enumerate(filtered) if v)
+        near('center mass',by_unit,mu*sum(filtered))
+
+def check_cover():
+    for X in [1,2,3,4,6,8,11,13,16,25,31,32,33,41,63,64,79]:
+        Y=4*X
+        Y0=1<<(2*Y-1).bit_length()
+        assert 2*Y<=Y0<4*Y
+        for n in range(1,Y):
+            def part(q):
+                mu,unit=unit_data(q)
+                r=sum(d*unit_data(q//d)[0] for d in range(1,q+1) if gcd(n,q)%d==0)
+                return Fraction(mu*r,len(unit))
+            q=isqrt(Y)
+            q0=isqrt(Y0)
+            a=sum(part(i) for i in range(1,q+1))
+            b=sum(part(i) for i in range(1,q0+1))
+            tail=sum(part(i) for i in range(q+1,q0+1))
+            assert a+tail==b
+            assert psi(n/Y0)==1
+            cnt["cutoff coefficients"]+=1
+    for k in range(80,206,5):
+        Z=2**k
+        R=2**(2*k//5)
+        assert (1+64*k)*2*R**2<Z
+        assert 512*k*R**2<Z
+        cnt['window inequalities']+=1
+
+for k in range(5,12):
+    check_small(k)
+check_cover()
+print(dict(cnt))
+print('max relative errors with denominator at least one',dict(errors))
+
+# Finite product comparisons in COVER-DIRECT-GRID.
+from itertools import product
+from math import prod
+
+
+def check_factorization(H,d=3):
+    K=(2*d+1)*H
+    tags={x:(x**K).bit_length()-1 for x in range(1,H+1)}
+    stuff=[(prod(v),sum(tags[x] for x in v))
+           for length in range(d+1)
+           for v in product(range(1,H+1),repeat=length)
+           if prod(v)<=H]
+    both=set()
+    U=(H**K).bit_length()+d
+    m=2*U+1
+    for a,la in stuff:
+        for b,lb in stuff:
+            t=la-lb
+            assert -U<=t<=U and (a<=b)==(t<=d)
+            cnt['product comparisons']+=1
+            if a==b:
+                cnt['equal products']+=1
+            both.add(t)
+    if H<=10:
+        values=[e(k/m) for k in range(m)]
+        trans=[sum(values[(-k*b)%m] for k in range(-U,d+1))/m
+               for b in range(m)]
+        assert sum(map(abs,trans))<=2+log(m)
+        for t in both:
+            recovered=sum(z*values[b*t%m] for b,z in enumerate(trans))
+            near('cutoff transform',recovered,int(t<=d))
+
+for H in [2,5,9,16,32,48]:
+    check_factorization(H)
+print('product comparisons',cnt['product comparisons'],'including',cnt['equal products'],'equalities')
+print('cutoff transforms',cnt['cutoff transform'],'max absolute error',errors['cutoff transform'])

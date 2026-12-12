@@ -1,0 +1,950 @@
+"""
+B10d Diagnostic Probe: Generalized Host Covering Cost sum_r min(H_r, n_r)
+for True Centered Scalar Maximizers a_q^* on the Balanced Main Shell.
+
+Measures for Q in {128, 256, 512, 1024} (both prime moduli and all moduli in (Q/2, Q],
+at grid indices j=0 and j=1):
+1. True centered scalar maximizers a_q^* = argmax_{a in U_q} |D^0_{q,t}(a)|
+   on the balanced (b) block D = Q/2, M = isqrt(Q), L' = M//2, B = DM.
+2. Generalized host denominator assignment 1 <= r <= Q (reduced b/r, gcd(b,r)=1,
+   h = |a_q r - b q| circularly) minimizing sum_r min(H_r, n_r):
+   - Exact branch-and-bound for prime moduli;
+   - Multi-start lazy-greedy + local search + verified assignment for all moduli;
+   - Certified LP dual lower bound over all (r, H);
+   - Budgeted residual energy ratio via Lagrangian greedy + 0/1 knapsack DP
+     + certified weighted LP dual lower bound (adaptive-host-directory-dual.md (3)).
+3. Direct comparison against uniform random U_q baselines (frozen empirical weights
+   and unweighted), self-host-only baseline, H=1-only, and sub-shell r <= Q/2 ablations.
+"""
+
+import argparse
+import cmath
+import ctypes
+import heapq
+import math
+import random
+import statistics
+import time
+from collections import Counter, defaultdict
+
+
+def _load_fftw():
+    try:
+        lib = ctypes.CDLL("libfftw3.so.3")
+        lib.fftw_plan_dft_1d.argtypes = [
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_uint,
+        ]
+        lib.fftw_plan_dft_1d.restype = ctypes.c_void_p
+        lib.fftw_execute.argtypes = [ctypes.c_void_p]
+        lib.fftw_destroy_plan.argtypes = [ctypes.c_void_p]
+        return lib
+    except OSError:
+        return None
+
+
+_FFTW = _load_fftw()
+
+
+def _fft_pow2(a, inverse=False):
+    n = len(a)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    step = 2
+    sign = 1.0 if inverse else -1.0
+    while step <= n:
+        half = step >> 1
+        ang = sign * 2.0 * math.pi / step
+        wlen = complex(math.cos(ang), math.sin(ang))
+        for i in range(0, n, step):
+            w = 1.0 + 0.0j
+            for k in range(i, i + half):
+                u = a[k]
+                v = a[k + half] * w
+                a[k] = u + v
+                a[k + half] = u - v
+                w *= wlen
+        step <<= 1
+    if inverse:
+        inv_n = 1.0 / n
+        for i in range(n):
+            a[i] *= inv_n
+
+
+def bluestein_dft_plus(x):
+    """Exact sum_{u=0}^{q-1} x[u] * exp(+2*pi*i*u*v/q) for v=0..q-1."""
+    q = len(x)
+    if (q & (q - 1)) == 0:
+        a = list(x)
+        _fft_pow2(a, inverse=True)
+        return [v * q for v in a]
+    m = 1 << (2 * q - 1).bit_length()
+    chirp = [cmath.exp(1j * math.pi * ((k * k) % (2 * q)) / q) for k in range(q)]
+    a = [0j] * m
+    b = [0j] * m
+    for k in range(q):
+        a[k] = x[k] * chirp[k]
+    b[0] = chirp[0].conjugate()
+    for k in range(1, q):
+        c = chirp[k].conjugate()
+        b[k] = c
+        b[m - k] = c
+    _fft_pow2(a, inverse=False)
+    _fft_pow2(b, inverse=False)
+    for k in range(m):
+        a[k] *= b[k]
+    _fft_pow2(a, inverse=True)
+    return [a[k] * chirp[k] for k in range(q)]
+
+
+def coefficients(M, D):
+    """Exact (mu_D * Lambda_M)(s) on s in [B, 2B), matching core-window-coefficients.hpp."""
+    B = D * M
+    mu = [1] * (2 * D)
+    prime = [True] * (2 * D)
+    lam = [0.0] * (2 * M)
+    for p in range(2, 2 * D):
+        if not prime[p]:
+            continue
+        for n in range(p, 2 * D, p):
+            mu[n] = -mu[n]
+            if n != p:
+                prime[n] = False
+        if p <= (2 * D - 1) // p:
+            p2 = p * p
+            for n in range(p2, 2 * D, p2):
+                mu[n] = 0
+        n = p
+        lp = math.log(p)
+        while n < 2 * M:
+            lam[n] = lp
+            n *= p
+    b = [0.0] * B
+    for p in range(M, 2 * M):
+        lp = lam[p]
+        if lp:
+            dmax = min(2 * D, (2 * B + p - 1) // p)
+            for d in range(D, dmax):
+                if mu[d]:
+                    b[d * p - B] += mu[d] * lp
+    return b
+
+
+def is_prime(n):
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+
+
+def scan_main_shell(Q, j_grid=0, force_pure_python=False):
+    """Compute D^0_{q,t}(a) for all q in (Q/2, Q] and return maximizer records."""
+    M = math.isqrt(Q)
+    D = Q // 2
+    L = M // 2
+    B = D * M
+    twist = 2.0 * math.pi * j_grid / (math.log(4.0) + 2.0)
+    raw = coefficients(M, D)
+    if twist == 0.0:
+        b_re = raw
+        b_im = [0.0] * B
+        w_re = [1.0] * L
+        w_im = [0.0] * L
+    else:
+        b_re = [0.0] * B
+        b_im = [0.0] * B
+        for n, c in enumerate(raw):
+            if c != 0.0:
+                ang = twist * math.log1p(n / B)
+                b_re[n] = c * math.cos(ang)
+                b_im[n] = c * math.sin(ang)
+        w_re = [math.cos(twist * math.log1p(k / L)) for k in range(L)]
+        w_im = [math.sin(twist * math.log1p(k / L)) for k in range(L)]
+
+    use_fftw = (_FFTW is not None) and (not force_pure_python)
+    if use_fftw:
+        arr_in = (ctypes.c_double * (2 * Q))()
+        arr_out = (ctypes.c_double * (2 * Q))()
+
+    rows = []
+    for q in range(Q // 2 + 1, Q + 1):
+        f_re = [0.0] * q
+        f_im = [0.0] * q
+        u = B % q
+        for n in range(B):
+            cr = b_re[n]
+            ci = b_im[n]
+            if cr != 0.0 or ci != 0.0:
+                f_re[u] += cr
+                f_im[u] += ci
+            u += 1
+            if u == q:
+                u = 0
+
+        if use_fftw:
+            for idx in range(q):
+                arr_in[2 * idx] = f_re[idx]
+                arr_in[2 * idx + 1] = f_im[idx]
+            plan = _FFTW.fftw_plan_dft_1d(q, arr_in, arr_out, +1, 64)
+            _FFTW.fftw_execute(plan)
+            _FFTW.fftw_destroy_plan(plan)
+            out_re = [arr_out[2 * k] for k in range(q)]
+            out_im = [arr_out[2 * k + 1] for k in range(q)]
+        else:
+            dft = bluestein_dft_plus([complex(f_re[k], f_im[k]) for k in range(q)])
+            out_re = [z.real for z in dft]
+            out_im = [z.imag for z in dft]
+
+        units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+        T_vals = []
+        sr = 0.0
+        si = 0.0
+        for a in units:
+            v = (a * L) % q
+            tr = 0.0
+            ti = 0.0
+            if twist == 0.0:
+                for _ in range(L):
+                    tr += out_re[v]
+                    ti += out_im[v]
+                    v += a
+                    if v >= q:
+                        v -= q
+            else:
+                for k in range(L):
+                    orv = out_re[v]
+                    oiv = out_im[v]
+                    wr = w_re[k]
+                    wi = w_im[k]
+                    tr += wr * orv - wi * oiv
+                    ti += wr * oiv + wi * orv
+                    v += a
+                    if v >= q:
+                        v -= q
+            T_vals.append((a, tr, ti))
+            sr += tr
+            si += ti
+        phi = len(units)
+        mr = sr / phi
+        mi = si / phi
+        best_a = 1
+        best_sq = -1.0
+        sum_sq = 0.0
+        for a, tr, ti in T_vals:
+            dr = tr - mr
+            di = ti - mi
+            sq = dr * dr + di * di
+            sum_sq += sq
+            if sq > best_sq:
+                best_sq = sq
+                best_a = a
+        rows.append(
+            {
+                "q": q,
+                "a_star": best_a,
+                "peak_sq": best_sq,
+                "unit_mean_sq": sum_sq / phi,
+                "is_prime": is_prime(q),
+                "units": units,
+            }
+        )
+    return rows
+
+
+def build_coprime_table(R):
+    return [None] + [[math.gcd(b, r) == 1 for b in range(r + 1)] for r in range(1, R + 1)]
+
+
+def exact_h_single(q, a, r, cop_r, reduced=True):
+    """Exact circular reduced distance h = min_b |a*r - b*q| with gcd(b,r)=1."""
+    if r == 1:
+        b = 0 if a <= q - a else 1
+        return (a if a <= q - a else q - a), b
+    if not reduced:
+        b0, h0 = divmod(a * r, q)
+        if h0 <= q - h0:
+            return h0, b0
+        return q - h0, b0 + 1
+    x = a * r
+    b0, h0 = divmod(x, q)
+    best_h = q * r
+    best_b = -1
+    if b0 >= 1 and cop_r[b0]:
+        best_h = h0
+        best_b = b0
+    else:
+        bl = b0 - 1
+        while bl >= 1 and not cop_r[bl]:
+            bl -= 1
+        if bl >= 1:
+            best_h = (b0 - bl) * q + h0
+            best_b = bl
+    b1 = b0 + 1
+    if b1 < r and cop_r[b1]:
+        cand = q - h0
+        if cand < best_h:
+            best_h = cand
+            best_b = b1
+    else:
+        br = b1 + 1
+        while br < r and not cop_r[br]:
+            br += 1
+        if br < r:
+            cand = (br - b0) * q - h0
+            if cand < best_h:
+                best_h = cand
+                best_b = br
+    return best_h, best_b
+
+
+def build_host_events(q_list, a_list, R, cop_table, max_h=None, r1_full=True, reduced=True):
+    """
+    Build all host hit events (r, h) with 1 <= r <= R and h <= max_h via modular inverse.
+    If r1_full is True, also includes r=1 events up to h < m regardless of max_h.
+    Also emits all candidate pairs (r, H, mask, idxs_tuple) with |E(r, H)| > H.
+    """
+    m = len(q_list)
+    if max_h is None:
+        max_h = m - 1
+    r_hits = defaultdict(dict)
+    for i, (q, a) in enumerate(zip(q_list, a_list)):
+        inv_a = pow(a, -1, q)
+        if q <= R:
+            r_hits[q][i] = 1  # h = 0 -> H_q >= 1
+        if r1_full:
+            h1 = a if a < q - a else q - a
+            if h1 < m:
+                r_hits[1][i] = 1 if h1 == 0 else h1
+        limit_e = min(max_h, q - 1)
+        for e in range(1, limit_e + 1):
+            for sgn in (1, -1):
+                r0 = (sgn * e * inv_a) % q
+                for rr in (r0, r0 + q):
+                    if 1 <= rr <= R:
+                        if rr == 1 or not reduced:
+                            prev = r_hits[rr].get(i)
+                            if prev is None or e < prev:
+                                r_hits[rr][i] = e
+                        else:
+                            b = (a * rr - sgn * e) // q
+                            if 1 <= b < rr and cop_table[rr][b]:
+                                prev = r_hits[rr].get(i)
+                                if prev is None or e < prev:
+                                    r_hits[rr][i] = e
+    by_r = []
+    cands = []
+    for r, idict in r_hits.items():
+        buckets = defaultdict(list)
+        for i, h in idict.items():
+            buckets[h].append(i)
+        sb = sorted(buckets.items())
+        by_r.append((r, sb))
+        cur_mask = 0
+        idxs_acc = []
+        for h, idxs in sb:
+            for i in idxs:
+                cur_mask |= (1 << i)
+                idxs_acc.append(i)
+            if len(idxs_acc) > h:
+                cands.append((r, h, cur_mask, tuple(idxs_acc)))
+    return by_r, cands
+
+
+def verify_full_cover_assignment(q_list, a_list, R, cop_table, chosen_bulks, reduced=True):
+    """
+    Independent zero-trust verifier: builds concrete (q -> (r, b, h)) assignment
+    and recomputes sum_r min(H_r, n_r) from scratch using exact_h_single.
+    """
+    m = len(q_list)
+    assigned = {}
+    for r, h_cap, mask in chosen_bulks:
+        assert 1 <= r <= R
+        for i in range(m):
+            if ((mask >> i) & 1) and (i not in assigned):
+                q, a = q_list[i], a_list[i]
+                h_real, b_real = exact_h_single(q, a, r, cop_table[r], reduced=reduced)
+                if r == q and h_real == 0:
+                    pass
+                else:
+                    assert h_real <= h_cap, f"Mismatch q={q}, r={r}, h_real={h_real} > h_cap={h_cap}"
+                assigned[i] = (r, b_real, h_real)
+    # Self-host remaining moduli at r = q (if q <= R) or fail? Wait: for 1 <= r <= Q, q <= Q always!
+    for i in range(m):
+        if i not in assigned:
+            q, a = q_list[i], a_list[i]
+            assert q <= R, f"Self-host q={q} exceeds R={R}"
+            h_real, b_real = exact_h_single(q, a, q, cop_table[q], reduced=reduced)
+            assert h_real == 0 and b_real == a
+            assigned[i] = (q, b_real, h_real)
+
+    by_host = defaultdict(list)
+    for i, (r, b, h) in assigned.items():
+        by_host[r].append(h)
+    cost = 0
+    for r, hs in by_host.items():
+        H_r = max(1, max(hs))
+        n_r = len(hs)
+        cost += min(H_r, n_r)
+    return cost, assigned
+
+
+def _exact_bnb_component(m, cands):
+    best_cost, best_sol = solve_full_cover_ls(m, cands, n_starts=4, seed=0)
+    by_r = defaultdict(list)
+    for r, h, mask, _ in cands:
+        by_r[r].append((h, mask))
+    groups = sorted(by_r.items(), key=lambda kv: -max(mk.bit_count() - h for h, mk in kv[1]))
+    max_sav = [max(mk.bit_count() - h for h, mk in opts) for _, opts in groups]
+    suf = [0] * (len(groups) + 1)
+    for i in range(len(groups) - 1, -1, -1):
+        suf[i] = suf[i + 1] + max_sav[i]
+
+    def dfs(idx, cov, hsum, cur_sol):
+        nonlocal best_cost, best_sol
+        unc = m - cov.bit_count()
+        if hsum + unc - suf[idx] >= best_cost:
+            return
+        if hsum + unc < best_cost:
+            best_cost = hsum + unc
+            best_sol = list(cur_sol)
+        if idx == len(groups):
+            return
+        r, opts = groups[idx]
+        for h, mask in opts:
+            if (mask & ~cov).bit_count() > h:
+                cur_sol.append((r, h, mask))
+                dfs(idx + 1, cov | mask, hsum + h, cur_sol)
+                cur_sol.pop()
+        dfs(idx + 1, cov, hsum, cur_sol)
+
+    dfs(0, 0, 0, [])
+    return best_cost, best_sol
+
+
+def exact_bnb_full_cover(m, cands):
+    """Exact branch-and-bound minimum sum_r min(H_r, n_r), decomposed by connected components."""
+    if not cands:
+        return m, []
+    # Group candidates by r, and find connected components of r-groups sharing moduli
+    by_r = defaultdict(list)
+    r_mask = defaultdict(int)
+    for r, h, mask, idxs in cands:
+        by_r[r].append((r, h, mask, idxs))
+        r_mask[r] |= mask
+    rs = list(by_r.keys())
+    n_r = len(rs)
+    visited = [False] * n_r
+    adj = [[] for _ in range(n_r)]
+    for i in range(n_r):
+        mi = r_mask[rs[i]]
+        for j in range(i + 1, n_r):
+            if mi & r_mask[rs[j]]:
+                adj[i].append(j)
+                adj[j].append(i)
+
+    total_cost = 0
+    total_sol = []
+    covered_union = 0
+    for start in range(n_r):
+        if visited[start]:
+            continue
+        comp = []
+        stack = [start]
+        visited[start] = True
+        comp_mask = 0
+        while stack:
+            u = stack.pop()
+            comp.append(rs[u])
+            comp_mask |= r_mask[rs[u]]
+            for v in adj[u]:
+                if not visited[v]:
+                    visited[v] = True
+                    stack.append(v)
+        covered_union |= comp_mask
+        # Remap bits of comp_mask to 0..k-1
+        orig_bits = []
+        tmp = comp_mask
+        while tmp:
+            lsb = tmp & -tmp
+            orig_bits.append(lsb.bit_length() - 1)
+            tmp ^= lsb
+        k = len(orig_bits)
+        bit_map = {orig: idx for idx, orig in enumerate(orig_bits)}
+        comp_cands = []
+        for r in comp:
+            for _, h, mask, idxs in by_r[r]:
+                new_mask = 0
+                new_idxs = []
+                for idx in idxs:
+                    ni = bit_map[idx]
+                    new_mask |= (1 << ni)
+                    new_idxs.append(ni)
+                comp_cands.append((r, h, new_mask, tuple(new_idxs)))
+        c_cost, c_sol = _exact_bnb_component(k, comp_cands)
+        total_cost += c_cost
+        for r, h, new_mask in c_sol:
+            orig_mask = 0
+            for ni in range(k):
+                if (new_mask >> ni) & 1:
+                    orig_mask |= (1 << orig_bits[ni])
+            total_sol.append((r, h, orig_mask))
+
+    isolated = m - covered_union.bit_count()
+    return total_cost + isolated, total_sol
+
+
+def solve_full_cover_ls(m, cands, n_starts=12, seed=0):
+    """Multi-start lazy-greedy + local-prune/add solver for sum_r min(H_r, n_r)."""
+    rng = random.Random(seed)
+    best_cost = m
+    best_chosen = []
+    for trial in range(n_starts):
+        heap = []
+        for r, h, mask, idxs in cands:
+            cnt = len(idxs)
+            if trial == 0:
+                sc = cnt / h
+            elif trial == 1:
+                sc = cnt - h
+            elif trial == 2:
+                sc = cnt - 1.3 * h
+            else:
+                sc = (cnt / h) * rng.uniform(0.85, 1.15)
+            heap.append((-sc, h, r, mask))
+        heapq.heapify(heap)
+        unc = (1 << m) - 1
+        used_r = set()
+        chosen = []
+        while heap and unc:
+            _, h, r, mask = heapq.heappop(heap)
+            if r in used_r:
+                continue
+            cnt = (mask & unc).bit_count()
+            if cnt <= h:
+                continue
+            sc = (
+                (cnt / h)
+                if trial == 0
+                else ((cnt - h) if trial == 1 else ((cnt - 1.3 * h) if trial == 2 else (cnt / h)))
+            )
+            if trial < 3 and heap and sc < -heap[0][0] - 1e-12:
+                heapq.heappush(heap, (-sc, h, r, mask))
+                continue
+            used_r.add(r)
+            chosen.append([r, h, mask])
+            unc &= ~mask
+
+        # Local prune + 1-add
+        improved = True
+        while improved:
+            improved = False
+            for i in range(len(chosen)):
+                r, h, mask = chosen[i]
+                others = 0
+                for j, (_, _, m2) in enumerate(chosen):
+                    if j != i:
+                        others |= m2
+                if (mask & ~others).bit_count() <= h:
+                    chosen.pop(i)
+                    improved = True
+                    break
+            if improved:
+                continue
+            cov = 0
+            used_r = set()
+            for r, h, mask in chosen:
+                cov |= mask
+                used_r.add(r)
+            unc = ((1 << m) - 1) & ~cov
+            best_g = 0
+            best_c = None
+            for r, h, mask, _ in cands:
+                if r in used_r:
+                    continue
+                g = (mask & unc).bit_count() - h
+                if g > best_g:
+                    best_g = g
+                    best_c = [r, h, mask]
+            if best_c is not None:
+                chosen.append(best_c)
+                improved = True
+
+        cov = 0
+        hsum = 0
+        for r, h, mask in chosen:
+            cov |= mask
+            hsum += h
+        cost = hsum + (((1 << m) - 1) & ~cov).bit_count()
+        if cost < best_cost:
+            best_cost = cost
+            best_chosen = [(r, h, mask) for r, h, mask in chosen]
+    return best_cost, best_chosen
+
+
+def certified_lp_dual(m, by_r, h_inner=16):
+    """
+    Compute feasible dual vector y in [0, 1]^m satisfying sum_{i in E(r,H)} y_i <= H
+    for ALL (r, H) in by_r, giving certified lower bound sum(y) <= OPT_full
+    and weighted dual LP upper bound via adaptive-host-directory-dual.md (3).
+    """
+    cons = []
+    for _, sb in by_r:
+        cur = []
+        for h, idxs in sb:
+            cur.extend(idxs)
+            if h <= h_inner and len(cur) > h:
+                cons.append((h, tuple(cur)))
+    y = [0.5] * m
+    if cons:
+        for step in range(30):
+            eta = 0.25 / (1.0 + 0.1 * step)
+            max_slack = [1.0 - y[i] for i in range(m)]
+            viol = [False] * m
+            for h, mems in cons:
+                s = sum(y[i] for i in mems)
+                if s > h:
+                    ratio = h / s
+                    fac = 1.0 - eta + eta * ratio
+                    for i in mems:
+                        y[i] *= fac
+                        viol[i] = True
+                else:
+                    gap = (h - s) / len(mems)
+                    for i in mems:
+                        if gap < max_slack[i]:
+                            max_slack[i] = gap
+            for i in range(m):
+                if not viol[i] and max_slack[i] > 0.0:
+                    y[i] = min(1.0, y[i] + 0.5 * max_slack[i])
+    else:
+        y = [1.0] * m
+
+    # Exact certification over ALL (r, H) in by_r
+    while True:
+        changed = False
+        for _, sb in by_r:
+            s = 0.0
+            wk = -1
+            wr = 1.0
+            for k, (h, idxs) in enumerate(sb):
+                for i in idxs:
+                    s += y[i]
+                if s > h + 1e-12 and s / h > wr:
+                    wr = s / h
+                    wk = k
+            if wk >= 0:
+                sc = (1.0 - 1e-12) / wr
+                for k in range(wk + 1):
+                    for i in sb[k][1]:
+                        y[i] *= sc
+                changed = True
+        if not changed:
+            break
+    return y
+
+
+def weighted_dual_residual_lb(weights, y, C):
+    """
+    Using certified feasible y in [0,1]^m (sum_{E(r,H)} y_i <= H),
+    p_i = min(w_i, lam * y_i) satisfies LP dual (3) of adaptive-host-directory-dual.md.
+    Returns certified lower bound on uncovered residual energy ratio.
+    """
+    total_w = sum(weights)
+    if C >= len(weights):
+        return 0.0
+    bps = [0.0]
+    for w, yi in zip(weights, y):
+        if yi > 1e-12:
+            bps.append(w / yi)
+    best_ub = total_w
+    for lam in bps:
+        val = lam * C + sum(w - min(w, lam * yi) for w, yi in zip(weights, y))
+        if val < best_ub:
+            best_ub = val
+    return max(0.0, (total_w - best_ub) / total_w)
+
+
+def knapsack_on_partition(m, weights, chosen_bulks, C):
+    """Exact 0/1 knapsack DP on the disjoint bucket decomposition induced by a full cover."""
+    assigned = set()
+    items = []  # (cost, weight)
+    for r, h, mask in chosen_bulks:
+        w_sum = 0.0
+        cnt = 0
+        for i in range(m):
+            if ((mask >> i) & 1) and (i not in assigned):
+                assigned.add(i)
+                w_sum += weights[i]
+                cnt += 1
+        if cnt > 0:
+            items.append((min(h, cnt), w_sum))
+    for i in range(m):
+        if i not in assigned:
+            items.append((1, weights[i]))
+    dp = [0.0] * (C + 1)
+    for cost, val in items:
+        if cost > C:
+            continue
+        for c in range(C, cost - 1, -1):
+            nv = dp[c - cost] + val
+            if nv > dp[c]:
+                dp[c] = nv
+    return dp[C]
+
+
+def solve_budgeted_cover(m, weights, cands, full_chosen, full_cost, C):
+    """
+    Maximize covered weight sum_{q in S} w_q s.t. sum_r min(H_r, n_r) <= C.
+    Portfolio: (1) Top-C self-hosts, (2) 0/1 Knapsack DP on disjoint full-cover partition,
+    (3) Lagrangian-sweep weighted lazy greedy + top-C_rem self-host completion.
+    Returns (max_covered_weight, uncovered_residual_energy_ratio).
+    """
+    total_w = sum(weights)
+    if C <= 0:
+        return 0.0, 1.0
+    if C >= m or C >= full_cost:
+        return total_w, 0.0
+    order_desc = sorted(range(m), key=lambda i: -weights[i])
+    best_w = sum(weights[i] for i in order_desc[:C])
+    dp_w = knapsack_on_partition(m, weights, full_chosen, C)
+    if dp_w > best_w:
+        best_w = dp_w
+
+    w_thresh = weights[order_desc[C - 1]]
+    mean_w = total_w / m
+    filt_cands = [c for c in cands if c[1] <= C]
+    lambdas = [w_thresh, 0.5 * mean_w, 0.8 * mean_w, 1.0 * mean_w, 1.25 * mean_w, 1.6 * mean_w]
+    for lam in lambdas:
+        if lam <= 0.0:
+            continue
+        cap_w = [min(w / lam, 1.0) for w in weights]
+        heap = []
+        for r, h, mask, idxs in filt_cands:
+            g = sum(cap_w[i] for i in idxs)
+            if g > h:
+                heap.append((-(g / h), h, r, mask, idxs))
+        heapq.heapify(heap)
+        unc_set = set(range(m))
+        used_r = set()
+        cost = 0
+        cov_w = 0.0
+        while heap and unc_set and cost < C:
+            _, h, r, mask, idxs = heapq.heappop(heap)
+            if r in used_r or cost + h > C:
+                continue
+            g = 0.0
+            for i in idxs:
+                if i in unc_set:
+                    g += cap_w[i]
+            if g <= h:
+                continue
+            sc = g / h
+            if heap and sc < -heap[0][0] - 1e-12:
+                heapq.heappush(heap, (-sc, h, r, mask, idxs))
+                continue
+            used_r.add(r)
+            for i in idxs:
+                if i in unc_set:
+                    unc_set.remove(i)
+                    cov_w += weights[i]
+            cost += h
+            rem = C - cost
+            cw = cov_w
+            if rem > 0 and unc_set:
+                taken = 0
+                for idx in order_desc:
+                    if idx in unc_set:
+                        cw += weights[idx]
+                        taken += 1
+                        if taken == rem:
+                            break
+            if cw > best_w:
+                best_w = cw
+
+    res_ratio = max(0.0, (total_w - best_w) / total_w)
+    return best_w, res_ratio
+
+
+def run_probe(Qs=(128, 256, 512, 1024), n_mc=10, seed=20261211):
+    t_start = time.time()
+    rng = random.Random(seed)
+    max_Q = max(Qs)
+    cop_table = build_coprime_table(max_Q)
+
+    # Quick sanity check: Bluestein pure-Python FFT vs FFTW on Q=128, j=1
+    if _FFTW is not None:
+        r_fftw = scan_main_shell(128, j_grid=1, force_pure_python=False)
+        r_py = scan_main_shell(128, j_grid=1, force_pure_python=True)
+        max_diff = max(abs(a["peak_sq"] - b["peak_sq"]) for a, b in zip(r_fftw, r_py))
+        assert max_diff < 1e-6, f"FFTW vs Pure-Python mismatch: {max_diff}"
+
+    print(f"# Backend: {'FFTW3 (libfftw3.so.3)' if _FFTW else 'Pure-Python Bluestein'}, MC trials={n_mc}")
+
+    for j_grid in (0, 1):
+        print(f"\n==================== GRID j={j_grid} (t={2*math.pi*j_grid/(math.log(4)+2):.5f}) ====================")
+        for Q in Qs:
+            t_q = time.time()
+            rows = scan_main_shell(Q, j_grid=j_grid)
+            M = math.isqrt(Q)
+            L = M // 2
+            D = Q // 2
+            c34 = math.isqrt(math.isqrt(Q ** 3))  # floor(Q^(3/4))
+
+            for subset_name, sub in [("PRIME", [r for r in rows if r["is_prime"]]), ("ALL", rows)]:
+                m = len(sub)
+                q_list = [r["q"] for r in sub]
+                a_star = [r["a_star"] for r in sub]
+                w_star = [r["peak_sq"] for r in sub]
+                u_means = [r["unit_mean_sq"] for r in sub]
+                ratio_peak_unit = sum(w_star) / sum(u_means)
+                max_over_275 = max(w_star) / (Q ** 2.75)
+                sum_over_3 = sum(w_star) / (Q ** 3)
+
+                max_h = min(m - 1, 16) if m > 120 else (m - 1)
+                by_r, cands = build_host_events(q_list, a_star, Q, cop_table, max_h=max_h, r1_full=True, reduced=True)
+                by_r_cert, _ = (
+                    (by_r, cands)
+                    if max_h == m - 1
+                    else build_host_events(q_list, a_star, Q, cop_table, max_h=m - 1, r1_full=True, reduced=True)
+                )
+                y_dual = certified_lp_dual(m, by_r_cert)
+                lp_lb = sum(y_dual)
+
+                if subset_name == "PRIME":
+                    opt_cost, opt_sol = exact_bnb_full_cover(m, cands)
+                    opt_tag = "exact"
+                else:
+                    opt_cost, opt_sol = solve_full_cover_ls(m, cands, n_starts=12, seed=seed + Q + j_grid)
+                    opt_tag = "ls_ub"
+                ver_cost, _ = verify_full_cover_assignment(q_list, a_star, Q, cop_table, opt_sol, reduced=True)
+                assert ver_cost == opt_cost
+
+                h_hist = Counter(h for _, h, _ in opt_sol)
+                r_bins = (
+                    sum(1 for r, _, _ in opt_sol if r <= Q // 4),
+                    sum(1 for r, _, _ in opt_sol if Q // 4 < r <= Q // 2),
+                    sum(1 for r, _, _ in opt_sol if r > Q // 2),
+                )
+
+                cands_h1 = [c for c in cands if c[1] == 1]
+                cost_h1, _ = (
+                    exact_bnb_full_cover(m, cands_h1)
+                    if subset_name == "PRIME"
+                    else solve_full_cover_ls(m, cands_h1, n_starts=8, seed=seed)
+                )
+
+                max_bin_sz = [1] * m
+                for _, sb in by_r:
+                    if sb[0][0] == 1:
+                        sz = len(sb[0][1])
+                        for i in sb[0][1]:
+                            if sz > max_bin_sz[i]:
+                                max_bin_sz[i] = sz
+                idx_by_w = sorted(range(m), key=lambda i: -w_star[i])
+                top_q_cnt = max(1, m // 4)
+                top_bin_mean = sum(max_bin_sz[i] for i in idx_by_w[:top_q_cnt]) / top_q_cnt
+                bot_bin_mean = sum(max_bin_sz[i] for i in idx_by_w[top_q_cnt:]) / max(1, m - top_q_cnt)
+
+                if subset_name == "PRIME":
+                    budgets = [("0.25m", max(1, m // 4)), ("m^3/4", math.isqrt(math.isqrt(m ** 3))), ("0.50m", max(1, m // 2))]
+                else:
+                    budgets = [("0.25m", max(1, m // 4)), ("m^3/4", math.isqrt(math.isqrt(m ** 3))), ("Q^3/4", c34)]
+
+                res_true = {}
+                res_self = {}
+                res_lp_lb = {}
+                sw = sorted(w_star, reverse=True)
+                tw = sum(w_star)
+                for b_name, C in budgets:
+                    _, r_t = solve_budgeted_cover(m, w_star, cands, opt_sol, opt_cost, C)
+                    r_s = max(0.0, (tw - sum(sw[:min(C, m)])) / tw)
+                    r_lb = weighted_dual_residual_lb(w_star, y_dual, C)
+                    res_true[b_name] = r_t
+                    res_self[b_name] = r_s
+                    res_lp_lb[b_name] = r_lb
+
+                mc_costs = []
+                mc_lp_lbs = []
+                mc_res = {b_name: [] for b_name, _ in budgets}
+                mc_res_unw = {b_name: [] for b_name, _ in budgets}
+                ones = [1.0] * m
+                for trial in range(n_mc):
+                    a_rand = [rng.choice(r["units"]) for r in sub]
+                    br_r, cr_r = build_host_events(q_list, a_rand, Q, cop_table, max_h=max_h, r1_full=True, reduced=True)
+                    if subset_name == "PRIME":
+                        c_r, sol_r = exact_bnb_full_cover(m, cr_r)
+                    else:
+                        c_r, sol_r = solve_full_cover_ls(m, cr_r, n_starts=6, seed=seed + 1000 * trial)
+                    mc_costs.append(c_r)
+                    if trial < 3:
+                        yr = certified_lp_dual(m, br_r)
+                        mc_lp_lbs.append(sum(yr))
+                    for b_name, C in budgets:
+                        _, rr_w = solve_budgeted_cover(m, w_star, cr_r, sol_r, c_r, C)
+                        _, rr_u = solve_budgeted_cover(m, ones, cr_r, sol_r, c_r, C)
+                        mc_res[b_name].append(rr_w)
+                        mc_res_unw[b_name].append(rr_u)
+
+                print(
+                    f"Q={Q:4d} {subset_name:5s} m={m:3d} (D={D},M={M},L'={L}): "
+                    f"pk/unit={ratio_peak_unit:.3f}, max/Q^2.75={max_over_275:.4f}, sum/Q^3={sum_over_3:.3f}"
+                )
+                print(
+                    f"  FullCost: {opt_tag}={opt_cost} ({opt_cost/m:.3f}m, {opt_cost/c34:.3f}*Q^3/4), "
+                    f"LP_LB={lp_lb:.1f}, H=1_only={cost_h1} | "
+                    f"RandMC={statistics.mean(mc_costs):.2f} [{min(mc_costs)},{max(mc_costs)}] (LP_LB={statistics.mean(mc_lp_lbs):.1f})"
+                )
+                print(
+                    f"  Bulks(Q/4,Q/2,Q)={r_bins}, H_hist={dict(sorted(h_hist.items()))} | "
+                    f"H=1_bins(top25%w={top_bin_mean:.2f} vs bot75%w={bot_bin_mean:.2f})"
+                )
+                for b_name, C in budgets:
+                    print(
+                        f"  Budget {b_name:5s} (C={C:3d}): resE_true={res_true[b_name]:.4f} "
+                        f"(LP_LB>={res_lp_lb[b_name]:.4f}) vs rand_w={statistics.mean(mc_res[b_name]):.4f} "
+                        f"[{min(mc_res[b_name]):.4f},{max(mc_res[b_name]):.4f}], "
+                        f"rand_unw={statistics.mean(mc_res_unw[b_name]):.4f}, self_only={res_self[b_name]:.4f}"
+                    )
+
+                if j_grid == 0 and subset_name == "ALL":
+                    _, cands_half = build_host_events(q_list, a_star, Q // 2, cop_table, max_h=max_h, r1_full=True, reduced=True)
+                    cost_half, sol_half = solve_full_cover_ls(m, cands_half, n_starts=8, seed=seed)
+                    _, cands_unred = build_host_events(q_list, a_star, Q, cop_table, max_h=max_h, r1_full=True, reduced=False)
+                    cost_unred, _ = solve_full_cover_ls(m, cands_unred, n_starts=8, seed=seed)
+                    _, res_half = solve_budgeted_cover(m, w_star, cands_half, sol_half, cost_half, budgets[0][1])
+                    print(
+                        f"  Ablation(ALL,j=0): r<=Q/2 full_cost={cost_half} (C={budgets[0][1]} resE={res_half:.4f}), "
+                        f"unreduced full_cost={cost_unred}"
+                    )
+            print(f"  [Q={Q} j={j_grid} done in {time.time()-t_q:.2f}s]")
+
+    print(f"\nTotal runtime: {time.time() - t_start:.2f}s")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="B10d generalized host covering probe.")
+    parser.add_argument("--qs", type=int, nargs="+", default=[128, 256, 512, 1024])
+    parser.add_argument("--mc", type=int, default=10, help="Monte Carlo random U_q trials")
+    parser.add_argument("--seed", type=int, default=20261211)
+    args = parser.parse_args()
+    run_probe(tuple(args.qs), n_mc=args.mc, seed=args.seed)
+
+
+if __name__ == "__main__":
+    main()

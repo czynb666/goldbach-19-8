@@ -1,0 +1,344 @@
+import Mathlib
+
+/-!
+# Explicit Uncovered Boundary Polytope for δ_M = 1/8
+
+Formalizes `other-notes/audit-unified-balanced-boundary-domain.md:22-124` and
+`other-notes/one-eighth-frontier.md:131-146`:
+1. `BoundaryLegal18`, `boundaryBudgetB`, and the five boundary payment criteria
+   `condF`, `condS`, `condI_full` (with the corrected RHS `B - r`, i.e., `r + I < B`),
+   `condP`, `condG`.
+2. `witness_R_legal_and_all_fail`: the witness `(R)` `(0.075, 0.05, 0.649, 0.76)` at
+   `η₀ = 0.005` is legal and fails all five criteria (`B = 3.3186`, `F = 3.998`,
+   `S = 3.7585`, `I = 3.948`, `P = 5.677`, `x = 1.999 > 1.9`).
+3. `openBox_legal`, `openBox_excess_bounds_zero`, `openBox_all_fail_zero`,
+   `openBox_all_fail`: every point in the closed box
+   `v ∈ [0.074, 0.076]`, `ℓ ∈ [0.04, 0.06]`, `m ∈ [0.640, 0.645]`, `r ∈ [3/4, 1]`
+   satisfies `BoundaryLegal18` for all `η₀ ≥ 0`, fails all five criteria even at the
+   strongest budget `η₀ = 0, δ_S = 1/4`, and attains the exact minimum excess lower
+   bounds `F ≥ 0.244`, `S ≥ 0.238`, `I ≥ 1.112`, `P ≥ 0.844`, `G ≥ 0.088`.
+4. `witness_r1_legal_and_all_fail`: the `r = 1` point `(0.075, 0.06, 0.640, 1)` is
+   legal and fails all five criteria for all `η₀ ≥ 0`.
+-/
+
+namespace BCleafOneEighth
+
+/-- Legal boundary parameter domain `(L)` at `δ_M = 1/8` (`u = 3/2 - 2v`, `σ = u - ℓ`,
+`x = u + m`, `r ∈ [3/4, 1]`, `η₀ ≥ 0`). -/
+def BoundaryLegal18 (v ell m r eta0 : ℝ) : Prop :=
+  let u : ℝ := 3 / 2 - 2 * v
+  let σ : ℝ := u - ell
+  let x : ℝ := u + m
+  0 ≤ eta0 ∧
+  (1 / 16 ≤ v ∧ v < 1 / 12) ∧
+  (1 - 2 * v - 1 / 8 < σ ∧ σ ≤ u) ∧
+  (0 ≤ ell ∧ ell < 5 / 8) ∧
+  (0 ≤ m ∧ m ≤ 1 / 2 + 2 * v) ∧
+  x ≤ 2 ∧
+  (3 / 4 ≤ r ∧ r ≤ 1)
+
+/-- Closed box `[0.074, 0.076] × [0.04, 0.06] × [0.640, 0.645] × [3/4, 1]`. -/
+def InOpenBoxClosure18 (v ell m r : ℝ) : Prop :=
+  (0.074 ≤ v ∧ v ≤ 0.076) ∧
+  (0.04 ≤ ell ∧ ell ≤ 0.06) ∧
+  (0.640 ≤ m ∧ m ≤ 0.645) ∧
+  (3 / 4 ≤ r ∧ r ≤ 1)
+
+/-- Formal `MAXLS⁰` budget exponent `B = x + (2 - δ_S)r + 4η₀ + (r - x/2)_+` with
+`δ_S = 1/4 + 8η₀`. -/
+noncomputable def boundaryBudgetB (v m r eta0 : ℝ) : ℝ :=
+  let x : ℝ := 3 / 2 - 2 * v + m
+  let deltaS : ℝ := 1 / 4 + 8 * eta0
+  x + (2 - deltaS) * r + 4 * eta0 + max 0 (r - x / 2)
+
+/-- Farey sampling LHS `x + max(x, 2r)`. -/
+noncomputable def lhsF (v m r : ℝ) : ℝ :=
+  let x : ℝ := 3 / 2 - 2 * v + m
+  x + max x (2 * r)
+
+/-- Farey sampling criterion `(F)`: `x + max(x, 2r) < B`. -/
+noncomputable def condF (v _ell m r eta0 : ℝ) : Prop :=
+  lhsF v m r < boundaryBudgetB v m r eta0
+
+/-- Per-modulus sup LHS `r + 2 min(w, v_GRH)`. -/
+noncomputable def lhsS (v ell m r : ℝ) : ℝ :=
+  let u : ℝ := 3 / 2 - 2 * v
+  let σ : ℝ := u - ell
+  let x : ℝ := u + m
+  let h : ℝ := σ + m
+  let w : ℝ := max h (max 1 (x - r))
+  let vGrh : ℝ := max (3 / 4 * x) (x - σ / 2)
+  r + 2 * min w vGrh
+
+/-- Per-modulus sup criterion `(S)`: `r + 2 min(w, v_GRH) < B`. -/
+noncomputable def condS (v ell m r eta0 : ℝ) : Prop :=
+  lhsS v ell m r < boundaryBudgetB v m r eta0
+
+/-- Actual interval max-function LHS `2 max(x - ℓ, r) + min(k, ℓ)` (`k = 1 - r`). -/
+noncomputable def lhsI_full (v ell m r : ℝ) : ℝ :=
+  let x : ℝ := 3 / 2 - 2 * v + m
+  let k : ℝ := 1 - r
+  2 * max (x - ell) r + min k ell
+
+/-- Corrected interval max-function criterion `(I)`:
+`r + 2 max(x - ℓ, r) + min(k, ℓ) < B` (equivalently `lhsI_full < B - r`). -/
+noncomputable def condI_full (v ell m r eta0 : ℝ) : Prop :=
+  r + lhsI_full v ell m r < boundaryBudgetB v m r eta0
+
+theorem condI_full_iff_lt_sub (v ell m r eta0 : ℝ) :
+    condI_full v ell m r eta0 ↔ lhsI_full v ell m r < boundaryBudgetB v m r eta0 - r := by
+  unfold condI_full
+  constructor <;> intro h <;> linarith
+
+/-- Direct physical 4th-moment chain LHS `2w + min(x, 4η₀ + r + max(x - 1, r))`. -/
+noncomputable def lhsP (v ell m r eta0 : ℝ) : ℝ :=
+  let u : ℝ := 3 / 2 - 2 * v
+  let σ : ℝ := u - ell
+  let x : ℝ := u + m
+  let h : ℝ := σ + m
+  let w : ℝ := max h (max 1 (x - r))
+  2 * w + min x (4 * eta0 + r + max (x - 1) r)
+
+/-- Physical 4th-moment chain criterion `(P)`: `P < 19/4`. -/
+noncomputable def condP (v ell m r eta0 : ℝ) : Prop :=
+  lhsP v ell m r eta0 < 19 / 4
+
+/-- Three-atom physical 4th-moment criterion `(G)`: `x < 19/10 ∧ 3x - 19/4 < σ`. -/
+def condG (v ell m _r _eta0 : ℝ) : Prop :=
+  let u : ℝ := 3 / 2 - 2 * v
+  let σ : ℝ := u - ell
+  let x : ℝ := u + m
+  x < 19 / 10 ∧ 3 * x - 19 / 4 < σ
+
+noncomputable def excessF (v m r eta0 : ℝ) : ℝ :=
+  lhsF v m r - boundaryBudgetB v m r eta0
+
+noncomputable def excessS (v ell m r eta0 : ℝ) : ℝ :=
+  lhsS v ell m r - boundaryBudgetB v m r eta0
+
+noncomputable def excessI_full (v ell m r eta0 : ℝ) : ℝ :=
+  (r + lhsI_full v ell m r) - boundaryBudgetB v m r eta0
+
+noncomputable def excessP (v ell m r eta0 : ℝ) : ℝ :=
+  lhsP v ell m r eta0 - 19 / 4
+
+noncomputable def excessG (v ell m : ℝ) : ℝ :=
+  let u : ℝ := 3 / 2 - 2 * v
+  let σ : ℝ := u - ell
+  let x : ℝ := u + m
+  max (x - 19 / 10) (3 * x - 19 / 4 - σ)
+
+theorem excessG_lt_zero_of_condG {v ell m r eta0 : ℝ} (h : condG v ell m r eta0) :
+    excessG v ell m < 0 := by
+  unfold condG at h
+  unfold excessG
+  dsimp only at h ⊢
+  exact max_lt (by linarith) (by linarith)
+
+theorem boundaryBudgetB_le_zero {v m r eta0 : ℝ} (hr : 1 / 2 ≤ r) (heta : 0 ≤ eta0) :
+    boundaryBudgetB v m r eta0 ≤ boundaryBudgetB v m r 0 := by
+  unfold boundaryBudgetB
+  nlinarith
+
+theorem lhsP_zero_le {v ell m r eta0 : ℝ} (heta : 0 ≤ eta0) :
+    lhsP v ell m r 0 ≤ lhsP v ell m r eta0 := by
+  unfold lhsP
+  have hmin :
+      min (3 / 2 - 2 * v + m) (4 * 0 + r + max (3 / 2 - 2 * v + m - 1) r) ≤
+        min (3 / 2 - 2 * v + m) (4 * eta0 + r + max (3 / 2 - 2 * v + m - 1) r) := by
+    refine le_min (min_le_left _ _) ?_
+    exact le_trans (min_le_right _ _) (by linarith)
+  linarith
+
+/-- Witness `(R)` `(0.075, 0.05, 0.649, 0.76)` at `η₀ = 0.005`: exact LHS/RHS evaluations. -/
+theorem witness_R_values :
+    boundaryBudgetB 0.075 0.649 0.76 0.005 = 3.3186 ∧
+    lhsF 0.075 0.649 0.76 = 3.998 ∧
+    lhsS 0.075 0.05 0.649 0.76 = 3.7585 ∧
+    lhsI_full 0.075 0.05 0.649 0.76 = 3.948 ∧
+    lhsP 0.075 0.05 0.649 0.76 0.005 = 5.677 := by
+  unfold boundaryBudgetB lhsF lhsS lhsI_full lhsP
+  norm_num
+
+/-- Witness `(R)` `(0.075, 0.05, 0.649, 0.76)` at `η₀ = 0.005` satisfies `BoundaryLegal18`
+and fails all five criteria `(F), (S), (I), (P), (G)`. -/
+theorem witness_R_legal_and_all_fail :
+    BoundaryLegal18 0.075 0.05 0.649 0.76 0.005 ∧
+    ¬ condF 0.075 0.05 0.649 0.76 0.005 ∧
+    ¬ condS 0.075 0.05 0.649 0.76 0.005 ∧
+    ¬ condI_full 0.075 0.05 0.649 0.76 0.005 ∧
+    ¬ condP 0.075 0.05 0.649 0.76 0.005 ∧
+    ¬ condG 0.075 0.05 0.649 0.76 0.005 := by
+  obtain ⟨hB, hF, hS, hI, hP⟩ := witness_R_values
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold BoundaryLegal18
+    norm_num
+  · unfold condF
+    rw [hB, hF]
+    norm_num
+  · unfold condS
+    rw [hB, hS]
+    norm_num
+  · unfold condI_full
+    rw [hB, hI]
+    norm_num
+  · unfold condP
+    rw [hP]
+    norm_num
+  · unfold condG
+    norm_num
+
+/-- Every point in the closed box `InOpenBoxClosure18` satisfies `BoundaryLegal18` for all `η₀ ≥ 0`. -/
+theorem openBox_legal {v ell m r eta0 : ℝ}
+    (hbox : InOpenBoxClosure18 v ell m r) (heta : 0 ≤ eta0) :
+    BoundaryLegal18 v ell m r eta0 := by
+  rcases hbox with ⟨⟨hv0, hv1⟩, ⟨hl0, hl1⟩, ⟨hm0, hm1⟩, ⟨hr0, hr1⟩⟩
+  unfold BoundaryLegal18
+  norm_num at hv0 hv1 hl0 hl1 hm0 hm1 hr0 hr1 ⊢
+  refine ⟨heta, ⟨by linarith, by linarith⟩, ⟨by linarith, by linarith⟩,
+    ⟨by linarith, by linarith⟩, ⟨by linarith, by linarith⟩, by linarith, ⟨hr0, hr1⟩⟩
+
+/-- Minimum excess lower bounds on the entire closed box under `η₀ = 0, δ_S = 1/4`:
+`F ≥ 0.244`, `S ≥ 0.238`, `I ≥ 1.112`, `P ≥ 0.844`, `G ≥ 0.088`. -/
+theorem openBox_excess_bounds_zero {v ell m r : ℝ} (hbox : InOpenBoxClosure18 v ell m r) :
+    0.244 ≤ excessF v m r 0 ∧
+    0.238 ≤ excessS v ell m r 0 ∧
+    1.112 ≤ excessI_full v ell m r 0 ∧
+    0.844 ≤ excessP v ell m r 0 ∧
+    0.088 ≤ excessG v ell m := by
+  rcases hbox with ⟨⟨hv0, hv1⟩, ⟨hl0, hl1⟩, ⟨hm0, hm1⟩, ⟨hr0, hr1⟩⟩
+  norm_num at hv0 hv1 hl0 hl1 hm0 hm1 hr0 hr1
+  have hF : 0.244 ≤ excessF v m r 0 := by
+    unfold excessF lhsF boundaryBudgetB
+    norm_num
+    by_cases hrx : r ≤ (3 / 2 - 2 * v + m) / 2
+    · rw [max_eq_left (by linarith), max_eq_left (by linarith)]
+      linarith
+    · rw [max_eq_right (by linarith), max_eq_right (by linarith)]
+      linarith
+  have hS : 0.238 ≤ excessS v ell m r 0 := by
+    unfold excessS lhsS boundaryBudgetB
+    norm_num
+    have hvGrh : max (3 / 4 * (3 / 2 - 2 * v + m)) (3 / 2 - 2 * v + m - (3 / 2 - 2 * v - ell) / 2) =
+        3 / 4 * (3 / 2 - 2 * v + m) := max_eq_left (by linarith)
+    have hw_ge : 3 / 4 * (3 / 2 - 2 * v + m) ≤
+        max (3 / 2 - 2 * v - ell + m) (max 1 (3 / 2 - 2 * v + m - r)) :=
+      le_trans (by linarith) (le_max_left _ _)
+    rw [hvGrh, min_eq_right hw_ge]
+    by_cases hrx : r ≤ (3 / 2 - 2 * v + m) / 2
+    · rw [max_eq_left (by linarith)]
+      linarith
+    · rw [max_eq_right (by linarith)]
+      linarith
+  have hI : 1.112 ≤ excessI_full v ell m r 0 := by
+    unfold excessI_full lhsI_full boundaryBudgetB
+    norm_num
+    have hmaxI : max (3 / 2 - 2 * v + m - ell) r = 3 / 2 - 2 * v + m - ell :=
+      max_eq_left (by linarith)
+    rw [hmaxI]
+    by_cases hrx : r ≤ (3 / 2 - 2 * v + m) / 2
+    · rw [max_eq_left (by linarith)]
+      by_cases hkl : 1 - r ≤ ell
+      · rw [min_eq_left hkl]
+        linarith
+      · rw [min_eq_right (by linarith)]
+        linarith
+    · rw [max_eq_right (by linarith)]
+      by_cases hkl : 1 - r ≤ ell
+      · rw [min_eq_left hkl]
+        linarith
+      · exfalso
+        linarith
+  have hP : 0.844 ≤ excessP v ell m r 0 := by
+    unfold excessP lhsP
+    norm_num
+    have hw_ge : 1928 / 1000 ≤
+        max (3 / 2 - 2 * v - ell + m) (max 1 (3 / 2 - 2 * v + m - r)) :=
+      le_trans (by linarith) (le_max_left _ _)
+    have hmin_ge : 1738 / 1000 ≤
+        min (3 / 2 - 2 * v + m) (r + max (3 / 2 - 2 * v + m - 1) r) :=
+      le_min (by linarith) (by linarith [le_max_left (3 / 2 - 2 * v + m - 1) r])
+    linarith
+  have hG : 0.088 ≤ excessG v ell m := by
+    unfold excessG
+    dsimp only
+    refine le_trans ?_ (le_max_left _ _)
+    norm_num
+    linarith
+  exact ⟨hF, hS, hI, hP, hG⟩
+
+/-- At the strongest budget `η₀ = 0, δ_S = 1/4`, every point in `InOpenBoxClosure18`
+is legal and fails all five criteria `(F), (S), (I), (P), (G)`. -/
+theorem openBox_all_fail_zero {v ell m r : ℝ} (hbox : InOpenBoxClosure18 v ell m r) :
+    BoundaryLegal18 v ell m r 0 ∧
+    ¬ condF v ell m r 0 ∧
+    ¬ condS v ell m r 0 ∧
+    ¬ condI_full v ell m r 0 ∧
+    ¬ condP v ell m r 0 ∧
+    ¬ condG v ell m r 0 := by
+  have hleg := openBox_legal hbox le_rfl
+  obtain ⟨hF, hS, hI, hP, hG⟩ := openBox_excess_bounds_zero hbox
+  refine ⟨hleg, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold condF
+    unfold excessF at hF
+    linarith
+  · unfold condS
+    unfold excessS at hS
+    linarith
+  · unfold condI_full
+    unfold excessI_full at hI
+    linarith
+  · unfold condP
+    unfold excessP at hP
+    linarith
+  · intro hg
+    have hlt := excessG_lt_zero_of_condG hg
+    linarith
+
+/-- For all `η₀ ≥ 0`, every point in `InOpenBoxClosure18` is legal and fails all five criteria. -/
+theorem openBox_all_fail {v ell m r eta0 : ℝ}
+    (hbox : InOpenBoxClosure18 v ell m r) (heta : 0 ≤ eta0) :
+    BoundaryLegal18 v ell m r eta0 ∧
+    ¬ condF v ell m r eta0 ∧
+    ¬ condS v ell m r eta0 ∧
+    ¬ condI_full v ell m r eta0 ∧
+    ¬ condP v ell m r eta0 ∧
+    ¬ condG v ell m r eta0 := by
+  have hr : 1 / 2 ≤ r := by linarith [hbox.2.2.2.1]
+  have hB : boundaryBudgetB v m r eta0 ≤ boundaryBudgetB v m r 0 :=
+    boundaryBudgetB_le_zero hr heta
+  have hP0 : lhsP v ell m r 0 ≤ lhsP v ell m r eta0 := lhsP_zero_le heta
+  obtain ⟨_, hF0, hS0, hI0, hP0_fail, hG0⟩ := openBox_all_fail_zero hbox
+  refine ⟨openBox_legal hbox heta, ?_, ?_, ?_, ?_, ?_⟩
+  · intro hF
+    apply hF0
+    unfold condF at hF ⊢
+    linarith
+  · intro hS
+    apply hS0
+    unfold condS at hS ⊢
+    linarith
+  · intro hI
+    apply hI0
+    unfold condI_full at hI ⊢
+    linarith
+  · intro hP
+    apply hP0_fail
+    unfold condP at hP ⊢
+    linarith
+  · exact hG0
+
+/-- Main-shell `r = 1` witness `(0.075, 0.06, 0.640, 1)` is legal and fails all five criteria
+for any `η₀ ≥ 0` (including `η₀ = 0` and `η₀ = 0.005`). -/
+theorem witness_r1_legal_and_all_fail {eta0 : ℝ} (heta : 0 ≤ eta0) :
+    BoundaryLegal18 0.075 0.06 0.640 1 eta0 ∧
+    ¬ condF 0.075 0.06 0.640 1 eta0 ∧
+    ¬ condS 0.075 0.06 0.640 1 eta0 ∧
+    ¬ condI_full 0.075 0.06 0.640 1 eta0 ∧
+    ¬ condP 0.075 0.06 0.640 1 eta0 ∧
+    ¬ condG 0.075 0.06 0.640 1 eta0 := by
+  refine openBox_all_fail ?_ heta
+  unfold InOpenBoxClosure18
+  norm_num
+
+end BCleafOneEighth

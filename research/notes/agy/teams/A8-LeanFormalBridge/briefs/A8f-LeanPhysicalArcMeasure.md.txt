@@ -1,0 +1,35 @@
+# A8f-LeanPhysicalArcMeasure 底层契约（Wave 2）
+
+- **核心任务**：起草并静态闭合 **`agy/lean/PhysicalArcMeasure18.lean`**（纯 `import Mathlib`，0 `sorry`，独立命名空间 `AgyPhysArcMeasure18`，与 `../opencode/lean/PhysicalTypeIAndSobolev.lean` 零重复！），同时撰写报告 `agy/teams/A8-LeanFormalBridge/A8f-phys-arc-report.md`。
+
+## 必须先读与查重
+1. 读取 `agy/refs/A8-lean-imports.md` §4（已有完整 Mathlib 测度与调和数精确签名：`MeasureTheory.volume`、`Real.volume_Icc`、`Real.volume_uIoc`、`MeasureTheory.measure_biUnion_finset_le`、`ENNReal.ofReal_sum_of_nonneg`、`harmonic_eq_sum_Icc`、`harmonic_le_one_add_log`；避坑：无 `Finset.sum_div_le`）。
+2. 只读查阅 `background/teams/LEAN/blueprint_CTM.lean:185-225, 765-790`（查看 `lemma22_farey` / `lemma22_low` / `arcCentres` 的精确口径）及只读 grep `4(\ln 2)` / `E_Z` / `Farey` 在 `../opencode/` 或 `other-notes/` 的精确定义，确保系数与不等式与项目 `4(\ln 2) R / Q` 物理弧测度完全对齐！
+3. 只读浏览 `opencode/lean/PhysicalTypeIAndSobolev.lean:1-45` 确认它做的是 1D Sobolev 采样与覆盖指数，**未做** `MeasureTheory.volume` 下的 Farey/低分母物理弧 $E_Z$ 真实测度界！
+
+## 必须形式化的核心定理（`namespace AgyPhysArcMeasure18`，纯 `import Mathlib`，0 `sorry`）
+1. **单弧与 Farey 主弧族真实 Lebesgue 测度（`MeasureTheory.volume`）**：
+   - 定义单有理中心弧 `fareyArc (a q : ℕ) (Q : ℝ) : Set ℝ := Set.Icc ((a : ℝ) / q - 1 / (q * Q)) ((a : ℝ) / q + 1 / (q * Q))`（及半宽可参数化版本 `majorArc (c r : ℝ) := Set.Icc (c - r) (c + r)`，其 `volume` 精确为 `ENNReal.ofReal (2 * r)` 当 $r \ge 0$）。
+   - 定义单个分母 $q$ 对应的既约弧并 `denomArcUnion (q : ℕ) (Q : ℝ) : Set ℝ := ⋃ a ∈ (Finset.range q).filter (fun a => Nat.Coprime a q), fareyArc a q Q`，严格证明真实 Lebesgue 测度上界：
+     $$\mathrm{volume}(\mathrm{denomArcUnion}\, q\, Q) \le \mathrm{ENNReal.ofReal}\!\left(\frac{2 \cdot \varphi(q)}{q \cdot Q}\right) \le \mathrm{ENNReal.ofReal}\!\left(\frac{2}{Q}\right)$$
+     （利用 `MeasureTheory.measure_biUnion_finset_le` + `Real.volume_Icc` + `Nat.totient_le q`！）。
+2. **低分母物理弧集合 $E_Z$（$q \le R$）与二进带 $q \in (R, 2R]$ 精确测度定理**：
+   - 定义低分母物理弧集 $E_{\le R}(Q) := \bigcup_{q \in \mathrm{Icc}\, 1\, R} \mathrm{denomArcUnion}\, q\, Q$，严格证明：
+     - 精确总测度界：$\mathrm{volume}(E_{\le R}(Q)) \le \mathrm{ENNReal.ofReal}\!\left(\frac{2}{Q} \sum_{q=1}^{R} \frac{\varphi(q)}{q}\right) \le \mathrm{ENNReal.ofReal}\!\left(\frac{2 R}{Q}\right)$；
+     - **一般半宽 $\Delta_q = \frac{1}{q Q_1}$ 与一般全弧并（含 $q \in (R, 2R]$ 二进壳与加权弧宽 $\frac{2}{q Q}$ 或 $\frac{2}{q^2}$）的测度界**：
+       - 对全分母 $q \in \mathrm{Icc}\, 1\, R$ 以 Farey 宽度 $2/(q Q)$ 求和得 $\le 2R / Q$（并对比含 $a=0$ 或环绕端点时的 $2(R+1)/Q$）；
+       - 对宽度 $\frac{2}{q \cdot Q_{\mathrm{arc}}}$ 且含 $q$ 因子分母（如按 $q \in (R, 2R]$ 的 $\sum_{q=R+1}^{2R} \frac{1}{q}$），严格证明调和段上界：
+         $$\sum_{q = R+1}^{2R} \frac{1}{q} \le \ln 2 + \text{explicit } O(1/R) \quad (\text{或严格 } \sum_{q = R+1}^{2R} \frac{1}{q} \le \ln 2 \text{ 若证明精确单调积分 } \int_{R}^{2R} \frac{dx}{x} = \ln 2\text{！请用 } \frac{1}{q} \le \int_{q-1}^{q} \frac{dx}{x} = \ln q - \ln(q-1) \text{ 望远镜求和：}$$
+         **绝妙的精确 Lean 证明技巧！** 对任意 $q \ge 2$，由 $\frac{1}{q} \le \ln\frac{q}{q-1} = \ln q - \ln(q-1)$（Mathlib `Real.log_le_sub_one_of_pos` 应用到 $1 - 1/q = (q-1)/q$ 直接一步出！），对 $q \in [R+1, 2R]$ 望远镜求和立刻精确得到：
+         $$\sum_{q = R+1}^{2R} \frac{1}{q} \le \ln(2R) - \ln R = \ln 2 \qquad (\forall R \ge 1)！$$
+         从而对宽为 $4 R / (q Q)$ 或每壳宽为 $2 \cdot (2R) / (q Q)$ 的物理弧二进带直接无损得到精确常数 **$4 (\ln 2) R / Q$**，无任何渐近大-$O$ 误差！
+       - 请同时核查 $E_Z$ 在项目里涉及 `4 (\ln 2) R / Q` 时的精确定义（即若每个 $q \in (R, 2R]$ 有至多 $2R$ 或 $q$ 个中心、弧宽为 $1/(qQ)$ 或 $2/(qQ)$，抑或低分母主弧 $q \le R$ 叠加到 $q \le 2R$），把**两条精确形式**（(i) `q ∈ Icc 1 R` 的 `2R/Q` 界，与 (ii) `q ∈ Ioc R (2*R)` 下 `∑ 1/q ≤ Real.log 2` 导出的 `4 * Real.log 2 * R / Q` 界，以及全区间 $1 \le q \le Q$ 调和界 `harmonic Q ≤ 1 + Real.log Q`）全部无 `sorry` 形式化！
+3. **物理弧测度到 $L^4$ 积分能量桥接（`E_Z` 物理弧能量上界）**：
+   - 对任意有界可测函数 $F : \mathbb{R} \to \mathbb{C}$，若在物理弧集 $E$ 上有逐点上界 $\|F(\alpha)\| \le M$，利用 `MeasureTheory.setLIntegral_mono'` / `MeasureTheory.lintegral_mono_ae`（或 `ENNReal` 测度积分界），严格证明：
+     $$\int_{\alpha \in E}^{-} \|F(\alpha)\|_e^4 \, d\mathrm{volume} \le \mathrm{ENNReal.ofReal}(M^4) \cdot \mathrm{volume}(E)$$
+   - 并由此推出 $\delta_M = 1/8$ 下低分母物理弧 $E_Z$ 吸收定理：当 $R = Q^r$、$M \le Q^{\mu}$ 且 $4\mu + r - 1 < 19/4$（如标准低分母参数），$E_Z$ 物理弧 $L^4$ 贡献严格低于目标 $Q^{19/4}$！
+
+## 交付与硬约束
+- 产出 `agy/lean/PhysicalArcMeasure18.lean`（0 `sorry`），并通过本地 `leancheck.py guard`。
+- 产出 `agy/teams/A8-LeanFormalBridge/A8f-phys-arc-report.md`（附精确参考来源、全部定理名列表供 `A8e` 做 `--axioms` 检查）。
+- **严禁运行 `leancheck.py check`！严禁修改 `../opencode/`、`../runs/`、`other-notes/`。**

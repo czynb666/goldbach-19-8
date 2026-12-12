@@ -1,0 +1,95 @@
+"""Exact small audits for physical matching and the shifted lattice count."""
+
+from fractions import Fraction
+from math import gcd
+
+
+def factors(n):
+    result = []
+    p = 2
+    while p * p <= n:
+        while n % p == 0:
+            result.append(p)
+            n //= p
+        p += 1
+    if n > 1:
+        result.append(n)
+    return result
+
+
+def signed_peel():
+    q, target = 1009, 916
+    labels = []
+    for m in range(16, 32):
+        if len(set(factors(m))) != 1:
+            continue
+        for d in range(512, 1024):
+            if not (2**14 <= d*m < 2**15 and d*m % q == target):
+                continue
+            facs = factors(d)
+            if len(set(facs)) == len(facs):
+                labels.append((d*m, d, m, (-1) ** len(facs)))
+    labels.sort()
+    assert labels == [(18069, 951, 19, 1), (28159, 971, 29, -1), (31186, 1006, 31, 1)]
+    # Units of log(29); the two positive caps are verified without floating point.
+    take = [Fraction(3, 13), Fraction(1), Fraction(10, 13)]
+    assert 29**3 < 19**13 and 29**10 < 31**13
+    for j in (0, 1):
+        assert sum(x * e * s**j for (s, _, _, e), x in zip(labels, take)) == 0
+    assert sum(take) == 2
+    return len(labels)
+
+
+def shifted_lattices():
+    boxes = spanning = sloped = horizontal = 0
+    for q in (53, 101):
+        radius = 5 if q == 53 else 7
+        for k in (4, 8, 16, 32, 64, 128):
+            for c in range(1, q):
+                for origin, width in [(r, radius) for r in (0, q // 9, q // 3, q - 2)] + [(0, 0)]:
+                    pts = []
+                    for v in range(k, 2*k):
+                        y = origin - width + ((c*v - origin + width) % q)
+                        if y <= origin + width:
+                            pts.append((v, y))
+                    boxes += 1
+                    if len(pts) < 2:
+                        continue
+                    x0, y0 = pts[0]
+                    x1, y1 = pts[1]
+                    determinants = [(x1-x0)*(y-y0) - (y1-y0)*(x-x0) for x, y in pts[2:]]
+                    assert all(h % q == 0 for h in determinants)
+                    if any(determinants):
+                        spanning += 1
+                        assert (len(pts)-2)*q <= 4*k*width
+                    elif y0 == y1:
+                        horizontal += 1
+                        assert len(pts) <= 1 + k//q
+                    else:
+                        sloped += 1
+                        dx, dy = min((u-x, v-y) for (x, y), (u, v) in zip(pts, pts[1:]))
+                        assert dx > 0 and dy != 0 and (c*dx-dy) % q == 0
+                        assert dx*(len(pts)-1) < k
+                        assert abs(dy)*(len(pts)-1) <= 2*width
+    return boxes, spanning, sloped, horizontal
+
+
+def three_two_gate():
+    # Rational period tests with independent exact numerator/denominator arithmetic.
+    tests = 0
+    for l in (8, 17):
+        for den in range(2, 118):
+            for num in range(den):
+                if gcd(num, den) != 1:
+                    continue
+                rv, rw = (3*num) % den, (2*num) % den
+                av, aw = min(rv, den-rv), min(rw, den-rw)
+                assert not (den < 4*l*av and 3*l*av < den and den < 4*l*aw and 3*l*aw < den)
+                tests += 1
+    return tests
+
+
+if __name__ == "__main__":
+    print("signed LP: genuine labels, two exact moments:", signed_peel())
+    print("affine boxes (total, spanning, nonhorizontal lines, horizontal lines):", shifted_lattices())
+    print("3:2 annular incompatibility exact rational tests:", three_two_gate())

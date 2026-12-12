@@ -1,0 +1,96 @@
+"""Finite sign, centering, and frequency checks, not an exponent test."""
+
+import cmath
+import math
+from functools import lru_cache
+
+
+P = math.log(4) + 2
+D = math.tau / P
+A, B = 5, 11
+
+
+def prime_factors(n):
+    factors = []
+    p = 2
+    while p * p <= n:
+        while n % p == 0:
+            factors.append(p)
+            n //= p
+        p += 1
+    if n > 1:
+        factors.append(n)
+    return factors
+
+
+def mu(n):
+    f = prime_factors(n)
+    return 0 if len(f) != len(set(f)) else (-1) ** len(f)
+
+
+def mangoldt(n):
+    f = set(prime_factors(n))
+    return math.log(next(iter(f))) if len(f) == 1 else 0.0
+
+
+def units(q):
+    return [a for a in range(q) if math.gcd(a, q) == 1]
+
+
+@lru_cache(maxsize=None)
+def centered(q, a, product):
+    phases = [cmath.exp(1j * math.tau * c * product / q) for c in units(q)]
+    return cmath.exp(1j * math.tau * a * product / q) - sum(phases) / len(phases)
+
+
+@lru_cache(maxsize=None)
+def rows(q, a):
+    return [(mangoldt(m) * mu(n) * centered(q, a, m * n),
+             math.log(m * n / (A * B)), math.log(n / B))
+            for m in range(A, 2 * A) for n in range(B, 2 * B)]
+
+
+def score(q, a, t, v, beta_grid=False):
+    return sum(c * cmath.exp(1j * (t * (y if beta_grid else x) + v * y))
+               for c, x, y in rows(q, a))
+
+
+def smooth(z):
+    if z <= 0:
+        return 0.0
+    if z >= 1:
+        return 1.0
+    # Derivatives of orders one through four vanish at both endpoints.
+    return z ** 5 * (126 - 420*z + 540*z*z - 315*z**3 + 70*z**4)
+
+
+def stencil(shift, count=65, samples=1024):
+    xs = [-1 + P * k / samples for k in range(samples)]
+    weights = [smooth(x + 1) * smooth(1 + math.log(4) - x) for x in xs]
+    return [(l, sum(w * cmath.exp(1j * (shift-D*l)*x) for w, x in zip(weights, xs)) / samples)
+            for l in range(-count, count + 1)]
+
+
+def main():
+    base, target, v = -1.47, 2.37, 1.32
+    coef = stencil(target - base)
+    err = wrong_j = collapse = 0.0
+    complex_rows = 0
+    for q in (8, 9, 12, 13):
+        for a in units(q):
+            for j in (-2, 0, 3):
+                expected = score(q, a, D*j + target, v)
+                shifted = sum(h * score(q, a, D*(j+l) + base, v) for l, h in coef)
+                erroneous = sum(h * score(q, a, D*(j+l) + base, v, True) for l, h in coef)
+                fiber = score(q, a, D*j + target + v, 0)
+                err = max(err, abs(expected - shifted))
+                wrong_j = max(wrong_j, abs(expected - erroneous))
+                collapse = max(collapse, abs(expected - fiber))
+                complex_rows += 1
+    print(f'centered rows checked={complex_rows}; max interpolation error={err:.3g}')
+    print(f'wrong beta-only grid error={wrong_j:.3g}; wrong sum-only fiber error={collapse:.3g}')
+    assert err < 1e-5 and min(wrong_j, collapse) > 1
+
+
+if __name__ == '__main__':
+    main()

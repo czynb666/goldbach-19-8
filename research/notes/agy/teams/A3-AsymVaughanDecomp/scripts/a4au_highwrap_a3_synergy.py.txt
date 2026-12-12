@@ -1,0 +1,583 @@
+"""
+Exact Fraction exponent verification & small-R (R <= 20, Mertens-compliant!)
+wrap-spectrum / Fejer-PSD / dVP synergy verification for R6-W3-A3bi.
+
+STRICT MERTENS COMPLIANCE:
+  - Small-R (R <= 16) computations test ONLY exact algebraic identities
+    (Parseval, Fejer-PSD, dVP decomposition, G^(0) diagonal dominance)
+    and exact finite-R wrap-space localization of adversaries.
+  - ZERO asymptotic extrapolation from small R.
+"""
+
+from fractions import Fraction
+import math
+import cmath
+import time
+
+
+def smooth_bump(x):
+    """Smooth compactly supported bump w0 in C_c^infty((1/2, 3)), w0 >= 1 on [1, 2]."""
+    if x <= 0.5 or x >= 3.0:
+        return 0.0
+    # Peak at x = 1.75; normalize so min on [1, 2] is >= 1.0
+    val = math.exp(-1.0 / ((x - 0.5) * (3.0 - x)))
+    # At x=1.0: (0.5)*(2.0)=1.0 => exp(-1). At x=2.0: (1.5)*(1.0)=1.5 => exp(-2/3) > exp(-1).
+    return val * math.e  # so w0(1.0) = 1.0, w0 >= 1.0 on [1, 2]
+
+
+def exact_fraction_part1():
+    print("=" * 72)
+    print("PART 1: EXACT FRACTION EXPONENTS — UPPER SHELL A4au ON Q_{5.3(b)}(k)")
+    print("=" * 72)
+
+    ks = [Fraction(1, 5), Fraction(7, 32), Fraction(15, 64), Fraction(1, 4)]
+
+    for k in ks:
+        r = 1 - k
+        x_low = 2 - Fraction(1, 3) * (Fraction(1, 4) - k)
+        # Verify rho = 1 on entire 3D Q_{5.3(b)}(k): x_low > 2 - 2k
+        assert x_low > 2 - 2 * k, f"rho=1 failed at k={k}"
+        # Stationary-phase lower edge: x_low - 1 + k vs max(k, (1-k)/2)
+        stat_lo = x_low - 1 + k
+        pole_hi = max(k, r / 2)
+        stat_margin = stat_lo - pole_hi
+        assert stat_margin >= Fraction(47, 60), f"stat_margin too small: {stat_margin}"
+
+        verts = {
+            "V1": (Fraction(1, 2) + 2 * k, Fraction(7, 8) - Fraction(3, 2) * k, Fraction(5, 8) - k / 2),
+            "V2": (Fraction(1, 1), Fraction(5, 8) - k / 2, Fraction(3, 8) + k / 2),
+            "PM2": (Fraction(1, 1), Fraction(1, 2), Fraction(1, 2)),
+            "V3": (1 + k, Fraction(5, 8) - k / 2, Fraction(3, 8) - k / 2),
+            "V4": (1 + k, Fraction(3, 8) - k / 2, Fraction(5, 8) - k / 2),
+        }
+
+        print(f"\n--- Shell k = {k} (R = Q^{r}, x_low = {x_low}, stat_margin = {float(stat_margin):.4f}) ---")
+        for name, (sig, m, ell) in verts.items():
+            assert sig + m + ell == 2
+            # Check both S2 (a=m, nn=ell) and Ch4 (a=ell, nn=m)
+            for grp, (a, nn) in [("S2", (m, ell)), ("Ch4", (ell, m))]:
+                b = 2 - a
+                assert a < r and nn < r, f"(N1)/(N2) failed at {name} {grp}"
+                # Fejer-PSD bound: K0 * B^2 * Q^{2 + a - 2k}
+                # Literal 1/8 target: B^2 * Q^{7/2 - 2k}
+                k0_18 = Fraction(7, 2) - 2 * k - (2 + a - 2 * k)
+                assert k0_18 == Fraction(3, 2) - a
+                ratio_18 = b - k0_18
+                assert ratio_18 == Fraction(1, 2), f"ratio_18 != 1/2: {ratio_18}"
+
+                # Trivial B^2 R^4 = B^2 Q^{4 - 4k}
+                k0_triv = (4 - 4 * k) - (2 + a - 2 * k)
+                assert k0_triv == 2 - a - 2 * k
+                ratio_triv = b - k0_triv
+                assert ratio_triv == 2 * k
+
+                # Verify K0^(1/8) > R/A = 1 - k - a
+                assert k0_18 > r - a
+
+                # Delta-averaged Parseval: B^2 R Q^{2+a} vs T_HS(k) = B^2 R Q^{5/2 - k}
+                avg_margin = (Fraction(5, 2) - k) - (2 + a)
+                assert avg_margin == Fraction(1, 2) - a - k
+
+                if grp == "S2":
+                    # Check A3bc Thm 2.1 unconditional trace excess over B R^2: 1 + k - 2*ell
+                    uncond_tr_excess = 1 + k - 2 * ell
+                    assert uncond_tr_excess > 0, f"Expected excess > 0 on Q_5.3(b): {uncond_tr_excess}"
+                    print(
+                        f"  {name:3s} [S2 ] (sig={str(sig):5s}, a={str(a):5s}, b={str(b):5s}): "
+                        f"K0_1/8={str(k0_18):5s}, 2B/K0={ratio_18}, K0_triv={str(k0_triv):5s}, "
+                        f"uncond_tr_ex=+{str(uncond_tr_excess):4s}, avg_marg={str(avg_margin):5s}"
+                    )
+                else:
+                    if name in ("V3", "V4"):
+                        print(
+                            f"  {name:3s} [Ch4] (sig={str(sig):5s}, a={str(a):5s}, b={str(b):5s}): "
+                            f"K0_1/8={str(k0_18):5s}, 2B/K0={ratio_18}, avg_marg={str(avg_margin):5s}"
+                        )
+    print("\n[PASS] Part 1: All upper-shell exact Fraction assertions passed!")
+
+
+def exact_fraction_part2():
+    print("\n" + "=" * 72)
+    print("PART 2: EXACT FRACTION EXPONENTS — A4au x A3 SYNERGY (M2 & C3)")
+    print("=" * 72)
+
+    # 1. C3 Regime II 5.3'(b): sig=1, ell=5/8, a=3/8, b=13/8, k=0
+    sig, ell, a, b = Fraction(1), Fraction(5, 8), Fraction(3, 8), Fraction(13, 8)
+    assert sig + ell + a == 2 and b == sig + ell
+    tr_a4au = b + 2  # 29/8
+    assert tr_a4au == Fraction(29, 8)
+
+    # Four trace terms in NEW Theorem 2.2 relative to B R^2:
+    t1 = 1 - 2 * ell       # nondiv: -1/4
+    t2 = a - 1             # c'=0:   -5/8
+    t3 = ell - sig         # GRH r|d: -3/8
+    t4 = ell - 1           # boundary partial spike: -3/8
+    tr_saving = -max(t1, t2, t3, t4)
+    assert tr_saving == Fraction(1, 4)
+    tr_new = tr_a4au - tr_saving
+    assert tr_new == Fraction(27, 8)
+
+    # Op norm of Fejer: K0 * AB = K0 * Q^2
+    # Fejer^2 bound: K0 * Q^{2 + 27/8} = K0 * Q^{43/8}
+    fejer_sq_base = 2 + tr_new
+    assert fejer_sq_base == Fraction(43, 8)
+    target_18 = 2 * b + Fraction(7, 2)  # 26/8 + 28/8 = 54/8 = 27/4
+    assert target_18 == Fraction(27, 4)
+    k0_old = Fraction(3, 2) - a
+    k0_new = target_18 - fejer_sq_base
+    assert k0_old == Fraction(9, 8)
+    assert k0_new == Fraction(11, 8)
+    assert k0_new - k0_old == Fraction(1, 4)
+    assert b - k0_new == Fraction(1, 4)  # ratio shrunk from 1/2 to 1/4!
+
+    # General 5.3'(b) ray: sig=1, ell in (1/2, 5/8], a = 1 - ell
+    for ell_t in [Fraction(17, 32), Fraction(9, 16), Fraction(19, 32), Fraction(5, 8)]:
+        a_t = 1 - ell_t
+        b_t = 1 + ell_t
+        sav_t = -max(1 - 2 * ell_t, a_t - 1, ell_t - 1)
+        assert sav_t == 2 * ell_t - 1
+        k0_t = Fraction(3, 2) - a_t + sav_t
+        assert k0_t == 3 * ell_t - Fraction(1, 2)
+        assert b_t - k0_t == Fraction(3, 2) - 2 * ell_t
+
+    # Delta-averaged Parseval on C3 5.3'(b) and C3 Choice 4:
+    # int_0^1 Tr(G^w(delta)^2) ddelta << B * R * A^2 * B^2 = B^2 R^{3 + a}
+    avg_53b = 2 * b + 3 + a
+    assert avg_53b == Fraction(53, 8)
+    assert target_18 - avg_53b == Fraction(1, 8)  # strictly below 1/8 by 1/8!
+
+    a4, b4 = Fraction(5, 8), Fraction(11, 8)
+    target_ch4 = 2 * b4 + Fraction(7, 2)  # 25/4 = 50/8
+    avg_ch4 = 2 * b4 + 3 + a4             # 51/8 = B4^2 R^{4 - 3/8}
+    assert target_ch4 == Fraction(25, 4)
+    assert avg_ch4 == Fraction(51, 8)
+    assert (2 * b4 + 4) - avg_ch4 == Fraction(3, 8)  # kappa_avg = 3/8!
+
+    # A3bc Thm 1.4A high-wrap obstruction at VRL5 eta = 1/8:
+    eta = Fraction(1, 8)
+    for beta in [Fraction(5, 32), Fraction(3, 16), Fraction(7, 32)]:
+        assert eta < beta < Fraction(1, 4)
+        assert 3 * eta + 2 * beta < 1
+        # Lower bound B^2 R^{4 - 2*beta} > B^2 R^{7/2}
+        assert 4 - 2 * beta > Fraction(7, 2)
+
+    # A7h Thm 1.2 wrap support: |nu| <= 4 B / R = 4 R^{1 - a} vs K0 = R^{3/2 - a}
+    for a_val in [Fraction(1), Fraction(5, 8), Fraction(1, 2), Fraction(3, 8)]:
+        b_val = 2 - a_val
+        wrap_12 = b_val - 1
+        k0_val = Fraction(3, 2) - a_val
+        assert k0_val - wrap_12 == Fraction(1, 2)
+
+    print(f"  C3 5.3'(b) Fejer trace:  A4au = Q^{tr_a4au}  -->  NEW Thm 2.2 = Q^{tr_new} (gain +Q^{tr_saving})")
+    print(f"  C3 5.3'(b) K0 ceiling:   A4au = Q^{k0_old}  -->  NEW Thm 2.2 = Q^{k0_new} (gain +Q^{k0_new - k0_old})")
+    print(f"  C3 5.3'(b) wrap ratio:   2B/K0 = Q^1/2  -->  Q^{b - k0_new}")
+    print(f"  C3 5.3'(b) delta-avg:    Q^{avg_53b} vs 1/8 target Q^{target_18} (STRICT MARGIN +Q^{target_18 - avg_53b}!)")
+    print(f"  C3 Ch4     delta-avg:    Q^{avg_ch4} = B4^2 R^(4 - 3/8) (kappa_avg = 3/8)")
+    print(f"  VRL5 eta=1/8 Thm 1.4A:   beta in (1/8, 1/4) => 3*eta+2*beta < 7/8 < 1, high-wrap >= B^2 R^(4-2*beta) > B^2 R^(7/2)")
+    print("[PASS] Part 2: All M2/C3 exact Fraction synergy assertions passed!")
+
+
+def build_gram_delta(delta, A, thetas, beta_dict):
+    """Exact shifted Gram matrix G^w(delta)_{q1, q2}."""
+    Q_len = len(thetas)
+    # m such that (m + delta)/A in (1/2, 3) => m in [floor(0.5*A - delta), ceil(3*A - delta)]
+    m_lo = int(math.floor(0.5 * A - delta))
+    m_hi = int(math.ceil(3.0 * A - delta))
+    ns = list(beta_dict.keys())
+    bs = [beta_dict[n] for n in ns]
+
+    G = [[0j] * Q_len for _ in range(Q_len)]
+    for m in range(m_lo, m_hi + 1):
+        y = m + delta
+        w = smooth_bump(y / A)
+        if w == 0.0:
+            continue
+        F_vals = []
+        for th in thetas:
+            s = 0j
+            for n, bn in zip(ns, bs):
+                s += bn * cmath.exp(2j * math.pi * n * y * th)
+            F_vals.append(s)
+        for i in range(Q_len):
+            fi = w * F_vals[i]
+            for j in range(Q_len):
+                G[i][j] += fi * F_vals[j].conjugate()
+    return G
+
+
+def mat_frob_sq(M):
+    return sum((x.real * x.real + x.imag * x.imag) for row in M for x in row)
+
+
+def mat_off_frob_sq(M):
+    n = len(M)
+    return sum(
+        (M[i][j].real * M[i][j].real + M[i][j].imag * M[i][j].imag)
+        for i in range(n) for j in range(n) if i != j
+    )
+
+
+def mat_trace(M):
+    return sum(M[i][i] for i in range(len(M)))
+
+
+def mat_add(A, B, ca=1.0, cb=1.0):
+    n = len(A)
+    return [[ca * A[i][j] + cb * B[i][j] for j in range(n)] for i in range(n)]
+
+
+def mat_is_psd(M, tol=1e-10):
+    """Power-iteration / Gershgorin / Cholesky-like check via Jacobi eigenvalues for small Hermitian M."""
+    n = len(M)
+    # Check Hermitian first
+    max_herm = max(abs(M[i][j] - M[j][i].conjugate()) for i in range(n) for j in range(n))
+    if max_herm > 1e-10:
+        return False, -1e9, max_herm
+    # Real 2n x 2n representation [[Re M, -Im M], [Im M, Re M]] has same eigenvalues (doubled)
+    H = [[0.0] * (2 * n) for _ in range(2 * n)]
+    for i in range(n):
+        for j in range(n):
+            H[i][j] = M[i][j].real
+            H[i + n][j + n] = M[i][j].real
+            H[i][j + n] = -M[i][j].imag
+            H[i + n][j] = M[i][j].imag
+    # Jacobi symmetric eigenvalue algorithm
+    m = 2 * n
+    for _ in range(30 * m * m):
+        p, q, mx = 0, 1, 0.0
+        for i in range(m):
+            for j in range(i + 1, m):
+                v = abs(H[i][j])
+                if v > mx:
+                    mx, p, q = v, i, j
+        if mx < 1e-13:
+            break
+        diff = H[q][q] - H[p][p]
+        if abs(diff) < 1e-15:
+            theta = math.pi / 4.0
+        else:
+            theta = 0.5 * math.atan2(2.0 * H[p][q], diff)
+        c, s = math.cos(theta), math.sin(theta)
+        for i in range(m):
+            if i != p and i != q:
+                hip, hiq = H[i][p], H[i][q]
+                H[i][p] = H[p][i] = c * hip - s * hiq
+                H[i][q] = H[q][i] = s * hip + c * hiq
+        hpp, hqq, hpq = H[p][p], H[q][q], H[p][q]
+        H[p][p] = c * c * hpp - 2.0 * s * c * hpq + s * s * hqq
+        H[q][q] = s * s * hpp + 2.0 * s * c * hpq + c * c * hqq
+        H[p][q] = H[q][p] = 0.0
+    eigs = [H[i][i] for i in range(m)]
+    return (min(eigs) >= -tol), min(eigs), max_herm
+
+
+def wrap_spectrum_analysis(label, A, B, thetas, beta_dict, K0, N_delta=256):
+    """Exact Fourier-wrap decomposition via N_delta-point periodic trapezoidal rule on [0,1)."""
+    Q_len = len(thetas)
+    # Sample G^w(delta_t) at delta_t = t / N_delta
+    Gs = [build_gram_delta(t / N_delta, A, thetas, beta_dict) for t in range(N_delta)]
+    G0_exact = Gs[0]
+    frob0_sq = mat_frob_sq(G0_exact)
+
+    # Exact Parseval integral int_0^1 Tr(G^w(delta)^2) ddelta
+    parseval_int = sum(mat_frob_sq(G) for G in Gs) / N_delta
+
+    # Compute G^(nu) for nu in [-N_delta//2 + 1, N_delta//2]
+    max_nu = min(2 * B + 4, N_delta // 2 - 1)
+    wrap_frob = {}
+    G_wraps = {}
+    for nu in range(-max_nu, max_nu + 1):
+        M = [[0j] * Q_len for _ in range(Q_len)]
+        for t in range(N_delta):
+            ph = cmath.exp(-2j * math.pi * nu * t / N_delta) / N_delta
+            Gt = Gs[t]
+            for i in range(Q_len):
+                for j in range(Q_len):
+                    M[i][j] += Gt[i][j] * ph
+        G_wraps[nu] = M
+        wrap_frob[nu] = mat_frob_sq(M)
+
+    parseval_sum = sum(wrap_frob.values())
+    parseval_rel_err = abs(parseval_int - parseval_sum) / max(1e-30, parseval_int)
+
+    # Fejer matrix G^{Fej}_{K0} from wraps AND from integral
+    def make_fejer(K):
+        M = [[0j] * Q_len for _ in range(Q_len)]
+        for nu in range(-K, K + 1):
+            wt = 1.0 - abs(nu) / (K + 1.0)
+            Gw = G_wraps[nu]
+            for i in range(Q_len):
+                for j in range(Q_len):
+                    M[i][j] += wt * Gw[i][j]
+        return M
+
+    G_fej_K0 = make_fejer(K0)
+    G_fej_2K0m1 = make_fejer(2 * K0 - 1)
+    G_fej_K0m1 = make_fejer(K0 - 1)
+    G_dVP = mat_add(G_fej_2K0m1, G_fej_K0m1, 2.0, -1.0)
+    G_hi = mat_add(G0_exact, G_dVP, 1.0, -1.0)
+
+    # Check exact Fejer integral identity
+    G_fej_int = [[0j] * Q_len for _ in range(Q_len)]
+    for t in range(N_delta):
+        d = t / N_delta
+        if t == 0:
+            fk = K0 + 1.0
+        else:
+            s1 = math.sin(math.pi * (K0 + 1) * d)
+            s2 = math.sin(math.pi * d)
+            fk = (s1 / s2) ** 2 / (K0 + 1.0)
+        wt = fk / N_delta
+        Gt = Gs[t]
+        for i in range(Q_len):
+            for j in range(Q_len):
+                G_fej_int[i][j] += wt * Gt[i][j]
+    fej_diff = math.sqrt(mat_frob_sq(mat_add(G_fej_K0, G_fej_int, 1.0, -1.0))) / max(1e-30, math.sqrt(mat_frob_sq(G_fej_K0)))
+
+    # Check PSD of G_fej_K0
+    is_psd, min_eig, max_herm = mat_is_psd(G_fej_K0)
+
+    # Wrap mass breakdown (full & off-diagonal):
+    low_parseval = sum(v for nu, v in wrap_frob.items() if abs(nu) <= K0)
+    hi_parseval = sum(v for nu, v in wrap_frob.items() if abs(nu) > K0)
+    wrap_off = {nu: mat_off_frob_sq(M) for nu, M in G_wraps.items()}
+    off_parseval = sum(wrap_off.values())
+    off_low_parseval = sum(v for nu, v in wrap_off.items() if abs(nu) <= K0)
+    off_hi_parseval = sum(v for nu, v in wrap_off.items() if abs(nu) > K0)
+
+    dvp_frob_sq = mat_frob_sq(G_dVP)
+    hi_frob_sq = mat_frob_sq(G_hi)
+    off0_sq = mat_off_frob_sq(G0_exact)
+    off_dvp_sq = mat_off_frob_sq(G_dVP)
+    off_hi_sq = mat_off_frob_sq(G_hi)
+
+    # Check reconstruction G_dVP + G_hi == G0
+    rec_err = math.sqrt(mat_frob_sq(mat_add(G0_exact, mat_add(G_dVP, G_hi), 1.0, -1.0))) / max(1e-30, math.sqrt(frob0_sq))
+
+    print(f"\n[{label}] (A={A}, B={B}, |Q|={Q_len}, K0={K0}, max_nu={max_nu})")
+    print(f"  Exact checks: Parseval_rel_err={parseval_rel_err:.2e}, Fejer_id_err={fej_diff:.2e}, "
+          f"PSD={is_psd} (min_eig={min_eig:.2e}), rec_err={rec_err:.2e}")
+    print(f"  Full Parseval:  low(|nu|<=K0)={100*low_parseval/parseval_sum:.2f}% | high(|nu|>K0)={100*hi_parseval/parseval_sum:.2f}%")
+    print(f"  Off-diag Pars:  low(|nu|<=K0)={100*off_low_parseval/max(1e-30, off_parseval):.2f}% | high(|nu|>K0)={100*off_hi_parseval/max(1e-30, off_parseval):.2f}%")
+    print(f"  Full Coherent:  ||G^w(0)||_F^2={frob0_sq:.2f} | dVP={100*dvp_frob_sq/frob0_sq:.2f}% | hi={100*hi_frob_sq/frob0_sq:.2f}%")
+    print(f"  Off-diag Coh:   ||G_off(0)||_F^2={off0_sq:.2f} | dVP={100*off_dvp_sq/max(1e-30, off0_sq):.2f}% | hi={100*off_hi_sq/max(1e-30, off0_sq):.2f}%")
+    assert parseval_rel_err < 1e-12, f"Parseval error too large: {parseval_rel_err}"
+    assert fej_diff < 1e-12, f"Fejer identity error too large: {fej_diff}"
+    assert is_psd, f"Fejer matrix not PSD! min_eig={min_eig}"
+    assert rec_err < 1e-13
+    return {
+        "G_wraps": G_wraps,
+        "frob0_sq": frob0_sq,
+        "dvp_frob_sq": dvp_frob_sq,
+        "hi_frob_sq": hi_frob_sq,
+        "off0_sq": off0_sq,
+        "off_dvp_sq": off_dvp_sq,
+        "off_hi_sq": off_hi_sq,
+        "low_parseval_frac": low_parseval / parseval_sum,
+        "hi_parseval_frac": hi_parseval / parseval_sum,
+        "off_hi_parseval_frac": off_hi_parseval / max(1e-30, off_parseval),
+        "tr_fejer": mat_trace(G_fej_K0).real,
+    }
+
+
+def mobius(n):
+    if n == 1:
+        return 1
+    m = n
+    cnt = 0
+    d = 2
+    while d * d <= m:
+        if m % d == 0:
+            cnt += 1
+            m //= d
+            if m % d == 0:
+                return 0
+        d += 1
+    if m > 1:
+        cnt += 1
+    return -1 if (cnt % 2 == 1) else 1
+
+
+def is_prime(n):
+    if n < 2:
+        return False
+    d = 2
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 1
+    return True
+
+
+def primitive_root(p):
+    phi = p - 1
+    facs = set()
+    m = phi
+    d = 2
+    while d * d <= m:
+        while m % d == 0:
+            facs.add(d)
+            m //= d
+        d += 1
+    if m > 1:
+        facs.add(m)
+    for g in range(2, p):
+        if all(pow(g, phi // f, p) != 1 for f in facs):
+            return g
+    raise RuntimeError("No primitive root")
+
+
+def exact_small_R_part3():
+    print("\n" + "=" * 72)
+    print("PART 3: SMALL-R (R <= 16, MERTENS-COMPLIANT!) WRAP-SPECTRUM DIAGNOSTIC")
+    print("=" * 72)
+
+    R = 16
+    A = 16
+    B = 16
+    K0 = 4  # R^{1/2} = 4
+    Q_list = list(range(R // 2 + 1, R + 1))  # 9..16
+
+    # (a) A7h Thm 1.2: b_n = n^{iT} w_sm, T = 0.8*pi*R, a_q = -1 => theta_q = -1/q
+    T = 0.8 * math.pi * R
+    beta_12 = {n: cmath.exp(1j * T * math.log(n)) for n in range(B, 2 * B)}
+    thetas_12 = [-1.0 / q for q in Q_list]
+    res_12 = wrap_spectrum_analysis("A7h Thm 1.2 (a_q=-1, |t|~R)", A, B, thetas_12, beta_12, K0, N_delta=256)
+    assert res_12["low_parseval_frac"] > 0.99, "A7h Thm 1.2 should be >99% low-wrap!"
+    assert res_12["hi_frob_sq"] / res_12["frob0_sq"] < 1e-4, "A7h Thm 1.2 G^hi should be negligible!"
+
+    # (b) Linear phase e(n*phi), phi = (sqrt(5)-1)/2, O3-L3 selector a_q = -round(q*phi)*inv(m0) mod q
+    phi = (math.sqrt(5.0) - 1.0) / 2.0
+    m0 = 23  # prime in [1.2*R, 1.8*R] = [19.2, 28.8], w0(23/16) > 1
+    Q_lin = [q for q in range(7, 20) if is_prime(q)]  # primes 7, 11, 13, 17, 19
+    thetas_lin = []
+    for q in Q_lin:
+        bq = (-int(round(q * phi))) % q
+        if math.gcd(bq, q) != 1:
+            bq = 1
+        aq = (bq * pow(m0, -1, q)) % q
+        if aq > q // 2:
+            aq -= q
+        thetas_lin.append(aq / q)
+    beta_lin = {n: cmath.exp(2j * math.pi * n * phi) for n in range(B, 2 * B)}
+    # Check both K0=4 (=R^{1/2}) and K0=2 (=B/8, mirroring K0 << B)
+    res_lin_4 = wrap_spectrum_analysis("Linear Phase e(n*phi) (O3-L3, K0=4)", A, B, thetas_lin, beta_lin, K0=4, N_delta=256)
+    res_lin_2 = wrap_spectrum_analysis("Linear Phase e(n*phi) (O3-L3, K0=2)", A, B, thetas_lin, beta_lin, K0=2, N_delta=256)
+    # Check max active OFF-DIAGONAL wrap |nu| carrying >= 1% of max_nu ||G_off^(nu)||_F^2
+    max_off_lin = max(mat_off_frob_sq(v) for v in res_lin_4["G_wraps"].values())
+    max_lin_wrap = max(abs(nu) for nu, v in res_lin_4["G_wraps"].items() if mat_off_frob_sq(v) > 0.01 * max_off_lin)
+    print(f"  Linear Phase off-diag active wrap support (>1% of peak): |nu| <= {max_lin_wrap} (vs A7h 1.2: <= 2)")
+    assert res_lin_4["off_hi_sq"] / res_lin_4["off0_sq"] > 0.30, "Linear phase off-diag must survive in G^hi_K0 (K0=4)!"
+    assert res_lin_2["off_hi_sq"] / res_lin_2["off0_sq"] > 0.50, "Linear phase off-diag must dominate G^hi_K0 (K0=2)!"
+    assert max_lin_wrap >= 12, f"Expected broad off-diag wrap spectrum for linear phase, got {max_lin_wrap}"
+
+    # (c) A3bc Thm 1.4A: out-of-planar chi mod q0, q0 = 29 (prime > R=16, 29 = 16^{1.214}), a_q = inv(q0) mod q
+    q0 = 29
+    g_root = primitive_root(q0)
+    dlog = {}
+    cur = 1
+    for e in range(q0 - 1):
+        dlog[cur] = e
+        cur = (cur * g_root) % q0
+    thetas_14a = []
+    for q in Q_list:
+        aq = pow(q0, -1, q)
+        if aq > q // 2:
+            aq -= q
+        thetas_14a.append(aq / q)
+    # Pick non-principal chi mod q0 maximizing ||G^w(0)||_F^2 (as guaranteed by A3bc Thm 1.4A averaging)
+    best_a, best_frob, best_beta = None, -1.0, None
+    for a_idx in range(1, q0 - 1):
+        b_try = {}
+        for n in range(B, 2 * B):
+            if n % q0 == 0:
+                b_try[n] = 0j
+            else:
+                b_try[n] = cmath.exp(2j * math.pi * a_idx * dlog[n % q0] / (q0 - 1))
+        f_try = mat_frob_sq(build_gram_delta(0.0, A, thetas_14a, b_try))
+        if f_try > best_frob:
+            best_frob, best_a, best_beta = f_try, a_idx, b_try
+    res_14a_4 = wrap_spectrum_analysis(f"A3bc Thm 1.4A (chi_{best_a} mod {q0}, K0=4)", A, B, thetas_14a, best_beta, K0=4, N_delta=256)
+    res_14a_2 = wrap_spectrum_analysis(f"A3bc Thm 1.4A (chi_{best_a} mod {q0}, K0=2)", A, B, thetas_14a, best_beta, K0=2, N_delta=256)
+    max_off_14a = max(mat_off_frob_sq(v) for v in res_14a_4["G_wraps"].values())
+    max_14a_wrap = max(abs(nu) for nu, v in res_14a_4["G_wraps"].items() if mat_off_frob_sq(v) > 0.01 * max_off_14a)
+    print(f"  Thm 1.4A off-diag active wrap support (>1% of peak): |nu| <= {max_14a_wrap}")
+    assert res_14a_4["off_hi_sq"] / res_14a_4["off0_sq"] > 0.30, "Thm 1.4A off-diag must survive in G^hi_K0 (K0=4)!"
+    assert res_14a_2["off_hi_sq"] / res_14a_2["off0_sq"] > 0.55, "Thm 1.4A off-diag must dominate G^hi_K0 (K0=2)!"
+    assert max_14a_wrap >= 12, f"Expected broad off-diag wrap spectrum for Thm 1.4A, got {max_14a_wrap}"
+
+    # (d) Verify G^(0)_{q,q} == A * w0_hat(0) * sum |beta_n|^2 exact diagonal lower bound for |theta_q| >= 1/4
+    # Numerical integral of w0(x) on (1/2, 3)
+    N_int = 4000
+    dx = 2.5 / N_int
+    w0_int = sum(smooth_bump(0.5 + (i + 0.5) * dx) for i in range(N_int)) * dx
+    # Test on q with |theta_q| = 7/16 >= 1/4 and true mobius(n)
+    beta_mu = {n: complex(mobius(n), 0.0) for n in range(B, 2 * B)}
+    l2_mu = sum(abs(v) ** 2 for v in beta_mu.values())
+    th_big = 7.0 / 16.0
+    # Compute G^(0)_{q,q} via N_delta=256 average
+    G0_diag = sum(build_gram_delta(t / 256, A, [th_big], beta_mu)[0][0].real for t in range(256)) / 256.0
+    G0_pred = A * w0_int * l2_mu
+    diag_rel_err = abs(G0_diag - G0_pred) / G0_pred
+    print(f"\n[Sharp ||G^(0)||_op Diagonal Lower Bound Check] (|theta_q|=7/16, beta=mu)")
+    print(f"  G^(0)_{{q,q}} = {G0_diag:.10f}, A*w0_hat(0)*||beta||_2^2 = {G0_pred:.10f}, rel_err = {diag_rel_err:.2e} (A=16 Schwartz tail)")
+    assert diag_rel_err < 1e-7, f"Diagonal dominance mismatch: {diag_rel_err}"
+
+    # (e) Exact small-R check of C3 5.3'(b) sharp-cutoff I_d identity & r0=2 spike cancellation (mu*1 vs 1*1)
+    D_c3, L_c3, A_c3 = 12, 5, 4
+    B_c3 = D_c3 * L_c3  # 60
+    beta_mu1 = {}
+    beta_11 = {}
+    for n in range(B_c3, 2 * B_c3):
+        s_mu, s_1 = 0, 0
+        for d in range(D_c3, 2 * D_c3):
+            if n % d == 0:
+                ell = n // d
+                if L_c3 <= ell < 2 * L_c3:
+                    s_mu += mobius(d)
+                    s_1 += 1
+        beta_mu1[n] = complex(s_mu, 0.0)
+        beta_11[n] = complex(s_1, 0.0)
+    # Verify exact I_d contiguous-interval identity at arbitrary real alpha
+    alpha_test = 0.5 + 0.0037
+    F_dir = sum(beta_mu1[n] * cmath.exp(2j * math.pi * n * alpha_test) for n in range(B_c3, 2 * B_c3))
+    F_Id = 0j
+    for d in range(D_c3, 2 * D_c3):
+        mu_d = mobius(d)
+        if mu_d == 0:
+            continue
+        ell_lo = max(L_c3, (B_c3 + d - 1) // d)
+        ell_hi = min(2 * L_c3 - 1, (2 * B_c3 - 1) // d)
+        for ell in range(ell_lo, ell_hi + 1):
+            F_Id += mu_d * cmath.exp(2j * math.pi * d * ell * alpha_test)
+    id_err = abs(F_dir - F_Id) / max(1e-30, abs(F_dir))
+    assert id_err < 1e-13
+
+    # Compare Fejer trace of mu*1 vs 1*1 on r0=2 selector a_q = (q+1)//2 (odd q in 7..15)
+    Q_odd = [7, 9, 11, 13, 15]
+    thetas_r2 = [((q + 1) // 2) / q for q in Q_odd]
+    # Use K0 = 6, N_delta = 512 (since 2*B_c3 = 120 < 256)
+    tr_mu1 = sum(
+        mat_trace(build_gram_delta(t / 256, A_c3, thetas_r2, beta_mu1)).real
+        * ((7.0 if t == 0 else (math.sin(math.pi * 7 * t / 256) / math.sin(math.pi * t / 256)) ** 2 / 7.0) / 256.0)
+        for t in range(256)
+    )
+    tr_11 = sum(
+        mat_trace(build_gram_delta(t / 256, A_c3, thetas_r2, beta_11)).real
+        * ((7.0 if t == 0 else (math.sin(math.pi * 7 * t / 256) / math.sin(math.pi * t / 256)) ** 2 / 7.0) / 256.0)
+        for t in range(256)
+    )
+    print(f"\n[C3 5.3'(b) Sharp I_d Exact Algebraic Identity & r0=2 Diagnostic] (D={D_c3}, L'={L_c3}, A={A_c3}, B={B_c3}, K0=6)")
+    print(f"  I_d contiguous-interval identity rel_err = {id_err:.2e}")
+    print(f"  r0=2 selector a_q=(q+1)/2 (Mertens note: D=12 small-scale only): Tr(G^Fej(1*1))={tr_11:.2f}, Tr(G^Fej(mu*1))={tr_mu1:.2f}")
+    assert id_err < 1e-13
+    assert tr_mu1 < tr_11
+    print("\n[PASS] Part 3: All small-R exact identities & wrap-spectrum assertions passed!")
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    exact_fraction_part1()
+    exact_fraction_part2()
+    exact_small_R_part3()
+    print(f"\nALL VERIFICATIONS PASSED! Wall time: {time.time() - t0:.3f}s")

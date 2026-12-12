@@ -1,0 +1,39 @@
+"""Finite normalization checks; no inference about powers of Q."""
+
+from cmath import exp, pi
+from itertools import product
+from math import gcd, lcm, prod
+
+
+def check(q, generators, orders):
+    tuples = list(product(*(range(d) for d in orders)))
+    units = [prod(pow(z, j, q) for z, j in zip(generators, v)) % q for v in tuples]
+    assert sorted(units) == [a for a in range(q) if gcd(a, q) == 1]
+    size = len(units)
+    characters = [
+        [exp(2j * pi * sum(k * j / d for k, j, d in zip(w, v, orders))) for v in tuples]
+        for w in tuples
+    ]
+    char_orders = [lcm(*(d // gcd(k, d) for k, d in zip(w, orders))) for w in tuples]
+    tolerance = 1e-9
+    for row in ([1.0] + [0.0] * (size - 1), [exp(2j * pi * a / q) for a in units]):
+        average = sum(row) / size
+        power = [abs(z - average) ** 2 for z in row]
+        vq = sum(power)
+        coeff = [sum(z * c.conjugate() for z, c in zip(power, chi)) / size for chi in characters]
+        assert all(abs(c) <= vq / size + tolerance for c in coeff)
+        for h in sorted(set([0] + char_orders)):
+            mask = [i for i, order in enumerate(char_orders) if order <= h]
+            projection = [sum(coeff[i] * characters[i][j] for i in mask) for j in range(size)]
+            e_low = sum(abs(z) ** 2 for z in projection)
+            e_high = sum(abs(z - w) ** 2 for z, w in zip(power, projection))
+            assert abs(e_low + e_high - sum(z * z for z in power)) < tolerance
+            assert e_low <= len(mask) * vq * vq / size + tolerance
+            assert max(map(abs, projection)) <= len(mask) * vq / size + tolerance
+
+
+if __name__ == '__main__':
+    for case in ((9, [2], [6]), (13, [2], [12]), (15, [11, 7], [2, 4]),
+                 (16, [15, 5], [2, 4]), (45, [11, 37], [6, 4])):
+        check(*case)
+    print('Exact masks normalized numerically on U_9, U_13, U_15, U_16, U_45.')

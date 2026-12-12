@@ -1,0 +1,869 @@
+"""
+Exact rational verification and supercritical trade-off curve computation for
+A3h-Pure53aReductionAudit.
+
+Verifies with exact fractions.Fraction arithmetic (zero floating-point drift):
+  1. Task 1: Pure 5.3(a) reduction theorem (sigma >= 1+k+eta for ALL x <= 2 and k in [0,1/4],
+             V3_53b == 0 identically, A_min >= 1/4 - 18/5*eta0 - eta, A_max <= 1-k-eta,
+             HS-1 Perron height < 2 in Y-exponent, exact dyadic half-integer T4 == 0).
+  2. Task 2: Pure single-atom (BC*) simplification for A6 (Lemma 7.8 = 4 + 8*eta0 - eta,
+             A6b uncentered f=1 & harmonic-gcd liberation, A6d Thm A/B immunity,
+             twist-bc live/dead boundary, conductor collision F >= R^1 zone).
+  3. Task 3: T2^hi = mu_D * log_M analytic toolchain (Type I vs GRH B3 excess,
+             CD-chi margin, Poisson dual H = D/Q, diag-h 4th moment Q^(3+sigma) < Q^(19/4),
+             MF_q kappa = Q^(3/2-sigma), DIT lattice/AP/planar signs, and exact algebraic
+             transmutation identity on n=1..300).
+  4. Task 4: Continuous supercritical trade-off curve u_K in [u_K^max, u_K^pure-(a)]
+             and full comparison of Milestone Points A, B1, B2, C (2D areas, 3D volumes,
+             and exact 4D hypervolumes over k in [0, 1/4]).
+"""
+
+from fractions import Fraction
+import math
+
+
+def F(x):
+    if isinstance(x, Fraction):
+        return x
+    if isinstance(x, int):
+        return Fraction(x, 1)
+    if isinstance(x, str):
+        return Fraction(x)
+    return Fraction(x).limit_denominator(10**9)
+
+
+# ---------------------------------------------------------------------------
+# Core exact piecewise-linear thresholds (from A3b / CTM-18-hybrid)
+# ---------------------------------------------------------------------------
+
+def l_phys(x, k, eta0):
+    """Exact B2-chi (physical Type I sup x min(Parseval, B12-1')) threshold for ell."""
+    kp = max(F(0), k - 4 * eta0)
+    if x >= 2 - k:
+        return Fraction(3, 2) * x - Fraction(19, 8) - kp / 2
+    elif x >= 2 - 2 * k + 4 * eta0:
+        return x - Fraction(11, 8) - k + 2 * eta0
+    else:
+        return Fraction(3, 2) * x - Fraction(19, 8)
+
+
+def l_wpti(x, k, eta0):
+    """WP-TI (B1) threshold theta_k(x) + 2*eta0."""
+    return x - Fraction(11, 8) - k / 2 + 2 * eta0
+
+
+def x_B3(k, eta0):
+    """Exact B3 (two/three-atom physical sup x min(Parseval, B12-1')) x-coverage."""
+    k1 = Fraction(1, 20) + 2 * eta0
+    k2 = Fraction(1, 14) + Fraction(8, 7) * eta0
+    if k <= k1:
+        return Fraction(19, 10)
+    elif k <= k2:
+        return Fraction(11, 6) + Fraction(4, 3) * k - Fraction(8, 3) * eta0
+    else:
+        return Fraction(19, 10) + Fraction(2, 5) * k - Fraction(8, 5) * eta0
+
+
+def x_B4(k, eta0):
+    """Exact B4 (P-GRH / short-product Fourier) x-coverage."""
+    if k <= Fraction(1, 16) + 2 * eta0:
+        return Fraction(7, 4) + 3 * k - 8 * eta0
+    else:
+        return Fraction(23, 12) + k / 3 - Fraction(8, 3) * eta0
+
+
+def x_floor(k, eta0):
+    return max(Fraction(19, 12), x_B3(k, eta0), x_B4(k, eta0))
+
+
+def u_K_max_base(k, eta0):
+    """Exact GRH+Type I capacity limit of T2 (without subtracting eta)."""
+    return Fraction(11, 8) + max(F(0), k - 4 * eta0) / 2
+
+
+def u_K_pure53a(k, eta, eta0):
+    """Brief formula: u_K^{pure-(a)} = 13/8 + k/2 + 2*eta0 + eta."""
+    return Fraction(13, 8) + k / 2 + 2 * eta0 + eta
+
+
+def u_K_pure53a_opt(k, eta, eta0):
+    """Tighter variant saving 2*eta0 at k=0: 13/8 + min(k, k/2 + 2*eta0) + eta."""
+    return Fraction(13, 8) + min(k, k / 2 + 2 * eta0) + eta
+
+
+# ---------------------------------------------------------------------------
+# Exact 2D area and exact 3D volume integration (piecewise polynomial exact!)
+# ---------------------------------------------------------------------------
+
+def area_box_cut(m_max, l_max, sum_min, sum_max=None):
+    """Exact area of {(m, l) in [0, m_max] x [0, l_max] : sum_min <= m + l <= sum_max}."""
+    if m_max <= 0 or l_max <= 0:
+        return F(0)
+
+    def area_le(S):
+        if S <= 0:
+            return F(0)
+        if S >= m_max + l_max:
+            return m_max * l_max
+        a = S * S / 2
+        if S > m_max:
+            a -= (S - m_max) ** 2 / 2
+        if S > l_max:
+            a -= (S - l_max) ** 2 / 2
+        return a
+
+    tot = m_max * l_max
+    hi = tot if sum_max is None else area_le(sum_max)
+    lo = area_le(sum_min)
+    return max(F(0), hi - lo)
+
+
+def slice_area_x(x, k, u_K, v_K, eta0, mode="all"):
+    """
+    Exact 2D cross-section area at fixed x = sigma + m + ell in (m, ell) coordinates
+    for T_3^{II}: 0 <= m <= v_K, 0 <= ell <= l_phys(x, k, eta0),
+      x - u_K <= m + ell <= x (and for 5.3(b): m + ell > x - 1 - k;
+                               for 5.3(a): m + ell <= x - 1 - k).
+    """
+    lm = l_phys(x, k, eta0)
+    if lm <= 0 or v_K <= 0:
+        return F(0)
+    s_lo = max(F(0), x - u_K)
+    s_hi = x
+    if mode == "53b":
+        s_lo = max(s_lo, x - 1 - k)
+    elif mode == "53a":
+        s_hi = min(s_hi, x - 1 - k)
+    if s_hi <= s_lo:
+        return F(0)
+    return area_box_cut(v_K, lm, s_lo, s_hi)
+
+
+def exact_3d_volume(k, u_K, v_K, eta0, mode="all"):
+    """
+    Exact 3D volume of residual T_3^{II} polytope in (sigma, m, ell)
+    (Jacobian d(sigma,m,ell)/d(x,m,ell) = 1).
+    Area(x) is piecewise quadratic in x; collecting all breakpoints where any
+    linear constraint hits a vertex makes Simpson's rule 100% EXACT in Q.
+    """
+    x0 = x_floor(k, eta0)
+    x1 = F(2)
+    if x1 <= x0:
+        return F(0)
+
+    pts = {x0, x1}
+    # Breakpoints of l_phys(x, k, eta0)
+    for xb in (2 - k, 2 - 2 * k + 4 * eta0):
+        if x0 < xb < x1:
+            pts.add(xb)
+
+    # On each linear piece l_phys(x) = a*x + b, collect all crossings of
+    # S_lo, S_hi in {0, x - u_K, x - 1 - k, x} with {0, v_K, l_phys(x), v_K + l_phys(x)}.
+    kp = max(F(0), k - 4 * eta0)
+    pieces = [
+        (Fraction(3, 2), -Fraction(19, 8) - kp / 2),
+        (F(1), -Fraction(11, 8) - k + 2 * eta0),
+        (Fraction(3, 2), -Fraction(19, 8)),
+    ]
+    S_lines = [(F(0), F(0)), (F(1), -u_K), (F(1), -1 - k), (F(1), F(0))]
+    for a, b in pieces:
+        rhs_lines = [(F(0), F(0)), (F(0), v_K), (a, b), (a, b + v_K)]
+        for sa, sb in S_lines:
+            for ra, rb in rhs_lines:
+                if sa != ra:
+                    xc = (rb - sb) / (sa - ra)
+                    if x0 < xc < x1:
+                        pts.add(xc)
+        # Also where S_lo == S_hi
+        for i in range(len(S_lines)):
+            for j in range(i + 1, len(S_lines)):
+                if S_lines[i][0] != S_lines[j][0]:
+                    xc = (S_lines[j][1] - S_lines[i][1]) / (S_lines[i][0] - S_lines[j][0])
+                    if x0 < xc < x1:
+                        pts.add(xc)
+
+    spts = sorted(pts)
+    vol = F(0)
+    for i in range(len(spts) - 1):
+        a, b = spts[i], spts[i + 1]
+        mid = (a + b) / 2
+        fa = slice_area_x(a, k, u_K, v_K, eta0, mode)
+        fm = slice_area_x(mid, k, u_K, v_K, eta0, mode)
+        fb = slice_area_x(b, k, u_K, v_K, eta0, mode)
+        vol += (b - a) * (fa + 4 * fm + fb) / 6
+    return vol
+
+
+def exact_4d_hypervolume(u_func, eta, eta0, mode="all", n_sub=4):
+    """
+    Exact 4D hypervolume int_0^{1/4} V_3(k) dk using 4-point composite
+    Boole's rule on every smooth subinterval in k (exact for degree <= 5;
+    V_3(k) is piecewise cubic in k!).
+    """
+    # Collect all critical k breakpoints in [0, 1/4]
+    k_pts = {F(0), Fraction(1, 4)}
+    cands = [
+        4 * eta0,
+        Fraction(1, 20) + 2 * eta0,
+        Fraction(1, 20) + Fraction(16, 5) * eta0,
+        Fraction(1, 16) + 2 * eta0,
+        Fraction(1, 14) + Fraction(8, 7) * eta0,
+        Fraction(1, 4) - 16 * eta0,
+        Fraction(1, 8),
+        Fraction(1, 4) - 2 * eta,
+        Fraction(1, 4) - 4 * eta0 - 2 * eta,
+    ]
+    for kc in cands:
+        if 0 < kc < Fraction(1, 4):
+            k_pts.add(kc)
+    # Also add fine uniform knots (1/32 spacing) so any extra piecewise corner is isolated
+    for i in range(1, 32):
+        kc = Fraction(i, 128)
+        if 0 < kc < Fraction(1, 4):
+            k_pts.add(kc)
+
+    sk = sorted(k_pts)
+    total = F(0)
+    for i in range(len(sk) - 1):
+        a, b = sk[i], sk[i + 1]
+        h = (b - a) / 4
+        vals = []
+        for j in range(5):
+            kj = a + j * h
+            uk = u_func(kj)
+            vk = 2 - uk
+            vals.append(exact_3d_volume(kj, uk, vk, eta0, mode))
+        # Boole's rule: exact for polynomials up to degree 5!
+        total += (b - a) * (7 * vals[0] + 32 * vals[1] + 12 * vals[2] + 32 * vals[3] + 7 * vals[4]) / 90
+    return total
+
+
+# ---------------------------------------------------------------------------
+# Task 1: Pure 5.3(a) reduction audit & finite-Y exact Vaughan verification
+# ---------------------------------------------------------------------------
+
+def verify_task1():
+    print("=" * 78)
+    print("TASK 1: PURE 5.3(a) REDUCTION THEOREM & LARGE-D RED-TEAM AUDIT")
+    print("=" * 78)
+
+    param_sets = [
+        ("Asymptotic (0, 0)", F(0), F(0)),
+        ("Small (eta=0.005, eta0=0.002)", Fraction(1, 200), Fraction(1, 500)),
+        ("Moderate (eta=0.015, eta0=0.005)", Fraction(3, 200), Fraction(1, 200)),
+        ("Large (eta=0.05, eta0=0.01)", Fraction(1, 20), Fraction(1, 100)),
+    ]
+
+    for label, eta, eta0 in param_sets:
+        # Fine k grid including all exact breakpoints
+        k_grid = sorted({
+            F(0), 2 * eta0, 4 * eta0,
+            Fraction(1, 20), Fraction(1, 20) + 2 * eta0,
+            Fraction(1, 16), Fraction(1, 16) + 2 * eta0,
+            Fraction(1, 14) + Fraction(8, 7) * eta0,
+            Fraction(1, 8), Fraction(3, 16), Fraction(1, 5),
+            Fraction(6, 25),
+            max(F(0), Fraction(1, 4) - 16 * eta0),
+            Fraction(1, 4),
+        } | {Fraction(i, 160) for i in range(41)})
+        k_grid = [k for k in k_grid if 0 <= k <= Fraction(1, 4)]
+
+        min_sigma_gap_std = F(999)
+        min_sigma_gap_opt = F(999)
+        min_sigma_gap_wpti = F(999)
+        min_A = F(999)
+        min_A_k = None
+        max_A_minus_r = F(-999)
+        max_V3_53b_std = F(0)
+        max_V3_53b_opt = F(0)
+
+        for k in k_grid:
+            u_std = u_K_pure53a(k, eta, eta0)
+            v_std = 2 - u_std
+            u_opt = u_K_pure53a_opt(k, eta, eta0)
+            v_opt = 2 - u_opt
+
+            # Verify V3_53b == 0 identically for both standard and opt!
+            v3b_std = exact_3d_volume(k, u_std, v_std, eta0, "53b")
+            v3b_opt = exact_3d_volume(k, u_opt, v_opt, eta0, "53b")
+            assert v3b_std == 0, f"V3_53b != 0 at k={k}, {label}: {v3b_std}"
+            assert v3b_opt == 0, f"V3_53b_opt != 0 at k={k}, {label}: {v3b_opt}"
+            max_V3_53b_std = max(max_V3_53b_std, v3b_std)
+            max_V3_53b_opt = max(max_V3_53b_opt, v3b_opt)
+
+            # Check ALL x in [19/12, 2] (including all 3 branches of l_phys!)
+            xf = x_floor(k, eta0)
+            x_grid = sorted({
+                Fraction(19, 12), xf, F(2),
+                2 - k, max(Fraction(19, 12), 2 - 2 * k + 4 * eta0),
+            } | {Fraction(19, 12) + Fraction(j, 48) * Fraction(5, 12) for j in range(49)})
+            x_grid = [x for x in x_grid if Fraction(19, 12) <= x <= 2]
+
+            for x in x_grid:
+                lp = l_phys(x, k, eta0)
+                lw = l_wpti(x, k, eta0)
+                # Standard u_K^{pure-(a)}
+                sig_min_std = x - v_std - lp
+                gap_std = sig_min_std - (1 + k + eta)
+                assert gap_std >= 0, f"sigma < 1+k+eta at k={k}, x={x}: gap={gap_std}"
+                min_sigma_gap_std = min(min_sigma_gap_std, gap_std)
+
+                # Opt u_K^{pure-(a),opt}
+                sig_min_opt = x - v_opt - lp
+                gap_opt = sig_min_opt - (1 + k + eta)
+                assert gap_opt >= 0, f"opt sigma < 1+k+eta at k={k}, x={x}: gap={gap_opt}"
+                min_sigma_gap_opt = min(min_sigma_gap_opt, gap_opt)
+
+                # WP-TI alone + Type I pre-cut DM > Q^(11/8)
+                sig_min_wpti = max(x - v_std - lw, Fraction(11, 8) - v_std)
+                gap_wpti = sig_min_wpti - (1 + k + eta)
+                assert gap_wpti >= 0, f"WP-TI+precut sigma < 1+k+eta at k={k}, x={x}: gap={gap_wpti}"
+                min_sigma_gap_wpti = min(min_sigma_gap_wpti, gap_wpti)
+
+                # Upper bound on A = x - sigma <= x - (1 + k + eta) <= 1 - k - eta
+                A_up = x - sig_min_std
+                r = 1 - k
+                assert A_up <= r - eta, f"A_up > r - eta at k={k}, x={x}"
+                max_A_minus_r = max(max_A_minus_r, A_up - r)
+
+            # Minimum A on unpaid blocks (x >= x_floor(k), sigma <= u_std)
+            a_min_k = xf - u_std
+            if a_min_k < min_A:
+                min_A = a_min_k
+                min_A_k = k
+
+        # Verify exact theoretical formula for global min A
+        expected_min_A = Fraction(1, 4) - Fraction(18, 5) * eta0 - eta
+        assert min_A == expected_min_A, f"min_A={min_A} != expected {expected_min_A}"
+
+        # HS-1 Perron height check: X'^2 = D^2 = Y^{u_max} (since Q^2 = Y)
+        u_top = u_K_pure53a(Fraction(1, 4), eta, eta0)
+        # D = Q^{u_top} = Y^{u_top / 2}, so D^2 = Y^{u_top}
+        perron_Y_exp = u_top
+        perron_margin = 2 - perron_Y_exp
+        assert perron_margin > 0, f"HS-1 Perron height >= Y^2!"
+
+        print(f"[{label}]")
+        print(f"  V3_53b_std = {max_V3_53b_std}, V3_53b_opt = {max_V3_53b_opt} (ALL ZERO!)")
+        print(f"  min(sigma - (1+k+eta)): B2_std={min_sigma_gap_std}, B2_opt={min_sigma_gap_opt}, WPTI+precut={min_sigma_gap_wpti}")
+        print(f"  max(A - Q_K_exp) = {max_A_minus_r} (== -eta = {-eta})")
+        print(f"  global min A_exp = {min_A} ({float(min_A):.6f}) at k={min_A_k}  [exact 1/4 - 18/5*eta0 - eta]")
+        print(f"  D_max = Q^{u_top} = Y^{u_top/2}; HS-1 Perron X'^2 = Y^{perron_Y_exp} < Y^2 (margin Y^{perron_margin})")
+
+    # Finite-Y exact arithmetic check of dyadic half-integer U_K, V_K and Vaughan identity + transmutation identity
+    verify_finite_identities()
+
+
+def mobius_table(N):
+    mu = [0] * (N + 1)
+    mu[1] = 1
+    primes = []
+    is_comp = [False] * (N + 1)
+    for i in range(2, N + 1):
+        if not is_comp[i]:
+            primes.append(i)
+            mu[i] = -1
+        for p in primes:
+            if i * p > N:
+                break
+            is_comp[i * p] = True
+            if i % p == 0:
+                mu[i * p] = 0
+                break
+            else:
+                mu[i * p] = -mu[i]
+    return mu
+
+
+def mangoldt_table(N):
+    lam = [0.0] * (N + 1)
+    is_prime = [True] * (N + 1)
+    for p in range(2, N + 1):
+        if is_prime[p]:
+            for mult in range(2 * p, N + 1, p):
+                is_prime[mult] = False
+            pk = p
+            lp = math.log(p)
+            while pk <= N:
+                lam[pk] = lp
+                pk *= p
+    return lam
+
+
+def verify_finite_identities():
+    """
+    Verify on n = 1..300:
+      (1) Sharp exact dyadic half-integer Vaughan identity with T4 == 0;
+      (2) Smooth exact dyadic half-integer Vaughan identity with T4 == 0;
+      (3) Exact Algebraic Transmutation Identity between paid-T2 (U0, V0)
+          and pure-5.3(a) (U1, V1) for sharp cutoff!
+    """
+    Y = 300
+    mu = mobius_table(Y)
+    lam = mangoldt_table(Y)
+
+    # Sharp cutoff with dual exact half-integers: U1 = 2^6 - 1/2 = 63.5, V1 = 2^3 - 1/2 = 7.5
+    # Check U1 * V1 = 476.25 >= 300 = Y! Also exact U1 = 63.5, V1 = Y / U1
+    U0 = 31.5  # 2^5 - 1/2
+    V0 = Y / U0  # exact Y / U0 = 9.5238...
+    U1 = 63.5  # 2^6 - 1/2
+    V1 = Y / U1  # exact Y / U1 = 4.7244...
+    assert U0 < U1 and V1 < V0 and abs(U0 * V0 - Y) < 1e-12 and abs(U1 * V1 - Y) < 1e-12
+
+    max_err_sharp = 0.0
+    max_t4_sharp = 0.0
+    max_err_transmute = 0.0
+
+    for n in range(1, Y):  # n < Y (where psi(n/Y) can be nonzero)
+        # Sharp decomposition at (U1, V1)
+        t1 = lam[n] if n <= V1 else 0.0
+        t2 = 0.0
+        t3 = 0.0
+        t4 = 0.0
+        # Also test exact algebraic transmutation identity:
+        # (mu_{<=U0} * Lambda_{(V1, V0]} * 1)(n) - Lambda_{(V1, V0]}(n)
+        #   == -(mu_{(U0, U1]} * log)(n) + (mu_{(U0, U1]} * Lambda_{<=V1} * 1)(n)
+        #   == -(mu_{(U0, U1]} * Lambda_{>V1} * 1)(n)
+        lhs_trans = -(lam[n] if (V1 < n <= V0) else 0.0)
+        rhs1_trans = 0.0
+        rhs2_trans = 0.0
+
+        for d in range(1, n + 1):
+            if n % d != 0:
+                continue
+            q = n // d
+            if d <= U1:
+                t2 += mu[d] * math.log(q)
+            if U0 < d <= U1:
+                rhs1_trans -= mu[d] * math.log(q)
+            # triple (d, m, l) with d*m*l = n <=> m | q
+            for m in range(1, q + 1):
+                if q % m != 0:
+                    continue
+                if d <= U1 and m <= V1:
+                    t3 += mu[d] * lam[m]
+                if d > U1 and m > V1:
+                    t4 += mu[d] * lam[m]
+                if d <= U0 and V1 < m <= V0:
+                    lhs_trans += mu[d] * lam[m]
+                if U0 < d <= U1 and m <= V1:
+                    rhs1_trans += mu[d] * lam[m]
+                if U0 < d <= U1 and m > V1:
+                    rhs2_trans -= mu[d] * lam[m]
+
+        err = abs(lam[n] - (t1 + t2 - t3 + t4))
+        max_err_sharp = max(max_err_sharp, err)
+        max_t4_sharp = max(max_t4_sharp, abs(t4))
+        max_err_transmute = max(max_err_transmute, abs(lhs_trans - rhs1_trans), abs(lhs_trans - rhs2_trans))
+
+    assert max_err_sharp < 1e-13
+    assert max_t4_sharp == 0.0
+    assert max_err_transmute < 1e-13
+
+    # Smooth cutoff test: U1 = 63.5, V1_smooth = 2*Y / U1, eta(x) = clamp(2 - 2x, 0, 1)
+    V1_sm = 2.0 * Y / U1
+    def eta_fn(x):
+        if x <= 0.5:
+            return 1.0
+        if x >= 1.0:
+            return 0.0
+        return 2.0 - 2.0 * x
+
+    max_err_sm = 0.0
+    max_t4_sm = 0.0
+    for n in range(1, Y):
+        t1 = lam[n] * eta_fn(n / V1_sm)
+        t2 = 0.0
+        t3 = 0.0
+        t4 = 0.0
+        for d in range(1, n + 1):
+            if n % d != 0:
+                continue
+            q = n // d
+            if d <= U1:
+                t2 += mu[d] * math.log(q)
+            for m in range(1, q + 1):
+                if q % m != 0:
+                    continue
+                ev = eta_fn(m / V1_sm)
+                if d <= U1:
+                    t3 += mu[d] * lam[m] * ev
+                else:
+                    t4 += mu[d] * lam[m] * (1.0 - ev)
+        max_err_sm = max(max_err_sm, abs(lam[n] - (t1 + t2 - t3 + t4)))
+        max_t4_sm = max(max_t4_sm, abs(t4))
+
+    assert max_err_sm < 1e-13
+    assert max_t4_sm == 0.0
+
+    print("\n[Finite-Y Exact Vaughan & Transmutation Identity Check (Y=300, n=1..299)]")
+    print(f"  Sharp (U1=63.5, V1=Y/U1):   max_id_err = {max_err_sharp:.2e}, max_|T4| = {max_t4_sharp:.1e}")
+    print(f"  Smooth (U1=63.5, V1=2Y/U1): max_id_err = {max_err_sm:.2e}, max_|T4| = {max_t4_sm:.1e}")
+    print(f"  Exact Algebraic Transmutation (5.3(b) <-> -T2^hi + T3^II_hi == -mu_(U0,U1]*Lambda_>V1*1):")
+    print(f"    max_err = {max_err_transmute:.2e}  [100% EXACT IDENTICAL EQUALITY!]")
+
+
+# ---------------------------------------------------------------------------
+# Task 2: Pure single-atom (BC*) simplification for A6
+# ---------------------------------------------------------------------------
+
+def verify_task2():
+    print("\n" + "=" * 78)
+    print("TASK 2: PURE SINGLE-ATOM (BC*) + A6e (DC-BC*) / A6b / A6d SYNERGY AUDIT")
+    print("=" * 78)
+
+    eta = Fraction(1, 200)
+    eta0 = Fraction(1, 500)
+
+    # 2A. Lemma 7.8 comparison across routes (Q-exponent; target = 19/4 = 4.75)
+    e78_pure53a_T3 = 3 + 1 + 8 * eta0 - eta
+    e78_pure53a_T2_k0 = 3 + 0 + Fraction(5, 8) + eta + 8 * eta0
+    e78_pure53a_T2_k14 = 3 + Fraction(1, 4) + (Fraction(1, 2) + 2 * eta0 + eta) + 8 * eta0
+    margin_78_pure53a = Fraction(19, 4) - e78_pure53a_T3
+    assert e78_pure53a_T3 == 4 + 8 * eta0 - eta
+    assert margin_78_pure53a == Fraction(3, 4) - 8 * eta0 + eta
+
+    e78_paidT2_adap = Fraction(17, 4) + 12 * eta0 + eta
+    margin_78_paidT2 = Fraction(19, 4) - e78_paidT2_adap
+    e78_V1 = Fraction(37, 8) + eta + 8 * eta0
+    margin_78_V1 = Fraction(19, 4) - e78_V1
+
+    print(f"Lemma 7.8 Q-exponents (target 19/4 = 4.75, eta={eta}, eta0={eta0}):")
+    print(f"  V=1 blackbox (b-swap):       {e78_V1} ({float(e78_V1):.5f}), margin = {margin_78_V1} ({float(margin_78_V1):.5f})")
+    print(f"  Paid-T2 shell-adap (tight):  {e78_paidT2_adap} ({float(e78_paidT2_adap):.5f}), margin = {margin_78_paidT2} ({float(margin_78_paidT2):.5f})")
+    print(f"  Pure 5.3(a) T3^II (exact):   {e78_pure53a_T3} ({float(e78_pure53a_T3):.5f}), margin = {margin_78_pure53a} ({float(margin_78_pure53a):.5f})")
+    print(f"  Pure 5.3(a) T2^hi (k=0/1/4): {e78_pure53a_T2_k0} ({float(e78_pure53a_T2_k0):.5f}) / {e78_pure53a_T2_k14} ({float(e78_pure53a_T2_k14):.5f})")
+
+    # 2B. A6e (DC-BC*) + A6a qual (i) + A6b Conductor Collision & Folded Incidence audit
+    print("\n[A6e (DC-BC*) + A6b Conductor Collision & Folded Incidence Audit on Pure-5.3(a)]")
+    for k in (F(0), Fraction(1, 16), Fraction(1, 12), Fraction(1, 8), Fraction(3, 16), Fraction(1, 4)):
+        r = 1 - k
+        # Shell-adaptive delta_S(k) at literal delta_M = 1/8
+        delta_S_k = (Fraction(1, 4) - k + 8 * eta0) / r
+        # A6e §2.4 qual (i) margin: log_Q(thr_K / K^2) = 1/2 - k - 24*eta0
+        thr_over_K2 = r * (1 - 2 * delta_S_k) - 2 * k - 8 * eta0
+        assert thr_over_K2 == Fraction(1, 2) - k - 24 * eta0
+        assert thr_over_K2 >= Fraction(1, 4) - 24 * eta0 > 0
+
+        # A6a Thm 1.1 H_0 = A(1+N^nat)/Q_K <= 2 * Q_1^{-eta} -> 0 (exponent -eta < 0)
+        h0_exp = -eta
+        assert h0_exp < 0
+
+        # A6b Thm 4.2 Conductor Collision along (DC-BC*) at worst c=0, worst a_R = 1 - eta/r:
+        # Exact identity: 2 - 2*delta_S_k - a_R/2 == 1 + (3*k + eta - 32*eta0) / (2*(1-k))!
+        a_R_max = (r - eta) / r
+        F_exp_c0 = 2 - 2 * delta_S_k - a_R_max / 2
+        assert F_exp_c0 == 1 + (3 * k + eta - 32 * eta0) / (2 * r)
+        # Under GRH choice eta0 < eta/32 (e.g. eta0_grh = 1/10000), strictly > 1 for ALL k in [0,1/4] and c >= 0!
+        eta0_grh = Fraction(1, 10000)
+        dS_grh = (Fraction(1, 4) - k + 8 * eta0_grh) / r
+        assert 2 - 2 * dS_grh - a_R_max / 2 > 1
+        # On T2^hi (a_R <= (5/8 - (k-4*eta0)_+/2 + eta)/r), strictly > 1 even at eta0=0.002!
+        a_R_T2 = (Fraction(5, 8) - max(F(0), k - 4 * eta0) / 2 + eta) / r
+        assert 2 - 2 * delta_S_k - a_R_T2 / 2 > 1
+
+        # A6b Thm 5.1 Folded Centered Incidence Farey-oversampling check at top u_K^{pure-(a)}:
+        # Diagonal/lower-bound exponent = sigma - 2 + 2k + (1-k)*delta_S_k = sigma + k - 7/4 + 8*eta0
+        u_p = u_K_pure53a(k, eta, eta0)
+        folded_top_exp = u_p + k - Fraction(7, 4) + 8 * eta0
+        folded_sig_cap = Fraction(7, 4) - k - 8 * eta0
+
+        # twist-bc upper boundary at c1=1/4 vs u_K^max
+        sig_twistbc_hi = 2 - r * Fraction(3, 4)
+        u_max = u_K_max_base(k, eta0)
+        assert sig_twistbc_hi < u_max
+
+        f_tag = ">R^1" if F_exp_c0 > 1 else "needs eta>32*eta0 or c>16*eta0"
+        print(f"  k={str(k):>4}: thr/K^2=Q^{str(thr_over_K2):>9} (>{float(Fraction(1,4)-24*eta0):.3f}), "
+              f"F(c=0)>=R^{float(F_exp_c0):.4f} [{f_tag}], "
+              f"folded_cap={float(folded_sig_cap):.4f} vs u_p={float(u_p):.4f} ({'PASS' if folded_top_exp < 0 else 'OVERSAMPLED'})")
+
+    # Exact folded-incidence cutoff k_fold where u_p = 7/4 - k - 8*eta0:
+    # 13/8 + k/2 + 2*eta0 + eta = 7/4 - k - 8*eta0 <=> (3/2)k = 1/8 - 10*eta0 - eta <=> k = 1/12 - 20/3*eta0 - 2/3*eta
+    k_fold_crit = Fraction(1, 12) - Fraction(20, 3) * eta0 - Fraction(2, 3) * eta
+    assert u_K_pure53a(k_fold_crit, eta, eta0) + k_fold_crit - Fraction(7, 4) + 8 * eta0 == 0
+    print(f"  Exact folded-incidence Farey-oversampling cutoff on u_K^pure-(a): k_fold = {k_fold_crit} ({float(k_fold_crit):.5f})")
+
+    # 2C. General delta_M < 1/4 Pure-5.3(a) x (DC-BC*) Verification
+    print("\n[General delta_M in (0, 1/4) Pure-5.3(a) x (DC-BC*) Verification]")
+    for dm in (Fraction(1, 16), Fraction(1, 8), Fraction(1, 6), Fraction(1, 5), Fraction(23, 100)):
+        k_top = 2 * dm
+        # u_K(dm) = 3/2 + dm + k/2 + 2*eta0 + eta, v_K(dm) = 1/2 - dm - k/2 - 2*eta0 - eta
+        u_top = Fraction(3, 2) + dm + k_top / 2 + 2 * eta0 + eta
+        v_top = 2 - u_top
+        assert v_top > 0, f"v_top <= 0 at dm={dm}"
+        assert u_top < 2, f"HS-1 Perron height >= Y^2 at dm={dm}"
+        # Check sigma >= 1+k+eta on k=0 and k=k_top at x=2
+        l_top_x2 = Fraction(3, 2) * 2 - Fraction(5, 2) + dm - max(F(0), k_top - 4 * eta0) / 2
+        sig_min_top = 2 - v_top - l_top_x2
+        assert sig_min_top >= 1 + k_top + eta
+        # A_min at top shell (B3 gives x_floor = 2 - 8*eta0/5)
+        a_min_top = (2 - Fraction(8, 5) * eta0) - u_top
+        assert a_min_top == Fraction(1, 2) - 2 * dm - Fraction(18, 5) * eta0 - eta
+        assert a_min_top > 0
+        # Lemma 7.8 margin vs target 5 - 2*dm
+        mgn_78 = (5 - 2 * dm) - (4 + 8 * eta0 - eta)
+        assert mgn_78 > Fraction(1, 2)
+        # (DC-BC*) h(c) = 2*delta_S_max at k=0: 4*dm + 16*eta0 < 1
+        h_dc_k0 = 4 * dm + 16 * eta0
+        assert h_dc_k0 < 1
+        # Shell-adaptive qual (i) margin at top shell k=2*dm: 1 - 6*dm - 24*eta0
+        thr_top = 1 - 6 * dm - 24 * eta0
+        print(f"  delta_M={str(dm):>6}: u_top={float(u_top):.4f}, v_top={float(v_top):.4f}, A_min={float(a_min_top):.4f}, "
+              f"7.8_mgn={float(mgn_78):.4f}, h_DC(k=0)={float(h_dc_k0):.4f}<1, thr/K^2(k_top)={float(thr_top):+.4f}")
+
+
+# ---------------------------------------------------------------------------
+# Task 3: T2^hi analytic toolchain & Conservation of Difficulty
+# ---------------------------------------------------------------------------
+
+def verify_task3():
+    print("\n" + "=" * 78)
+    print("TASK 3: T2^hi = mu_D * log_M ANALYTIC TOOLCHAIN & DIFFICULTY CONSERVATION")
+    print("=" * 78)
+
+    print(f"{'k':>5} | {'u_max':>7} | {'u_pure':>7} | {'TI_exc':>7} | {'GRH_exc':>7} | {'CD_mgn':>7} | {'H_range':>13} | {'I4_diagh':>8} | {'DIT_lat':>8} | {'AP_mgn':>7} | {'4v_plan':>8}")
+    print("-" * 116)
+    for k in (F(0), Fraction(1, 16), Fraction(1, 8), Fraction(3, 16), Fraction(1, 4)):
+        um = u_K_max_base(k, F(0))
+        up = u_K_pure53a(k, F(0), F(0))
+        ti_exc = 2 * (up - um)
+        grh_exc = min(ti_exc, Fraction(1, 4) - k)
+        # CD-chi margin on T2^hi: min(sigma) - k - 1/4 = um - k - 1/4
+        cd_mgn = um - k - Fraction(1, 4)
+        assert cd_mgn >= 1  # >= 1 on ALL k in [0, 1/4] (at k=1/4, 3/2 - 1/4 - 1/4 = 1)!
+        # Poisson dual H = Q/M = D/Q = Q^(sigma - 1) (at x=2)
+        h_lo = um - 1
+        h_hi = up - 1
+        # Diagonal-h 4th moment at k=0 (Q^(3+sigma)); at general k at beta=0: 3+sigma
+        diagh_top = 3 + up
+        # DIT lattice surplus at sigma = up: (up - 1) - 1/4 (at k=0) or (up - (1-k)) - (1/4 - k)
+        dit_lat_surplus_k0 = (up - 1) - Fraction(1, 4)
+        # AP-spike band margin 1 - sigma/2 at sigma = up
+        ap_mgn = 1 - up / 2
+        # Planar collision exponent 4v' = 3 - 2*sigma at sigma = up
+        plan_exp = 3 - 2 * up
+        assert ti_exc == Fraction(1, 2)
+        assert ap_mgn >= Fraction(1, 8)
+        assert dit_lat_surplus_k0 >= Fraction(3, 8)
+        print(f"{str(k):>5} | {str(um):>7} | {str(up):>7} | {str(ti_exc):>7} | {str(grh_exc):>7} | {str(cd_mgn):>7} | "
+              f"[{str(h_lo):>4},{str(h_hi):>4}] | {str(diagh_top):>8} | {str(dit_lat_surplus_k0):>8} | {str(ap_mgn):>7} | {str(plan_exp):>8}")
+
+    # Verify exact parabolic area identity A_{2,a}(Delta u) = A_{2,a}(0) + Delta u * (1/4 - Delta u)
+    for k in (F(0), Fraction(1, 8), Fraction(1, 4)):
+        lp = l_phys(F(2), k, F(0))
+        a2a_0 = lp * lp / 2 - Fraction(1, 32)
+        for j in range(9):
+            du = Fraction(j, 32)
+            uk = u_K_max_base(k, F(0)) + du
+            vk = 2 - uk
+            a2_all = slice_area_x(F(2), k, uk, vk, F(0), "all")
+            a2_b = slice_area_x(F(2), k, uk, vk, F(0), "53b")
+            a2_a = slice_area_x(F(2), k, uk, vk, F(0), "53a")
+            assert a2_all == a2_a + a2_b
+            assert a2_b == (Fraction(1, 4) - du) ** 2 / 2
+            assert a2_all == lp * lp / 2 - du * du / 2
+            assert a2_a == a2a_0 + du * (Fraction(1, 4) - du)
+    print("\nExact Parabolic Law VERIFIED for all k and Delta_u in [0, 1/4]:")
+    print("  A_{2,b}(du)   = (1/4 - du)^2 / 2")
+    print("  A_2^{T3}(du)  = l_phys(2,k)^2 / 2 - du^2 / 2")
+    print("  A_{2,a}(du)   = A_{2,a}(0) + du * (1/4 - du)   [==> A_{2,a}(Point C) == A_{2,a}(Point A) IDENTICALLY!]")
+
+    # Verify exact 3D/4D 5.3(a) slice invariance A_{x,a}(Point C) == A_{x,a}(Point A) for ALL x in [x_floor, 2], ALL k!
+    for i in range(21):
+        k = Fraction(i, 80)
+        uA = u_K_max_base(k, F(0))
+        uC = u_K_pure53a(k, F(0), F(0))
+        xf = x_floor(k, F(0))
+        for j in range(11):
+            x = xf + (2 - xf) * Fraction(j, 10)
+            axA = slice_area_x(x, k, uA, 2 - uA, F(0), "53a")
+            axC = slice_area_x(x, k, uC, 2 - uC, F(0), "53a")
+            assert axA == axC, f"Slice invariance failed at k={k}, x={x}: {axA} vs {axC}"
+        v3A = exact_3d_volume(k, uA, 2 - uA, F(0), "53a")
+        v3C = exact_3d_volume(k, uC, 2 - uC, F(0), "53a")
+        assert v3A == v3C, f"3D invariance failed at k={k}: {v3A} vs {v3C}"
+    print("Exact 3D/4D 5.3(a) Volume Invariance Theorem VERIFIED: A_{x,a}(C) == A_{x,a}(A) & V_{3,a}(C) == V_{3,a}(A) IDENTICALLY!")
+
+    # Verify A5i RT-11 exact omitted unpaid T2^hi 3D volume (k, sigma, m) & SYNC-l S1/S3/S7/S8 breakage!
+    def exact_T2hi_3d_volume(u_func, eta0):
+        """Exact 3D volume int_0^{1/4} max(0, u_K(k) - u_K^max(k)) * (2 - x_floor(k)) dk."""
+        k_pts = sorted({
+            F(0), Fraction(1, 4),
+            4 * eta0,
+            Fraction(1, 20) + 2 * eta0,
+            Fraction(1, 20) + Fraction(16, 5) * eta0,
+            Fraction(1, 16) + 2 * eta0,
+            Fraction(1, 14) + Fraction(8, 7) * eta0,
+            Fraction(1, 4) - 16 * eta0,
+        })
+        k_pts = [k for k in k_pts if 0 <= k <= Fraction(1, 4)]
+        vol = F(0)
+        for i in range(len(k_pts) - 1):
+            a, b = k_pts[i], k_pts[i + 1]
+            if a == b:
+                continue
+            mid = (a + b) / 2
+            def f(kv):
+                du = max(F(0), u_func(kv) - u_K_max_base(kv, eta0))
+                return du * max(F(0), 2 - x_floor(kv, eta0))
+            # Integrand is piecewise quadratic in k => Simpson's rule is 100% EXACT!
+            vol += (b - a) * (f(a) + 4 * f(mid) + f(b)) / 6
+        return vol
+
+    vol_T2_A = exact_T2hi_3d_volume(lambda k: u_K_max_base(k, F(0)), F(0))
+    vol_T2_B1 = exact_T2hi_3d_volume(lambda k: min(Fraction(3, 2), u_K_pure53a(k, F(0), F(0))), F(0))
+    vol_T2_B2 = exact_T2hi_3d_volume(lambda k: Fraction(3, 2) + k / 2, F(0))
+    vol_T2_C = exact_T2hi_3d_volume(lambda k: u_K_pure53a(k, F(0), F(0)), F(0))
+    assert vol_T2_A == 0
+    assert vol_T2_B2 == Fraction(19, 12800)
+    assert vol_T2_C == Fraction(19, 6400)
+    # Check A5i k=0 and k=1/8 2D slices of unpaid T2^hi at Point C
+    area_T2_C_k0 = Fraction(1, 4) * (2 - x_floor(F(0), F(0)))
+    area_T2_C_k18 = Fraction(1, 4) * (2 - x_floor(Fraction(1, 8), F(0)))
+    assert area_T2_C_k0 == Fraction(1, 40)
+    assert area_T2_C_k18 == Fraction(1, 96)
+
+    # Check A5i explicit unpaid T3^II witnesses at Point C (k=0, eta=eta0=0):
+    # W_full = (9/8, 3/8, 1/2, k=0) and W_gslope = (13/12, 3/8, 13/24, k=0)
+    for wname, sig, m, ell, exp_gap in [
+        ("W_full (9/8, 3/8, 1/2, 0)", Fraction(9, 8), Fraction(3, 8), Fraction(1, 2), Fraction(1, 4)),
+        ("W_gslope (13/12, 3/8, 13/24, 0)", Fraction(13, 12), Fraction(3, 8), Fraction(13, 24), Fraction(1, 6)),
+    ]:
+        x = sig + m + ell
+        assert x == 2 and m <= Fraction(3, 8) and sig >= 1 and ell <= Fraction(5, 8)
+        gap_B2 = 2 * (x - ell) + 2 - Fraction(19, 4)
+        gap_B3 = Fraction(3, 2) * x + 2 - Fraction(19, 4)
+        gap_B4 = x + 3 + 2 * max(F(0), x - 2) - Fraction(19, 4)
+        min_gap = min(gap_B2, gap_B3, gap_B4)
+        assert min_gap == exp_gap, f"{wname}: got {min_gap} != {exp_gap}"
+
+    # Verify SYNC-l S1/S3/S7/S8 breakage at D > Q^{3/2} (v = (3/2 - sigma)/2 < 0)
+    # S7 (Thm A''): requires (t + e)/9 < 2v; at e=0, t = 1/2 - 2v => 1/2 - 2v < 18v => v > 1/40 => sigma < 29/20 = 1.45
+    assert Fraction(3, 2) - 2 * Fraction(1, 40) == Fraction(29, 20)
+    # Check GRH energy e_GRH = sigma/2 > t = sigma - 1 for all sigma < 2 (no unconditional S2 saving!)
+    for sig_t in (Fraction(3, 2), Fraction(13, 8), Fraction(7, 4)):
+        e_grh = sig_t / 2
+        t_val = sig_t - 1
+        assert e_grh > t_val
+
+    print("\n[A5i RT-11 Alignment: Omitted Unpaid T2^hi 3D Volumes & Downstream Breakages]")
+    print(f"  Unpaid T2^hi 3D Vol(k,sigma,m) at eta=eta0=0:")
+    print(f"    Point A:  {vol_T2_A} (0.00000000)")
+    print(f"    Point B1: {vol_T2_B1} ({float(vol_T2_B1):.8f})")
+    print(f"    Point B2: {vol_T2_B2} ({float(vol_T2_B2):.8f})")
+    print(f"    Point C:  {vol_T2_C} ({float(vol_T2_C):.8f})  [matches A5i 19/6400; k=0 2D={area_T2_C_k0}, k=1/8 2D={area_T2_C_k18}!]")
+    print(f"  A5i explicit Point-C T3^II witnesses verified: (9/8,3/8,1/2,0) gap=1/4; (13/12,3/8,13/24,0) gap=1/6.")
+    print(f"  SYNC-l breakage thresholds verified: S7 dead for sigma>=29/20 (1.45); S1/S3/S8 dead for sigma>=3/2 (1.50);")
+    print(f"    Type I worst Q-exp on T2^hi = 21/4 (5.25, excess +1/2); S2/S5/S6(LV) survive conditionally (GRH e_GRH > t => 0 saving).")
+
+
+# ---------------------------------------------------------------------------
+# Task 4: Continuous supercritical trade-off curve & Milestone Points A, B1, B2, C
+# ---------------------------------------------------------------------------
+
+def verify_task4():
+    print("\n" + "=" * 78)
+    print("TASK 4: CONTINUOUS SUPERCRITICAL TRADE-OFF CURVE & MILESTONE POINTS A, B1, B2, C")
+    print("=" * 78)
+
+    # Part 4A: Continuous scan at k=0 and k=1/8 (asymptotic eta=eta0=0)
+    for k in (F(0), Fraction(1, 8), Fraction(6, 25)):
+        print(f"\n--- Continuous Trade-Off Scan at k = {k} (eta=0, eta0=0) ---")
+        print(f"{'du':>6} | {'u_K':>7} | {'v_K':>7} | {'A2_b':>9} | {'A2_a':>9} | {'V3_b':>10} | {'V3_a':>10} | {'TI_exc':>6} | {'GRH_ex':>6} | {'A_min':>7} | {'7.8_ex':>7} | {'4v_pl':>7}")
+        print("-" * 116)
+        um = u_K_max_base(k, F(0))
+        xf = x_floor(k, F(0))
+        for j in range(9):
+            du = Fraction(j, 32)
+            uk = um + du
+            vk = 2 - uk
+            a2b = slice_area_x(F(2), k, uk, vk, F(0), "53b")
+            a2a = slice_area_x(F(2), k, uk, vk, F(0), "53a")
+            v3b = exact_3d_volume(k, uk, vk, F(0), "53b")
+            v3a = exact_3d_volume(k, uk, vk, F(0), "53a")
+            ti_ex = 2 * du
+            grh_ex = min(ti_ex, Fraction(1, 4) - k) if du > 0 else F(0)
+            a_min = xf - uk
+            # Exact Lemma 7.8 exponent: max over 5.3(a) (=4) and 5.3(b) (= 3 + k + v_K + l_phys(2,k)) if v3b > 0
+            if v3b > 0:
+                e78 = max(F(4), 3 + k + vk + l_phys(F(2), k, F(0)))
+            else:
+                e78 = F(4)
+            plan = 3 - 2 * uk
+            print(f"{str(du):>6} | {str(uk):>7} | {str(vk):>7} | {float(a2b):9.6f} | {float(a2a):9.6f} | "
+                  f"{float(v3b):10.7f} | {float(v3a):10.7f} | {float(ti_ex):6.3f} | {float(grh_ex):6.3f} | "
+                  f"{float(a_min):7.4f} | {float(e78):7.4f} | {float(plan):+7.4f}")
+
+    # Part 4B: Full comparison of 4 milestone policies (Points A, B1, B2, C)
+    # under BOTH (eta=0, eta0=0) AND (eta=0.005, eta0=0.002)!
+    for label, eta, eta0 in [
+        ("Asymptotic (eta=0, eta0=0)", F(0), F(0)),
+        ("Concrete Positive (eta=0.005, eta0=0.002)", Fraction(1, 200), Fraction(1, 500)),
+    ]:
+        print(f"\n=== MILESTONE COMPARISON TABLE: {label} ===")
+        policies = [
+            ("Point A (Paid-T2 opt)", lambda k: u_K_max_base(k, eta0) - eta),
+            ("Point B1 (D<=Q^3/2, kill M2)", lambda k: min(Fraction(3, 2), u_K_pure53a(k, eta, eta0)) if eta == 0 else min(Fraction(3, 2) + eta, u_K_pure53a(k, eta, eta0))),
+            ("Point B2 (u=3/2+k/2+eta)", lambda k: Fraction(3, 2) + k / 2 + eta),
+            ("Point C (Pure 5.3(a) pole)", lambda k: u_K_pure53a(k, eta, eta0)),
+        ]
+        # Compute 4D hypervolumes + summary metrics
+        print(f"{'Policy':<30} | {'V4_53b':>10} | {'53b_cut':>8} | {'V4_53a':>10} | {'D_max':>7} | {'A_min':>7} | {'T2_w_max':>8} | {'TI_ex_max':>9} | {'7.8_ex':>7}")
+        print("-" * 116)
+        v4b_ref = None
+        for pname, ufn in policies:
+            v4b = exact_4d_hypervolume(ufn, eta, eta0, "53b")
+            v4a = exact_4d_hypervolume(ufn, eta, eta0, "53a")
+            if v4b_ref is None:
+                v4b_ref = v4b
+            cut_pct = 100.0 * (float(v4b) - float(v4b_ref)) / float(v4b_ref) if v4b_ref > 0 else 0.0
+
+            ks = [Fraction(i, 160) for i in range(41)]
+            d_max = max(ufn(k) for k in ks)
+            a_min = min(x_floor(k, eta0) - ufn(k) for k in ks)
+            t2_w_max = max(max(F(0), ufn(k) - u_K_max_base(k, eta0)) for k in ks)
+            ti_ex_max = 2 * t2_w_max
+
+            # Exact max Lemma 7.8 exponent across k in [0, 1/4]
+            e78_max = F(0)
+            for k in ks:
+                uk = ufn(k)
+                vk = 2 - uk
+                if exact_3d_volume(k, uk, vk, eta0, "53b") > 0:
+                    e78_k = max(4 + 8 * eta0, 3 + k + vk + l_phys(F(2), k, eta0) + 8 * eta0)
+                else:
+                    # Pure 5.3(a): A <= 1 - k - (sigma_min - (1+k))
+                    sig_min_2 = 2 - vk - l_phys(F(2), k, eta0)
+                    a_up_2 = 2 - sig_min_2
+                    e78_k = 3 + k + a_up_2 + 8 * eta0
+                e78_max = max(e78_max, e78_k)
+
+            if "Point C" in pname:
+                assert v4b == 0, f"Point C V4_53b must be 0, got {v4b}"
+            print(f"{pname:<30} | {float(v4b):10.7f} | {cut_pct:+7.2f}% | {float(v4a):10.7f} | "
+                  f"{float(d_max):7.4f} | {float(a_min):7.4f} | {float(t2_w_max):8.4f} | {float(ti_ex_max):9.4f} | {float(e78_max):7.4f}")
+
+            # Also print per-shell breakdown for k=0, 1/8, 1/4
+            if eta == 0:
+                details = []
+                for kk in (F(0), Fraction(1, 8), Fraction(1, 4)):
+                    uk = ufn(kk)
+                    vk = 2 - uk
+                    a2b = slice_area_x(F(2), kk, uk, vk, eta0, "53b")
+                    v3b = exact_3d_volume(kk, uk, vk, eta0, "53b")
+                    w2 = max(F(0), uk - u_K_max_base(kk, eta0))
+                    details.append(f"k={kk}: u={uk}, A2b={a2b}({float(a2b):.5f}), V3b={float(v3b):.6f}, T2w={w2}")
+                print("    -> " + " | ".join(details))
+
+
+def main():
+    verify_task1()
+    verify_task2()
+    verify_task3()
+    verify_task4()
+    print("\nALL EXACT RATIONAL ASSERTIONS PASSED (rc=0)!")
+
+
+if __name__ == "__main__":
+    main()

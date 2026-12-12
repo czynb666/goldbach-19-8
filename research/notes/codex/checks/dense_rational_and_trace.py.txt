@@ -1,0 +1,208 @@
+"""Finite algebra and exponent regression for the dense main-shell reductions."""
+
+import cmath
+from collections import defaultdict
+from fractions import Fraction as F
+from functools import cache
+from math import gcd, isqrt, pi
+
+
+@cache
+def mu(n):
+    m = 1
+    for p in range(2, isqrt(n)+1):
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            m = -m
+    return m if n == 1 else -m
+
+
+def wave(n, q):
+    return cmath.exp(2j*pi*(n % q)/q)
+
+
+def geometry():
+    q = 2**256
+    d, l, a0 = 2**224, 2**159, 2**126
+    b0, kappa = 2*d*l, F(1, 64)
+    assert a0*b0 == q*q//4
+    assert (4*d*l)**8 >= q**11 and d < q and a0 < l
+    small_r, small_v = d//2**4, (q//d)//2**4
+    m = a0+1
+    witnesses = []
+    for g in (1, 2):
+        r1, q1 = d//g+1, q//g
+        r = g*r1
+        v1 = small_v//g+1
+        while gcd(v1, r1*q1) != 1:
+            v1 += 2
+        v = g*v1
+        residue = v1*pow(r1*m, -1, q1) % q1
+        for sheet in range(g):
+            a = residue + sheet*q1
+            b = (r*m*a-v)//q
+            if gcd(b, r) == 1 and gcd(a, q) == 1:
+                break
+        else:
+            raise AssertionError('no primitive lift')
+        assert r*m*a - b*q == v
+        assert small_r < r <= 10*d and small_v < v <= F(q, 10*d)
+        assert gcd(r, q) == gcd(r, v) == g and gcd(v, q) <= 2**4
+        assert b % r1 == -v1*pow(q1, -1, r1) % r1
+        assert b0*F(v, q*r) <= F(b0, 10*r*d)
+        # Reduction modulo r1 does not determine a sheet modulo r when g>1.
+        if g > 1:
+            assert len({(b+j*r1) % r for j in range(g)}) == g
+        witnesses.append((g, v, sheet))
+    assert q//gcd(q, a0) <= 10*d  # an actual allowed zero-determinant coordinate
+    s = F(33, 128)
+    cap, pole = F(3, 4), F(1, 2)
+    row_fraction_loss = max(1-F(7, 8)-F(1, 2), -kappa, F(7, 8)-1)
+    assert row_fraction_loss == -kappa
+    cross = max(cap-kappa, (cap+pole)/2, cap+F(5, 8)-F(7, 8)+kappa)
+    assert cross == F(47, 64) and 1-s-cross == F(1, 128)
+    return witnesses
+
+
+def incidences():
+    total = 0
+    a0, d = 10, 18
+    for q in (499, 504, 509, 514, 525):
+        for a in range(1, q, 11):
+            if gcd(a, q) != 1:
+                continue
+            labels = []
+            for m in range(a0//2, 3*a0+1):
+                for r in range(1, 10*d+1):
+                    b = (2*r*m*a+q)//(2*q)
+                    v = r*m*a-b*q
+                    if gcd(b, r) == 1 and abs(v)*10*d <= q:
+                        labels.append((m, r, v))
+                        break
+                else:
+                    raise AssertionError('missing Dirichlet approximant')
+            for cap in (7, 23, 10*d):
+                used = defaultdict(set)
+                for m, r, v in labels:
+                    if r > cap:
+                        continue
+                    if v == 0:
+                        assert r == q//gcd(m, q)
+                    else:
+                        assert gcd(r, q) == gcd(r, v)
+                        assert (r*m-v*pow(a, -1, q)) % q == 0
+                        used[v].add((r, m))
+                for v, pairs in used.items():
+                    k0 = v*pow(a, -1, q) % q
+                    count = sum(sum(z % j == 0 for j in range(1, z+1))
+                                for z in range(k0 or q, 3*a0*cap+1, q))
+                    assert len(pairs) <= count
+                total += len(labels)
+    return total
+
+
+def trace():
+    # The long coefficient is the actual mu_[6,12) * 1_[3,6) on one recut.
+    # Integer short-window weights here check the identities, not CTM constants.
+    b = defaultdict(int)
+    for d in range(6, 12):
+        for l in range(3, 6):
+            if 32 <= d*l < 64:
+                b[d*l] += mu(d)
+    b = {n: v for n, v in b.items() if v}
+    mods = (17, 18, 20, 21, 24)
+    sels = (3, 5, 7, 8, 5)
+    ms = (3, 4, 5, 6)
+    w = {m: 2 if m % 2 == 0 else 1 for m in ms}  # sqrt of a window weight
+    v = {(q, m): w[m]*sum(c*wave(a*m*n, q) for n, c in b.items())
+         for q, a in zip(mods, sels) for m in ms}
+    gram = {(q, p): sum(v[q, m]*v[p, m].conjugate() for m in ms)
+            for q in mods for p in mods}
+    c_h = defaultdict(lambda: defaultdict(int))
+    for m in ms:
+        for k in ms:
+            for n, bn in b.items():
+                for l, bl in b.items():
+                    h = m*n-k*l
+                    assert h % gcd(m, k) == 0
+                    c_h[h][m, k] += w[m]*w[k]*bn*bl
+    sh = {h: sum(wave(h*a, q) for a, q in zip(sels, mods)) for h in c_h}
+    err = 0.0
+    norm = 0.0
+    for m in ms:
+        for k in ms:
+            direct = sum(v[q, m]*v[q, k].conjugate() for q in mods)
+            assembled = sum(sh[h]*ch.get((m, k), 0) for h, ch in c_h.items())
+            err = max(err, abs(direct-assembled))
+            norm += abs(assembled)**2
+    assert err < 1e-10 and abs(norm-sum(abs(x)**2 for x in gram.values())) < 1e-8
+    # Bare row norm alone is not the unequal-q Gram. Its exact subtraction is
+    # S(h-k), not an independent row sum or an assumed orthogonality of lags.
+    sk = {h-k: sum(wave((h-k)*a, q) for a, q in zip(sels, mods))
+          for h in c_h for k in c_h}
+    off = sum((sh[h]*sh[k].conjugate()-sk[h-k]) *
+              sum(x*ck.get(coord, 0) for coord, x in ch.items())
+              for h, ch in c_h.items() for k, ck in c_h.items())
+    assert abs(off-sum(abs(x)**2 for (q, p), x in gram.items() if q != p)) < 1e-8
+    return len(c_h), len(b), err
+
+
+def near_differences():
+    r, a0, p, t0 = 128, 4, 2, 2
+    units = {q: 1 for q in range(r//2+1, r+1)}
+    # An exact difference 1/6 and an inexact difference 1/12+1/(12*q*q').
+    units.update({82: 15, 123: 2})
+    k = (125*127+1)//12
+    units[125] = k*pow(127, -1, 125) % 125
+    units[127] = -k*pow(125, -1, 127) % 127
+    assert all(gcd(a, q) == 1 for q, a in units.items())
+    width = F(a0, r*r*p)
+    assert 4*(3*a0*t0)**2 < r*r*p
+    counts = [0, 0]
+    partners = defaultdict(set)
+    for q, a in units.items():
+        for qp, ap in units.items():
+            if qp == q:
+                continue
+            diff = F(a, q)-F(ap, qp)
+            labels, coords = set(), set()
+            for m in range(a0//2, 3*a0+1):
+                for t in range(1, t0+1):
+                    u = round(m*t*diff)
+                    if abs(m*diff-F(u, t)) <= width:
+                        labels.add(F(u, m*t))
+                        coords.add(m)
+            if not labels:
+                continue
+            assert len(labels) == 1
+            f = labels.pop()
+            d = f.denominator
+            z = d*(a*qp-ap*q)-f.numerator*q*qp
+            assert d*len(coords) <= 3*a0*sum(e for e in range(1, t0+1) if d % e == 0)
+            if z:
+                assert abs(z)*p <= 2*d and z % gcd(d, q) == 0
+                assert (d*a*qp-z) % q == 0
+                partners[q, d].add(qp)
+            else:
+                assert d % (q*qp//gcd(q, qp)**2) == 0
+            counts[bool(z)] += 1
+    assert all(p*len(hits) <= 8*d for (_, d), hits in partners.items())
+    assert min(counts) > 0
+    # Asymptotic exponents of the dense Q^(7/8),Q^(5/8),Q^(1/2) cell.
+    pe, s = F(15, 64), F(33, 128)
+    def cost(t):
+        assert 2*(F(1, 2)+t) < 2+pe
+        return F(5, 2) + max(t/2, 2*t-pe)
+    assert (4-2*s)-cost(F(3, 5)) == F(3, 160)
+    assert (2-2*s)-(cost(F(11, 32))-2*(1-s-F(1, 256))) == F(1, 128)
+    return counts
+
+
+if __name__ == '__main__':
+    print('Genuine full-size retained witnesses (g, determinant, sheet):', geometry())
+    print('Finite selected-coordinate incidences checked:', incidences())
+    n, b, err = trace()
+    print(f'Gram/dual/unequal-row identity: {n} integer defects, {b} outputs, max error {err:.3g}')
+    print('Near-difference ordered edges tested (exact, nonzero determinant):', near_differences())

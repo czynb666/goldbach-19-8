@@ -1,0 +1,595 @@
+"""
+Exact Algebraic Identity & Fraction Exponent Verification for A1ai:
+  Track 1 (Target T-I): Smooth-q Kuznetsov / Honest Deshouillers-Iwaniec (1982 Thm 2/5/9)
+    & GL(2) Spectral Large Sieve on Mod-q Shifted-Convolution Variance V_shift.
+  Track 2 (Target T-III): Exact Jacobi-Twisted 4th Moment J_4(q), Sign-Cancellation,
+    Group Autocorrelation Plancherel Collapse, Composite-q Imprimitive Gauss-Sum Identity,
+    and Exact Finite-Modulus AFE Root-Number Annihilation.
+
+Runtime target: < 5s ().
+Mertens rule compliance: finite-modulus checks verify ONLY exact algebraic identities
+to machine precision (and exact Fraction arithmetic for all analytic exponents) --
+ZERO asymptotic power-saving extrapolation from finite q!
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import time
+
+t0 = time.time()
+F = Fraction
+
+TARGET_I4 = F(19, 4)
+GRH_I4 = F(5, 1)
+
+
+def e_q(x, q):
+    return cmath.exp(2j * math.pi * (x % q) / q)
+
+
+def gcd(a, b):
+    return math.gcd(a, b)
+
+
+def mobius(n):
+    if n == 1:
+        return 1
+    p = 2
+    cnt = 0
+    tmp = n
+    while p * p <= tmp:
+        if tmp % p == 0:
+            tmp //= p
+            cnt += 1
+            if tmp % p == 0:
+                return 0
+        p += 1
+    if tmp > 1:
+        cnt += 1
+    return -1 if (cnt % 2 == 1) else 1
+
+
+def multiplicative_group_chars(q):
+    """
+    Construct all Dirichlet characters mod q (prime or composite) via exact
+    finite abelian group structure of U_q = (Z/qZ)^*.
+    Returns (units, chars) where each char is a dict {r: complex} for r in units.
+    """
+    units = [r for r in range(1, q) if gcd(r, q) == 1]
+    phi = len(units)
+    # Factor q into prime powers p^e
+    tmp = q
+    pp = []
+    p = 2
+    while p * p <= tmp:
+        if tmp % p == 0:
+            pe = 1
+            while tmp % p == 0:
+                tmp //= p
+                pe *= p
+            pp.append((p, pe))
+        p += 1
+    if tmp > 1:
+        pp.append((tmp, tmp))
+
+    # For each prime power p^e, build cyclic components of U_{p^e}
+    # Each component is (modulus_pe, order, map_from_r_mod_pe_to_exp)
+    comp_dlogs = []  # list of (order, dict r_in_U_q -> exp)
+    for p, pe in pp:
+        u_pe = [x for x in range(1, pe) if gcd(x, p) == 1]
+        if p == 2:
+            if pe == 2:
+                pass
+            elif pe == 4:
+                # U_4 = <3> of order 2
+                d = {1: 0, 3: 1}
+                comp_dlogs.append((2, {r: d[r % pe] for r in units}))
+            else:
+                # U_{2^e} = <-1> x <5> of orders 2 and 2^{e-2}
+                ord5 = pe // 4
+                d_sign = {}
+                d_five = {}
+                cur = 1
+                for k in range(ord5):
+                    d_sign[cur] = 0
+                    d_five[cur] = k
+                    d_sign[(-cur) % pe] = 1
+                    d_five[(-cur) % pe] = k
+                    cur = (cur * 5) % pe
+                comp_dlogs.append((2, {r: d_sign[r % pe] for r in units}))
+                comp_dlogs.append((ord5, {r: d_five[r % pe] for r in units}))
+        else:
+            ord_pe = len(u_pe)
+            # Find primitive root mod p^e
+            g = None
+            for cand in range(2, pe):
+                if gcd(cand, p) != 1:
+                    continue
+                vals = set()
+                cur = 1
+                for _ in range(ord_pe):
+                    vals.add(cur)
+                    cur = (cur * cand) % pe
+                if len(vals) == ord_pe:
+                    g = cand
+                    break
+            assert g is not None
+            d = {}
+            cur = 1
+            for k in range(ord_pe):
+                d[cur] = k
+                cur = (cur * g) % pe
+            comp_dlogs.append((ord_pe, {r: d[r % pe] for r in units}))
+
+    # Enumerate all characters as tuples of exponents (j_0, j_1, ...)
+    tuples = [()]
+    for order, _ in comp_dlogs:
+        tuples = [t + (j,) for t in tuples for j in range(order)]
+    assert len(tuples) == phi
+
+    chars = []
+    for t in tuples:
+        ch = {}
+        for r in units:
+            phase = 0.0
+            for (order, dmap), j in zip(comp_dlogs, t):
+                phase += (j * dmap[r]) / order
+            ch[r] = cmath.exp(2j * math.pi * phase)
+        chars.append((t, ch))
+    return units, comp_dlogs, chars
+
+
+def conductor_of_char(q, units, ch):
+    """Exact conductor q* of Dirichlet character ch mod q."""
+    divisors = [d for d in range(1, q + 1) if q % d == 0]
+    for d in divisors:
+        # Check if ch(r) depends only on r mod d for r in U_q
+        seen = {}
+        ok = True
+        for r in units:
+            rm = r % d
+            if rm in seen:
+                if abs(seen[rm] - ch[r]) > 1e-9:
+                    ok = False
+                    break
+            else:
+                seen[rm] = ch[r]
+        if ok:
+            return d, seen
+    raise RuntimeError("Conductor not found")
+
+
+print("=" * 84)
+print("PART 1: EXACT PRIME-MODULUS JACOBI COLLAPSE & FINITE AFE ANNIHILATION")
+print("        Testing q in {17, 29, 41, 53} (Mertens-compliant: exact identities ONLY)")
+print("=" * 84)
+
+for q in [17, 29, 41, 53]:
+    units, comp_dlogs, chars = multiplicative_group_chars(q)
+    phi = q - 1
+    assert len(chars) == phi
+
+    # Index characters by j in 0..phi-1
+    ch_by_j = {t[0]: ch for t, ch in chars}
+    # Precompute Gauss sums tau(chi_j)
+    tau = [
+        sum(ch_by_j[j][r] * e_q(r, q) for r in units)
+        for j in range(phi)
+    ]
+
+    # 1A. Exact Jacobi sign-cancellation identity:
+    #     J(-j, j+psi) = sum_{u != 0, q-1} chi_{-j}(u) chi_{j+psi}(u+1)
+    #     For psi = 0, j != 0: J(-j, j) == -1 (NOT -chi_j(-1)!)
+    #     For psi != 0, j != 0, j+psi != 0:
+    #       J(-j, j+psi) == (chi_psi(-1) / tau(psi)) * tau(-j) * conj(tau(-(j+psi)))
+    max_err_j_diag = 0.0
+    max_err_j_off = 0.0
+    for j in range(1, phi):
+        J_diag = sum(ch_by_j[(-j) % phi][u] * ch_by_j[j][u + 1] for u in range(1, q - 1))
+        max_err_j_diag = max(max_err_j_diag, abs(J_diag - (-1.0)))
+
+    for psi in range(1, phi):
+        psi_neg1 = ch_by_j[psi][q - 1]
+        for j in range(1, phi):
+            j2 = (j + psi) % phi
+            if j2 == 0:
+                continue
+            J_direct = sum(ch_by_j[(-j) % phi][u] * ch_by_j[j2][u + 1] for u in range(1, q - 1))
+            J_factored = (psi_neg1 / tau[psi]) * tau[(-j) % phi] * tau[(-j2) % phi].conjugate()
+            max_err_j_off = max(max_err_j_off, abs(J_direct - J_factored))
+
+    # 1B. Build a 4-factor smooth*arbitrary test function on U_q:
+    #     c(r) = (w1 * f_rest)(r) mod q, centered to A_q(r) with sum_{r in U_q} A_q(r) = 0
+    H = max(2, int(math.isqrt(q)))
+    w1 = [math.sin(math.pi * x / (H + 1)) if 1 <= x <= H else 0.0 for x in range(q)]
+    # f_rest mimics S2*S3*S_Lambda on U_q
+    f_rest = [0.0] + [math.cos(0.7 * r) + 0.3 * math.sin(1.3 * r) for r in units]
+    invs = {r: pow(r, q - 2, q) for r in units}
+    raw = [0.0] * q
+    for r in units:
+        raw[r] = sum(w1[x] * f_rest[(r * invs[x]) % q] for x in range(1, H + 1))
+    mean_u = sum(raw[r] for r in units) / phi
+    A_q = [0.0] + [raw[r] - mean_u for r in units]
+
+    # Direct M_4(q) = sum_{a in U_q} |sum_{r in U_q} A_q(r) e(a r / q)|^4
+    S_q = {a: sum(A_q[r] * e_q(a * r, q) for r in units) for a in units}
+    M4_direct = sum(abs(S_q[a]) ** 4 for a in units)
+
+    # Character transform P(j) and g(j) = tau(-j) * P(j)
+    P_chi = [sum(A_q[r] * ch_by_j[j][r] for r in units) for j in range(phi)]
+    assert abs(P_chi[0]) < 1e-12
+    g_chi = [0.0j] + [tau[(-j) % phi] * P_chi[j] for j in range(1, phi)]
+
+    # Group autocorrelation (g * g)(psi) = sum_j g(j) conj(g(j+psi))
+    auto_g = [
+        sum(g_chi[j] * g_chi[(j + psi) % phi].conjugate() for j in range(phi))
+        for psi in range(phi)
+    ]
+
+    # Exact Jacobi off-diagonal J_4^off(q) = (1/(q-1)^3) sum_{psi != 0} |(g*g)(psi)|^2
+    J4_off_auto = sum(abs(auto_g[psi]) ** 2 for psi in range(1, phi)) / (phi ** 3)
+    # Direct Jacobi off-diagonal sum_{psi != 0}
+    J4_off_direct = 0.0
+    for psi in range(1, phi):
+        inner = 0.0j
+        for j in range(1, phi):
+            j2 = (j + psi) % phi
+            if j2 == 0:
+                continue
+            J_val = sum(ch_by_j[(-j) % phi][u] * ch_by_j[j2][u + 1] for u in range(1, q - 1))
+            inner += P_chi[j] * P_chi[j2].conjugate() * J_val
+        J4_off_direct += abs(inner) ** 2
+    J4_off_direct = q * J4_off_direct / (phi ** 3)
+    err_J4_auto = abs(J4_off_auto - J4_off_direct) / max(1.0, J4_off_direct)
+
+    # Exact diagonal recombination:
+    # h=0 diag: (1/(q*(q-1)^2)) |(g*g)(0)|^2
+    # psi=0 in h!=0: (1/(q*(q-1)^3)) |(g*g)(0)|^2
+    # Sum = (1/(q-1)^3) |(g*g)(0)|^2 -> total M4 == (1/(q-1)^3) sum_{all psi} |(g*g)(psi)|^2
+    M4_plancherel = sum(abs(auto_g[psi]) ** 2 for psi in range(phi)) / (phi ** 3)
+    err_plancherel = abs(M4_direct - M4_plancherel) / max(1.0, M4_direct)
+
+    # 1C. Exact Finite-Modulus AFE Root-Number Annihilation (j = 1 face!):
+    #     For every chi != chi_0:
+    #       tau(conj(chi)) * S_1(chi) == S_1_tilde(conj(chi))
+    #     where S_1(chi) = sum_{r in U_q} w1(r) chi(r),
+    #     w1_hat_pos(m) = sum_{r mod q} w1(r) e(m r / q),
+    #     S_1_tilde(conj(chi)) = sum_{m in U_q} w1_hat_pos(m) conj(chi(m))!
+    w1_hat_pos = [sum(w1[r] * e_q(m * r, q) for r in range(q)) for m in range(q)]
+    max_err_afe = 0.0
+    H_chi = [0.0j] * phi
+    for j in range(1, phi):
+        S1_j = sum(w1[r] * ch_by_j[j][r] for r in units)
+        S1_tilde_j = sum(w1_hat_pos[m] * ch_by_j[(-j) % phi][m] for m in units)
+        Q_j = sum(f_rest[r] * ch_by_j[j][r] for r in units)
+        # Check tau(-j) * S1_j == S1_tilde_j (ZERO Gauss sum on RHS!)
+        max_err_afe = max(max_err_afe, abs(tau[(-j) % phi] * S1_j - S1_tilde_j))
+        # Since P(j) = S1_j * Q_j for j != 0 (centering only affects j=0!),
+        # g(j) = tau(-j) * P(j) == S1_tilde_j * Q_j = H(j)!
+        H_chi[j] = S1_tilde_j * Q_j
+        assert abs(g_chi[j] - H_chi[j]) < 1e-10
+
+    auto_H = [
+        sum(H_chi[j] * H_chi[(j + psi) % phi].conjugate() for j in range(phi))
+        for psi in range(phi)
+    ]
+    M4_no_gauss = sum(abs(auto_H[psi]) ** 2 for psi in range(phi)) / (phi ** 3)
+    err_no_gauss = abs(M4_direct - M4_no_gauss) / max(1.0, M4_direct)
+
+    # 1D. Verify Multiplicative Phase-Alignment Adversary H_adv(chi) = chi(a0)
+    a0 = 3 % q
+    H_adv = [0.0j] + [ch_by_j[j][a0] for j in range(1, phi)]
+    auto_adv = [
+        sum(H_adv[j] * H_adv[(j + psi) % phi].conjugate() for j in range(phi))
+        for psi in range(phi)
+    ]
+    adv_off = sum(abs(auto_adv[psi]) ** 2 for psi in range(1, phi)) / (phi ** 3)
+    adv_exact = ((q - 2) * ((q - 3) ** 2)) / (phi ** 3)
+    err_adv = abs(adv_off - adv_exact)
+
+    print(f"  q={q:2d} | err_Jdiag={max_err_j_diag:.1e} | err_Joff={max_err_j_off:.1e} | "
+          f"err_J4auto={err_J4_auto:.1e} | err_Planch={err_plancherel:.1e} | "
+          f"err_AFE={max_err_afe:.1e} | err_NoGauss={err_no_gauss:.1e} | err_Adv={err_adv:.1e}")
+    assert max_err_j_diag < 1e-11
+    assert max_err_j_off < 1e-11
+    assert err_J4_auto < 1e-11
+    assert err_plancherel < 1e-11
+    assert max_err_afe < 1e-10
+    assert err_no_gauss < 1e-11
+    assert err_adv < 1e-11
+
+
+print("\n" + "=" * 84)
+print("PART 2: EXACT COMPOSITE-MODULUS IDENTITIES (q in {15, 21, 30, 35, 36})")
+print("        Imprimitive Gauss sums, Autocorrelation Plancherel, Full-Additive Losslessness")
+print("=" * 84)
+
+for q in [15, 21, 30, 35, 36]:
+    units, comp_dlogs, chars = multiplicative_group_chars(q)
+    phi = len(units)
+
+    # Build centered residue-class array A_q(r) on U_q
+    raw = {r: math.sin(0.9 * r) + 0.4 * math.cos(1.7 * r) for r in units}
+    mean_u = sum(raw.values()) / phi
+    A_q = {r: raw[r] - mean_u for r in units}
+    assert abs(sum(A_q.values())) < 1e-12
+
+    # 2A. Verify imprimitive Gauss-sum factorization:
+    #     tau_q(conj(chi)) = mu(q/q*) * conj(chi*(q/q*)) * tau_{q*}(conj(chi*))
+    max_err_imprim = 0.0
+    zero_gauss_cnt = 0
+    tau_conj = []
+    P_vals = []
+    for t, ch in chars:
+        t_val = sum(ch[r].conjugate() * e_q(r, q) for r in units)
+        tau_conj.append(t_val)
+        P_vals.append(sum(A_q[r] * ch[r] for r in units))
+        q_star, ch_star_map = conductor_of_char(q, units, ch)
+        r_quot = q // q_star
+        mu_r = mobius(r_quot)
+        if mu_r == 0 or gcd(r_quot, q_star) != 1:
+            pred = 0.0j
+        else:
+            u_star = [0] if q_star == 1 else [x for x in range(1, q_star) if gcd(x, q_star) == 1]
+            tau_prim = sum(ch_star_map[x].conjugate() * e_q(x, q_star) for x in u_star)
+            pred = mu_r * ch_star_map[r_quot % q_star].conjugate() * tau_prim
+        if abs(t_val) < 1e-10:
+            zero_gauss_cnt += 1
+        max_err_imprim = max(max_err_imprim, abs(t_val - pred))
+
+    # 2B. Exact composite-q unit 4th moment via imprimitive Gauss autocorrelation!
+    S_full = [sum(A_q[r] * e_q(a * r, q) for r in units) for a in range(q)]
+    assert abs(S_full[0]) < 1e-12
+    M4_unit = sum(abs(S_full[a]) ** 4 for a in units)
+    M4_full = sum(abs(S_full[a]) ** 4 for a in range(q))
+
+    # Group autocorrelation on finite abelian group U_q^ (via character multiplication)
+    # Build lookup from tuple -> index
+    idx_of = {t: i for i, (t, _) in enumerate(chars)}
+    orders = [o for o, _ in comp_dlogs]
+    g_q = [tau_conj[i] * P_vals[i] for i in range(phi)]
+
+    M4_comp_auto = 0.0
+    for psi_t, _ in chars:
+        inner = 0.0j
+        for i, (chi_t, _) in enumerate(chars):
+            prod_t = tuple((c + p) % o for c, p, o in zip(chi_t, psi_t, orders))
+            j = idx_of[prod_t]
+            inner += g_q[i] * g_q[j].conjugate()
+        M4_comp_auto += abs(inner) ** 2
+    M4_comp_auto /= (phi ** 3)
+    err_comp_auto = abs(M4_unit - M4_comp_auto) / max(1.0, M4_unit)
+
+    # 2C. Exact composite-q full-additive shifted-convolution identity:
+    #     M4_full == q * sum_{h=0}^{q-1} |sum_{r in U_q, r+h in U_q} A_q(r) conj(A_q(r+h))|^2
+    #     AND verify every divisor layer d | q (1 < d < q) has ZERO principal character component!
+    A_pad = [A_q.get(r, 0.0) for r in range(q)]
+    M4_shift_full = q * sum(
+        abs(sum(A_pad[r] * A_pad[(r + h) % q].conjugate() for r in range(q))) ** 2
+        for h in range(q)
+    )
+    err_shift_full = abs(M4_full - M4_shift_full) / max(1.0, M4_full)
+
+    # Check principal-character annihilation at every divisor d | q (q1 = q/d > 1)
+    max_chi0_leak = 0.0
+    div_layer_sum = 0.0
+    for d in range(2, q):
+        if q % d != 0:
+            continue
+        q1 = q // d
+        u_q1 = [a1 for a1 in range(1, q1) if gcd(a1, q1) == 1]
+        div_layer_sum += sum(abs(S_full[d * a1]) ** 4 for a1 in u_q1)
+        # Mean over a1 in U_{q1} of S_full[d * a1] equals sum_{r in U_q} A_q(r) c_{q1}(r)/phi(q1)
+        # Since (r, q)=1 => (r, q1)=1 => c_{q1}(r) = mu(q1) is CONSTANT, so mean == 0!
+        mean_layer = sum(S_full[d * a1] for a1 in u_q1) / len(u_q1)
+        max_chi0_leak = max(max_chi0_leak, abs(mean_layer))
+    err_div_decomp = abs(M4_full - (M4_unit + div_layer_sum)) / max(1.0, M4_full)
+
+    # 2D. Verify naive prime-q Jacobi formula FAILS on composite q!
+    #     Check M4_unit vs M4_full (extra non-unit terms) and check naive q/phi^3 * Jacobi sum
+    naive_jac = 0.0
+    for psi_t, psi_ch in chars:
+        if all(x == 0 for x in psi_t):
+            continue
+        inner = 0.0j
+        for i, (chi_t, chi_ch) in enumerate(chars):
+            prod_t = tuple((c + p) % o for c, p, o in zip(chi_t, psi_t, orders))
+            j = idx_of[prod_t]
+            prod_ch = chars[j][1]
+            J_comp = sum(chi_ch[u].conjugate() * prod_ch[u + 1]
+                         for u in units if (u + 1) in A_q)
+            inner += P_vals[i] * P_vals[j].conjugate() * J_comp
+        naive_jac += abs(inner) ** 2
+    naive_jac = q * naive_jac / (phi ** 3)
+    diag_h0 = q * (sum(abs(A_q[r]) ** 2 for r in units) ** 2)
+    naive_rel_err = abs((M4_unit - diag_h0) - naive_jac) / max(1.0, abs(M4_unit - diag_h0))
+
+    print(f"  q={q:2d} (phi={phi:2d}, zero_tau={zero_gauss_cnt:2d}) | err_imprim={max_err_imprim:.1e} | "
+          f"err_auto={err_comp_auto:.1e} | err_shift={err_shift_full:.1e} | "
+          f"chi0_leak={max_chi0_leak:.1e} | naive_Jac_FAIL={naive_rel_err:.2e}")
+    assert max_err_imprim < 1e-11
+    assert err_comp_auto < 1e-11
+    assert err_shift_full < 1e-11
+    assert err_div_decomp < 1e-11
+    assert max_chi0_leak < 1e-11
+    assert naive_rel_err > 1e-2  # Confirms naive prime-q Jacobi formula genuinely fails for composite q!
+
+
+print("\n" + "=" * 84)
+print("PART 3: EXACT m1=m2 DIAGONAL-SEPARATION IDENTITY & PERIOD-2 MAJOR-ARC DENSITY")
+print("=" * 84)
+
+# 3A. Exact odd/even product density at theta = 1/2:
+#     F_M2^irred = 1^{*3} * Lambda (p odd): odd iff all 3 smooth factors odd -> prob 1/8
+#     F_4sm = 1^{*4}: odd iff all 4 smooth factors odd -> prob 1/16
+frac_irred_half = (1 - F(1, 8)) - F(1, 8)
+frac_4sm_half = (1 - F(1, 16)) - F(1, 16)
+assert frac_irred_half == F(3, 4)
+assert frac_4sm_half == F(7, 8)
+print(f"  Exact theta=1/2 major-arc coefficient: F_M2^irred -> {frac_irred_half} * Q^2; F_4sm -> {frac_4sm_half} * Q^2")
+print(f"  => Full-circle L^4 lower bound (even after subtracting mean at theta=0): (3/4)^4 Q^6 = {frac_irred_half**4} Q^6")
+
+# 3B. Exact m1=m2 vs m1!=m2 identity check for finite sequences c_n (n=1..N) at prime q
+for q in [17, 29, 41]:
+    N = q * 3  # mimics X > q (wraps multiple times mod q)
+    # Use centered c_n with a period-2 component mimicking F_M2^irred at theta=1/2
+    c = [0.0] * (N + 1)
+    for n in range(1, N + 1):
+        c[n] = (1.0 if n % 2 == 0 else -1.0) + 0.3 * math.sin(0.5 * n)
+    # Build A_q(r) for r in U_q
+    raw = [0.0] * q
+    for n in range(1, N + 1):
+        if n % q != 0:
+            raw[n % q] += c[n]
+    mean_u = sum(raw[1:]) / (q - 1)
+    A_q = [0.0] + [raw[r] - mean_u for r in range(1, q)]
+    M4_dir = sum(abs(sum(A_q[r] * e_q(a * r, q) for r in range(1, q))) ** 4 for a in range(1, q))
+
+    # Build shifted-convolution R2_q(t) for coprime n1, n2 with centered residue weights
+    # Actually lift A_q directly to c_tilde[n] = c[n] - mean_u / count_in_class(n%q)
+    counts = [0] * q
+    for n in range(1, N + 1):
+        if n % q != 0:
+            counts[n % q] += 1
+    ct = [0.0] * (N + 1)
+    for n in range(1, N + 1):
+        if n % q != 0:
+            ct[n] = c[n] - mean_u / counts[n % q]
+    R2 = {}
+    for n1 in range(1, N + 1):
+        for n2 in range(1, N + 1):
+            t = n1 - n2
+            R2[t] = R2.get(t, 0.0) + ct[n1] * ct[n2]
+    # Exact split: M4 == q * sum_t |R2(t)|^2 + q * sum_{t1!=t2, t1==t2 (q)} R2(t1) R2(t2)
+    diag_m = q * sum(v * v for v in R2.values())
+    # Group by t mod q
+    by_h = [0.0] * q
+    for t, v in R2.items():
+        by_h[t % q] += v
+    tot_from_R2 = q * sum(v * v for v in by_h)
+    off_m = tot_from_R2 - diag_m
+    err_split = abs(M4_dir - (diag_m + off_m)) / max(1.0, M4_dir)
+    print(f"  q={q:2d} (N={N:3d}): M4={M4_dir:10.2f} | diag(m1=m2)={diag_m:11.2f} | off(m1!=m2)={off_m:12.2f} | "
+          f"diag/M4={diag_m/M4_dir:5.2f}x | err={err_split:.1e}")
+    assert err_split < 1e-11
+    assert diag_m > M4_dir  # Demonstrates massive positive diag cancelled by negative off-diag!
+
+
+print("\n" + "=" * 84)
+print("PART 4: EXACT FRACTION AUDIT — SMOOTH-q KUZNETSOV / HONEST DI (1982 THM 2/5/9)")
+print("        AND 4-SMOOTH / k=0 MAIN SHELL PHASE DIAGRAM")
+print("=" * 84)
+
+
+def di1982_thm9_exp(Q_e, R_e, M_e, N_e, theta=F(0)):
+    """
+    Exact log_Q exponent of honest Deshouillers-Iwaniec (1982) Theorem 9 / BlueKloostermanModulationV2
+    for sum_{r~R} sum_{m~M} sum_{n~N} alpha_r beta_m gamma_n sum_{q~Q} W(q/Q) S(m*bar(r), +-n; q),
+    divided by ||beta||_2 * ||gamma||_2 (assuming |alpha_r| <= 1, i.e. ||alpha||_2 = R^{1/2}).
+    Formula:
+      (1 + X^{-1})^{2*theta} * (Q^2 R / (Q R^{1/2} + (MN)^{1/2}))
+      * sqrt(R + MN/Q^2 + M) * sqrt(R + MN/Q^2 + N),
+    where C = Q R^{1/2} and X = (MN)^{1/2} / C.
+    """
+    C_e = Q_e + R_e / 2
+    sqrtMN = (M_e + N_e) / 2
+    X_e = sqrtMN - C_e
+    exc_e = max(F(0), -X_e) * (2 * theta)
+    pref_e = 2 * Q_e + R_e - max(C_e, sqrtMN)
+    sq1_e = max(R_e, M_e + N_e - 2 * Q_e, M_e) / 2
+    sq2_e = max(R_e, M_e + N_e - 2 * Q_e, N_e) / 2
+    return exc_e + pref_e + sq1_e + sq2_e, X_e
+
+
+# 4A. Sanity checks of DI 1982 Thm 9 against Additive Large Sieve & Weil!
+# (i) R=1, M=N=Q^2 => Large Sieve gives Q^2 ||b||_2 ||g||_2
+b1, x1 = di1982_thm9_exp(F(1), F(0), F(2), F(2))
+assert b1 == F(2) and x1 == F(1)
+# (ii) R=1, M=Q, N=Q^2 => Large Sieve gives Q^2
+b2, x2 = di1982_thm9_exp(F(1), F(0), F(1), F(2))
+assert b2 == F(2) and x2 == F(1, 2)
+# (iii) R=1, M=N=Q^{1/2}, KS theta=7/64 => Q^{3/2 + 7/64} (beats Weil Q^2!)
+b3, x3 = di1982_thm9_exp(F(1), F(0), F(1, 2), F(1, 2), theta=F(7, 64))
+assert b3 == F(3, 2) + F(7, 64) and x3 == F(-1, 2)
+# (iv) R=1, M=N=1 (Linnik-Selberg), KS theta=7/64 => Q^{1 + 7/32}
+b4, x4 = di1982_thm9_exp(F(1), F(0), F(0), F(0), theta=F(7, 64))
+assert b4 == F(1) + F(7, 32) and x4 == F(-1)
+print("  [4A] Honest DI (1982) Thm 9 formula sanity checks: 4/4 EXACT PASS!")
+
+
+# 4B. Channel K-A (1-copy GL(2) Voronoi on D = Q^alpha + smooth-q DI Thm 9)
+#     & Pathway K-D1 (smooth-q Poisson mod a_1 + Bezout to m~Q + 1D Poisson in v1 + DI Thm 9)
+print("\n  [4B] Channel K-A (1-copy Voronoi + Smooth-q DI Thm 9) vs Pathway K-D1 vs BC(2018) vs Holder:")
+for alpha in [F(1), F(9, 8), F(5, 4), F(3, 2), F(7, 4), F(2)]:
+    # Parameters: Q=1, R=A=2-alpha, M=D*=2-alpha, N=2; prefactor D/Q = alpha-1; ||tau2||_2 = (2-alpha)/2; I4 = V_full / Q^2
+    di_e, X_e = di1982_thm9_exp(F(1), F(2) - alpha, F(2) - alpha, F(2), theta=F(7, 64))
+    assert X_e == F(0)  # X_Kuz == 1 identically => ZERO exceptional eigenvalue loss!
+    coeff_e = -F(2) + (alpha - 1) + (F(2) - alpha) / 2 + di_e  # coefficient of ||R3||_2
+    assert coeff_e == F(2) - alpha / 2
+    i4_grh = coeff_e + F(4)    # GRH ||R3||_2 = Q^4
+    i4_opt = coeff_e + F(3)    # Optimal ||R3||_2 = Q^3
+    holder_grh = F(1) + F(4)   # Trivial Holder Q * ||R3||_2 = Q^5
+    # Verify Pathway K-D1 gives identical exponent:
+    # m~Q (smooth), k1*r ~ (1-v1)+(2-ell-1) = 2-ell-v1 = 2-alpha, u1 ~ 2-alpha, Delta3 ~ 2
+    kd1_di, kd1_X = di1982_thm9_exp(F(1), F(2) - alpha, F(2) - alpha, F(2), theta=F(7, 64))
+    assert kd1_di == di_e and kd1_X == F(0)
+    print(f"    alpha={str(alpha):>4s} | X_Kuz=Q^{X_e} | coeff(R3)={str(coeff_e):>4s} | "
+          f"I4(GRH)={str(i4_grh):>5s} ({float(i4_grh):.4f}) | I4(Opt R3=Q^3)={str(i4_opt):>4s} | "
+          f"vs Holder=+{str(coeff_e - 1)}")
+
+# At M2 (alpha=1): K-A gives 11/2 vs BC(2018) 51/8 -> improvement of 7/8!
+assert F(51, 8) - F(11, 2) == F(7, 8)
+
+
+# 4C. Channel K-B (2-copy GL(2) Voronoi on D = Q^alpha + Joint (r, kappa_j) DI Thm 2/5)
+print("\n  [4C] Channel K-B (2-copy Voronoi + Joint DI Thm 2/5) across alpha in [1, 2]:")
+for alpha in [F(1), F(9, 8), F(5, 4), F(3, 2), F(13, 8), F(7, 4), F(2)]:
+    # R = A^2 = 4 - 2*alpha, M = A*D* = 4 - 2*alpha, N = 2, C = Q*R^{1/2} = 3 - alpha
+    R_e = F(4) - 2 * alpha
+    M_e = F(4) - 2 * alpha
+    N_e = F(2)
+    C_e = F(1) + R_e / 2
+    X_e = (M_e + N_e) / 2 - C_e
+    assert X_e == F(0)  # X_Kuz == 1 identically!
+    # Joint CS over (r, j): C * sqrt(1 + M/R) * ||gamma||_2 * sqrt(R + N) * ||R2||_2
+    # ||gamma||_2 = A*D* = 4 - 2*alpha; prefactor (D/Q)^2 = 2*alpha - 2; divide by Q^2 for I4
+    norm_gamma = F(4) - 2 * alpha
+    sq1 = max(F(0), M_e - R_e) / 2
+    sq2 = max(R_e, N_e) / 2
+    coeff_R2 = -F(2) + (2 * alpha - 2) + C_e + sq1 + norm_gamma + sq2
+    # Wait: verify! For alpha >= 1, R_e = 4-2*alpha <= 2 = N_e, so max(R_e, N_e)/2 = 1!
+    assert coeff_R2 == F(4) - alpha
+    i4_grh = coeff_R2 + F(5, 2)   # GRH ||R2||_2 = Q^{5/2}
+    i4_opt = coeff_R2 + F(2)      # Opt ||R2||_2 = Q^2
+    status = "CLOSES <19/4" if i4_grh < TARGET_I4 else ("BEATS Q^5" if i4_grh < GRH_I4 else "FAILS >=Q^5")
+    print(f"    alpha={str(alpha):>4s} | X_Kuz=Q^{X_e} | coeff(R2)={str(coeff_R2):>4s} | "
+          f"I4(GRH)={str(i4_grh):>5s} ({float(i4_grh):.4f}) | I4(Opt R2=Q^2)={str(i4_opt):>4s} | {status}")
+
+
+# 4D. Complete 4-smooth cube 1_{V1}*1_{V2}*1_{V3}*1_{V4} (v1 >= v2 >= v3 >= v4, sum=2)
+#     Comparing A1ae Thm 1.2 (0-GRH 3D Poisson+SZ) vs Channel K-B (Smooth-q DI Thm 2/5)
+print("\n  [4D] 4-Smooth Model 1_{V1}*1_{V2}*1_{V3}*1_{V4} (v1>=v2>=v3>=v4, sum=2):")
+samples_4sm = [
+    (F(1, 2), F(1, 2), F(1, 2), F(1, 2)),  # Exact balanced M2 cube
+    (F(9, 16), F(1, 2), F(1, 2), F(7, 16)),
+    (F(5, 8), F(1, 2), F(1, 2), F(3, 8)),
+    (F(11, 16), F(1, 2), F(7, 16), F(3, 8)),
+    (F(3, 4), F(1, 2), F(1, 2), F(1, 4)),
+    (F(7, 8), F(7, 8), F(1, 8), F(1, 8)),  # Outer alpha = v1+v2 = 7/4
+    (F(15, 16), F(7, 8), F(1, 8), F(1, 16)),  # alpha = 29/16 > 7/4
+]
+for v1, v2, v3, v4 in samples_4sm:
+    assert v1 + v2 + v3 + v4 == F(2) and v1 >= v2 >= v3 >= v4
+    # A1ae Thm 1.2 (put smallest v4 as M, largest v1 as max smooth):
+    sup_sz = max(F(2) - v1, F(1) + v4)
+    i4_sz = 2 * sup_sz + 2
+    # Channel K-B (put alpha = v1 + v2):
+    alpha = v1 + v2
+    i4_kb = F(13, 2) - alpha
+    print(f"    ({str(v1):>5s},{str(v2):>4s},{str(v3):>4s},{str(v4):>4s}) | "
+          f"3D+SZ(0-GRH)={str(i4_sz):>5s} ({float(i4_sz):.4f}) | "
+          f"SmoothQ-KB(GRH)={str(i4_kb):>5s} ({float(i4_kb):.4f}) | "
+          f"SZ_beats_5={str(i4_sz < 5):<5s} | KB_beats_5={str(i4_kb < 5):<5s}")
+
+print(f"\nALL A1ai EXACT ALGEBRAIC IDENTITIES & FRACTION AUDITS PASSED in {time.time() - t0:.2f}s!")

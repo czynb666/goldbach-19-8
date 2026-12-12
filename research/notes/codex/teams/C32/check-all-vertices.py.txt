@@ -1,0 +1,117 @@
+"""Small directed incidence matrices, independently computed closed walks."""
+from math import sqrt
+from random import Random
+from itertools import product
+rand=Random(377383)
+def mul(A,B):
+    bt=list(zip(*B))
+    return [[sum(a*b for a,b in zip(row,col)) for col in bt] for row in A]
+def sub(A,B):
+    return [[a-b for a,b in zip(r,t)] for r,t in zip(A,B)]
+def power(A,k):
+    C=A
+    for _ in range(1,k):C=mul(C,A)
+    return C
+def trace(A):
+    return sum(row[i] for i,row in enumerate(A))
+err=0.
+trials=closed=0
+for t in range(36):
+    r=4+t%2
+    pairs=[(i,j) for i in range(r) for j in range(i+1,r)]
+    arcs=[]
+    g=[0.]*r
+    label={}
+    G=[[0.]*r for _ in range(r)]
+    for i,j in pairs:
+        m=rand.uniform(.55,1.12)
+        g[i]+=m;g[j]+=m
+        G[i][j]=G[j][i]=m
+        for v,u in ((i,j),(j,i)):
+            z=rand.randrange(-7,9)
+            label[v,u]=z
+            arcs.append((v,z,m))
+    arcs=[(i,z,sqrt(m/g[i])) for i,z,m in arcs]
+    n=len(arcs)
+    R=[[0.]*n for _ in arcs]
+    Z=[[0.]*n for _ in arcs]
+    def weight(d):return sum(c for c in [2,3] if d%c==0)/2
+    for h,(i,z,v) in enumerate(arcs):
+        for k,(j,y,u) in enumerate(arcs):
+            if i!=j:continue
+            R[h][k]=v*u*weight(z-y)
+            if z==y: Z[h][k]=R[h][k]
+    def flip(C):
+        return [C[i^1] for i in range(n)]
+    Q=[[G[i][j]/sqrt(g[i]*g[j]) for j in range(r)] for i in range(r)]
+    F=flip(R);Zf=flip(Z);P=sub(F,Zf)
+    delta=max(sum(Z[h][k]*arcs[k][2]/arcs[h][2] for k in range(n)) for h in range(n))
+    for s in (2,3,5,7):
+        X=trace(power(Q,2*s))
+        Y=trace(power(F,2*s))
+        Xp=trace(power(P,2*s))
+        assert Y+1e-7>=X>=1-1e-10 and Xp>=-1e-9
+        assert trace(power(Zf,2*s))<=delta**s*trace(power(Z,s))+1.e-6
+        assert trace(power(mul(F,Zf),s))<=delta**s*trace(power(R,s))+1.e-6
+        trials+=1
+        if s==2:
+            direct=0.
+            for path in product(range(r),repeat=4):
+                if any(path[i]==path[i-1] for i in range(4)):continue
+                mult=1.
+                for j,i in enumerate(path):
+                    d=label[i,path[j-1]]-label[i,path[(j+1)%4]]
+                    mult*= Q[i][path[j-1]]* (weight(d) if d else 0)
+                direct+=mult
+                closed+=1
+            err=max(err,abs(direct-Xp))
+print('trace trials / closed walks / maximum error',trials,closed,err)
+assert err<1.e-9
+
+
+from math import copysign
+def jacobi(A):
+    A=[r[:] for r in A]
+    n=len(A)
+    U=[[float(i==j) for j in range(n)]for i in range(n)]
+    for _ in range(80*n*n):
+        x,i,j=max((abs(A[i][j]),i,j) for i in range(n) for j in range(i))
+        if x<1.e-13:break
+        tau=(A[j][j]-A[i][i])/(2*A[i][j])
+        t=copysign(1,tau)/(abs(tau)+sqrt(1+tau*tau))
+        c=1/sqrt(1+t*t)
+        s=t*c
+        A[i][i]-=t*A[i][j]
+        A[j][j]+=t*A[i][j]
+        A[i][j]=A[j][i]=0.
+        for k in range(n):
+            u,v=U[k][i],U[k][j]
+            U[k][i]=c*u-s*v
+            U[k][j]=s*u+c*v
+            if k in (i,j):continue
+            a,b=A[k][i],A[k][j]
+            A[k][i]=A[i][k]=a*c-b*s
+            A[k][j]=A[j][k]=a*s+b*c
+    return [A[i][i]for i in range(n)],list(zip(*U))
+cases=0
+low=0
+for i in range(96):
+    n=12+i%12
+    weights=[rand.uniform(.9,1.1) for _ in range(n)]
+    norm=sqrt(sum(v*v for v in weights))
+    v=[t/norm for t in weights]
+    h=list(range(n))
+    if i%3==1:h[-1]=h[-2]
+    R=[[v[j]*v[k]*weight(h[j]-h[k]) if h[j]!=h[k] else 0. for k in range(n)]for j in range(n)]
+    delta=max(weight(0)*sum(v[j]**2 for j in range(n) if h[j]==s) for s in set(h))
+    ev,U=jacobi(R)
+    assert min(ev)>=-delta-1e-9
+    coeff=[sum(a*b for a,b in zip(v,u)) for u in U]
+    loss=sum(a*a for a,b in zip(coeff,ev) if b<=delta)
+    lift=sum(a*a/b for a,b in zip(coeff,ev) if b>delta)
+    assert loss<=2*delta+1e-9 and lift<=2+1e-9
+    assert abs(sum(t*t for t in coeff)-1)<1e-9
+    low+=int(loss>1.e-8)
+    cases+=1
+print('spectral tests / nontrivial low projections',cases,low)
+assert low>80

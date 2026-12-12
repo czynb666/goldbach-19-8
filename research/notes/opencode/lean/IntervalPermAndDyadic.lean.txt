@@ -1,0 +1,1495 @@
+import Mathlib
+
+/-!
+# Mod-q Unit Multiplication Permutation, Dyadic Disjoint Node Covering, and Discrete Abel Summation
+
+Formalizes the finite discrete analysis lemmas used in `actual-maxls-interval.md:9-23`
+and `WP.md:72`:
+1. **Mod-q unit multiplication permutation invariance**:
+   For `q ≥ 1` and `a.Coprime q`, `s ↦ Nat.mod (a * s) q` is a bijection on the reduced residue
+   system `U_q` (and on `Ico 1 q` and each length-`q` period `Ico c (c + q)`), preserving both
+   finite sums and finite suprema (`sup'` / `sup`) over `U_q`.
+2. **Dyadic disjoint node covering of integer intervals**:
+   Every finite integer interval `Finset.Ico a b ⊆ Finset.range (2 ^ k)` decomposes into a
+   pairwise-disjoint family of at most `2 * k` dyadic intervals (for `k ≥ 1`, and at most
+   `1` for `k = 0`) with at most `2` nodes per binary scale `j ≤ k`, yielding the dyadic
+   triangle inequality `‖∑ x ∈ Ico a b, g x‖ ≤ ∑ u ∈ nodes, ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖`
+   and level-wise / `L^2` Cauchy-Schwarz reductions.
+3. **Discrete summation by parts (Abel summation) with bounded variation**:
+   Intrinsic `[a, b)` summation-by-parts identity with boundary value at `b - 1` and total
+   variation `tvIco g a b`, together with TV norm upper bounds, product TV bound, and
+   antitone-nonneg collapse.
+-/
+
+open Complex Finset
+
+namespace BCleafIntervalDyadic
+
+section ModUnitPermutation
+
+/-- Reduced residue system `U_q = {r ∈ [0, q) : r.Coprime q}`. -/
+def unitResidues (q : ℕ) : Finset ℕ :=
+  (Finset.range q).filter (fun r => r.Coprime q)
+
+theorem mem_unitResidues {q r : ℕ} :
+    r ∈ unitResidues q ↔ r < q ∧ r.Coprime q := by
+  simp [unitResidues]
+
+theorem unitResidues_nonempty {q : ℕ} (hq : 1 ≤ q) : (unitResidues q).Nonempty := by
+  by_cases hq1 : q = 1
+  · subst hq1
+    exact ⟨0, by simp [unitResidues]⟩
+  · exact ⟨1, Finset.mem_filter.mpr ⟨Finset.mem_range.mpr (by omega), Nat.coprime_one_left q⟩⟩
+
+theorem mul_mod_coprime {q a s : ℕ} (ha : a.Coprime q) (hs : s.Coprime q) :
+    (Nat.mod (a * s) q).Coprime q := by
+  rw [Nat.Coprime]
+  let d := Nat.gcd (Nat.mod (a * s) q) q
+  have hd1 : d ∣ Nat.mod (a * s) q := Nat.gcd_dvd_left _ _
+  have hd2 : d ∣ q := Nat.gcd_dvd_right _ _
+  have hdiv : q * Nat.div (a * s) q + Nat.mod (a * s) q = a * s := Nat.div_add_mod (a * s) q
+  have hd_mul : d ∣ a * s := by
+    rw [← hdiv]
+    exact dvd_add (dvd_mul_of_dvd_left hd2 _) hd1
+  have hd_gcd : d ∣ Nat.gcd (a * s) q := Nat.dvd_gcd hd_mul hd2
+  have hcop : Nat.gcd (a * s) q = 1 := ha.mul_left hs
+  rw [hcop] at hd_gcd
+  exact Nat.dvd_one.mp hd_gcd
+
+theorem mul_mod_mem_unitResidues {q a s : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q)
+    (hs : s ∈ unitResidues q) : Nat.mod (a * s) q ∈ unitResidues q := by
+  rw [mem_unitResidues] at hs ⊢
+  exact ⟨Nat.mod_lt _ (by omega), mul_mod_coprime ha hs.2⟩
+
+theorem mul_mod_mem_Ico_one {q a s : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q)
+    (hs : s ∈ Finset.Ico 1 q) : Nat.mod (a * s) q ∈ Finset.Ico 1 q := by
+  rw [Finset.mem_Ico] at hs ⊢
+  have hlt : Nat.mod (a * s) q < q := Nat.mod_lt _ (by omega)
+  have hne : Nat.mod (a * s) q ≠ 0 := by
+    intro h0
+    have hdvd : q ∣ a * s := Nat.dvd_of_mod_eq_zero h0
+    have hdvd_s : q ∣ s := ha.symm.dvd_of_dvd_mul_left hdvd
+    have hs_pos : 0 < s := by omega
+    have hle : q ≤ s := Nat.le_of_dvd hs_pos hdvd_s
+    omega
+  exact ⟨by omega, hlt⟩
+
+theorem mul_mod_injOn_Ico {q a c : ℕ} (ha : a.Coprime q) :
+    Set.InjOn (fun s => Nat.mod (a * s) q) (Finset.Ico c (c + q)) := by
+  intro s₁ hs₁ s₂ hs₂ heq
+  rw [Finset.mem_coe, Finset.mem_Ico] at hs₁ hs₂
+  have hmod_mul : a * s₁ ≡ a * s₂ [MOD q] := heq
+  have hmod : s₁ ≡ s₂ [MOD q] := Nat.ModEq.cancel_left_of_coprime ha.symm hmod_mul
+  have hmod_eq : Nat.mod s₁ q = Nat.mod s₂ q := hmod
+  have hd1 : q * Nat.div s₁ q + Nat.mod s₁ q = s₁ := Nat.div_add_mod s₁ q
+  have hd2 : q * Nat.div s₂ q + Nat.mod s₂ q = s₂ := Nat.div_add_mod s₂ q
+  rcases le_total s₁ s₂ with h12 | h21
+  · have hdiv_le : Nat.div s₁ q ≤ Nat.div s₂ q := Nat.div_le_div_right h12
+    have hsub : s₂ - s₁ = q * (Nat.div s₂ q - Nat.div s₁ q) := by
+      rw [Nat.mul_sub_left_distrib]
+      omega
+    have hlt : s₂ - s₁ < q := by omega
+    have hzero : Nat.div s₂ q - Nat.div s₁ q = 0 := by
+      by_contra hne
+      have hpos : 1 ≤ Nat.div s₂ q - Nat.div s₁ q := Nat.pos_of_ne_zero hne
+      have hge : q ≤ q * (Nat.div s₂ q - Nat.div s₁ q) := Nat.le_mul_of_pos_right q hpos
+      omega
+    rw [hzero, mul_zero] at hsub
+    omega
+  · have hdiv_le : Nat.div s₂ q ≤ Nat.div s₁ q := Nat.div_le_div_right h21
+    have hsub : s₁ - s₂ = q * (Nat.div s₁ q - Nat.div s₂ q) := by
+      rw [Nat.mul_sub_left_distrib]
+      omega
+    have hlt : s₁ - s₂ < q := by omega
+    have hzero : Nat.div s₁ q - Nat.div s₂ q = 0 := by
+      by_contra hne
+      have hpos : 1 ≤ Nat.div s₁ q - Nat.div s₂ q := Nat.pos_of_ne_zero hne
+      have hge : q ≤ q * (Nat.div s₁ q - Nat.div s₂ q) := Nat.le_mul_of_pos_right q hpos
+      omega
+    rw [hzero, mul_zero] at hsub
+    omega
+
+theorem mul_mod_injOn_range {q a : ℕ} (ha : a.Coprime q) :
+    Set.InjOn (fun s => Nat.mod (a * s) q) (Finset.range q) := by
+  have hr : (Finset.range q : Set ℕ) = (Finset.Ico 0 (0 + q) : Set ℕ) := by
+    ext x
+    simp
+  rw [hr]
+  exact mul_mod_injOn_Ico ha
+
+theorem mul_mod_injOn_unitResidues {q a : ℕ} (ha : a.Coprime q) :
+    Set.InjOn (fun s => Nat.mod (a * s) q) (unitResidues q) := by
+  refine (mul_mod_injOn_range ha).mono ?_
+  intro s hs
+  rw [Finset.mem_coe, mem_unitResidues] at hs
+  rw [Finset.mem_coe, Finset.mem_range]
+  exact hs.1
+
+theorem image_mul_mod_unitResidues {q a : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q) :
+    (unitResidues q).image (fun r => Nat.mod (a * r) q) = unitResidues q := by
+  apply Finset.eq_of_subset_of_card_le
+  · intro y hy
+    rcases Finset.mem_image.mp hy with ⟨r, hr, rfl⟩
+    exact mul_mod_mem_unitResidues hq ha hr
+  · rw [Finset.card_image_of_injOn (mul_mod_injOn_unitResidues ha)]
+
+theorem mul_mod_bijOn_unitResidues {q a : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q) :
+    Set.BijOn (fun r => Nat.mod (a * r) q) (unitResidues q) (unitResidues q) := by
+  refine ⟨?_, mul_mod_injOn_unitResidues ha, ?_⟩
+  · intro r hr
+    exact mul_mod_mem_unitResidues hq ha hr
+  · intro y hy
+    have hy' : y ∈ (unitResidues q).image (fun r => Nat.mod (a * r) q) := by
+      rw [image_mul_mod_unitResidues hq ha]
+      exact hy
+    rcases Finset.mem_image.mp hy' with ⟨r, hr, rfl⟩
+    exact ⟨r, hr, rfl⟩
+
+theorem image_mul_mod_Ico_period {q a c : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q) :
+    (Finset.Ico c (c + q)).image (fun s => Nat.mod (a * s) q) = Finset.range q := by
+  apply Finset.eq_of_subset_of_card_le
+  · intro y hy
+    rcases Finset.mem_image.mp hy with ⟨s, _, rfl⟩
+    exact Finset.mem_range.mpr (Nat.mod_lt _ (by omega))
+  · rw [Finset.card_image_of_injOn (mul_mod_injOn_Ico ha), Finset.card_range, Nat.card_Ico]
+    omega
+
+theorem image_mul_mod_range {q a : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q) :
+    (Finset.range q).image (fun s => Nat.mod (a * s) q) = Finset.range q := by
+  have hr : Finset.range q = Finset.Ico 0 (0 + q) := by
+    ext x
+    simp
+  conv_lhs => rw [hr]
+  exact image_mul_mod_Ico_period hq ha
+
+theorem image_mul_mod_Ico_one {q a : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q) :
+    (Finset.Ico 1 q).image (fun r => Nat.mod (a * r) q) = Finset.Ico 1 q := by
+  apply Finset.eq_of_subset_of_card_le
+  · intro y hy
+    rcases Finset.mem_image.mp hy with ⟨r, hr, rfl⟩
+    exact mul_mod_mem_Ico_one hq ha hr
+  · have hinj : Set.InjOn (fun r => Nat.mod (a * r) q) (Finset.Ico 1 q) := by
+      refine (mul_mod_injOn_range ha).mono ?_
+      intro r hr
+      rw [Finset.mem_coe, Finset.mem_Ico] at hr
+      rw [Finset.mem_coe, Finset.mem_range]
+      exact hr.2
+    rw [Finset.card_image_of_injOn hinj]
+
+/-- Summation invariance over `U_q` under multiplication by `a` coprime to `q`. -/
+theorem sum_unitResidues_mul_mod {M : Type*} [AddCommMonoid M] {q a : ℕ}
+    (hq : 1 ≤ q) (ha : a.Coprime q) (f : ℕ → M) :
+    ∑ r ∈ unitResidues q, f (Nat.mod (a * r) q) = ∑ r ∈ unitResidues q, f r := by
+  have himg := image_mul_mod_unitResidues hq ha
+  conv_rhs => rw [← himg]
+  rw [Finset.sum_image]
+  intro x hx y hy hxy
+  exact mul_mod_injOn_unitResidues ha hx hy hxy
+
+/-- Finite supremum (`sup'`) invariance over `U_q` under multiplication by `a` coprime to `q`. -/
+theorem sup'_unitResidues_mul_mod {α : Type*} [SemilatticeSup α] {q a : ℕ}
+    (hq : 1 ≤ q) (ha : a.Coprime q) (f : ℕ → α) :
+    (unitResidues q).sup' (unitResidues_nonempty hq) (fun r => f (Nat.mod (a * r) q)) =
+      (unitResidues q).sup' (unitResidues_nonempty hq) f := by
+  have himg := image_mul_mod_unitResidues hq ha
+  have hne : ((unitResidues q).image (fun r => Nat.mod (a * r) q)).Nonempty := by
+    rw [himg]
+    exact unitResidues_nonempty hq
+  have hcongr : ∀ {s₁ s₂ : Finset ℕ} (h1 : s₁.Nonempty) (h2 : s₂.Nonempty),
+      s₁ = s₂ → s₁.sup' h1 f = s₂.sup' h2 f := by
+    rintro s₁ s₂ h1 h2 rfl
+    rfl
+  calc (unitResidues q).sup' (unitResidues_nonempty hq) (fun r => f (Nat.mod (a * r) q))
+      = ((unitResidues q).image (fun r => Nat.mod (a * r) q)).sup' hne f :=
+        (Finset.sup'_image (s := unitResidues q) (f := fun r => Nat.mod (a * r) q) hne f).symm
+    _ = (unitResidues q).sup' (unitResidues_nonempty hq) f :=
+        hcongr hne (unitResidues_nonempty hq) himg
+
+/-- Lattice supremum (`sup`) invariance over `U_q` under multiplication by `a` coprime to `q`. -/
+theorem sup_unitResidues_mul_mod {α : Type*} [SemilatticeSup α] [OrderBot α] {q a : ℕ}
+    (hq : 1 ≤ q) (ha : a.Coprime q) (f : ℕ → α) :
+    (unitResidues q).sup (fun r => f (Nat.mod (a * r) q)) =
+      (unitResidues q).sup f := by
+  have himg := image_mul_mod_unitResidues hq ha
+  conv_rhs => rw [← himg]
+  exact (Finset.sup_image (unitResidues q) (fun r => Nat.mod (a * r) q) f).symm
+
+/-- Period-level summation invariance on `[c, c + q)` for `a.Coprime q`. -/
+theorem sum_Ico_period_mul_mod {M : Type*} [AddCommMonoid M] {q a c : ℕ}
+    (hq : 1 ≤ q) (ha : a.Coprime q) (f : ℕ → M) :
+    ∑ s ∈ Finset.Ico c (c + q), f (Nat.mod (a * s) q) = ∑ r ∈ Finset.range q, f r := by
+  have himg := image_mul_mod_Ico_period (c := c) hq ha
+  conv_rhs => rw [← himg]
+  rw [Finset.sum_image]
+  intro x hx y hy hxy
+  exact mul_mod_injOn_Ico ha hx hy hxy
+
+/-- Summation invariance over nonzero residues `Ico 1 q` under multiplication by `a.Coprime q`. -/
+theorem sum_Ico_one_mul_mod {M : Type*} [AddCommMonoid M] {q a : ℕ}
+    (hq : 1 ≤ q) (ha : a.Coprime q) (f : ℕ → M) :
+    ∑ r ∈ Finset.Ico 1 q, f (Nat.mod (a * r) q) = ∑ r ∈ Finset.Ico 1 q, f r := by
+  have himg := image_mul_mod_Ico_one hq ha
+  conv_rhs => rw [← himg]
+  rw [Finset.sum_image]
+  intro x hx y hy hxy
+  rw [Finset.mem_coe, Finset.mem_Ico] at hx hy
+  exact mul_mod_injOn_range ha (Finset.mem_coe.mpr (Finset.mem_range.mpr hx.2))
+    (Finset.mem_coe.mpr (Finset.mem_range.mpr hy.2)) hxy
+
+/-- Finite supremum (`sup'`) invariance over `Ico 1 q` under multiplication by `a.Coprime q`. -/
+theorem sup'_Ico_one_mul_mod {α : Type*} [SemilatticeSup α] {q a : ℕ}
+    (hq : 2 ≤ q) (ha : a.Coprime q) (f : ℕ → α) :
+    (Finset.Ico 1 q).sup' (Finset.nonempty_Ico.mpr (by omega)) (fun r => f (Nat.mod (a * r) q)) =
+      (Finset.Ico 1 q).sup' (Finset.nonempty_Ico.mpr (by omega)) f := by
+  have himg := image_mul_mod_Ico_one (by omega : 1 ≤ q) ha
+  have hne : ((Finset.Ico 1 q).image (fun r => Nat.mod (a * r) q)).Nonempty := by
+    rw [himg]
+    exact Finset.nonempty_Ico.mpr (by omega)
+  have hcongr : ∀ {s₁ s₂ : Finset ℕ} (h1 : s₁.Nonempty) (h2 : s₂.Nonempty),
+      s₁ = s₂ → s₁.sup' h1 f = s₂.sup' h2 f := by
+    rintro s₁ s₂ h1 h2 rfl
+    rfl
+  calc (Finset.Ico 1 q).sup' (Finset.nonempty_Ico.mpr (by omega)) (fun r => f (Nat.mod (a * r) q))
+      = ((Finset.Ico 1 q).image (fun r => Nat.mod (a * r) q)).sup' hne f :=
+        (Finset.sup'_image (s := Finset.Ico 1 q) (f := fun r => Nat.mod (a * r) q) hne f).symm
+    _ = (Finset.Ico 1 q).sup' (Finset.nonempty_Ico.mpr (by omega)) f :=
+        hcongr hne (Finset.nonempty_Ico.mpr (by omega)) himg
+
+/-- Combined sum-of-sup invariance (`actual-maxls-interval.md:9-11`):
+for any nonempty finite family `ℐ` of subintervals and `a.Coprime q`,
+`∑ r ∈ U_q, sup_{I ∈ ℐ} ‖F ((a * r) mod q) I‖ = ∑ r ∈ U_q, sup_{I ∈ ℐ} ‖F r I‖`. -/
+theorem sum_unitResidues_sup_interval_mul_mod {ι : Type*} (ℐ : Finset ι) (hℐ : ℐ.Nonempty)
+    {q a : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q) (F : ℕ → ι → ℂ) :
+    ∑ r ∈ unitResidues q, ℐ.sup' hℐ (fun I => ‖F (Nat.mod (a * r) q) I‖) =
+      ∑ r ∈ unitResidues q, ℐ.sup' hℐ (fun I => ‖F r I‖) :=
+  sum_unitResidues_mul_mod hq ha (fun r => ℐ.sup' hℐ (fun I => ‖F r I‖))
+
+/-- Nonzero-residue `Ico 1 q` sum-of-sup invariance (`actual-maxls-interval.md:11`). -/
+theorem sum_Ico_one_sup_interval_mul_mod {ι : Type*} (ℐ : Finset ι) (hℐ : ℐ.Nonempty)
+    {q a : ℕ} (hq : 1 ≤ q) (ha : a.Coprime q) (F : ℕ → ι → ℂ) :
+    ∑ r ∈ Finset.Ico 1 q, ℐ.sup' hℐ (fun I => ‖F (Nat.mod (a * r) q) I‖) =
+      ∑ r ∈ Finset.Ico 1 q, ℐ.sup' hℐ (fun I => ‖F r I‖) :=
+  sum_Ico_one_mul_mod hq ha (fun r => ℐ.sup' hℐ (fun I => ‖F r I‖))
+
+end ModUnitPermutation
+
+section DyadicDisjointCover
+
+/-- Standard dyadic interval `[p * 2^j, (p + 1) * 2^j)` at scale `j` and index `p`. -/
+def dyadicInterval (j p : ℕ) : Finset ℕ :=
+  Finset.Ico (p * 2 ^ j) ((p + 1) * 2 ^ j)
+
+theorem dyadicInterval_nonempty (j p : ℕ) : (dyadicInterval j p).Nonempty := by
+  unfold dyadicInterval
+  rw [Finset.nonempty_Ico]
+  have hpow : 0 < 2 ^ j := Nat.pow_pos (by omega)
+  nlinarith
+
+theorem dyadicInterval_subset_range {j p k : ℕ} (hj : j ≤ k) (hp : p < 2 ^ (k - j)) :
+    dyadicInterval j p ⊆ Finset.range (2 ^ k) := by
+  intro x hx
+  unfold dyadicInterval at hx
+  rw [Finset.mem_Ico] at hx
+  rw [Finset.mem_range]
+  have hpow : 2 ^ (k - j) * 2 ^ j = 2 ^ k := by
+    rw [← Nat.pow_add, Nat.sub_add_cancel hj]
+  have hp1 : (p + 1) * 2 ^ j ≤ 2 ^ (k - j) * 2 ^ j :=
+    Nat.mul_le_mul_right (2 ^ j) hp
+  omega
+
+/-- Shift a dyadic node `(j, p)` by `+ 2^k` at level `j ≤ k`. -/
+def shiftNode (k : ℕ) (u : ℕ × ℕ) : ℕ × ℕ :=
+  (u.1, u.2 + 2 ^ (k - u.1))
+
+theorem dyadicInterval_shift {j p k : ℕ} (hj : j ≤ k) :
+    dyadicInterval j (p + 2 ^ (k - j)) =
+      Finset.Ico (p * 2 ^ j + 2 ^ k) ((p + 1) * 2 ^ j + 2 ^ k) := by
+  unfold dyadicInterval
+  have hpow : 2 ^ (k - j) * 2 ^ j = 2 ^ k := by
+    rw [← Nat.pow_add, Nat.sub_add_cancel hj]
+  have h1 : (p + 2 ^ (k - j)) * 2 ^ j = p * 2 ^ j + 2 ^ k := by
+    rw [Nat.add_mul, hpow]
+  have h2 : (p + 2 ^ (k - j) + 1) * 2 ^ j = (p + 1) * 2 ^ j + 2 ^ k := by
+    have heq : p + 2 ^ (k - j) + 1 = (p + 1) + 2 ^ (k - j) := by omega
+    rw [heq, Nat.add_mul, hpow]
+  rw [h1, h2]
+
+theorem mem_dyadicInterval_shift_iff {j p k x : ℕ} (hj : j ≤ k) :
+    x ∈ dyadicInterval j (p + 2 ^ (k - j)) ↔
+      2 ^ k ≤ x ∧ x - 2 ^ k ∈ dyadicInterval j p := by
+  rw [dyadicInterval_shift hj]
+  unfold dyadicInterval
+  rw [Finset.mem_Ico, Finset.mem_Ico]
+  omega
+
+theorem dyadicInterval_shift_subset_Ico {j p k : ℕ} (hj : j ≤ k) (hp : p < 2 ^ (k - j)) :
+    dyadicInterval j (p + 2 ^ (k - j)) ⊆ Finset.Ico (2 ^ k) (2 ^ (k + 1)) := by
+  intro x hx
+  rw [mem_dyadicInterval_shift_iff hj] at hx
+  have hsub := dyadicInterval_subset_range hj hp hx.2
+  rw [Finset.mem_range] at hsub
+  rw [Finset.mem_Ico]
+  have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by
+    rw [Nat.pow_succ]
+    omega
+  omega
+
+/-- Dyadic decomposition of an initial interval `[0, b) ⊆ [0, 2^k)`. -/
+def dyadicPrefix : ℕ → ℕ → List (ℕ × ℕ)
+  | 0, b => if 0 < b then [(0, 0)] else []
+  | k + 1, b =>
+      if b = 2 ^ (k + 1) then [(k + 1, 0)]
+      else if b ≤ 2 ^ k then dyadicPrefix k b
+      else (k, 0) :: (dyadicPrefix k (b - 2 ^ k)).map (shiftNode k)
+
+/-- Dyadic decomposition of a tail interval `[a, 2^k) ⊆ [0, 2^k)`. -/
+def dyadicSuffix : ℕ → ℕ → List (ℕ × ℕ)
+  | 0, a => if a = 0 then [(0, 0)] else []
+  | k + 1, a =>
+      if a = 0 then [(k + 1, 0)]
+      else if 2 ^ k ≤ a then (dyadicSuffix k (a - 2 ^ k)).map (shiftNode k)
+      else dyadicSuffix k a ++ [(k, 1)]
+
+/-- Dyadic decomposition of an arbitrary interval `[a, b) ⊆ [0, 2^k)`. -/
+def dyadicDecomp : ℕ → ℕ → ℕ → List (ℕ × ℕ)
+  | 0, a, b => if a < b then [(0, 0)] else []
+  | k + 1, a, b =>
+      if a = 0 ∧ b = 2 ^ (k + 1) then [(k + 1, 0)]
+      else if b ≤ 2 ^ k then dyadicDecomp k a b
+      else if 2 ^ k ≤ a then (dyadicDecomp k (a - 2 ^ k) (b - 2 ^ k)).map (shiftNode k)
+      else dyadicSuffix k a ++ (dyadicPrefix k (b - 2 ^ k)).map (shiftNode k)
+
+private theorem shift_pairwise_disjoint {k : ℕ} {L : List (ℕ × ℕ)}
+    (hlev : ∀ u ∈ L, u.1 ≤ k)
+    (hpair : L.Pairwise (fun u v => Disjoint (dyadicInterval u.1 u.2) (dyadicInterval v.1 v.2))) :
+    (L.map (shiftNode k)).Pairwise
+      (fun u v => Disjoint (dyadicInterval u.1 u.2) (dyadicInterval v.1 v.2)) := by
+  induction L with
+  | nil => simp
+  | cons a t ih =>
+    dsimp only [List.map]
+    rw [List.pairwise_cons] at hpair ⊢
+    refine ⟨?_, ih (fun u hu => hlev u (by simp [hu])) hpair.2⟩
+    intro v hv
+    rw [List.mem_map] at hv
+    rcases hv with ⟨u, hu, rfl⟩
+    have ha_le : a.1 ≤ k := hlev a (by simp)
+    have hu_le : u.1 ≤ k := hlev u (by simp [hu])
+    have hdisj := hpair.1 u hu
+    rw [Finset.disjoint_left] at hdisj ⊢
+    intro x hxa hxu
+    dsimp only [shiftNode] at hxa hxu
+    rw [mem_dyadicInterval_shift_iff ha_le] at hxa
+    rw [mem_dyadicInterval_shift_iff hu_le] at hxu
+    exact hdisj hxa.2 hxu.2
+
+private theorem shift_biUnion {k a b : ℕ} {L : List (ℕ × ℕ)}
+    (hlev : ∀ u ∈ L, u.1 ≤ k)
+    (hcov : L.toFinset.biUnion (fun u => dyadicInterval u.1 u.2) = Finset.Ico a b) :
+    (L.map (shiftNode k)).toFinset.biUnion (fun u => dyadicInterval u.1 u.2) =
+      Finset.Ico (a + 2 ^ k) (b + 2 ^ k) := by
+  ext x
+  simp only [Finset.mem_biUnion, List.mem_toFinset, List.mem_map, Finset.mem_Ico]
+  constructor
+  · rintro ⟨v, ⟨u, hu, rfl⟩, hxv⟩
+    have hu_le : u.1 ≤ k := hlev u hu
+    dsimp only [shiftNode] at hxv
+    rw [mem_dyadicInterval_shift_iff hu_le] at hxv
+    have hx_mem : x - 2 ^ k ∈ L.toFinset.biUnion (fun w => dyadicInterval w.1 w.2) := by
+      rw [Finset.mem_biUnion]
+      exact ⟨u, List.mem_toFinset.mpr hu, hxv.2⟩
+    rw [hcov, Finset.mem_Ico] at hx_mem
+    omega
+  · intro hx
+    have hmem : x - 2 ^ k ∈ Finset.Ico a b := by
+      rw [Finset.mem_Ico]
+      omega
+    rw [← hcov, Finset.mem_biUnion] at hmem
+    rcases hmem with ⟨u, hu, hxu⟩
+    rw [List.mem_toFinset] at hu
+    have hu_le : u.1 ≤ k := hlev u hu
+    refine ⟨shiftNode k u, ⟨u, hu, rfl⟩, ?_⟩
+    dsimp only [shiftNode]
+    rw [mem_dyadicInterval_shift_iff hu_le]
+    exact ⟨by omega, hxu⟩
+
+private theorem shift_filter_level_length {k j : ℕ} (L : List (ℕ × ℕ)) :
+    ((L.map (shiftNode k)).filter (fun u => u.1 = j)).length =
+      (L.filter (fun u => u.1 = j)).length := by
+  induction L with
+  | nil => simp
+  | cons a t ih =>
+    dsimp only [List.map, List.filter]
+    by_cases h : a.1 = j
+    · simp [shiftNode, h, ih]
+    · simp [shiftNode, h, ih]
+
+theorem dyadicPrefix_pow_two (k : ℕ) : dyadicPrefix k (2 ^ k) = [(k, 0)] := by
+  cases k with
+  | zero => simp [dyadicPrefix]
+  | succ k => simp [dyadicPrefix]
+
+theorem dyadicPrefix_bounds {k b : ℕ} (hb : b ≤ 2 ^ k) :
+    ∀ u ∈ dyadicPrefix k b, u.1 ≤ k ∧ u.2 < 2 ^ (k - u.1) := by
+  induction k generalizing b with
+  | zero =>
+    intro u hu
+    unfold dyadicPrefix at hu
+    split_ifs at hu with h0
+    · simp only [List.mem_singleton] at hu
+      subst hu
+      simp
+    · simp at hu
+  | succ k ih =>
+    intro u hu
+    unfold dyadicPrefix at hu
+    split_ifs at hu with htop hhalf
+    · simp only [List.mem_singleton] at hu
+      subst hu
+      simp
+    · have hsub := ih hhalf u hu
+      have hk1 : u.1 ≤ k + 1 := by omega
+      have hpow : 2 ^ (k - u.1) ≤ 2 ^ (k + 1 - u.1) :=
+        Nat.pow_le_pow_right (by omega) (by omega)
+      exact ⟨hk1, lt_of_lt_of_le hsub.2 hpow⟩
+    · simp only [List.mem_cons, List.mem_map] at hu
+      rcases hu with rfl | ⟨v, hv, rfl⟩
+      · have hk1 : k + 1 - k = 1 := by omega
+        rw [hk1]
+        omega
+      · have hle : b - 2 ^ k ≤ 2 ^ k := by
+          have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+          omega
+        have hv_b := ih hle v hv
+        dsimp only [shiftNode]
+        have hk1 : v.1 ≤ k + 1 := by omega
+        have hsub_eq : k + 1 - v.1 = (k - v.1) + 1 := by omega
+        rw [hsub_eq, Nat.pow_succ]
+        omega
+
+theorem dyadicPrefix_level_lt_of_lt {k b : ℕ} (hb : b < 2 ^ k) :
+    ∀ u ∈ dyadicPrefix k b, u.1 < k := by
+  induction k generalizing b with
+  | zero =>
+    intro u hu
+    have hb0 : b = 0 := by omega
+    subst hb0
+    simp [dyadicPrefix] at hu
+  | succ k ih =>
+    intro u hu
+    unfold dyadicPrefix at hu
+    split_ifs at hu with htop hhalf
+    · omega
+    · by_cases heq : b = 2 ^ k
+      · subst heq
+        rw [dyadicPrefix_pow_two] at hu
+        simp only [List.mem_singleton] at hu
+        subst hu
+        omega
+      · have hlt : b < 2 ^ k := by omega
+        have h1 := ih hlt u hu
+        omega
+    · simp only [List.mem_cons, List.mem_map] at hu
+      rcases hu with rfl | ⟨v, hv, rfl⟩
+      · omega
+      · have hlt : b - 2 ^ k < 2 ^ k := by
+          have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+          omega
+        have hv_lt := ih hlt v hv
+        dsimp only [shiftNode]
+        omega
+
+theorem dyadicPrefix_length_le_of_lt {k b : ℕ} (hb : b < 2 ^ k) :
+    (dyadicPrefix k b).length ≤ k := by
+  induction k generalizing b with
+  | zero =>
+    have hb0 : b = 0 := by omega
+    subst hb0
+    simp [dyadicPrefix]
+  | succ k ih =>
+    unfold dyadicPrefix
+    split_ifs with htop hhalf
+    · omega
+    · by_cases heq : b = 2 ^ k
+      · subst heq
+        rw [dyadicPrefix_pow_two]
+        simp
+      · exact le_trans (ih (by omega)) (by omega)
+    · have hlt : b - 2 ^ k < 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      simp only [List.length_cons, List.length_map]
+      have hsub := ih hlt
+      omega
+
+theorem dyadicPrefix_length_le {k b : ℕ} (hb : b ≤ 2 ^ k) :
+    (dyadicPrefix k b).length ≤ max 1 k := by
+  by_cases hlt : b < 2 ^ k
+  · exact le_trans (dyadicPrefix_length_le_of_lt hlt) (le_max_right 1 k)
+  · have heq : b = 2 ^ k := by omega
+    subst heq
+    rw [dyadicPrefix_pow_two]
+    simp
+
+theorem dyadicPrefix_level_count {k b j : ℕ} (hb : b ≤ 2 ^ k) :
+    ((dyadicPrefix k b).filter (fun u => u.1 = j)).length ≤ 1 := by
+  induction k generalizing b with
+  | zero =>
+    unfold dyadicPrefix
+    split_ifs
+    · simp only [List.filter_cons, List.filter_nil]
+      split_ifs <;> simp
+    · simp
+  | succ k ih =>
+    unfold dyadicPrefix
+    split_ifs with htop hhalf
+    · simp only [List.filter_cons, List.filter_nil]
+      split_ifs <;> simp
+    · exact ih hhalf
+    · have hlt : b - 2 ^ k < 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      simp only [List.filter_cons]
+      split_ifs with hcond
+      · have hjk : k = j := of_decide_eq_true hcond
+        subst hjk
+        have hzero : ((dyadicPrefix k (b - 2 ^ k)).map (shiftNode k)).filter (fun u => u.1 = k) = [] := by
+          rw [List.filter_eq_nil_iff]
+          intro v hv
+          rw [List.mem_map] at hv
+          rcases hv with ⟨u, hu, rfl⟩
+          have hlt_u := dyadicPrefix_level_lt_of_lt hlt u hu
+          simp only [decide_eq_true_eq]
+          change u.1 ≠ k
+          omega
+        rw [hzero]
+        simp
+      · rw [shift_filter_level_length]
+        exact ih (le_of_lt hlt)
+
+theorem dyadicPrefix_pairwise_disjoint {k b : ℕ} (hb : b ≤ 2 ^ k) :
+    (dyadicPrefix k b).Pairwise
+      (fun u v => Disjoint (dyadicInterval u.1 u.2) (dyadicInterval v.1 v.2)) := by
+  induction k generalizing b with
+  | zero =>
+    unfold dyadicPrefix
+    split_ifs <;> simp
+  | succ k ih =>
+    unfold dyadicPrefix
+    split_ifs with htop hhalf
+    · simp
+    · exact ih hhalf
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hlev : ∀ u ∈ dyadicPrefix k (b - 2 ^ k), u.1 ≤ k :=
+        fun u hu => (dyadicPrefix_bounds hle u hu).1
+      rw [List.pairwise_cons]
+      refine ⟨?_, shift_pairwise_disjoint hlev (ih hle)⟩
+      intro v hv
+      rw [List.mem_map] at hv
+      rcases hv with ⟨u, hu, rfl⟩
+      have hu_b := dyadicPrefix_bounds hle u hu
+      have hsub_left : dyadicInterval k 0 ⊆ Finset.range (2 ^ k) :=
+        dyadicInterval_subset_range (le_refl k) (by simp)
+      have hsub_right : dyadicInterval u.1 (shiftNode k u).2 ⊆ Finset.Ico (2 ^ k) (2 ^ (k + 1)) :=
+        dyadicInterval_shift_subset_Ico hu_b.1 hu_b.2
+      rw [Finset.disjoint_left]
+      intro x hx1 hx2
+      have hx1' := Finset.mem_range.mp (hsub_left hx1)
+      have hx2' := Finset.mem_Ico.mp (hsub_right hx2)
+      omega
+
+theorem dyadicPrefix_biUnion {k b : ℕ} (hb : b ≤ 2 ^ k) :
+    (dyadicPrefix k b).toFinset.biUnion (fun u => dyadicInterval u.1 u.2) = Finset.Ico 0 b := by
+  induction k generalizing b with
+  | zero =>
+    unfold dyadicPrefix
+    split_ifs with h0
+    · have hb1 : b = 1 := by omega
+      subst hb1
+      simp [dyadicInterval]
+    · have hb0 : b = 0 := by omega
+      subst hb0
+      simp
+  | succ k ih =>
+    unfold dyadicPrefix
+    split_ifs with htop hhalf
+    · subst htop
+      simp [dyadicInterval]
+    · exact ih hhalf
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hlev : ∀ u ∈ dyadicPrefix k (b - 2 ^ k), u.1 ≤ k :=
+        fun u hu => (dyadicPrefix_bounds hle u hu).1
+      have hshift := shift_biUnion (a := 0) (b := b - 2 ^ k) hlev (ih hle)
+      have hhead : dyadicInterval k 0 = Finset.Ico 0 (2 ^ k) := by
+        simp [dyadicInterval]
+      simp only [List.toFinset_cons, Finset.biUnion_insert, hhead]
+      rw [hshift, zero_add, Nat.sub_add_cancel (le_of_not_ge hhalf)]
+      exact Finset.Ico_union_Ico_eq_Ico (Nat.zero_le (2 ^ k)) (le_of_not_ge hhalf)
+
+theorem dyadicSuffix_zero (k : ℕ) : dyadicSuffix k 0 = [(k, 0)] := by
+  cases k with
+  | zero => simp [dyadicSuffix]
+  | succ k => simp [dyadicSuffix]
+
+theorem dyadicSuffix_bounds {k a : ℕ} (ha : a ≤ 2 ^ k) :
+    ∀ u ∈ dyadicSuffix k a, u.1 ≤ k ∧ u.2 < 2 ^ (k - u.1) := by
+  induction k generalizing a with
+  | zero =>
+    intro u hu
+    unfold dyadicSuffix at hu
+    split_ifs at hu with h0
+    · simp only [List.mem_singleton] at hu
+      subst hu
+      simp
+    · simp at hu
+  | succ k ih =>
+    intro u hu
+    unfold dyadicSuffix at hu
+    split_ifs at hu with h0 hhalf
+    · simp only [List.mem_singleton] at hu
+      subst hu
+      simp
+    · rw [List.mem_map] at hu
+      rcases hu with ⟨v, hv, rfl⟩
+      have hle : a - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hv_b := ih hle v hv
+      dsimp only [shiftNode]
+      have hk1 : v.1 ≤ k + 1 := by omega
+      have hsub_eq : k + 1 - v.1 = (k - v.1) + 1 := by omega
+      rw [hsub_eq, Nat.pow_succ]
+      omega
+    · simp only [List.mem_append, List.mem_singleton] at hu
+      rcases hu with hu | rfl
+      · have hsub := ih (le_of_lt (lt_of_not_ge hhalf)) u hu
+        have hk1 : u.1 ≤ k + 1 := by omega
+        have hpow : 2 ^ (k - u.1) ≤ 2 ^ (k + 1 - u.1) :=
+          Nat.pow_le_pow_right (by omega) (by omega)
+        exact ⟨hk1, lt_of_lt_of_le hsub.2 hpow⟩
+      · have hk1 : k + 1 - k = 1 := by omega
+        rw [hk1]
+        omega
+
+theorem dyadicSuffix_level_lt_of_pos {k a : ℕ} (ha_pos : 0 < a) (ha : a ≤ 2 ^ k) :
+    ∀ u ∈ dyadicSuffix k a, u.1 < k := by
+  induction k generalizing a with
+  | zero =>
+    intro u hu
+    have ha1 : a = 1 := by omega
+    subst ha1
+    simp [dyadicSuffix] at hu
+  | succ k ih =>
+    intro u hu
+    unfold dyadicSuffix at hu
+    split_ifs at hu with h0 hhalf
+    · omega
+    · rw [List.mem_map] at hu
+      rcases hu with ⟨v, hv, rfl⟩
+      have hle : a - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hv_b := dyadicSuffix_bounds hle v hv
+      dsimp only [shiftNode]
+      omega
+    · simp only [List.mem_append, List.mem_singleton] at hu
+      rcases hu with hu | rfl
+      · have hlt := ih ha_pos (le_of_lt (lt_of_not_ge hhalf)) u hu
+        omega
+      · omega
+
+theorem dyadicSuffix_length_le_of_pos {k a : ℕ} (ha_pos : 0 < a) (ha : a ≤ 2 ^ k) :
+    (dyadicSuffix k a).length ≤ k := by
+  induction k generalizing a with
+  | zero =>
+    have ha1 : a = 1 := by omega
+    subst ha1
+    simp [dyadicSuffix]
+  | succ k ih =>
+    unfold dyadicSuffix
+    split_ifs with h0 hhalf
+    · omega
+    · by_cases heq : a = 2 ^ k
+      · subst heq
+        simp [dyadicSuffix_zero]
+      · have hpos : 0 < a - 2 ^ k := by omega
+        have hle : a - 2 ^ k ≤ 2 ^ k := by
+          have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+          omega
+        simp only [List.length_map]
+        exact le_trans (ih hpos hle) (by omega)
+    · simp only [List.length_append, List.length_singleton]
+      have hsub := ih ha_pos (le_of_lt (lt_of_not_ge hhalf))
+      omega
+
+theorem dyadicSuffix_length_le {k a : ℕ} (ha : a ≤ 2 ^ k) :
+    (dyadicSuffix k a).length ≤ max 1 k := by
+  by_cases h0 : a = 0
+  · subst h0
+    rw [dyadicSuffix_zero]
+    simp
+  · exact le_trans (dyadicSuffix_length_le_of_pos (by omega) ha) (le_max_right 1 k)
+
+theorem dyadicSuffix_level_count {k a j : ℕ} (ha : a ≤ 2 ^ k) :
+    ((dyadicSuffix k a).filter (fun u => u.1 = j)).length ≤ 1 := by
+  induction k generalizing a with
+  | zero =>
+    unfold dyadicSuffix
+    split_ifs
+    · simp only [List.filter_cons, List.filter_nil]
+      split_ifs <;> simp
+    · simp
+  | succ k ih =>
+    unfold dyadicSuffix
+    split_ifs with h0 hhalf
+    · simp only [List.filter_cons, List.filter_nil]
+      split_ifs <;> simp
+    · have hle : a - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      rw [shift_filter_level_length]
+      exact ih hle
+    · have ha_pos : 0 < a := by omega
+      have hlt : a ≤ 2 ^ k := by omega
+      simp only [List.filter_append, List.length_append]
+      by_cases hjk : k = j
+      · subst hjk
+        have hzero : (dyadicSuffix k a).filter (fun u => u.1 = k) = [] := by
+          rw [List.filter_eq_nil_iff]
+          intro u hu
+          have hlt_u := dyadicSuffix_level_lt_of_pos ha_pos hlt u hu
+          simp only [decide_eq_true_eq]
+          omega
+        rw [hzero]
+        simp
+      · have htail : ([(k, 1)].filter (fun u => u.1 = j)).length = 0 := by
+          simp [hjk]
+        rw [htail, add_zero]
+        exact ih hlt
+
+theorem dyadicSuffix_pairwise_disjoint {k a : ℕ} (ha : a ≤ 2 ^ k) :
+    (dyadicSuffix k a).Pairwise
+      (fun u v => Disjoint (dyadicInterval u.1 u.2) (dyadicInterval v.1 v.2)) := by
+  induction k generalizing a with
+  | zero =>
+    unfold dyadicSuffix
+    split_ifs <;> simp
+  | succ k ih =>
+    unfold dyadicSuffix
+    split_ifs with h0 hhalf
+    · simp
+    · have hle : a - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hlev : ∀ u ∈ dyadicSuffix k (a - 2 ^ k), u.1 ≤ k :=
+        fun u hu => (dyadicSuffix_bounds hle u hu).1
+      exact shift_pairwise_disjoint hlev (ih hle)
+    · have hlt : a ≤ 2 ^ k := by omega
+      rw [List.pairwise_append]
+      refine ⟨ih hlt, by simp, ?_⟩
+      intro u hu v hv
+      simp only [List.mem_singleton] at hv
+      subst hv
+      have hu_b := dyadicSuffix_bounds hlt u hu
+      have hsub_left : dyadicInterval u.1 u.2 ⊆ Finset.range (2 ^ k) :=
+        dyadicInterval_subset_range hu_b.1 hu_b.2
+      have hsub_right : dyadicInterval k 1 = Finset.Ico (2 ^ k) (2 ^ (k + 1)) := by
+        unfold dyadicInterval
+        have hpow : 2 ^ (k + 1) = 2 * 2 ^ k := by rw [Nat.pow_succ]; omega
+        rw [one_mul, hpow]
+      rw [Finset.disjoint_left]
+      intro x hx1 hx2
+      have hx1' := Finset.mem_range.mp (hsub_left hx1)
+      rw [hsub_right, Finset.mem_Ico] at hx2
+      omega
+
+theorem dyadicSuffix_biUnion {k a : ℕ} (ha : a ≤ 2 ^ k) :
+    (dyadicSuffix k a).toFinset.biUnion (fun u => dyadicInterval u.1 u.2) = Finset.Ico a (2 ^ k) := by
+  induction k generalizing a with
+  | zero =>
+    unfold dyadicSuffix
+    split_ifs with h0
+    · subst h0
+      simp [dyadicInterval]
+    · have ha1 : a = 1 := by omega
+      subst ha1
+      simp
+  | succ k ih =>
+    unfold dyadicSuffix
+    split_ifs with h0 hhalf
+    · subst h0
+      simp [dyadicInterval]
+    · have hle : a - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hlev : ∀ u ∈ dyadicSuffix k (a - 2 ^ k), u.1 ≤ k :=
+        fun u hu => (dyadicSuffix_bounds hle u hu).1
+      have hshift := shift_biUnion (a := a - 2 ^ k) (b := 2 ^ k) hlev (ih hle)
+      have hpow : 2 ^ k + 2 ^ k = 2 ^ (k + 1) := by rw [Nat.pow_succ]; omega
+      rw [Nat.sub_add_cancel hhalf, hpow] at hshift
+      exact hshift
+    · have hlt : a ≤ 2 ^ k := by omega
+      have htail : dyadicInterval k 1 = Finset.Ico (2 ^ k) (2 ^ (k + 1)) := by
+        unfold dyadicInterval
+        have hpow : 2 ^ (k + 1) = 2 * 2 ^ k := by rw [Nat.pow_succ]; omega
+        rw [one_mul, hpow]
+      have hset : (dyadicSuffix k a ++ [(k, 1)]).toFinset =
+          insert (k, 1) (dyadicSuffix k a).toFinset := by
+        ext u
+        simp [or_comm]
+      rw [hset, Finset.biUnion_insert, ih hlt, htail, Finset.union_comm]
+      exact Finset.Ico_union_Ico_eq_Ico hlt (Nat.pow_le_pow_right (by omega) (by omega))
+
+theorem dyadicDecomp_bounds {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    ∀ u ∈ dyadicDecomp k a b, u.1 ≤ k ∧ u.2 < 2 ^ (k - u.1) := by
+  induction k generalizing a b with
+  | zero =>
+    intro u hu
+    unfold dyadicDecomp at hu
+    split_ifs at hu with hlt
+    · simp only [List.mem_singleton] at hu
+      subst hu
+      simp
+    · simp at hu
+  | succ k ih =>
+    intro u hu
+    unfold dyadicDecomp at hu
+    split_ifs at hu with hfull hleft hright
+    · simp only [List.mem_singleton] at hu
+      subst hu
+      simp
+    · have hsub := ih hab hleft u hu
+      have hk1 : u.1 ≤ k + 1 := by omega
+      have hpow : 2 ^ (k - u.1) ≤ 2 ^ (k + 1 - u.1) :=
+        Nat.pow_le_pow_right (by omega) (by omega)
+      exact ⟨hk1, lt_of_lt_of_le hsub.2 hpow⟩
+    · rw [List.mem_map] at hu
+      rcases hu with ⟨v, hv, rfl⟩
+      have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hv_b := ih (by omega) hle v hv
+      dsimp only [shiftNode]
+      have hk1 : v.1 ≤ k + 1 := by omega
+      have hsub_eq : k + 1 - v.1 = (k - v.1) + 1 := by omega
+      rw [hsub_eq, Nat.pow_succ]
+      omega
+    · simp only [List.mem_append, List.mem_map] at hu
+      rcases hu with hu | ⟨v, hv, rfl⟩
+      · have hsub := dyadicSuffix_bounds (by omega : a ≤ 2 ^ k) u hu
+        have hk1 : u.1 ≤ k + 1 := by omega
+        have hpow : 2 ^ (k - u.1) ≤ 2 ^ (k + 1 - u.1) :=
+          Nat.pow_le_pow_right (by omega) (by omega)
+        exact ⟨hk1, lt_of_lt_of_le hsub.2 hpow⟩
+      · have hle : b - 2 ^ k ≤ 2 ^ k := by
+          have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+          omega
+        have hv_b := dyadicPrefix_bounds hle v hv
+        dsimp only [shiftNode]
+        have hk1 : v.1 ≤ k + 1 := by omega
+        have hsub_eq : k + 1 - v.1 = (k - v.1) + 1 := by omega
+        rw [hsub_eq, Nat.pow_succ]
+        omega
+
+theorem dyadicDecomp_length_le_max {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    (dyadicDecomp k a b).length ≤ max 1 (2 * k) := by
+  induction k generalizing a b with
+  | zero =>
+    unfold dyadicDecomp
+    split_ifs <;> simp
+  | succ k ih =>
+    unfold dyadicDecomp
+    split_ifs with hfull hleft hright
+    · simp
+    · exact le_trans (ih hab hleft) (by omega)
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      simp only [List.length_map]
+      exact le_trans (ih (by omega) hle) (by omega)
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      simp only [List.length_append, List.length_map]
+      have hs := dyadicSuffix_length_le (by omega : a ≤ 2 ^ k)
+      have hp := dyadicPrefix_length_le hle
+      omega
+
+/-- Cardinality bound for `1 ≤ k`: at most `2 * k` dyadic nodes. -/
+theorem dyadicDecomp_length_le {k a b : ℕ} (hk : 1 ≤ k) (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    (dyadicDecomp k a b).length ≤ 2 * k := by
+  have h := dyadicDecomp_length_le_max hab hb
+  omega
+
+/-- At every binary scale `j`, `dyadicDecomp k a b` uses at most `2` nodes. -/
+theorem dyadicDecomp_level_count {k a b j : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    ((dyadicDecomp k a b).filter (fun u => u.1 = j)).length ≤ 2 := by
+  induction k generalizing a b with
+  | zero =>
+    unfold dyadicDecomp
+    split_ifs
+    · simp only [List.filter_cons, List.filter_nil]
+      split_ifs <;> simp
+    · simp
+  | succ k ih =>
+    unfold dyadicDecomp
+    split_ifs with hfull hleft hright
+    · simp only [List.filter_cons, List.filter_nil]
+      split_ifs <;> simp
+    · exact ih hab hleft
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      rw [shift_filter_level_length]
+      exact ih (by omega) hle
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      simp only [List.filter_append, List.length_append]
+      rw [shift_filter_level_length]
+      have hs := dyadicSuffix_level_count (j := j) (by omega : a ≤ 2 ^ k)
+      have hp := dyadicPrefix_level_count (j := j) hle
+      omega
+
+theorem dyadicDecomp_pairwise_disjoint {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    (dyadicDecomp k a b).Pairwise
+      (fun u v => Disjoint (dyadicInterval u.1 u.2) (dyadicInterval v.1 v.2)) := by
+  induction k generalizing a b with
+  | zero =>
+    unfold dyadicDecomp
+    split_ifs <;> simp
+  | succ k ih =>
+    unfold dyadicDecomp
+    split_ifs with hfull hleft hright
+    · simp
+    · exact ih hab hleft
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hlev : ∀ u ∈ dyadicDecomp k (a - 2 ^ k) (b - 2 ^ k), u.1 ≤ k :=
+        fun u hu => (dyadicDecomp_bounds (by omega) hle u hu).1
+      exact shift_pairwise_disjoint hlev (ih (by omega) hle)
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hlev : ∀ u ∈ dyadicPrefix k (b - 2 ^ k), u.1 ≤ k :=
+        fun u hu => (dyadicPrefix_bounds hle u hu).1
+      rw [List.pairwise_append]
+      refine ⟨dyadicSuffix_pairwise_disjoint (by omega : a ≤ 2 ^ k),
+        shift_pairwise_disjoint hlev (dyadicPrefix_pairwise_disjoint hle), ?_⟩
+      intro u hu v hv
+      rw [List.mem_map] at hv
+      rcases hv with ⟨w, hw, rfl⟩
+      have hu_b := dyadicSuffix_bounds (by omega : a ≤ 2 ^ k) u hu
+      have hw_b := dyadicPrefix_bounds hle w hw
+      have hsub_left : dyadicInterval u.1 u.2 ⊆ Finset.range (2 ^ k) :=
+        dyadicInterval_subset_range hu_b.1 hu_b.2
+      have hsub_right : dyadicInterval w.1 (shiftNode k w).2 ⊆ Finset.Ico (2 ^ k) (2 ^ (k + 1)) :=
+        dyadicInterval_shift_subset_Ico hw_b.1 hw_b.2
+      rw [Finset.disjoint_left]
+      intro x hx1 hx2
+      have hx1' := Finset.mem_range.mp (hsub_left hx1)
+      have hx2' := Finset.mem_Ico.mp (hsub_right hx2)
+      omega
+
+theorem dyadicDecomp_biUnion {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    (dyadicDecomp k a b).toFinset.biUnion (fun u => dyadicInterval u.1 u.2) = Finset.Ico a b := by
+  induction k generalizing a b with
+  | zero =>
+    unfold dyadicDecomp
+    split_ifs with hlt
+    · have ha0 : a = 0 := by omega
+      have hb1 : b = 1 := by omega
+      subst ha0 hb1
+      simp [dyadicInterval]
+    · have heq : a = b := by omega
+      subst heq
+      simp
+  | succ k ih =>
+    unfold dyadicDecomp
+    split_ifs with hfull hleft hright
+    · rcases hfull with ⟨rfl, rfl⟩
+      simp [dyadicInterval]
+    · exact ih hab hleft
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hlev : ∀ u ∈ dyadicDecomp k (a - 2 ^ k) (b - 2 ^ k), u.1 ≤ k :=
+        fun u hu => (dyadicDecomp_bounds (by omega) hle u hu).1
+      have hshift := shift_biUnion (a := a - 2 ^ k) (b := b - 2 ^ k) hlev (ih (by omega) hle)
+      rw [Nat.sub_add_cancel hright, Nat.sub_add_cancel (le_trans hright hab)] at hshift
+      exact hshift
+    · have hle : b - 2 ^ k ≤ 2 ^ k := by
+        have hpow : 2 ^ (k + 1) = 2 ^ k + 2 ^ k := by rw [Nat.pow_succ]; omega
+        omega
+      have hlev : ∀ u ∈ dyadicPrefix k (b - 2 ^ k), u.1 ≤ k :=
+        fun u hu => (dyadicPrefix_bounds hle u hu).1
+      have hshift := shift_biUnion (a := 0) (b := b - 2 ^ k) hlev (dyadicPrefix_biUnion hle)
+      rw [zero_add, Nat.sub_add_cancel (le_of_not_ge hleft)] at hshift
+      have hunion : ∀ (s₁ s₂ : Finset (ℕ × ℕ)) (f : ℕ × ℕ → Finset ℕ),
+          (s₁ ∪ s₂).biUnion f = s₁.biUnion f ∪ s₂.biUnion f := by
+        intro s₁ s₂ f
+        ext x
+        simp [or_and_right, exists_or]
+      rw [List.toFinset_append, hunion, dyadicSuffix_biUnion (by omega : a ≤ 2 ^ k), hshift]
+      exact Finset.Ico_union_Ico_eq_Ico (by omega) (le_of_not_ge hleft)
+
+private theorem pairwiseDisjoint_toFinset_of_pairwise {L : List (ℕ × ℕ)}
+    (hpair : L.Pairwise (fun u v => Disjoint (dyadicInterval u.1 u.2) (dyadicInterval v.1 v.2))) :
+    (L.toFinset : Set (ℕ × ℕ)).PairwiseDisjoint (fun u => dyadicInterval u.1 u.2) := by
+  intro u hu v hv huv
+  rw [Finset.mem_coe, List.mem_toFinset] at hu hv
+  induction L with
+  | nil => simp at hu
+  | cons a t ih =>
+    rw [List.pairwise_cons] at hpair
+    simp only [List.mem_cons] at hu hv
+    rcases hu with rfl | hu
+    · rcases hv with rfl | hv
+      · exact (huv rfl).elim
+      · exact hpair.1 v hv
+    · rcases hv with rfl | hv
+      · exact (hpair.1 u hu).symm
+      · exact ih hpair.2 hu hv
+
+/-- Canonical `Finset (ℕ × ℕ)` of disjoint dyadic nodes covering `[a, b) ⊆ [0, 2^k)`. -/
+def dyadicNodes (k a b : ℕ) : Finset (ℕ × ℕ) :=
+  (dyadicDecomp k a b).toFinset
+
+theorem dyadicNodes_card_le {k a b : ℕ} (hk : 1 ≤ k) (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    (dyadicNodes k a b).card ≤ 2 * k := by
+  unfold dyadicNodes
+  exact le_trans (List.toFinset_card_le _) (dyadicDecomp_length_le hk hab hb)
+
+theorem dyadicNodes_level_card_le {k a b j : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    ((dyadicNodes k a b).filter (fun u => u.1 = j)).card ≤ 2 := by
+  unfold dyadicNodes
+  have hsub : ((dyadicDecomp k a b).toFinset.filter (fun u => u.1 = j)) =
+      ((dyadicDecomp k a b).filter (fun u => u.1 = j)).toFinset := by
+    ext u
+    simp
+  rw [hsub]
+  exact le_trans (List.toFinset_card_le _) (dyadicDecomp_level_count hab hb)
+
+theorem dyadicNodes_pairwiseDisjoint {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    ((dyadicNodes k a b : Set (ℕ × ℕ))).PairwiseDisjoint (fun u => dyadicInterval u.1 u.2) :=
+  pairwiseDisjoint_toFinset_of_pairwise (dyadicDecomp_pairwise_disjoint hab hb)
+
+theorem dyadicNodes_biUnion {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    (dyadicNodes k a b).biUnion (fun u => dyadicInterval u.1 u.2) = Finset.Ico a b :=
+  dyadicDecomp_biUnion hab hb
+
+theorem dyadicNodes_bounds {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    ∀ u ∈ dyadicNodes k a b, u.1 ≤ k ∧ u.2 < 2 ^ (k - u.1) := by
+  intro u hu
+  exact dyadicDecomp_bounds hab hb u (List.mem_toFinset.mp hu)
+
+/-- Existential dyadic covering theorem for `[a, b) ⊆ [0, 2^k)` (`k ≥ 1`). -/
+theorem dyadic_interval_decomp_exists {k a b : ℕ} (hk : 1 ≤ k) (hab : a ≤ b) (hb : b ≤ 2 ^ k) :
+    ∃ nodes : Finset (ℕ × ℕ),
+      nodes.card ≤ 2 * k ∧
+      (∀ u ∈ nodes, u.1 ≤ k ∧ u.2 < 2 ^ (k - u.1)) ∧
+      (∀ j : ℕ, (nodes.filter (fun u => u.1 = j)).card ≤ 2) ∧
+      (nodes : Set (ℕ × ℕ)).PairwiseDisjoint (fun u => dyadicInterval u.1 u.2) ∧
+      nodes.biUnion (fun u => dyadicInterval u.1 u.2) = Finset.Ico a b :=
+  ⟨dyadicNodes k a b, dyadicNodes_card_le hk hab hb, dyadicNodes_bounds hab hb,
+    fun _ => dyadicNodes_level_card_le hab hb, dyadicNodes_pairwiseDisjoint hab hb,
+    dyadicNodes_biUnion hab hb⟩
+
+/-- Exact sum decomposition over disjoint dyadic nodes covering `[a, b)`. -/
+theorem sum_Ico_eq_sum_dyadicNodes {M : Type*} [AddCommMonoid M]
+    {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) (g : ℕ → M) :
+    ∑ x ∈ Finset.Ico a b, g x =
+      ∑ u ∈ dyadicNodes k a b, ∑ x ∈ dyadicInterval u.1 u.2, g x := by
+  conv_lhs => rw [← dyadicNodes_biUnion hab hb]
+  exact Finset.sum_biUnion (dyadicNodes_pairwiseDisjoint hab hb)
+
+/-- Finite-set triangle inequality over dyadic node sums (`B11a` / `actual-maxls-interval.md:17`). -/
+theorem norm_sum_Ico_le_dyadicNodes {E : Type*} [NormedAddCommGroup E]
+    {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) (g : ℕ → E) :
+    ‖∑ x ∈ Finset.Ico a b, g x‖ ≤
+      ∑ u ∈ dyadicNodes k a b, ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖ := by
+  rw [sum_Ico_eq_sum_dyadicNodes hab hb g]
+  exact norm_sum_le (dyadicNodes k a b) (fun u => ∑ x ∈ dyadicInterval u.1 u.2, g x)
+
+/-- Level-by-level (scale `j ∈ [0, k]`) decomposition of the dyadic triangle bound. -/
+theorem norm_sum_Ico_le_dyadic_by_level {E : Type*} [NormedAddCommGroup E]
+    {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) (g : ℕ → E) :
+    ‖∑ x ∈ Finset.Ico a b, g x‖ ≤
+      ∑ j ∈ Finset.range (k + 1),
+        ∑ u ∈ (dyadicNodes k a b).filter (fun u => u.1 = j),
+          ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖ := by
+  refine (norm_sum_Ico_le_dyadicNodes hab hb g).trans_eq ?_
+  have hmem : ∀ u ∈ dyadicNodes k a b, u.1 ∈ Finset.range (k + 1) := fun u hu =>
+    Finset.mem_range.mpr (Nat.lt_succ_of_le (dyadicNodes_bounds hab hb u hu).1)
+  exact (Finset.sum_fiberwise_of_maps_to hmem
+    (fun u => ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖)).symm
+
+/-- If at each binary scale `j` every dyadic node sum is bounded by `M j`, then
+`‖∑_{x ∈ [a,b)} g x‖ ≤ 2 * ∑_{j ≤ k} M j` (`actual-maxls-interval.md:17`). -/
+theorem norm_sum_Ico_le_two_sum_level_bound {E : Type*} [NormedAddCommGroup E]
+    {k a b : ℕ} (hab : a ≤ b) (hb : b ≤ 2 ^ k) (g : ℕ → E) (M : ℕ → ℝ)
+    (hM_nonneg : ∀ j ∈ Finset.range (k + 1), 0 ≤ M j)
+    (hM : ∀ u ∈ dyadicNodes k a b, ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖ ≤ M u.1) :
+    ‖∑ x ∈ Finset.Ico a b, g x‖ ≤ 2 * ∑ j ∈ Finset.range (k + 1), M j := by
+  refine (norm_sum_Ico_le_dyadic_by_level hab hb g).trans ?_
+  rw [Finset.mul_sum]
+  refine Finset.sum_le_sum fun j hj => ?_
+  calc ∑ u ∈ (dyadicNodes k a b).filter (fun u => u.1 = j),
+          ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖
+      ≤ ∑ _u ∈ (dyadicNodes k a b).filter (fun u => u.1 = j), M j := by
+        refine Finset.sum_le_sum fun u hu => ?_
+        have hmem := Finset.mem_filter.mp hu
+        rw [← hmem.2]
+        exact hM u hmem.1
+    _ = (((dyadicNodes k a b).filter (fun u => u.1 = j)).card : ℝ) * M j := by
+        rw [Finset.sum_const, nsmul_eq_mul]
+    _ ≤ 2 * M j := by
+        have hcard : (((dyadicNodes k a b).filter (fun u => u.1 = j)).card : ℝ) ≤ 2 := by
+          exact_mod_cast dyadicNodes_level_card_le (j := j) hab hb
+        exact mul_le_mul_of_nonneg_right hcard (hM_nonneg j hj)
+
+/-- Cauchy-Schwarz `L^2` dyadic node reduction (`actual-maxls-interval.md:19-20`):
+`‖∑_{x ∈ [a,b)} g x‖^2 ≤ 2 * k * ∑_{node} ‖∑_{x ∈ node} g x‖^2` for `1 ≤ k`. -/
+theorem norm_sum_Ico_sq_le_dyadicNodes {E : Type*} [NormedAddCommGroup E]
+    {k a b : ℕ} (hk : 1 ≤ k) (hab : a ≤ b) (hb : b ≤ 2 ^ k) (g : ℕ → E) :
+    ‖∑ x ∈ Finset.Ico a b, g x‖ ^ 2 ≤
+      (2 * k : ℝ) * ∑ u ∈ dyadicNodes k a b, ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖ ^ 2 := by
+  have h1 : ‖∑ x ∈ Finset.Ico a b, g x‖ ^ 2 ≤
+      (∑ u ∈ dyadicNodes k a b, ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖) ^ 2 :=
+    pow_le_pow_left₀ (norm_nonneg _) (norm_sum_Ico_le_dyadicNodes hab hb g) 2
+  have hcs : (∑ u ∈ dyadicNodes k a b, ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖) ^ 2 ≤
+      ((dyadicNodes k a b).card : ℝ) *
+        ∑ u ∈ dyadicNodes k a b, ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖ ^ 2 :=
+    sq_sum_le_card_mul_sum_sq
+  have hcard : ((dyadicNodes k a b).card : ℝ) ≤ (2 * k : ℝ) := by
+    exact_mod_cast dyadicNodes_card_le hk hab hb
+  have hsum_nonneg : 0 ≤ ∑ u ∈ dyadicNodes k a b, ‖∑ x ∈ dyadicInterval u.1 u.2, g x‖ ^ 2 :=
+    Finset.sum_nonneg fun _ _ => sq_nonneg _
+  exact h1.trans (hcs.trans (mul_le_mul_of_nonneg_right hcard hsum_nonneg))
+
+/-- Helper extracting `b ≤ 2 ^ k` whenever `Finset.Ico a b ⊆ Finset.range (2 ^ k)` and `a < b`. -/
+theorem le_of_Ico_subset_range {a b N : ℕ} (hab : a < b) (hsub : Finset.Ico a b ⊆ Finset.range N) :
+    b ≤ N := by
+  have hb1 : b - 1 ∈ Finset.Ico a b := by
+    rw [Finset.mem_Ico]
+    omega
+  have hmem := Finset.mem_range.mp (hsub hb1)
+  omega
+
+end DyadicDisjointCover
+
+section AbelSummationTV
+
+/-- Discrete total variation of `g` on the integer interval `[a, b)`,
+defined as `∑_{n ∈ [a, b - 1)} ‖g n - g (n + 1)‖`. -/
+noncomputable def tvIco {E : Type*} [NormedAddCommGroup E] (g : ℕ → E) (a b : ℕ) : ℝ :=
+  ∑ n ∈ Finset.Ico a (b - 1), ‖g n - g (n + 1)‖
+
+theorem tvIco_nonneg {E : Type*} [NormedAddCommGroup E] (g : ℕ → E) (a b : ℕ) :
+    0 ≤ tvIco g a b :=
+  Finset.sum_nonneg fun _ _ => norm_nonneg _
+
+private theorem sum_Ico_succ_right {M : Type*} [AddCommMonoid M]
+    {a b : ℕ} (hab : a ≤ b) (h : ℕ → M) :
+    ∑ n ∈ Finset.Ico a (b + 1), h n = (∑ n ∈ Finset.Ico a b, h n) + h b := by
+  have hset : Finset.Ico a (b + 1) = insert b (Finset.Ico a b) := by
+    ext x
+    simp only [Finset.mem_Ico, Finset.mem_insert]
+    omega
+  have hnot : b ∉ Finset.Ico a b := by
+    simp
+  rw [hset, Finset.sum_insert hnot, add_comm]
+
+/-- Intrinsic discrete summation by parts (Abel summation) on `[a, b)` for `a < b`,
+avoiding any evaluation of `g` outside `[a, b)`. -/
+theorem abel_sum_Ico_eq (a b : ℕ) (hab : a < b) (g f : ℕ → ℂ) :
+    ∑ n ∈ Finset.Ico a b, g n * f n =
+      g (b - 1) * (∑ m ∈ Finset.Ico a b, f m) +
+        ∑ n ∈ Finset.Ico a (b - 1), (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m) := by
+  have hab' : a + 1 ≤ b := hab
+  induction b, hab' using Nat.le_induction with
+  | base =>
+    have h1 : Finset.Ico a (a + 1) = {a} := by
+      ext x
+      simp only [Finset.mem_Ico, Finset.mem_singleton]
+      omega
+    have h0 : Finset.Ico a a = ∅ := by
+      ext x
+      simp
+    have hsub : a + 1 - 1 = a := by omega
+    rw [hsub, h1, h0]
+    simp
+  | @succ b hab_le ih =>
+    have hlt : a < b := hab_le
+    have hle : a ≤ b := le_of_lt hlt
+    have hle1 : a ≤ b - 1 := by omega
+    have hsub1 : b - 1 + 1 = b := by omega
+    have hsub2 : b + 1 - 1 = b := by omega
+    have hsplit :
+        ∑ n ∈ Finset.Ico a b, (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m) =
+          (∑ n ∈ Finset.Ico a (b - 1), (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)) +
+            (g (b - 1) - g b) * (∑ m ∈ Finset.Ico a b, f m) := by
+      conv_lhs => rw [← hsub1]
+      rw [sum_Ico_succ_right hle1 (fun n => (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)),
+        hsub1]
+    rw [sum_Ico_succ_right hle (fun n => g n * f n), ih hlt, hsub2,
+      sum_Ico_succ_right hle f, hsplit]
+    ring
+
+/-- Right-endpoint Abel summation identity on `[a, b)` for `a ≤ b` (generalizing `[0, N)`). -/
+theorem abel_sum_Ico_eq_right (a b : ℕ) (hab : a ≤ b) (g f : ℕ → ℂ) :
+    ∑ n ∈ Finset.Ico a b, g n * f n =
+      g b * (∑ m ∈ Finset.Ico a b, f m) +
+        ∑ n ∈ Finset.Ico a b, (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m) := by
+  induction b, hab using Nat.le_induction with
+  | base =>
+    have h0 : Finset.Ico a a = ∅ := by
+      ext x
+      simp
+    rw [h0]
+    simp
+  | @succ b hab_le ih =>
+    rw [sum_Ico_succ_right hab_le (fun n => g n * f n), ih,
+      sum_Ico_succ_right hab_le (fun n => (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)),
+      sum_Ico_succ_right hab_le f]
+    ring
+
+/-- Abel bounded-variation upper bound (`WP.md:72` / `actual-maxls-interval.md:15`):
+if `‖∑_{m ∈ [a, k)} f m‖ ≤ M` for all `k ∈ (a, b]`, then
+`‖∑_{n ∈ [a, b)} g n * f n‖ ≤ (‖g (b - 1)‖ + tvIco g a b) * M`. -/
+theorem abel_sum_Ico_norm_le_tv (a b : ℕ) (g f : ℕ → ℂ) {M : ℝ}
+    (hM_nonneg : 0 ≤ M)
+    (hM : ∀ k ∈ Finset.Ioc a b, ‖∑ m ∈ Finset.Ico a k, f m‖ ≤ M) :
+    ‖∑ n ∈ Finset.Ico a b, g n * f n‖ ≤ (‖g (b - 1)‖ + tvIco g a b) * M := by
+  by_cases hab : a < b
+  · rw [abel_sum_Ico_eq a b hab g f]
+    have hbdry : ‖g (b - 1) * (∑ m ∈ Finset.Ico a b, f m)‖ ≤ ‖g (b - 1)‖ * M := by
+      rw [norm_mul]
+      exact mul_le_mul_of_nonneg_left (hM b (Finset.mem_Ioc.mpr ⟨hab, le_rfl⟩)) (norm_nonneg _)
+    have hbulk : ‖∑ n ∈ Finset.Ico a (b - 1),
+          (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖ ≤ tvIco g a b * M := by
+      calc ‖∑ n ∈ Finset.Ico a (b - 1),
+              (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖
+          ≤ ∑ n ∈ Finset.Ico a (b - 1),
+              ‖(g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖ := norm_sum_le _ _
+        _ ≤ ∑ n ∈ Finset.Ico a (b - 1), ‖g n - g (n + 1)‖ * M := by
+            refine Finset.sum_le_sum fun n hn => ?_
+            rw [Finset.mem_Ico] at hn
+            rw [norm_mul]
+            exact mul_le_mul_of_nonneg_left
+              (hM (n + 1) (Finset.mem_Ioc.mpr ⟨by omega, by omega⟩)) (norm_nonneg _)
+        _ = tvIco g a b * M := by
+            unfold tvIco
+            rw [Finset.sum_mul]
+    calc ‖g (b - 1) * (∑ m ∈ Finset.Ico a b, f m) +
+            ∑ n ∈ Finset.Ico a (b - 1),
+              (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖
+        ≤ ‖g (b - 1) * (∑ m ∈ Finset.Ico a b, f m)‖ +
+            ‖∑ n ∈ Finset.Ico a (b - 1),
+              (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖ := norm_add_le _ _
+      _ ≤ ‖g (b - 1)‖ * M + tvIco g a b * M := add_le_add hbdry hbulk
+      _ = (‖g (b - 1)‖ + tvIco g a b) * M := by ring
+  · have hEmpty : Finset.Ico a b = ∅ := by
+      ext x
+      simp only [Finset.mem_Ico, Finset.notMem_empty, iff_false]
+      omega
+    rw [hEmpty]
+    simp only [Finset.sum_empty, norm_zero]
+    exact mul_nonneg (add_nonneg (norm_nonneg _) (tvIco_nonneg g a b)) hM_nonneg
+
+/-- Uniform sup + TV Abel bound on `[a, b)`:
+if `‖g n‖ ≤ B` on `[a, b)` and `‖∑_{m ∈ [a, k)} f m‖ ≤ M` on `(a, b]`, then
+`‖∑_{n ∈ [a, b)} g n * f n‖ ≤ (B + tvIco g a b) * M`. -/
+theorem abel_sum_Ico_norm_le_sup_tv (a b : ℕ) (g f : ℕ → ℂ) {B M : ℝ}
+    (hB_nonneg : 0 ≤ B) (hM_nonneg : 0 ≤ M)
+    (hB : ∀ n ∈ Finset.Ico a b, ‖g n‖ ≤ B)
+    (hM : ∀ k ∈ Finset.Ioc a b, ‖∑ m ∈ Finset.Ico a k, f m‖ ≤ M) :
+    ‖∑ n ∈ Finset.Ico a b, g n * f n‖ ≤ (B + tvIco g a b) * M := by
+  by_cases hab : a < b
+  · have hbd : ‖g (b - 1)‖ ≤ B := hB (b - 1) (Finset.mem_Ico.mpr ⟨by omega, by omega⟩)
+    refine (abel_sum_Ico_norm_le_tv a b g f hM_nonneg hM).trans ?_
+    exact mul_le_mul_of_nonneg_right (add_le_add hbd le_rfl) hM_nonneg
+  · have hEmpty : Finset.Ico a b = ∅ := by
+      ext x
+      simp only [Finset.mem_Ico, Finset.notMem_empty, iff_false]
+      omega
+    rw [hEmpty]
+    simp only [Finset.sum_empty, norm_zero]
+    exact mul_nonneg (add_nonneg hB_nonneg (tvIco_nonneg g a b)) hM_nonneg
+
+/-- Right-endpoint Abel norm inequality on `[a, b)`. -/
+theorem abel_sum_Ico_norm_le_right (a b : ℕ) (g f : ℕ → ℂ) {M : ℝ}
+    (hM_nonneg : 0 ≤ M)
+    (hM : ∀ k ∈ Finset.Ioc a b, ‖∑ m ∈ Finset.Ico a k, f m‖ ≤ M) :
+    ‖∑ n ∈ Finset.Ico a b, g n * f n‖ ≤
+      (‖g b‖ + ∑ n ∈ Finset.Ico a b, ‖g n - g (n + 1)‖) * M := by
+  by_cases hab : a ≤ b
+  · rw [abel_sum_Ico_eq_right a b hab g f]
+    by_cases hlt : a < b
+    · have hbdry : ‖g b * (∑ m ∈ Finset.Ico a b, f m)‖ ≤ ‖g b‖ * M := by
+        rw [norm_mul]
+        exact mul_le_mul_of_nonneg_left (hM b (Finset.mem_Ioc.mpr ⟨hlt, le_rfl⟩)) (norm_nonneg _)
+      have hbulk : ‖∑ n ∈ Finset.Ico a b,
+            (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖ ≤
+            (∑ n ∈ Finset.Ico a b, ‖g n - g (n + 1)‖) * M := by
+        calc ‖∑ n ∈ Finset.Ico a b,
+                (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖
+            ≤ ∑ n ∈ Finset.Ico a b,
+                ‖(g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖ := norm_sum_le _ _
+          _ ≤ ∑ n ∈ Finset.Ico a b, ‖g n - g (n + 1)‖ * M := by
+              refine Finset.sum_le_sum fun n hn => ?_
+              rw [Finset.mem_Ico] at hn
+              rw [norm_mul]
+              exact mul_le_mul_of_nonneg_left
+                (hM (n + 1) (Finset.mem_Ioc.mpr ⟨by omega, by omega⟩)) (norm_nonneg _)
+          _ = (∑ n ∈ Finset.Ico a b, ‖g n - g (n + 1)‖) * M := by rw [Finset.sum_mul]
+      calc ‖g b * (∑ m ∈ Finset.Ico a b, f m) +
+              ∑ n ∈ Finset.Ico a b,
+                (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖
+          ≤ ‖g b * (∑ m ∈ Finset.Ico a b, f m)‖ +
+              ‖∑ n ∈ Finset.Ico a b,
+                (g n - g (n + 1)) * (∑ m ∈ Finset.Ico a (n + 1), f m)‖ := norm_add_le _ _
+        _ ≤ ‖g b‖ * M + (∑ n ∈ Finset.Ico a b, ‖g n - g (n + 1)‖) * M := add_le_add hbdry hbulk
+        _ = (‖g b‖ + ∑ n ∈ Finset.Ico a b, ‖g n - g (n + 1)‖) * M := by ring
+    · have heq : a = b := by omega
+      subst heq
+      have h0 : Finset.Ico a a = ∅ := by ext x; simp
+      rw [h0]
+      simp only [Finset.sum_empty, mul_zero, add_zero, norm_zero]
+      exact mul_nonneg (norm_nonneg _) hM_nonneg
+  · have hEmpty : Finset.Ico a b = ∅ := by
+      ext x
+      simp only [Finset.mem_Ico, Finset.notMem_empty, iff_false]
+      omega
+    rw [hEmpty]
+    simp only [Finset.sum_empty, norm_zero]
+    exact mul_nonneg (add_nonneg (norm_nonneg _) le_rfl) hM_nonneg
+
+/-- Product rule for total variation on `[a, b)` (e.g. `χ(ds/U) * ψ(ts/Y) * log s` in `WP.md:72`). -/
+theorem tvIco_mul_le (g₁ g₂ : ℕ → ℂ) (a b : ℕ) {B₁ B₂ : ℝ}
+    (hB₁ : ∀ n ∈ Finset.Ico a b, ‖g₁ n‖ ≤ B₁)
+    (hB₂ : ∀ n ∈ Finset.Ico a b, ‖g₂ n‖ ≤ B₂) :
+    tvIco (fun n => g₁ n * g₂ n) a b ≤ B₁ * tvIco g₂ a b + B₂ * tvIco g₁ a b := by
+  unfold tvIco
+  rw [Finset.mul_sum, Finset.mul_sum, ← Finset.sum_add_distrib]
+  refine Finset.sum_le_sum fun n hn => ?_
+  rw [Finset.mem_Ico] at hn
+  have hn0 : n ∈ Finset.Ico a b := Finset.mem_Ico.mpr ⟨hn.1, by omega⟩
+  have hn1 : n + 1 ∈ Finset.Ico a b := Finset.mem_Ico.mpr ⟨by omega, by omega⟩
+  have hdecomp : g₁ n * g₂ n - g₁ (n + 1) * g₂ (n + 1) =
+      g₁ n * (g₂ n - g₂ (n + 1)) + (g₁ n - g₁ (n + 1)) * g₂ (n + 1) := by ring
+  rw [hdecomp]
+  calc ‖g₁ n * (g₂ n - g₂ (n + 1)) + (g₁ n - g₁ (n + 1)) * g₂ (n + 1)‖
+      ≤ ‖g₁ n * (g₂ n - g₂ (n + 1))‖ + ‖(g₁ n - g₁ (n + 1)) * g₂ (n + 1)‖ := norm_add_le _ _
+    _ = ‖g₁ n‖ * ‖g₂ n - g₂ (n + 1)‖ + ‖g₁ n - g₁ (n + 1)‖ * ‖g₂ (n + 1)‖ := by
+        rw [norm_mul, norm_mul]
+    _ ≤ B₁ * ‖g₂ n - g₂ (n + 1)‖ + ‖g₁ n - g₁ (n + 1)‖ * B₂ := by
+        refine add_le_add ?_ ?_
+        · exact mul_le_mul_of_nonneg_right (hB₁ n hn0) (norm_nonneg _)
+        · exact mul_le_mul_of_nonneg_left (hB₂ (n + 1) hn1) (norm_nonneg _)
+    _ = B₁ * ‖g₂ n - g₂ (n + 1)‖ + B₂ * ‖g₁ n - g₁ (n + 1)‖ := by ring
+
+/-- Telescoping identity for TV of a non-increasing real sequence on `[a, b)`. -/
+theorem tvIco_real_antitoneOn (g : ℕ → ℝ) (a b : ℕ) (hab : a < b)
+    (hg : ∀ n ∈ Finset.Ico a (b - 1), g (n + 1) ≤ g n) :
+    tvIco (fun n => (g n : ℂ)) a b = g a - g (b - 1) := by
+  unfold tvIco
+  have hab' : a + 1 ≤ b := hab
+  induction b, hab' using Nat.le_induction with
+  | base =>
+    have h0 : Finset.Ico a (a + 1 - 1) = ∅ := by ext x; simp
+    have hsub : a + 1 - 1 = a := by omega
+    rw [h0, hsub]
+    simp
+  | @succ b hab_le ih =>
+    have hlt : a < b := hab_le
+    have hle1 : a ≤ b - 1 := by omega
+    have hsub1 : b - 1 + 1 = b := by omega
+    have hsub2 : b + 1 - 1 = b := by omega
+    rw [hsub2]
+    conv_lhs => rw [← hsub1]
+    rw [sum_Ico_succ_right hle1]
+    have hg_prev : ∀ n ∈ Finset.Ico a (b - 1), g (n + 1) ≤ g n := by
+      intro n hn
+      rw [Finset.mem_Ico] at hn
+      exact hg n (Finset.mem_Ico.mpr ⟨hn.1, by omega⟩)
+    rw [ih hlt hg_prev]
+    have hlast : ‖((g (b - 1) : ℂ) - (g ((b - 1) + 1) : ℂ))‖ = g (b - 1) - g b := by
+      rw [hsub1, ← Complex.ofReal_sub, Complex.norm_real, Real.norm_eq_abs]
+      have hnonneg : 0 ≤ g (b - 1) - g b := by
+        have hmem : b - 1 ∈ Finset.Ico a (b + 1 - 1) := Finset.mem_Ico.mpr ⟨hle1, by omega⟩
+        have hle_b := hg (b - 1) hmem
+        rw [hsub1] at hle_b
+        linarith
+      exact abs_of_nonneg hnonneg
+    rw [hlast]
+    ring
+
+/-- Telescoping identity for TV of a non-decreasing real sequence on `[a, b)`. -/
+theorem tvIco_real_monotoneOn (g : ℕ → ℝ) (a b : ℕ) (hab : a < b)
+    (hg : ∀ n ∈ Finset.Ico a (b - 1), g n ≤ g (n + 1)) :
+    tvIco (fun n => (g n : ℂ)) a b = g (b - 1) - g a := by
+  unfold tvIco
+  have hab' : a + 1 ≤ b := hab
+  induction b, hab' using Nat.le_induction with
+  | base =>
+    have h0 : Finset.Ico a (a + 1 - 1) = ∅ := by ext x; simp
+    have hsub : a + 1 - 1 = a := by omega
+    rw [h0, hsub]
+    simp
+  | @succ b hab_le ih =>
+    have hlt : a < b := hab_le
+    have hle1 : a ≤ b - 1 := by omega
+    have hsub1 : b - 1 + 1 = b := by omega
+    have hsub2 : b + 1 - 1 = b := by omega
+    rw [hsub2]
+    conv_lhs => rw [← hsub1]
+    rw [sum_Ico_succ_right hle1]
+    have hg_prev : ∀ n ∈ Finset.Ico a (b - 1), g n ≤ g (n + 1) := by
+      intro n hn
+      rw [Finset.mem_Ico] at hn
+      exact hg n (Finset.mem_Ico.mpr ⟨hn.1, by omega⟩)
+    rw [ih hlt hg_prev]
+    have hlast : ‖((g (b - 1) : ℂ) - (g ((b - 1) + 1) : ℂ))‖ = g b - g (b - 1) := by
+      rw [hsub1, ← Complex.ofReal_sub, Complex.norm_real, Real.norm_eq_abs]
+      have hnonpos : g (b - 1) - g b ≤ 0 := by
+        have hmem : b - 1 ∈ Finset.Ico a (b + 1 - 1) := Finset.mem_Ico.mpr ⟨hle1, by omega⟩
+        have hle_b := hg (b - 1) hmem
+        rw [hsub1] at hle_b
+        linarith
+      rw [abs_of_nonpos hnonpos]
+      ring
+    rw [hlast]
+    ring
+
+/-- Sharp Abel bound for a nonnegative non-increasing real cutoff `g` on `[a, b)`:
+`‖∑_{n ∈ [a, b)} (g n : ℂ) * f n‖ ≤ (if a < b then g a else 0) * M`. -/
+theorem abel_sum_Ico_antitone_nonneg_le (a b : ℕ) (g : ℕ → ℝ) (f : ℕ → ℂ)
+    (hg_nonneg : ∀ n ∈ Finset.Ico a b, 0 ≤ g n)
+    (hg_anti : ∀ n ∈ Finset.Ico a (b - 1), g (n + 1) ≤ g n)
+    {M : ℝ} (hM_nonneg : 0 ≤ M)
+    (hM : ∀ k ∈ Finset.Ioc a b, ‖∑ m ∈ Finset.Ico a k, f m‖ ≤ M) :
+    ‖∑ n ∈ Finset.Ico a b, (g n : ℂ) * f n‖ ≤ (if a < b then g a else 0) * M := by
+  split_ifs with hab
+  · have hbase := abel_sum_Ico_norm_le_tv a b (fun n => (g n : ℂ)) f hM_nonneg hM
+    have htv := tvIco_real_antitoneOn g a b hab hg_anti
+    have hnorm : ‖(g (b - 1) : ℂ)‖ = g (b - 1) := by
+      rw [Complex.norm_real, Real.norm_eq_abs]
+      exact abs_of_nonneg (hg_nonneg (b - 1) (Finset.mem_Ico.mpr ⟨by omega, by omega⟩))
+    rw [hnorm, htv] at hbase
+    simpa [sub_add_cancel] using hbase
+  · have hEmpty : Finset.Ico a b = ∅ := by
+      ext x
+      simp only [Finset.mem_Ico, Finset.notMem_empty, iff_false]
+      omega
+    rw [hEmpty]
+    simp
+
+end AbelSummationTV
+
+end BCleafIntervalDyadic

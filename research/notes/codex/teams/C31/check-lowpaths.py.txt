@@ -1,0 +1,93 @@
+"""Check the congruences and the common short vector in LOWPATHS."""
+from collections import Counter,defaultdict
+from itertools import combinations
+from math import gcd,log
+from pathlib import Path
+from runpy import run_path
+
+import numpy as np
+
+checks = run_path(str(Path(__file__).with_name("check-c31.py")))
+arithmetic,centered,minimizing = (checks[k] for k in ("arithmetic","centered","minimizing"))
+
+
+def lowpaths(A):
+    X, B, D = A**4, A**3, A**2
+    primes, mu, lam = arithmetic(2*D)
+    P = [p for p in primes if A <= p < 2*A]
+    C = np.zeros(X)
+    for d in range(D,2*D):
+        for ell in range(A,2*A):
+            C[d*ell] += mu[d]
+    C = np.fft.ifft(C) * X
+    F = np.zeros(X,dtype=complex)
+    j = np.arange(X)
+    for m in range(A,2*A):
+        if lam[m]:
+            F += log(lam[m]) * C[m*j % X]
+    del j
+    totals = Counter()
+    pairs = defaultdict(list)
+    for j in np.argsort(-np.abs(F))[:round(A**2.5)]:
+        j = int(j)
+        if abs(F[j]) < A**2.75 / 8:
+            continue
+        q,a,ht = minimizing(j,X,X)
+        if ht < A*A/6:
+            continue
+        totals["points"] += 1
+        endpoints = {}
+        for p in P:
+            if q % p == 0 or abs(C[j*p%X]) < A**1.75/7:
+                continue
+            cell = (p*j%X)//A
+            # Assign a common minimizing fraction at the left grid endpoint.
+            r,u,_ = minimizing(cell,B,B)
+            if r < A**1.5/5 or r % p == 0:
+                continue
+            b = ((j*p*r+X//2)//X) % (p*r)
+            if b%r != u or b%p == 0:
+                totals["discarded_sample"] += 1
+                continue
+            endpoints[p] = (r,u,b,cell)
+        for p,(r,u,b,cell) in endpoints.items():
+            for t,(s,v,c,_) in endpoints.items():
+                if p == t or r%t == 0 or s%p == 0:
+                    continue
+                h = centered(s*t*b-r*p*c,p*r*t*s)
+                if 2*abs(h) >= r*s:
+                    totals["discarded_path"] += 1
+                    continue
+                assert h == centered(s*t*u-r*p*v,r*s)
+                assert h%p and h%t and gcd(h,s) == gcd(h,r) == gcd(r,s)
+                assert (h*pow(b,-1,r*p)-s*t)%(r*p) == 0
+                pairs[r,u,s,t].append((p,j,cell))
+                totals["paths"] += 1
+    for (r,u,s,t),items in pairs.items():
+        for (p,j,cell),(pp,k,cell2) in combinations(items,2):
+            if p == pp:
+                continue
+            nearest = (p*j-pp*k+X//2)//X
+            ell = (-nearest*pow(p,-1,pp))%pp
+            num,den = j+ell*X,pp*X
+            assert (num*pp-pp*j)%den == 0
+            assert centered(num*p-pp*k,den) == centered(p*j-pp*k,X)
+            z = s*t
+            p_err = centered(p*z*num,den)
+            pp_err = centered(pp*z*num,den)
+            assert abs(p_err) <= pp*abs(centered(z*k,X)) + z*abs(centered(p*j-pp*k,X))
+            assert abs(pp_err) == pp*abs(centered(z*j,X))
+            totals["compared"] += 1
+            if pp*abs(p_err) + p*abs(pp_err) >= den:
+                totals["finite_size"] += 1
+                continue
+            assert p*pp_err == pp*p_err
+            assert p_err == p*centered(z*num,den)
+            assert pp_err == pp*centered(z*num,den)
+            totals["proportional"] += 1
+    return totals
+
+
+if __name__ == "__main__":
+    for A in (13, 19, 23, 29, 37):
+        print(A,lowpaths(A))

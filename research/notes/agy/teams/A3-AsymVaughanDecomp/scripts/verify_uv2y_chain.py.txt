@@ -1,0 +1,493 @@
+"""
+Exact rational & small-N verification script for A3a-UV2Y-ExactChain.
+1. Exact pointwise identity check for Smooth (UV >= 2Y) and Sharp (UV >= Y) Vaughan decompositions.
+2. Exact Fraction verification of all exponent inequalities, polytope bounds,
+   Lemma 7.8 (exact A-retained vs crude), WP-TI (E1-E4), B3 smooth-pole suppression,
+   and explicit rational witnesses for (T1/T2) x (Package I WithBC / Package II Centred).
+"""
+
+import math
+from fractions import Fraction
+
+
+def sieve_arith(N: int):
+    """Compute mu(n) and Lambda(n) for 1 <= n <= N."""
+    mu = [0] * (N + 1)
+    lam = [0.0] * (N + 1)
+    is_prime = [True] * (N + 1)
+    mu[1] = 1
+    primes = []
+    for i in range(2, N + 1):
+        if is_prime[i]:
+            primes.append(i)
+            mu[i] = -1
+            p_pow = i
+            lp = math.log(i)
+            while p_pow <= N:
+                lam[p_pow] = lp
+                p_pow *= i
+        for p in primes:
+            if i * p > N:
+                break
+            is_prime[i * p] = False
+            if i % p == 0:
+                mu[i * p] = 0
+                break
+            else:
+                mu[i * p] = -mu[i]
+    return mu, lam
+
+
+def smooth_eta_pair(x: float):
+    """Return (eta(x), 1 - eta(x)) without catastrophic cancellation."""
+    if x <= 0.5:
+        return 1.0, 0.0
+    if x >= 1.0:
+        return 0.0, 1.0
+    t = (x - 0.5) / 0.5
+    a = math.exp(-1.0 / t)
+    b = math.exp(-1.0 / (1.0 - t))
+    s = a + b
+    return b / s, a / s
+
+
+def smooth_eta(x: float) -> float:
+    return smooth_eta_pair(x)[0]
+
+
+def dirichlet_conv(f, g, N: int):
+    h = [0.0] * (N + 1)
+    for d in range(1, N + 1):
+        fd = f[d]
+        if fd == 0.0:
+            continue
+        for m in range(1, N // d + 1):
+            gm = g[m]
+            if gm != 0.0:
+                h[d * m] += fd * gm
+    return h
+
+
+def verify_pointwise_identities():
+    print("=== 1. Pointwise Identity & T4 == 0 Verification ===")
+    N = 2000
+    mu, lam = sieve_arith(N)
+    one = [0.0] + [1.0] * N
+    logf = [0.0] + [math.log(n) for n in range(1, N + 1)]
+
+    test_cases = [
+        ("Smooth UV=2Y", 1200, 150.0, 16.0, True),
+        ("Smooth non-square Y=1500", 1500, 1500**(11/16 - 0.03), 2 * 1500 / (1500**(11/16 - 0.03)), True),
+        ("Sharp UV=Y", 1200, 150.0, 8.0, False),
+        ("Sharp pow2 exact dyadic", 1500, 2**7 - 1, 2**4 - 1, False),  # 2^7 * 2^4 = 2048 >= 1500
+    ]
+
+    for name, Y, U, V, is_smooth in test_cases:
+        lam_V = [0.0] * (N + 1)
+        lam_hi = [0.0] * (N + 1)
+        mu_U = [0.0] * (N + 1)
+        mu_hi = [0.0] * (N + 1)
+        for m in range(1, N + 1):
+            w = smooth_eta(m / V) if is_smooth else (1.0 if m <= V else 0.0)
+            lam_V[m] = lam[m] * w
+            lam_hi[m] = lam[m] * (1.0 - w)
+            if m <= U:
+                mu_U[m] = float(mu[m])
+            else:
+                mu_hi[m] = float(mu[m])
+
+        T2 = dirichlet_conv(mu_U, logf, N)
+        mu_lamV = dirichlet_conv(mu_U, lam_V, N)
+        T3 = [-x for x in dirichlet_conv(mu_lamV, one, N)]
+        mu_hi_one = dirichlet_conv(mu_hi, one, N)
+        T4_raw = dirichlet_conv(lam_hi, mu_hi_one, N)
+
+        max_err = 0.0
+        max_t4_le_Y = 0.0
+        for n in range(1, N + 1):
+            rhs = lam_V[n] + T2[n] + T3[n] + T4_raw[n]
+            max_err = max(max_err, abs(lam[n] - rhs))
+            if n <= Y:
+                max_t4_le_Y = max(max_t4_le_Y, abs(T4_raw[n]))
+        print(f"  [{name}] Y={Y}, U={U:.4f}, V={V:.4f}, UV/Y={U*V/Y:.4f}: "
+              f"max|LHS-RHS|={max_err:.3e}, max_{'{n<=Y}'}|T4_raw|={max_t4_le_Y:.3e}")
+        assert max_err < 1e-12
+        assert max_t4_le_Y == 0.0
+
+    # Demonstrate rounding leak if one uses Q = floor(sqrt(Y)) instead of Q1 = sqrt(Y)
+    Y = 1520  # Q = 38, Q^2 = 1444 < 1520
+    Q = math.isqrt(Y)
+    U_bad = Q**(11/8 - 0.03)
+    V_bad_sharp = Q**(5/8 + 0.03)  # U_bad * V_bad_sharp = Q^2 = 1444 < 1520
+    V_bad_smooth = 2 * V_bad_sharp
+    lam_hi_s = [lam[m] if m > V_bad_sharp else 0.0 for m in range(Y + 1)]
+    lam_hi_sm = [lam[m] * smooth_eta_pair(m / V_bad_smooth)[1] if m >= 1 else 0.0 for m in range(Y + 1)]
+    mu_hi = [float(mu[m]) if m > U_bad else 0.0 for m in range(Y + 1)]
+    mu_hi_one = dirichlet_conv(mu_hi, one, Y)
+    T4_bad_sharp = dirichlet_conv(lam_hi_s, mu_hi_one, Y)
+    T4_bad_smooth = dirichlet_conv(lam_hi_sm, mu_hi_one, Y)
+    leaks_sharp = [(n, round(T4_bad_sharp[n], 6)) for n in range(1, Y) if abs(T4_bad_sharp[n]) > 1e-12]
+    leaks_smooth = [(n, T4_bad_smooth[n]) for n in range(1, Y) if abs(T4_bad_smooth[n]) > 0.0]
+    print(f"  [Floor-Q leak demo] Y={Y}, Q={Q}, Q^2={Q*Q} < Y:")
+    print(f"    Sharp (U*V=Q^2):  #leaking n<Y = {len(leaks_sharp)}, first 3 = {leaks_sharp[:3]}")
+    print(f"    Smooth (UV=2Q^2): #leaking n<Y = {len(leaks_smooth)}, first 3 = {[(n, f'{v:.3e}') for n, v in leaks_smooth[:3]]}")
+    assert len(leaks_sharp) > 0 and len(leaks_smooth) > 0
+
+
+def check_witness(name, pkg, regime, eta, eta_I, c_WP, eta_0, c, c_1=None, delta_BC=None,
+                  expected=None):
+    """Exact Fraction verification of EVERY constraint in the 6-step CTM-18-asym chain.
+    Synchronized with A3a-UV2Y-ExactChain.md:334-350 (A5i RT-11 + SYNC-m S2/S3 + SYNC-n §3):
+      - All single-point (BC*)/(BC^0) witnesses MUST satisfy c_1 + 3*delta_BC < 1 (strict G1 safety).
+      - All literal delta_M >= 1/8 single-point (BC*)/(BC^0) witnesses MUST satisfy h >= 1 + 32*eta_0 > 1
+        (explicitly conditional on not-R0 by SYNC-m S3).
+      - Sub-1/8 witness W1-sub (c < 0) MUST satisfy BOTH c_1 + 3*delta_BC < 1 AND h < 1.
+      - Dyadic-curve witness W1-DC (pkg == 'WithBC_DC', A6e) MUST satisfy h(c_sl) == 2*delta_S < 1
+        and max(c_sl + 3*delta_BC(c_sl)) == 2*delta_S < 1, plus dual qual-(i) non-vacuity (K^2 & H_0).
+    """
+    F = Fraction
+    delta_M = F(1, 8) + c
+    k_max = 2 * delta_M  # k in [0, 1/4 + 2c)
+    target_Q = F(5) - 2 * delta_M  # 19/4 - 2c
+    eta_1 = 2 * eta_0 + c_WP
+
+    assert eta >= 0 and eta_I >= 0 and c_WP >= 0 and eta_0 > 0
+    if regime == "T2":
+        assert c > 0
+    elif regime == "T1":
+        assert c == 0
+    elif regime == "sub":
+        assert F(-1, 8) < c < 0
+    else:
+        raise ValueError(f"Unknown regime: {regime}")
+
+    # 1. Step 1 (Y^2 vs Y^{5/2 - delta_M}) and Step 2 (low shell) and Step 5 Lemma 8.1
+    assert 0 < delta_M <= F(5, 16), f"Lemma 8.1 fails: delta_M={delta_M}"
+
+    # 2. T1: 3*(5/8 + eta) < target_Q
+    E_T1 = 3 * (F(5, 8) + eta)
+    assert E_T1 < target_Q, f"T1 fails: {E_T1} >= {target_Q}"
+
+    # 3. T2: 2*(11/8 - eta) + 2 <= target_Q <=> eta >= c
+    E_T2 = 2 * (F(11, 8) - eta) + 2
+    assert E_T2 <= target_Q, f"T2 fails: {E_T2} > {target_Q}"
+
+    # 4. T3 Type I (DM <= Q1^{11/8 - eta_I}): 2*(11/8 - eta_I) + 2 <= target_Q <=> eta_I >= c
+    E_TI = 2 * (F(11, 8) - eta_I) + 2
+    assert E_TI <= target_Q, f"T3 Type I fails: {E_TI} > {target_Q}"
+
+    # 5. WP-TI (E1, E2, E3, E4) on all k in [0, k_max], x <= 2, ell < 5/8 + eta_I
+    E1_max = 4 + k_max + 4 * eta_0
+    E2_max = F(19, 4) - 2 * c_WP
+    E3_max = 2 + 2 * (F(5, 8) + eta_I) + 4 * eta_0
+    E4_max = 4 + 4 * eta_0
+    assert E1_max <= target_Q, f"WP-TI E1 fails: {E1_max} > {target_Q}"
+    assert E2_max <= target_Q, f"WP-TI E2 fails: {E2_max} > {target_Q}"
+    assert E3_max <= target_Q, f"WP-TI E3 fails: {E3_max} > {target_Q}"
+    assert E4_max <= target_Q, f"WP-TI E4 fails: {E4_max} > {target_Q}"
+
+    # 6. Residual Type II bounds (worst over k in [0, k_max])
+    sigma_min_k0 = F(3, 4) - eta - min(eta_I, eta_1)
+    sigma_min_formula = F(3, 4) - eta - eta_1  # general lower bound 3/4 + k/2 - eta - eta_1 at k=0
+    M_min_53b = F(3, 8) - k_max / 2 - eta_1    # 1/4 - c - eta_1
+    assert sigma_min_formula > F(1, 2), f"D drops <= Q^{1/2}: {sigma_min_formula}"
+    assert M_min_53b > 0, f"5.3(b) M_min <= 1: {M_min_53b}"
+
+    # 7. B12-1' requires A << Q1: 5/8 + eta <= 1
+    assert F(5, 8) + eta <= 1
+
+    # 8. B3 smooth-pole suppression: D*Q_K >> sqrt(X) and D*sqrt(X) >> Q_K (for x >= 19/12)
+    b3_cond1 = F(3, 4) - k_max / 2 - eta - eta_1
+    b3_cond2 = F(13, 24) - eta - eta_1
+    assert b3_cond1 > 0 and b3_cond2 > 0
+
+    # 9. Package-specific checks
+    extra = {}
+    if pkg in ("WithBC", "CentredBC0"):
+        assert c_1 is not None and delta_BC is not None
+        assert 0 < c_1 < F(1, 2)
+        assert 0 < delta_BC <= F(1, 2)
+        delta_prime = min(c_1, F(3, 2) * delta_BC)
+        # (N1): 5/8 + eta <= 1 - k_max = 3/4 - 2c <=> eta + 2c <= 1/8
+        N1_gap = (1 - k_max) - (F(5, 8) + eta)
+        assert N1_gap >= 0, f"(N1) fails: gap={N1_gap}"
+        # (N2): 5/8 - k/2 + eta_1 < 1 - k <=> k/2 + eta_1 < 3/8 (worst at k_max)
+        N2_gap = F(3, 8) - k_max / 2 - eta_1
+        assert N2_gap > 0, f"(N2) fails: gap={N2_gap}"
+        # Leaf exponent at k=0: 5 - delta_prime + 8*eta_0 <= target_Q
+        E_leaf = 5 - delta_prime + 8 * eta_0
+        assert E_leaf <= target_Q, f"Leaf fails: {E_leaf} > {target_Q}"
+        # P0 SYNC-m S2 (G1 composite variance): STRICT c_1 + 3*delta_BC < 1
+        g1_lhs = c_1 + 3 * delta_BC
+        assert g1_lhs < 1, f"SYNC-m S2 (G1) VIOLATION: c1+3*delta_BC = {g1_lhs} >= 1"
+        h_bc = 2 * c_1 + 3 * delta_BC
+        if regime == "sub":
+            assert h_bc < 1, f"Sub-1/8 witness must have h < 1, got {h_bc}"
+            # Verify k=0 qual-(i) threshold > 0
+            thr1_exp = (1 - h_bc) - 8 * eta_0
+            assert thr1_exp > 0, f"Sub-1/8 k=0 qual-(i) non-positive: {thr1_exp}"
+            extra["R0_status"] = "UNCONDITIONAL_SAFE (h<1)"
+            extra["thr1_exp"] = thr1_exp
+        else:
+            # SYNC-m S3: at delta_M >= 1/8, h >= 1 + 32*eta_0 > 1 (conditional on not-R0)
+            assert h_bc >= 1 + 32 * eta_0 and h_bc > 1
+            extra["R0_status"] = "CONDITIONAL_ON_NOT_R0 (h>1)"
+        extra["N1_gap"] = N1_gap
+        extra["N2_gap"] = N2_gap
+        extra["leaf_margin"] = target_Q - E_leaf
+        extra["g1_lhs"] = g1_lhs
+        extra["h_bc"] = h_bc
+
+    if pkg == "WithBC_DC":
+        # A6e Dyadic-Curve (DC-BC*) / (DC-BC^0) (note SYNC-n §3: equiv to HS Tr((G^{w,0})^2))
+        delta_S0 = 2 * delta_M + 8 * eta_0
+        assert 0 < delta_S0 < F(1, 2), f"DC-BC* requires delta_S(0) < 1/2, got {delta_S0}"
+        h_dc = 2 * delta_S0  # constant along curve delta_BC(c_sl) = 2/3*(delta_S - c_sl)
+        g1_dc_max = 2 * delta_S0  # max_{c_sl >= 0} (c_sl + 3*delta_BC(c_sl)) = 2*delta_S
+        assert h_dc < 1 and g1_dc_max < 1
+        N1_gap = (1 - k_max) - (F(5, 8) + eta)
+        N2_gap = F(3, 8) - k_max / 2 - eta_1
+        assert N1_gap >= 0 and N2_gap > 0
+        # Dual qual-(i) anti-vacuity check (A6a:27 + A6e §2.4): K^2 & H_0 barriers across k in [0, k_max]
+        # log_Q thr_K^DC = 1 - 4*delta_M + k - 24*eta_0
+        # K^2 barrier worst at k = k_max = 2*delta_M: 1 - 6*delta_M - 24*eta_0
+        dc_K2_min = 1 - 6 * delta_M - 24 * eta_0
+        # H_0 barrier on static UV=2Y 5.3(b): worst at k=0 is 1 - 6*delta_M - 24*eta_0 - eta
+        # (for k > 4*eta_0, static H_0 = 2*delta_M + k/2 + 2*eta_0 + eta => margin = 1-6*delta_M+k/2-26*eta_0-eta >= k=0 val)
+        dc_H0_min = 1 - 6 * delta_M - 24 * eta_0 - eta
+        assert dc_K2_min > 0 and dc_H0_min > 0
+        extra["delta_S0"] = delta_S0
+        extra["g1_dc_max"] = g1_dc_max
+        extra["h_dc"] = h_dc
+        extra["N1_gap"] = N1_gap
+        extra["N2_gap"] = N2_gap
+        extra["dc_K2_min"] = dc_K2_min
+        extra["dc_H0_min"] = dc_H0_min
+        extra["R0_status"] = "DC_CURVE_SAFE_h<1 (SYNC-n §3: HS Tr(G^2) hyp)"
+
+    if pkg in ("WithBC", "WithBC_DC"):
+        # Lemma 7.8 exact A-retained: max over k in [0, k_max] of
+        # 17/4 + k + eta - max(-eta_I, k/2 - eta_1) + 8*eta_0
+        pts = [F(0), k_max]
+        k_switch = 2 * (eta_1 - eta_I)
+        if 0 < k_switch < k_max:
+            pts.append(k_switch)
+        E_78_exact = max(F(17, 4) + kv + eta - max(-eta_I, kv / 2 - eta_1) + 8 * eta_0 for kv in pts)
+        E_78_upper = F(35, 8) + c + eta + 10 * eta_0 + c_WP
+        assert E_78_exact <= E_78_upper
+        assert E_78_upper <= target_Q, f"Lemma 7.8 exact fails: {E_78_upper} > {target_Q}"
+
+        # Also check crude part5:43 (A/q <= C_0): max at k=0 is 37/8 + min(eta_I, eta_1) + 8*eta_0
+        E_78_crude = F(37, 8) + min(eta_I, eta_1) + 8 * eta_0
+        extra["E78_exact"] = E_78_exact
+        extra["E78_upper"] = E_78_upper
+        extra["E78_crude"] = E_78_crude
+        extra["crude_ok"] = (E_78_crude <= target_Q)
+
+    if pkg == "MAXLS0":
+        # delta_S(k) = (2*delta_M - k + 8*eta_0) / (1 - k) < 1 <=> 2*delta_M + 8*eta_0 < 1
+        assert 2 * delta_M + 8 * eta_0 < 1
+        extra["delta_S_0"] = 2 * delta_M + 8 * eta_0
+        extra["N1_gap"] = (1 - k_max) - (F(5, 8) + eta)
+        extra["R0_status"] = "NO_BC*_NO_G1_NO_R0"
+
+    if expected:
+        for k_exp, v_exp in expected.items():
+            assert extra[k_exp] == v_exp, f"{name}: expected {k_exp}={v_exp}, got {extra[k_exp]}"
+
+    print(f"  [PASS] {name} ({pkg}, {regime}): delta_M={delta_M}, target_Q={target_Q}, "
+          f"eta={eta}, eta_I={eta_I}, c_WP={c_WP}, eta_0={eta_0}, "
+          f"sigma_min(k=0)={sigma_min_k0}, M_min(5.3b)={M_min_53b}")
+    if extra:
+        print(f"         extra: { {k: str(v) for k, v in extra.items()} }")
+
+
+def verify_witnesses():
+    print("\n=== 2. Exact Rational Witness Verification (P0-Safe, Synced w/ A3a:334-350 & SYNC-m S2/S3) ===")
+    F = Fraction
+    # W1: Package I (WithBC), T1 (conditional on not-R0; G1-safe: 27/32 < 1)
+    check_witness(
+        "W1 (WithBC, T1, G1-safe, not-R0)",
+        pkg="WithBC", regime="T1",
+        eta=F(1, 16), eta_I=F(0), c_WP=F(0), eta_0=F(1, 256), c=F(0),
+        c_1=F(9, 32), delta_BC=F(3, 16),
+        expected={"g1_lhs": F(27, 32), "h_bc": F(9, 8), "N1_gap": F(1, 16),
+                  "E78_exact": F(573, 128), "E78_crude": F(149, 32)},
+    )
+    # W1b: Package I (WithBC), T1 near h=1^+ (G1-safe: 51/64 < 1, D > Q^{2/3})
+    check_witness(
+        "W1b (WithBC, T1, near h=1^+, D>Q^{2/3}, not-R0)",
+        pkg="WithBC", regime="T1",
+        eta=F(1, 32), eta_I=F(0), c_WP=F(0), eta_0=F(1, 512), c=F(0),
+        c_1=F(17, 64), delta_BC=F(17, 96),
+        expected={"g1_lhs": F(51, 64), "h_bc": F(17, 16), "N1_gap": F(3, 32),
+                  "E78_exact": F(1133, 256), "E78_crude": F(297, 64)},
+    )
+    # W1-sub: Package I (WithBC), sub-1/8 (ZERO G1, ZERO not-R0: 189/256 < 1 AND h = 63/64 < 1!)
+    check_witness(
+        "W1-sub (WithBC, sub-1/8, UNCONDITIONAL h<1 & G1-safe)",
+        pkg="WithBC", regime="sub",
+        eta=F(1, 32), eta_I=F(0), c_WP=F(0), eta_0=F(1, 1024), c=F(-1, 128),
+        c_1=F(63, 256), delta_BC=F(21, 128),
+        expected={"g1_lhs": F(189, 256), "h_bc": F(63, 64), "thr1_exp": F(1, 128)},
+    )
+    # W1-DC: Package I (WithBC + A6e Dyadic-Curve DC-BC*), literal T1 (h(c) == 9/16 < 1, c+3*delta <= 9/16 < 1)
+    check_witness(
+        "W1-DC (WithBC + A6e DC-BC*, literal T1, h=9/16<1)",
+        pkg="WithBC_DC", regime="T1",
+        eta=F(1, 16), eta_I=F(0), c_WP=F(0), eta_0=F(1, 256), c=F(0),
+        expected={"delta_S0": F(9, 32), "g1_dc_max": F(9, 16), "h_dc": F(9, 16),
+                  "E78_exact": F(573, 128), "dc_K2_min": F(5, 32), "dc_H0_min": F(3, 32)},
+    )
+    # W2: Package I (WithBC), T2 (strict c = 1/64, G1-safe: 15/16 < 1, not-R0)
+    check_witness(
+        "W2 (WithBC, T2, c=1/64, G1-safe, not-R0)",
+        pkg="WithBC", regime="T2",
+        eta=F(1, 32), eta_I=F(1, 64), c_WP=F(1, 64), eta_0=F(1, 256), c=F(1, 64),
+        c_1=F(5, 16), delta_BC=F(5, 24),
+        expected={"g1_lhs": F(15, 16), "h_bc": F(5, 4), "N1_gap": F(1, 16),
+                  "E78_exact": F(573, 128), "E78_crude": F(299, 64)},
+    )
+    # W2b: Package I (WithBC), T2 (strict c = 1/128, G1-safe: 27/32 < 1, not-R0)
+    check_witness(
+        "W2b (WithBC, T2, c=1/128, G1-safe, not-R0)",
+        pkg="WithBC", regime="T2",
+        eta=F(1, 32), eta_I=F(1, 128), c_WP=F(1, 128), eta_0=F(1, 512), c=F(1, 128),
+        c_1=F(9, 32), delta_BC=F(3, 16),
+        expected={"g1_lhs": F(27, 32), "h_bc": F(9, 8), "N1_gap": F(5, 64),
+                  "E78_exact": F(1137, 256), "E78_crude": F(595, 128)},
+    )
+    # W3: Package II-b (CentredBC0), T1 (G1-safe: 27/32 < 1, not-R0)
+    check_witness(
+        "W3 (CentredBC0, T1, G1-safe, not-R0)",
+        pkg="CentredBC0", regime="T1",
+        eta=F(1, 16), eta_I=F(0), c_WP=F(0), eta_0=F(1, 256), c=F(0),
+        c_1=F(9, 32), delta_BC=F(3, 16),
+        expected={"g1_lhs": F(27, 32), "h_bc": F(9, 8), "N1_gap": F(1, 16)},
+    )
+    # W4: Package II-b (CentredBC0), T2 (strict c = 1/48, G1-safe: 15/16 < 1, not-R0)
+    check_witness(
+        "W4 (CentredBC0, T2, c=1/48, G1-safe, not-R0)",
+        pkg="CentredBC0", regime="T2",
+        eta=F(1, 32), eta_I=F(1, 48), c_WP=F(1, 48), eta_0=F(1, 384), c=F(1, 48),
+        c_1=F(5, 16), delta_BC=F(5, 24),
+        expected={"g1_lhs": F(15, 16), "h_bc": F(5, 4), "N1_gap": F(5, 96)},
+    )
+    # W5: Package II-a (MAXLS0 / Pure-Physical), T1 (recommended unconditional default)
+    check_witness(
+        "W5 (MAXLS0, T1, default sweetspot)",
+        pkg="MAXLS0", regime="T1",
+        eta=F(1, 20), eta_I=F(0), c_WP=F(0), eta_0=F(1, 64), c=F(0),
+        expected={"delta_S_0": F(3, 8), "N1_gap": F(3, 40)},
+    )
+    # W6: Package II-a (MAXLS0 / Pure-Physical), T2 (strict c = 1/32, preserves (N1))
+    check_witness(
+        "W6 (MAXLS0, T2, c=1/32, with (N1))",
+        pkg="MAXLS0", regime="T2",
+        eta=F(1, 32), eta_I=F(1, 32), c_WP=F(1, 32), eta_0=F(1, 64), c=F(1, 32),
+        expected={"delta_S_0": F(7, 16), "N1_gap": F(1, 32)},
+    )
+    # W7: Package II-a (MAXLS0), T2 beyond 1/6 (c=1/16 -> delta_M=3/16, B12-1' A<<Q only)
+    check_witness(
+        "W7 (MAXLS0, T2, delta_M=3/16 > 1/6, B12-1' A<<Q only)",
+        pkg="MAXLS0", regime="T2",
+        eta=F(1, 16), eta_I=F(1, 16), c_WP=F(1, 16), eta_0=F(1, 64), c=F(1, 16),
+        expected={"delta_S_0": F(1, 2)},
+    )
+
+    # Regression check: verify all 7 legacy A3a witnesses violated SYNC-m S2 (c1 + 3*delta_BC >= 1)
+    legacy = [
+        ("legacy-W1", F(3, 8), F(1, 4)),
+        ("legacy-W1b", F(1, 3), F(2, 9)),
+        ("legacy-W1c", F(9, 20), F(3, 10)),
+        ("legacy-W2", F(7, 16), F(7, 24)),
+        ("legacy-W2b", F(1, 3), F(2, 9)),
+        ("legacy-W3", F(5, 12), F(5, 18)),
+        ("legacy-W4", F(3, 8), F(1, 4)),
+    ]
+    for lname, lc1, ldbc in legacy:
+        assert lc1 + 3 * ldbc >= 1, f"{lname} should have violated G1"
+    print(f"  [REGRESSION PASS] Confirmed all 7/7 legacy W1..W4 had c1+3*delta_BC >= 1 (A5i RT-11).")
+
+
+def verify_small_D_regions():
+    print("\n=== 3. Exhaustive Grid Audit of (sigma, m, ell) in Omega (No d*ell > U/2 Trap) ===")
+    F = Fraction
+    eta = F(1, 32)
+    eta_I = F(0)
+    eta_0 = F(1, 128)
+    eta_1 = 2 * eta_0
+    u = F(11, 8) - eta
+    v = F(5, 8) + eta
+
+    # Test a dense exact rational grid over [0, u] x [0, v] x [0, 2] with x = sigma+m+ell <= 2
+    # across k in {0, 1/16, 1/8, 3/16, 1/4}
+    step = F(1, 32)
+    for k in [F(0), F(1, 16), F(1, 8), F(3, 16), F(1, 4)]:
+        total = 0
+        paid_TI = 0
+        paid_WPTI = 0
+        paid_B5a = 0
+        paid_B2_uncond = 0
+        residual = 0
+        min_sigma_res = F(10)
+        min_A_53a = F(10)
+        min_A_53b = F(10)
+        max_A_53a = F(-10)
+        max_A_53b = F(-10)
+        max_Nnat_53b = F(-10)
+
+        s_idx = 0
+        while s_idx * step <= u:
+            sigma = s_idx * step
+            m_idx = 0
+            while m_idx * step <= v:
+                m = m_idx * step
+                l_idx = 0
+                while sigma + m + l_idx * step <= 2:
+                    ell = l_idx * step
+                    x = sigma + m + ell
+                    total += 1
+                    if sigma + m <= F(11, 8) - eta_I:
+                        paid_TI += 1
+                    elif sigma + m <= F(11, 8) + k / 2 - eta_1:
+                        paid_WPTI += 1
+                    else:
+                        if x <= F(19, 12):
+                            paid_B5a += 1
+                        elif 2 * max(sigma + m, F(1), x - 1 + k) + x < F(19, 4):
+                            paid_B2_uncond += 1
+                        else:
+                            residual += 1
+                            min_sigma_res = min(min_sigma_res, sigma)
+                            if sigma >= 1 + k:
+                                A_exp = m + ell
+                                min_A_53a = min(min_A_53a, A_exp)
+                                max_A_53a = max(max_A_53a, A_exp)
+                                assert A_exp <= 1 - k
+                            else:
+                                A_exp = m
+                                min_A_53b = min(min_A_53b, A_exp)
+                                max_A_53b = max(max_A_53b, A_exp)
+                                max_Nnat_53b = max(max_Nnat_53b, ell)
+                                assert A_exp <= 1 - k
+                                assert ell < 1 - k
+                    l_idx += 1
+                m_idx += 1
+            s_idx += 1
+
+        theo_sigma_min = F(3, 4) + max(-eta_I, k / 2 - eta_1) - eta
+        assert min_sigma_res >= theo_sigma_min
+        print(f"  k={str(k):4s}: total={total:5d}, TI={paid_TI:5d}, WPTI={paid_WPTI:4d}, "
+              f"B5a={paid_B5a:3d}, B2u={paid_B2_uncond:4d}, res={residual:4d} | "
+              f"min_sigma={float(min_sigma_res):.4f} (>={float(theo_sigma_min):.4f}), "
+              f"5.3a A in [{float(min_A_53a):.4f},{float(max_A_53a):.4f}], "
+              f"5.3b A in [{float(min_A_53b):.4f},{float(max_A_53b):.4f}], "
+              f"5.3b max_ell={float(max_Nnat_53b):.4f}")
+
+
+if __name__ == "__main__":
+    verify_pointwise_identities()
+    verify_witnesses()
+    verify_small_D_regions()
+    print("\nALL EXACT CHECKS PASSED.")

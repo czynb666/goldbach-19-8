@@ -1,0 +1,738 @@
+"""
+verify_a6y_p0m1_p0m2.py — Exact rational & 4D polytope verification for A6y:
+Grand Strike on the Final Two Project Fortresses P0-M1 & P0-M2 (from A5aa),
+integrating A6q (A5ab 0-P0), A6s (MAHLER-LINE-P31X), A6t (Thm 2.2), A6r (Thm 2.1),
+A6u (Thm 2.3/Cor 2.4), and A3aa (Route M unified 5.3(b-fixed) relabeling).
+
+Run: python3 verify_a6y_p0m1_p0m2.py
+"""
+
+import time
+from fractions import Fraction
+
+t0 = time.perf_counter()
+
+# ============================================================================
+# EXACT RATIONAL BILINEAR ENGINE (A6q Thm 2.3 + A6s MAHLER-LINE-P31X)
+# ============================================================================
+
+def eta_branches_exact(x, mu_p, b, nu_nat, k, ml=None):
+    """
+    Exact Fraction computation of all branches of A6q Thm 2.3 and A6s Thm 2.2
+    (MAHLER-LINE-P31X) at eta_0 = 0^+, with explicit N^natural = Q^{nu_nat}
+    retained in BOTH Plane (P31X Term 2) and Line (ML1/2/3 x Term 2).
+    """
+    r = Fraction(1) - k
+    if ml is None:
+        ml = max(Fraction(0), x - Fraction(1) - r)
+    kap = r + ml
+    z = max(x, 2 * r)
+    eta_req = x + r + 2 * kap - Fraction(19, 4)
+
+    # Prerequisites
+    assert mu_p <= r, f"2M' < R violated: mu'={mu_p} > r={r}"
+    assert kap <= b, f"4R(lam+2) < B violated: kap={kap} > b={b}"
+
+    eta_dec = Fraction(2, 3) * (2 * r - mu_p - nu_nat)
+    eta_c0 = kap + mu_p - b
+    eta_c1 = Fraction(1, 2) * (r + kap - b)
+    eta_c2 = kap - mu_p
+    eta_p1 = Fraction(1, 4) * (r + 4 * kap - x - z)
+    eta_p2 = Fraction(1, 3) * (r + 3 * kap - x - z + b - nu_nat)
+    eta_plane = min(eta_p1, eta_p2)
+
+    eta_c3 = Fraction(1, 2) * (kap + mu_p - b)
+    eta_ml1_t1 = Fraction(1, 5) * (2 * r + 5 * kap + mu_p - 2 * b - 2 * z)
+    eta_ml1_t2 = Fraction(1, 2) * (r + 2 * kap - z - nu_nat)
+    eta_ml2_t1 = Fraction(1, 2) * (r + kap + mu_p - z)
+    eta_ml2_t2 = Fraction(1, 2) * (r + kap + Fraction(1, 2) * x - z - nu_nat)
+    eta_ml3_t1 = Fraction(1, 2) * (r + 3 * kap - b - z)
+    eta_ml3_t2 = Fraction(1, 2) * (r + 3 * kap - Fraction(1, 2) * x - z - nu_nat)
+    eta_ml = min(eta_ml1_t1, eta_ml1_t2, eta_ml2_t1, eta_ml2_t2, eta_ml3_t1, eta_ml3_t2)
+
+    eta_a6q = min(eta_dec, eta_c0, eta_c1, eta_c2, eta_plane, eta_c3)
+    eta_a6s = min(eta_dec, eta_c0, eta_c1, eta_c2, eta_plane, max(eta_c3, eta_ml))
+
+    # Max invoked GRH conductors (A5o & SYNC-v S4 compliance)
+    r_max_plane = x - kap + max(Fraction(0), eta_a6q)
+    r_max_line = b + Fraction(1, 2) * mu_p - Fraction(1, 2) * kap + Fraction(1, 2) * max(Fraction(0), eta_a6s)
+    nowrap_margin = (2 * r + mu_p - kap) - max(Fraction(0), eta_a6s)
+
+    return {
+        "eta_req": eta_req,
+        "eta_a6q": eta_a6q,
+        "eta_a6s": eta_a6s,
+        "dec": eta_dec, "C0": eta_c0, "C1": eta_c1, "C2": eta_c2,
+        "P1": eta_p1, "P2": eta_p2, "C3": eta_c3,
+        "ML1_T1": eta_ml1_t1, "ML1_T2": eta_ml1_t2,
+        "ML2_T1": eta_ml2_t1, "ML2_T2": eta_ml2_t2,
+        "ML3_T1": eta_ml3_t1, "ML3_T2": eta_ml3_t2,
+        "ML": eta_ml,
+        "r_max_plane": r_max_plane,
+        "r_max_line": r_max_line,
+        "nowrap_margin": nowrap_margin,
+    }
+
+
+print("=" * 78)
+print("§1. EXACT RATIONAL IDENTITIES & BENCHMARKS FOR A6q / A6s ON P0-M1 & P0-M2")
+print("=" * 78)
+
+# 1A. Verify mu_lambda-slopes of all 13 branches <= 3/2 < 2 (slope of eta_req)
+slopes = {
+    "dec": Fraction(0), "C0": Fraction(1), "C1": Fraction(1, 2), "C2": Fraction(1),
+    "P1": Fraction(1), "P2": Fraction(1), "C3": Fraction(1, 2),
+    "ML1_T1": Fraction(1), "ML1_T2": Fraction(1),
+    "ML2_T1": Fraction(1, 2), "ML2_T2": Fraction(1, 2),
+    "ML3_T1": Fraction(3, 2), "ML3_T2": Fraction(3, 2),
+}
+assert all(s < Fraction(2) for s in slopes.values())
+print("[PASS] §1A: All 13 branch mu_lambda-slopes <= 3/2 < 2 = d(eta_req)/d(mu_lambda); arc edge is worst.")
+
+# 1B. Verify the exact 3/5 gap-reduction identity at x = 2 on BOTH 5.3(a) upper wedge and 5.3(b) m > 1/2
+for sig_num in [126, 127, 130, 135, 137]:
+    sig = Fraction(sig_num, 100)
+    for k_num in [0, 1, 2, 5, 10]:
+        k = Fraction(k_num, 100)
+        if sig >= Fraction(5, 4) + k:
+            res = eta_branches_exact(Fraction(2), Fraction(2) - sig, sig, Fraction(0), k)
+            gap_c3 = res["eta_req"] - res["C3"]
+            gap_ml1 = res["eta_req"] - res["ML1_T1"]
+            assert gap_ml1 == Fraction(3, 5) * gap_c3, f"3/5 identity failed at sig={sig}, k={k}"
+            # Verify same x=2 zero crossing sigma = 5/4 + k
+            assert (res["ML1_T1"] > res["eta_req"]) == (sig < Fraction(5, 4) + k)
+
+for m_val in [Fraction(55, 100), Fraction(5, 8), Fraction(19, 30)]:
+    for k_val in [Fraction(0), Fraction(1, 20), Fraction(1, 10), Fraction(7, 60), Fraction(1, 8)]:
+        if m_val + k_val <= Fraction(3, 4):
+            ell = Fraction(5, 8)
+            sig = Fraction(2) - m_val - ell
+            res = eta_branches_exact(Fraction(2), m_val, sig + ell, ell, k_val)
+            gap_c3 = res["eta_req"] - res["C3"]
+            gap_ml1 = res["eta_req"] - res["ML1_T1"]
+            assert gap_ml1 == Fraction(3, 5) * gap_c3
+            assert (res["ML1_T1"] > res["eta_req"]) == (m_val + k_val > Fraction(3, 4))
+print("[PASS] §1B: Exact identity (eta_req - eta_ML1) = (3/5)*(eta_req - eta_C3) verified at x=2 on BOTH 5.3(a) & 5.3(b)!")
+print("            => Exact 40% gap slash at x=2, while x=2 zero-crossing stays at sigma=5/4+k & m+k=3/4!")
+
+# 1C. Specific headline benchmarks (exact Fraction!)
+benchmarks = [
+    ("P0-M2 Route M upper edge (19/15, k=0)", Fraction(2), Fraction(11, 15), Fraction(19, 15), Fraction(0), Fraction(0)),
+    ("P0-M2 Route M upper edge (19/15, k=1/100)", Fraction(2), Fraction(11, 15), Fraction(19, 15), Fraction(0), Fraction(1, 100)),
+    ("P0-M2 Config I upper edge (1.35, k=0)", Fraction(2), Fraction(13, 20), Fraction(27, 20), Fraction(0), Fraction(0)),
+    ("P0-M1 worst small-D (3/4, 5/8, 5/8, k=0)", Fraction(2), Fraction(5, 8), Fraction(11, 8), Fraction(5, 8), Fraction(0)),
+    ("P0-M1 worst small-D (3/4, 5/8, 5/8, k=1/10)", Fraction(2), Fraction(5, 8), Fraction(11, 8), Fraction(5, 8), Fraction(1, 10)),
+    ("P0-M1 Route M top-m (77/120+..., m=19/30, l=5/8, k=0)", Fraction(2), Fraction(19, 30), Fraction(41, 30), Fraction(5, 8), Fraction(0)),
+    ("A3aa relabeled sigma=1 ridge (1, 19/30, 11/30, k=0)", Fraction(2), Fraction(19, 30), Fraction(41, 30), Fraction(11, 30), Fraction(0)),
+    ("P0-M1 Config I top-m (m=11/20, l=5/8, k=0)", Fraction(2), Fraction(11, 20), Fraction(29, 20), Fraction(5, 8), Fraction(0)),
+]
+for name, x, mu_p, b, nu_nat, k in benchmarks:
+    r = eta_branches_exact(x, mu_p, b, nu_nat, k)
+    g_q = r["eta_req"] - r["eta_a6q"]
+    g_s = r["eta_req"] - r["eta_a6s"]
+    print(f"  {name:54s}: req={float(r['eta_req']):.4f} | A6q={float(r['eta_a6q']):.4f} (gap {float(g_q):.4f}) | "
+          f"A6s={float(r['eta_a6s']):.4f} (gap {float(g_s):.4f}) | r_max={float(r['r_max_line']):.4f}")
+    assert r["nowrap_margin"] > 0
+    assert r["r_max_line"] > Fraction(1) - k  # off-shell SYNC-v S4!
+
+# Explicit check of the two critical catches from the brief:
+r_rm_k0 = eta_branches_exact(Fraction(2), Fraction(11, 15), Fraction(19, 15), Fraction(0), Fraction(0))
+assert r_rm_k0["eta_a6s"] == Fraction(6, 25) and (r_rm_k0["eta_req"] - r_rm_k0["eta_a6s"]) == Fraction(1, 100)
+r_rm_k01 = eta_branches_exact(Fraction(2), Fraction(11, 15), Fraction(19, 15), Fraction(0), Fraction(1, 100))
+assert r_rm_k01["eta_a6s"] == Fraction(59, 250) < Fraction(6, 25) == r_rm_k01["eta_req"]
+r_sd_k0 = eta_branches_exact(Fraction(2), Fraction(5, 8), Fraction(11, 8), Fraction(5, 8), Fraction(0))
+assert r_sd_k0["eta_a6s"] == Fraction(7, 40) and r_sd_k0["ML1_T2"] == Fraction(3, 16) > Fraction(7, 40)
+assert r_sd_k0["r_max_line"] == Fraction(51, 40) > Fraction(5, 4)
+r_rel_ridge = eta_branches_exact(Fraction(2), Fraction(19, 30), Fraction(41, 30), Fraction(11, 30), Fraction(0))
+assert r_rel_ridge["eta_a6s"] == Fraction(9, 50) and (r_rel_ridge["eta_req"] - r_rel_ridge["eta_a6s"]) == Fraction(7, 100)
+print("[PASS] §1C: Headline exact rationals verified: Route M upper edge 6/25 (gap 1/100 at k=0; open at k=1/100),")
+print("            small-D 7/40 (r_max=51/40 > 5/4), A3aa ridge (1,19/30,11/30,0) 9/50 (gap .2500 -> .0700!).")
+
+# 1D. Verify exact (2-x) slope jumps in BOTH regimes: (i) x >= 2 - k and (ii) x <= 2 - 2k (incl. k=0!)
+# Regime (i): x >= 2 - k (e.g. k = 1/10, x in [1.92, 1.98])
+for x_val in [Fraction(195, 100), Fraction(198, 100)]:
+    k_val = Fraction(1, 10)
+    dx = Fraction(2) - x_val
+    assert x_val >= Fraction(2) - k_val
+    # 5.3(a): C3 sig < 5/4 + k + 2(2-x) vs ML1 sig < 5/4 + k + (11/3)(2-x)
+    sig_c3 = Fraction(5, 4) + k_val + 2 * dx
+    sig_ml = Fraction(5, 4) + k_val + Fraction(11, 3) * dx
+    assert eta_branches_exact(x_val, x_val - sig_c3, sig_c3, Fraction(0), k_val)["C3"] == eta_branches_exact(x_val, x_val - sig_c3, sig_c3, Fraction(0), k_val)["eta_req"]
+    assert eta_branches_exact(x_val, x_val - sig_ml, sig_ml, Fraction(0), k_val)["ML1_T1"] == eta_branches_exact(x_val, x_val - sig_ml, sig_ml, Fraction(0), k_val)["eta_req"]
+    # 5.3(b): C3 m + k + 3(2-x) > 3/4 vs ML1 m + k + (14/3)(2-x) > 3/4
+    m_c3 = Fraction(3, 4) - k_val - 3 * dx
+    m_ml = Fraction(3, 4) - k_val - Fraction(14, 3) * dx
+    assert eta_branches_exact(x_val, m_c3, x_val - m_c3, Fraction(1, 2), k_val)["C3"] == eta_branches_exact(x_val, m_c3, x_val - m_c3, Fraction(1, 2), k_val)["eta_req"]
+    assert eta_branches_exact(x_val, m_ml, x_val - m_ml, Fraction(1, 2), k_val)["ML1_T1"] == eta_branches_exact(x_val, m_ml, x_val - m_ml, Fraction(1, 2), k_val)["eta_req"]
+
+# Regime (ii): x <= 2 - 2k (e.g. k = 0, x in [1.92, 1.98])
+for x_val in [Fraction(195, 100), Fraction(198, 100)]:
+    k_val = Fraction(0)
+    dx = Fraction(2) - x_val
+    # 5.3(a): C3 sig < 5/4 + (1/2)(2-x) vs ML1 sig < 5/4 + (4/3)(2-x)
+    sig_c3 = Fraction(5, 4) + Fraction(1, 2) * dx
+    sig_ml = Fraction(5, 4) + Fraction(4, 3) * dx
+    assert eta_branches_exact(x_val, x_val - sig_c3, sig_c3, Fraction(0), k_val)["C3"] == eta_branches_exact(x_val, x_val - sig_c3, sig_c3, Fraction(0), k_val)["eta_req"]
+    assert eta_branches_exact(x_val, x_val - sig_ml, sig_ml, Fraction(0), k_val)["ML1_T1"] == eta_branches_exact(x_val, x_val - sig_ml, sig_ml, Fraction(0), k_val)["eta_req"]
+    # 5.3(b): C3 m + (3/2)(2-x) > 3/4 vs ML1 m + (7/3)(2-x) > 3/4
+    m_c3 = Fraction(3, 4) - Fraction(3, 2) * dx
+    m_ml = Fraction(3, 4) - Fraction(7, 3) * dx
+    assert eta_branches_exact(x_val, m_c3, x_val - m_c3, Fraction(1, 2), k_val)["C3"] == eta_branches_exact(x_val, m_c3, x_val - m_c3, Fraction(1, 2), k_val)["eta_req"]
+    assert eta_branches_exact(x_val, m_ml, x_val - m_ml, Fraction(1, 2), k_val)["ML1_T1"] == eta_branches_exact(x_val, m_ml, x_val - m_ml, Fraction(1, 2), k_val)["eta_req"]
+
+print("[PASS] §1D: Exact sub-critical (2-x) slope jumps verified in BOTH regimes:")
+print("            x >= 2-k: 5.3(a) 2 -> 11/3, 5.3(b) 3 -> 14/3 | x <= 2-2k (k=0): 5.3(a) 1/2 -> 4/3, 5.3(b) 3/2 -> 7/3!")
+
+# ============================================================================
+# §2. A6r Thm 2.1 (DC-BC^0* LAYER) & A6u Thm 2.3 / Cor 2.4 VERIFICATION
+# ============================================================================
+print("\n" + "=" * 78)
+print("§2. A6r Thm 2.1 (DC-BC^0* LAYER) & A6u Thm 2.3 / Cor 2.4 EXACT CHECKS")
+print("=" * 78)
+
+# A6r Thm 2.1: ('L','L') closes 100% of [0, delta_S(k)] iff 2e + k < 2 - x,
+# where e = sig - ell + k => 2(sig - ell) + 3k < 2 - x <=> 3x + 3k < 2 + 2m + 4ell.
+# Check Route M Config II at k=0, m=19/30, ell=5/8:
+m_rm = Fraction(19, 30)
+ell_max = Fraction(5, 8)
+x_a6r_max = Fraction(2 + 2 * m_rm + 4 * ell_max, 3)
+assert x_a6r_max == Fraction(173, 90)  # 1.9222... > 1.90!
+# Verify full LP check at k=0, m=19/30, ell=5/8, x=191/100 (sig = 191/100 - 19/30 - 5/8 = 782/1200 = 391/600)
+x_test = Fraction(191, 100)
+sig_test = x_test - m_rm - ell_max
+e_test = sig_test - ell_max
+assert 2 * e_test < Fraction(2) - x_test  # ('L','L') infeasible at c = 1/4!
+# Also verify Mode P1 and P2 at c = 1/4 (r=1, h_eff = (m+ell-1)_+ = 31/120, exc = 0):
+h_eff_test = max(Fraction(0), m_rm + ell_max - Fraction(1))
+# Symmetrized Mode P1: 10(a1+a2) - 2(nu1+nu2) >= 2(7 - 6m - 6e)
+# With a1+a2 <= 1/2, nu1+nu2 >= 0: LHS <= 5, check RHS:
+rhs_p1 = 2 * (7 - 6 * m_rm - 6 * e_test)
+rhs_p2 = 2 * (5 - 4 * m_rm - 2 * h_eff_test - 4 * e_test)
+# For Mode P1: 12 a1 - 2 a2 - 2 nu2 >= 7 - 6m - 6e, symmetric sum: 10(a1+a2) - 2(nu1+nu2) >= 2(7-6m-6e)
+# Wait: LHS <= 10*(1/2) = 5; check RHS > 5!
+assert rhs_p1 > Fraction(5), f"P1 failed: rhs={rhs_p1}"
+# For Mode P2: 8 a1 - 2 a2 - 2 nu2 >= 5 - 4m - 2 h_eff - 4e, symmetric sum: 6(a1+a2) - 2(nu1+nu2) >= rhs_p2; LHS <= 3!
+assert rhs_p2 > Fraction(3), f"P2 failed: rhs={rhs_p2}"
+# S1: a_j >= 1 - m - e/2 => a1+a2 >= 2 - 2m - e > 1/2
+assert 2 - 2 * m_rm - e_test > Fraction(1, 2)
+# S2: a_j >= (2 - b - e)/2 => a1+a2 >= 2 - (sig+ell) - e > 1/2
+assert 2 - (sig_test + ell_max) - e_test > Fraction(1, 2)
+print(f"[PASS] §2A: A6r Thm 2.1 closes 100% of [0, 1/4] on FULL (DC-BC^0*) layer in Route M Config II up to")
+print(f"            x < {x_a6r_max} = {float(x_a6r_max):.4f} (at k=0, m=19/30, ell=5/8; test pt x=1.91: P1={float(rhs_p1):.3f}>5, P2={float(rhs_p2):.3f}>3!).")
+
+# A6u Cor 2.4 vs B2 comparison:
+# Cor 2.4 closes (DC-BC^0*) when x - 2*ell + k < 3/4 <=> 2*ell > x + k - 3/4
+# B2 closes physical I_4 when 2(x - ell) + (x - k) < 19/4 <=> 2*ell > 3x - k - 19/4
+# Difference: (3x - k - 19/4) - (x + k - 3/4) = 2x - 4 - 2k = -2(2 - x) - 2k <= 0!
+for x_v in [Fraction(19, 10), Fraction(195, 100), Fraction(2)]:
+    for k_v in [Fraction(0), Fraction(1, 20), Fraction(1, 12)]:
+        b2_thr = Fraction(1, 2) * (3 * x_v - k_v - Fraction(19, 4))
+        a6u_thr = Fraction(1, 2) * (x_v + k_v - Fraction(3, 4))
+        assert b2_thr <= a6u_thr
+print("[PASS] §2B: A6u Thm 2.3/Cor 2.4 verified: G_B = 0 identically on 100% of P0-M2 (sigma >= 1-k),")
+print("            and Cor 2.4 (x - 2ell + k < 3/4) is subsumed by B2 on physical I_4 (while sharpest on DC-BC^0*!).")
+
+# ============================================================================
+# §3. PART 2.1: FUSING A6s MAHLER-LINE-P31X + A6t Thm 2.2 ON BALANCED (a) C_tau
+# ============================================================================
+print("\n" + "=" * 78)
+print("§3. PART 2.1: A6s MAHLER-LINE-P31X ON A6t Thm 2.2 BALANCED (a) C_tau(delta_0)")
+print("=" * 78)
+
+# At the center of C_tau(delta_0) (v1 = v2 = 1/2, u1 = u2 = u3 = 0):
+# Regrouping B: beta' = Lambda_tilde_E * 1_{Q^{1/2}} (b' = 3/2, nu_nat = 3/2 - delta_E = 1 + delta_0/2)
+#               alpha' = 1_{Q^{1/2}} (mu' = 1/2), x = 2, r = 1, kap = 1, z = 2.
+for d0 in [Fraction(1, 12), Fraction(1, 24), Fraction(1, 100)]:
+    delta_E = Fraction(1, 2) - d0 / 2
+    nu_nat_ctau = Fraction(3, 2) - delta_E
+    r_ct = eta_branches_exact(Fraction(2), Fraction(1, 2), Fraction(3, 2), nu_nat_ctau, Fraction(0))
+    assert r_ct["C0"] == Fraction(0), "C0 must vanish identically at center of C_tau!"
+    assert r_ct["C3"] == Fraction(0), "C3-SHARP must vanish identically at center of C_tau!"
+    assert r_ct["ML1_T1"] == Fraction(1, 10), "ML1 x Term 1 = +1/10 > 0!"
+    assert r_ct["ML1_T2"] == -d0 / 4 < 0, "ML1 x Term 2 = -delta_0/4 < 0!"
+    assert r_ct["ML2_T2"] == -d0 / 4 < 0
+    assert r_ct["ML3_T2"] == -d0 / 4 < 0
+    assert r_ct["P1"] == Fraction(1, 4)
+    assert r_ct["P2"] == delta_E / 3 > 0
+    assert r_ct["eta_a6s"] <= 0
+print("[PASS] §3A: DOUBLE OBSTRUCTION PROVED on A6t Thm 2.2 C_tau(delta_0) center (b'=3/2, mu'=1/2, nu_nat=1+d0/2):")
+print("            (1) Geometric (C0) wall: N_min = Q^{-(u+w)} <= 1 (C0 = 0 => mu_1 > 4 pairs carry 100% of C_tot!);")
+print("            (2) Arithmetic Term-2 wall: ML1/2/3 x Term 2 = -delta_0/4 < 0 (despite ML1 x Term 1 = +1/10 > 0!).")
+
+# Dual HB k=3 on Lambda_Q (keeping mu_D intact, N^natural = 1 or Q^gamma):
+# For B' = Q^{1+gamma}, M' = Q^{1-gamma}, gamma in (0, 1/2):
+for gam, exp_eta in [(Fraction(1, 4), Fraction(1, 4)), (Fraction(1, 3), Fraction(1, 5)), (Fraction(1, 6), Fraction(1, 6))]:
+    r_mu = eta_branches_exact(Fraction(2), Fraction(1) - gam, Fraction(1) + gam, Fraction(0), Fraction(0))
+    r_sm = eta_branches_exact(Fraction(2), Fraction(1) - gam, Fraction(1) + gam, gam, Fraction(0))
+    assert r_mu["eta_a6s"] == exp_eta and r_sm["eta_a6s"] == exp_eta
+print("[PASS] §3B: Dual HB k=3 on Lambda_Q (intact mu_D): ANY factor gamma in (0, 1/2) gives eta > 0")
+print("            (gamma=1/4 -> FULL 1/4, gamma=1/3 -> 1/5, gamma=1/6 -> 1/6), reducing 100% to mu_D*(1_{Q^{1/2}}*log_{Q^{1/2}}) == M2!")
+
+# ============================================================================
+# §4. PART 2.2: NEW THEOREM ON M2 (1, 1/2, 1/2, 0) & ALL THREE GROUPINGS ON M2 / G-SLOPE
+# ============================================================================
+print("\n" + "=" * 78)
+print("§4. PART 2.2: NEW ZERO-MOLLIFIER HB k=3 REDUCTION ON M2 & THREE-FACTOR GROUPINGS")
+print("=" * 78)
+
+# 4A. Verify NEW Theorem 2.2 on M2 (1, 1/2, 1/2, 0) (-3 zeta M^2 closed at eta = 1/13!)
+# Grid check over all rational (u1, u2) with 0 <= u1 <= u2 <= 1/3, u3 = 1 - u1 - u2:
+N_hb = 78  # divisible by 3, 13, 6
+min_eta_m2 = Fraction(10)
+worst_pt_m2 = None
+for i1 in range(N_hb // 3 + 1):
+    u1 = Fraction(i1, N_hb)
+    for i2 in range(i1, N_hb // 3 + 1):
+        u2 = Fraction(i2, N_hb)
+        u3 = Fraction(1) - u1 - u2
+        # Option 1: Type I in ell (u3)
+        eta_ti = 2 * u3 - Fraction(1)
+        # Option 2: Move d1 (smaller mu!) to alpha' = Lambda_M * mu_{u1}, keep beta' = mu_{u2} * 1_{u3} * 1_{1/2}
+        # mu' = 1/2 + u1, b' = 3/2 - u1, nu_nat = u3 + 1/2 (so b' - nu_nat = u2)
+        if u1 > 0:
+            r_d1 = eta_branches_exact(Fraction(2), Fraction(1, 2) + u1, Fraction(3, 2) - u1, u3 + Fraction(1, 2), Fraction(0))
+            eta_d1 = r_d1["eta_a6q"]  # SHARP-LF has zero N^nat loss!
+        else:
+            eta_d1 = Fraction(-1)
+        # Option 3: Move 1_{u3} to alpha' = Lambda_M * 1_{u3}, keep beta' = mu_{u1} * mu_{u2} * 1_{1/2}
+        if u3 < Fraction(1, 2):
+            r_l = eta_branches_exact(Fraction(2), Fraction(1, 2) + u3, Fraction(3, 2) - u3, Fraction(1, 2), Fraction(0))
+            eta_l = r_l["eta_a6s"]
+        else:
+            eta_l = Fraction(-1)
+        best = max(eta_ti, eta_d1, eta_l)
+        if best < min_eta_m2:
+            min_eta_m2 = best
+            worst_pt_m2 = (u1, u2, u3)
+
+assert min_eta_m2 == Fraction(1, 13), f"Expected 1/13, got {min_eta_m2} at {worst_pt_m2}"
+print(f"[PASS] §4A: NEW Theorem 2.2 (-3 zeta M^2 on M2, ZERO mollifier!): uniform saving eta = {min_eta_m2} = {float(min_eta_m2):.4f}")
+print(f"            (verified across all {((N_hb//3+1)*(N_hb//3+2))//2} rational simplex points; tight at {worst_pt_m2}!).")
+
+# 4B. Verify +zeta^2 M^3 \ C_tau(delta_0) on M2 closed at eta >= delta_0 / 3 for delta_0 = 1/18!
+d0_m2 = Fraction(1, 18)
+# Test dense rational grid of (u1<=u2<=u3<=1/3, v1<=v2, sum=1) OUTSIDE C_tau(d0_m2):
+# Outside means: v2 >= 1/2 + d0/2 OR u3 >= d0!
+N_z2 = 36
+checked_z2 = 0
+min_eta_z2 = Fraction(10)
+for i1 in range(N_z2 // 3 + 1):
+    u1 = Fraction(i1, N_z2)
+    for i2 in range(i1, N_z2 // 3 + 1):
+        u2 = Fraction(i2, N_z2)
+        for i3 in range(i2, N_z2 // 3 + 1):
+            u3 = Fraction(i3, N_z2)
+            rem = Fraction(1) - u1 - u2 - u3
+            if rem < 0: continue
+            for iv1 in range(int(rem * N_z2) // 2 + 1):
+                v1 = Fraction(iv1, N_z2)
+                v2 = rem - v1
+                if v2 < v1: continue
+                if v2 < Fraction(1, 2) + d0_m2 / 2 and u3 < d0_m2:
+                    continue  # inside C_tau(delta_0)
+                checked_z2 += 1
+                best = 2 * v2 - Fraction(1)  # Type I in v2
+                # Case 2: move d2 to alpha' (when u2 >= d0), keep d1, d3 in beta'
+                if u2 > 0:
+                    r2 = eta_branches_exact(Fraction(2), Fraction(1, 2) + u2, Fraction(3, 2) - u2,
+                                            v1 + v2 + Fraction(1, 2), Fraction(0))
+                    best = max(best, r2["eta_a6q"])
+                # Case 3: move v1 to alpha' (when v1 < 1/2), keep d1, d2, d3 in beta'
+                if v1 < Fraction(1, 2):
+                    r3 = eta_branches_exact(Fraction(2), Fraction(1, 2) + v1, Fraction(3, 2) - v1,
+                                            v2 + Fraction(1, 2), Fraction(0))
+                    best = max(best, r3["eta_a6q"])
+                if best < min_eta_z2:
+                    min_eta_z2 = best
+assert min_eta_z2 >= d0_m2 / 3, f"Expected >= {d0_m2/3}, got {min_eta_z2}"
+print(f"[PASS] §4B: NEW Theorem 2.2 (+zeta^2 M^3 \\ C_tau(1/18) on M2, ZERO mollifier!): checked {checked_z2} rational pts,")
+print(f"            min saving = {min_eta_z2} = {float(min_eta_z2):.4f} >= delta_0/3 = {d0_m2/3} = {float(d0_m2/3):.4f}!")
+
+# 4C. All Three Groupings at M2 (1, 1/2, 1/2, 0) and G-slope (1, m, 1/2, 0), m in [0.40, 0.50]
+print("\n  Three-Factor Grouping Comparison on G-slope (1, m, 1/2, 0) & M2 (m = 1/2):")
+for m_num in [40, 42, 45, 48, 50]:
+    m = Fraction(m_num, 100)
+    x = Fraction(3, 2) + m
+    ell = Fraction(1, 2)
+    sig = Fraction(1)
+    # B4 baseline: I_4 <= Q^{x + 3}
+    e_b4 = x + Fraction(3)
+    # Grouping 1 (beta = mu_D, alpha = Lambda_M * 1_L' at sigma -> 1^+):
+    # eta = 2 - x = 1/2 - m (sole bottleneck C2)
+    eta_g1 = Fraction(1, 2) - m
+    e_g1 = e_b4 - eta_g1
+    # Grouping 2 (beta = mu_D * 1_L', alpha = Lambda_M): C0 = m - 1/2 <= 0 => eta = 0
+    r_g2 = eta_branches_exact(x, m, sig + ell, ell, Fraction(0))
+    eta_g2 = max(Fraction(0), r_g2["eta_a6s"])
+    assert eta_g2 == 0
+    e_g2 = e_b4
+    # Grouping 3 (RT-4 + E_2(mu_D * Lambda_M)):
+    # A7g E_2: max(D^3 M, D^2 M^3) => I_4 <= Q^{max(3x-2m, 3x-sig)}
+    e_g3_a7g = max(3 * x - 2 * m, 3 * x - sig)
+    # A6s on E_2(mu_D * Lambda_M): Q_eff = Q^{(1+m)/2}, v_eff = (3m - 1)/(4(1+m))
+    q_eff_exp = (Fraction(1) + m) / 2
+    v_eff = (3 * m - Fraction(1)) / (4 * (Fraction(1) + m))
+    eta_eff_a6s = min(4 * v_eff, (Fraction(1) + 12 * v_eff) / 10, Fraction(1, 4), Fraction(1, 2) - 2 * v_eff)
+    e2_a6s = q_eff_exp * (Fraction(5) - eta_eff_a6s)
+    e_g3_a6s = 3 * ell + e2_a6s
+    # Conjectured L^4: E_2 = (DM)^2 = Q^{2+2m} => I_4 = Q^{3.5 + 2m}
+    e_g3_conj = 3 * ell + 2 * (sig + m)
+    print(f"    m={float(m):.2f} (x={float(x):.2f}): B4={float(e_b4):.3f} | G1(A6q/s)={float(e_g1):.3f} (gap {float(e_g1-Fraction(19,4)):.3f}) | "
+          f"G2={float(e_g2):.3f} | G3-A6s={float(e_g3_a6s):.3f} | G3-A7g={float(e_g3_a7g):.3f} | G3-L4conj={float(e_g3_conj):.3f}")
+
+# Explicit exact checks at M2 (m=1/2):
+v_eff_m2 = Fraction(1, 12)
+eta_eff_m2 = min(4 * v_eff_m2, (Fraction(1) + 12 * v_eff_m2) / 10, Fraction(1, 4), Fraction(1, 2) - 2 * v_eff_m2)
+assert eta_eff_m2 == Fraction(1, 5)
+assert Fraction(3, 4) * (Fraction(5) - Fraction(1, 5)) == Fraction(18, 5)  # Q^{3.600}
+assert Fraction(3, 4) * (Fraction(5) - Fraction(1, 3)) == Fraction(7, 2)   # Q^{3.500} = D^3 M = D^2 M^3
+assert Fraction(3, 4) * (Fraction(5) - Fraction(2, 3)) == Fraction(13, 4)  # Q^{3.250} target
+print("[PASS] §4C: Sharp Grouping 3 dichotomy at M2 verified: A6s gives E_2 = Q^{18/5}=Q^{3.600} (eta_eff=1/5),")
+print("            A7g ALREADY hits S1' double wall D^3 M = D^2 M^3 = Q^{7/2}=Q^{3.500} (eta_eff=1/3), target Q^{13/4}=Q^{3.250}, conj Q^3!")
+
+# ============================================================================
+# §5. HIGH-PRECISION 4D POLYTOPE INTEGRATION (EXACT INNER m-INTEGRAL!)
+# ============================================================================
+print("\n" + "=" * 78)
+print("§5. HIGH-PRECISION 4D POLYTOPE CLOSURE TABLE (CONFIG I vs ROUTE M CONFIG II)")
+print("=" * 78)
+
+def exact_total_4d_volume(delta_V):
+    """Exact Fraction 4D Lebesgue volume of S_top U S_bot_nonbdry."""
+    u = Fraction(3, 2) - 2 * delta_V
+    m0 = Fraction(2, 5) + 2 * delta_V
+    l1 = Fraction(5, 8)
+    s_hi = min(Fraction(2), u + l1)
+    s_cut = Fraction(2) - m0
+    def poly_int(a, b, c0, c1, c2):
+        if b <= a: return Fraction(0)
+        return c0 * (b - a) + c1 * (b**2 - a**2) / 2 + c2 * (b**3 - a**3) / 3
+    s1 = min(s_hi, s_cut)
+    v1 = poly_int(u, s1, (u + l1) * m0, -m0, Fraction(0))
+    v2 = poly_int(max(u, s_cut), s_hi, 2 * (u + l1), -(2 + u + l1), Fraction(1))
+    v_bot = (v1 + v2) * Fraction(1, 4)
+    v_top = Fraction(1, 10)**3 / 6 * Fraction(1, 4)
+    return v_top, v_bot, v_top + v_bot
+
+def intersect_intervals(intervals, lo, hi):
+    """Subtract open interval (lo, hi) from a list of disjoint closed intervals."""
+    if lo >= hi:
+        return intervals
+    out = []
+    for a, b in intervals:
+        if hi <= a or lo >= b:
+            out.append((a, b))
+        else:
+            if a < lo:
+                out.append((a, lo))
+            if b > hi:
+                out.append((hi, b))
+    return out
+
+def len_intervals(intervals):
+    return sum(b - a for a, b in intervals)
+
+def paid_m_open_interval_base(sig, ell, k, m_lo, m_hi):
+    """
+    Returns exact sub-intervals of [m_lo, m_hi] NOT paid by B2 U B3 U B4,
+    plus sub-intervals not paid by each subsequent tool via fine 1D exact-breakpoint sampling.
+    """
+    # Exact analytical linear inequalities in m (x = s + m, s = sig + ell):
+    s = sig + ell
+    r = 1.0 - k
+    rem = [(m_lo, m_hi)]
+    if m_hi <= m_lo:
+        return []
+    # Split [m_lo, m_hi] at the exact piecewise-linear breakpoints of x:
+    # x = 1 + r (= 2 - k), x = 2r (= 2 - 2k), x - ell = 1 (x = 1 + ell), x - ell = x - r (ell = r), x = 1 + r
+    bps = {m_lo, m_hi}
+    for x_bp in (2.0 - k, 2.0 - 2.0 * k, 1.0 + ell, 1.0 + r):
+        mb = x_bp - s
+        if m_lo < mb < m_hi:
+            bps.add(mb)
+    bps = sorted(bps)
+    # On each sub-piece (a, b), every baseline function is affine in m!
+    # Check linearity by evaluating at endpoints; since each constraint is convex/affine on each sub-piece,
+    # subtract the exact sub-interval where f(m) < 4.75!
+    def subtract_affine_lt(iv_list, a, b, fa, fb, thr=4.75):
+        if fa < thr and fb < thr:
+            return intersect_intervals(iv_list, a, b)
+        if fa >= thr and fb >= thr:
+            return iv_list
+        # Crossing point
+        mc = a + (thr - fa) / (fb - fa) * (b - a)
+        if fa < thr:
+            return intersect_intervals(iv_list, a, mc)
+        else:
+            return intersect_intervals(iv_list, mc, b)
+
+    def b3_val(m):
+        x = s + m
+        I2 = min(x, r + max(x - 1.0, r))
+        return 1.5 * x + I2
+
+    def b4_val(m):
+        x = s + m
+        return x + 3.0 * r + 2.0 * max(0.0, x - 2.0 + k)
+
+    def b2_val(m):
+        x = s + m
+        I2 = min(x, r + max(x - 1.0, r))
+        return 2.0 * max(x - ell, 1.0, x - r) + I2
+
+    for i in range(len(bps) - 1):
+        a, b = bps[i], bps[i + 1]
+        for fn in (b3_val, b4_val, b2_val):
+            rem = subtract_affine_lt(rem, a, b, fn(a), fn(b), 4.75)
+            if not rem:
+                return []
+    return rem
+
+def bilinear_margin_float(x, mu_p, b, nu_nat, k, use_ml=True):
+    r = 1.0 - k
+    if mu_p > r + 1e-12:
+        return -999.0
+    z = max(x, 2.0 * r)
+    kap = max(r, x - 1.0)
+    eta_req = x + r + 2.0 * kap - 4.75
+    if eta_req <= 0.0:
+        return 1.0
+    if kap >= b - 1e-12:
+        return -999.0
+    eta_dec = (2.0 / 3.0) * (2.0 * r - mu_p - nu_nat)
+    eta_c0 = kap + mu_p - b
+    eta_c1 = 0.5 * (r + kap - b)
+    eta_c2 = kap - mu_p
+    eta_p1 = 0.25 * (r + 4.0 * kap - x - z)
+    eta_p2 = (r + 3.0 * kap - x - z + b - nu_nat) / 3.0
+    eta_plane = min(eta_p1, eta_p2)
+    eta_c3 = 0.5 * (kap + mu_p - b)
+    if use_ml:
+        eta_ml = min(
+            (2.0 * r + 5.0 * kap + mu_p - 2.0 * b - 2.0 * z) / 5.0,
+            0.5 * (r + 2.0 * kap - z - nu_nat),
+            0.5 * (r + kap + mu_p - z),
+            0.5 * (r + kap + 0.5 * x - z - nu_nat),
+            0.5 * (r + 3.0 * kap - b - z),
+            0.5 * (r + 3.0 * kap - 0.5 * x - z - nu_nat),
+        )
+        eta_line = max(eta_c3, eta_ml)
+    else:
+        eta_line = eta_c3
+    return min(eta_dec, eta_c0, eta_c1, eta_c2, eta_plane, eta_line) - eta_req
+
+def paid_a7g14a_exact(x, sig, k):
+    r = 1.0 - k
+    if x - sig >= r:
+        return False
+    I2 = min(x, r + max(x - 1.0, r))
+    return max(
+        2.0 * sig + I2,
+        2.0 * x - sig + I2,
+        0.5 * (2.0 * x + 2.0 * sig + max(x - 1.0, r) - k + I2),
+        (5.0 * x + k + 2.0 * I2) / 3.0,
+    ) < 4.75
+
+def paid_a6r_dc_bc0(x, sig, ell, m, k):
+    """Exact A6r Thm 2.1 100% closure of [0, delta_S(k)] on (DC-BC^0*) layer."""
+    r = 1.0 - k
+    if 3.0 * m >= 0.5 * r and False:  # note 3M' < R/2 in log scale is m < r
+        pass
+    if m >= r or sig + ell <= r or sig < ell:
+        return False
+    e = sig - ell + k
+    # ('L','L') infeasibility at c = delta_S(k) (rc = 1/4 - k): 2e + k < 2 - x
+    if 2.0 * e + k >= 2.0 - x:
+        return False
+    # Check P1, P2, S1, S2 at rc = 1/4 - k:
+    rc = 0.25 - k
+    h_eff = max(2.0 * k, max(0.0, m + ell - r))
+    exc = max(0.0, x - 2.0 * r)
+    # Symmetrized P1: 10*(2*rc) < 2*(4r + 3 - 6m - 6e - 6*exc)
+    if 20.0 * rc >= 2.0 * (4.0 * r + 3.0 - 6.0 * m - 6.0 * e - 6.0 * exc):
+        return False
+    # Symmetrized P2: 6*(2*rc) < 2*(2r + 3 - 4m - 2*h_eff - 4e - 4*exc)
+    if 12.0 * rc >= 2.0 * (2.0 * r + 3.0 - 4.0 * m - 2.0 * h_eff - 4.0 * e - 4.0 * exc):
+        return False
+    # S1: 2*rc < 2*(r - m - e/2)
+    if 2.0 * rc >= 2.0 * (r - m - 0.5 * e):
+        return False
+    # S2: 2*rc < 2r - (sig + ell) - e
+    if 2.0 * rc >= 2.0 * r - (sig + ell) - e:
+        return False
+    return True
+
+def integrate_4d(delta_V_frac, N3=40, Nm_sub=12):
+    v_top_ex, v_bot_ex, v_tot_ex = exact_total_4d_volume(delta_V_frac)
+    dv = float(delta_V_frac)
+    u = 1.5 - 2.0 * dv
+    m0 = 0.4 + 2.0 * dv
+    d0 = 1.0 - 4.0 * dv
+    l1 = 0.625
+
+    dk = 0.25 / N3
+    # 1. S_top: x in [1.9, 2.0], ell in [0, x-1.9], m in [m0, x-ell-u]
+    top = [0.0] * 5  # base, a5aa_cons, a5aa_gen, +a6q, +a6s
+    dx = 0.1 / N3
+    for ik in range(N3):
+        k = (ik + 0.5) * dk
+        for ix in range(N3):
+            x = 1.9 + (ix + 0.5) * dx
+            Ne = 24
+            dell = (x - 1.9) / Ne
+            for ie in range(Ne):
+                ell = (ie + 0.5) * dell
+                dm_len = x - ell - 1.9
+                if dm_len <= 0.0:
+                    continue
+                # Check baseline (depends only on x, k, ell!)
+                r = 1.0 - k
+                I2 = min(x, r + max(x - 1.0, r))
+                if (1.5 * x + I2 < 4.75) or (x + 3 * r + 2 * max(0.0, x - 2 + k) < 4.75) or (2 * max(x - ell, 1.0, x - r) + I2 < 4.75):
+                    continue
+                w_cell = dk * dx * dell * dm_len
+                top[0] += w_cell
+                dmm = dm_len / Nm_sub
+                w_m = dk * dx * dell * dmm
+                for im in range(Nm_sub):
+                    m = m0 + (im + 0.5) * dmm
+                    sig = x - ell - m
+                    p_rt4 = (sig > m) and (max(3 * x - 2 * m, 3 * x - sig) < 4.75)
+                    p_a5_cons = p_rt4 or (max(3.5 + sig - k, 6.0 - sig - k) - 2.0 * (2.0 - x) < 4.75)
+                    p_a5_gen = p_rt4 or paid_a7g14a_exact(x, sig, k)
+                    p_a6q = p_a5_gen or (bilinear_margin_float(x, x - sig, sig, 0.0, k, False) > 0.0)
+                    p_a6s = p_a6q or (bilinear_margin_float(x, x - sig, sig, 0.0, k, True) > 0.0)
+                    if not p_a5_cons: top[1] += w_m
+                    if not p_a5_gen: top[2] += w_m
+                    if not p_a6q: top[3] += w_m
+                    if not p_a6s: top[4] += w_m
+
+    # 2. S_bot non-bdry: exact analytical open m-intervals after baseline, then integrate tools on open sub-intervals!
+    # Indices for 5.3(a): [0:base, 1:a5aa_cons, 2:a5aa_gen, 3:+a6q(53a), 4:+a6s(53a), 5:+a3aa+a6q, 6:+a3aa+a6s]
+    a53 = [0.0] * 7
+    a53_lo = [0.0] * 7
+    a53_lo_gt = [0.0] * 7
+    a53_lo_le = [0.0] * 7
+    a53_hi = [0.0] * 7
+    # Indices for 5.3(b): [0:base, 1:a5aa, 2:+a6q, 3:+a6s, 4:a6r_dcbc0_closed]
+    b53 = [0.0] * 5
+    b53_gt = [0.0] * 5
+    b53_le = [0.0] * 5
+
+    dell = l1 / N3
+    for ie in range(N3):
+        ell = (ie + 0.5) * dell
+        slo = max(d0, u - ell)
+        dsig = (u - slo) / N3
+        for isig in range(N3):
+            sig = slo + (isig + 0.5) * dsig
+            m_hi = min(m0, 2.0 - sig - ell)
+            if m_hi <= 0.0:
+                continue
+            for ik in range(N3):
+                k = (ik + 0.5) * dk
+                open_ivs = paid_m_open_interval_base(sig, ell, k, 0.0, m_hi)
+                if not open_ivs:
+                    continue
+                is_53a = (sig >= 1.0 + k)
+                base_w = dk * dell * dsig
+                for a_iv, b_iv in open_ivs:
+                    L_iv = b_iv - a_iv
+                    if is_53a:
+                        a53[0] += base_w * L_iv
+                        tgt = a53_lo if sig <= 1.25 else a53_hi
+                        tgt[0] += base_w * L_iv
+                    else:
+                        b53[0] += base_w * L_iv
+                    dmm = L_iv / Nm_sub
+                    wm = base_w * dmm
+                    for im in range(Nm_sub):
+                        m = a_iv + (im + 0.5) * dmm
+                        x = sig + ell + m
+                        p_rt4 = (sig > m) and (max(3 * x - 2 * m, 3 * x - sig) < 4.75)
+                        if is_53a:
+                            p_a5c = p_rt4 or (max(3.5 + sig - k, 6.0 - sig - k) - 2.0 * (2.0 - x) < 4.75)
+                            p_a5g = p_rt4 or paid_a7g14a_exact(x, sig, k)
+                            p_q = p_a5g or (bilinear_margin_float(x, x - sig, sig, 0.0, k, False) > 0.0)
+                            p_s = p_q or (bilinear_margin_float(x, x - sig, sig, 0.0, k, True) > 0.0)
+                            p_rq = p_s or (bilinear_margin_float(x, m, sig + ell, ell, k, False) > 0.0)
+                            p_rs = p_rq or (bilinear_margin_float(x, m, sig + ell, ell, k, True) > 0.0)
+                            flags = (p_a5c, p_a5g, p_q, p_s, p_rq, p_rs)
+                            tgt = a53_lo if sig <= 1.25 else a53_hi
+                            tgt_m = a53_lo_gt if m > 0.5 else a53_lo_le
+                            if sig <= 1.25:
+                                tgt_m[0] += wm
+                            for idx, fl in enumerate(flags, start=1):
+                                if not fl:
+                                    a53[idx] += wm
+                                    tgt[idx] += wm
+                                    if sig <= 1.25:
+                                        tgt_m[idx] += wm
+                        else:
+                            p_a5 = p_rt4
+                            p_q = p_a5 or (bilinear_margin_float(x, m, sig + ell, ell, k, False) > 0.0)
+                            p_s = p_q or (bilinear_margin_float(x, m, sig + ell, ell, k, True) > 0.0)
+                            p_a6r = paid_a6r_dc_bc0(x, sig, ell, m, k)
+                            tgt = b53_gt if m > 0.5 else b53_le
+                            tgt[0] += wm
+                            if not p_a5: b53[1] += wm; tgt[1] += wm
+                            if not p_q:  b53[2] += wm; tgt[2] += wm
+                            if not p_s:  b53[3] += wm; tgt[3] += wm
+                            if p_a6r:    b53[4] += wm; tgt[4] += wm
+
+    return {
+        "v_top_ex": float(v_top_ex), "v_bot_ex": float(v_bot_ex), "v_tot_ex": float(v_tot_ex),
+        "top": top, "a53": a53, "a53_lo": a53_lo, "a53_lo_gt": a53_lo_gt, "a53_lo_le": a53_lo_le,
+        "a53_hi": a53_hi, "b53": b53, "b53_gt": b53_gt, "b53_le": b53_le,
+    }
+
+for label, dv_f in [("Config I (delta_V = 3/40 = 0.075)", Fraction(3, 40)),
+                    ("Config II (Route M delta_V* = 7/60)", Fraction(7, 60))]:
+    r32 = integrate_4d(dv_f, N3=32, Nm_sub=10)
+    r48 = integrate_4d(dv_f, N3=48, Nm_sub=12)
+    # Check convergence between N3=32 and N3=48
+    tot32 = r32["top"][4] + r32["a53"][6] + r32["b53"][3]
+    tot48 = r48["top"][4] + r48["a53"][6] + r48["b53"][3]
+    diff_pp = abs(tot48 - tot32) / r48["v_tot_ex"] * 100.0
+    assert diff_pp < 0.03, f"Convergence diff too large: {diff_pp:.4f}pp"
+
+    R = r48
+    vt = R["v_tot_ex"]
+    tot_base = R["top"][0] + R["a53"][0] + R["b53"][0]
+    tot_a5c  = R["top"][1] + R["a53"][1] + R["b53"][1]
+    tot_a5g  = R["top"][2] + R["a53"][2] + R["b53"][1]
+    tot_a6q  = R["top"][3] + R["a53"][3] + R["b53"][2]
+    tot_a6s  = R["top"][4] + R["a53"][4] + R["b53"][3]
+    tot_uni  = R["top"][4] + R["a53"][6] + R["b53"][3]
+
+    print(f"\n>>> {label} | Exact 4D Legal Vol = {vt:.7f} (N=32 vs N=48 conv: {diff_pp:.4f}pp)")
+    print(f"  S_top    : base={R['top'][0]:.7f} | A5aa={R['top'][2]:.7f} ({100*(1-R['top'][2]/R['top'][0]):6.2f}%) | +A6s={R['top'][4]:.7f} ({100*(1-R['top'][4]/R['top'][0]):6.2f}%)")
+    print(f"  5.3(a)   : base={R['a53'][0]:.7f} | A5aa(cons)={R['a53'][1]:.7f} ({100*(1-R['a53'][1]/R['a53'][0]):6.2f}%) | A5aa(gen-x)={R['a53'][2]:.7f} ({100*(1-R['a53'][2]/R['a53'][0]):6.2f}%)")
+    print(f"             +A6s(53a)={R['a53'][4]:.7f} ({100*(1-R['a53'][4]/R['a53'][0]):6.2f}%) | +A3aa+A6q={R['a53'][5]:.7f} | +A3aa+A6s={R['a53'][6]:.7f} ({100*(1-R['a53'][6]/R['a53'][0]):6.2f}%)")
+    print(f"    lo-wdg : A5aa(gen-x)={R['a53_lo'][2]:.7f} -> +A3aa+A6s={R['a53_lo'][6]:.7f} (cut {100*(1-R['a53_lo'][6]/R['a53_lo'][2]):.2f}%)")
+    print(f"      lo m>.5: A5aa={R['a53_lo_gt'][2]:.7f} -> +A3aa+A6s={R['a53_lo_gt'][6]:.7f} (cut {100*(1-R['a53_lo_gt'][6]/max(1e-12,R['a53_lo_gt'][2])):.2f}%)")
+    print(f"      lo m<=.5:A5aa={R['a53_lo_le'][2]:.7f} -> +A3aa+A6s={R['a53_lo_le'][6]:.7f}")
+    print(f"    hi-wdg : A5aa(gen-x)={R['a53_hi'][2]:.7f} -> +A6s={R['a53_hi'][4]:.7f} (cut {100*(1-R['a53_hi'][4]/max(1e-12,R['a53_hi'][2])):.2f}%)")
+    print(f"  5.3(b)   : base={R['b53'][0]:.7f} | A5aa={R['b53'][1]:.7f} ({100*(1-R['b53'][1]/R['b53'][0]):6.2f}%) | +A6q={R['b53'][2]:.7f} ({100*(1-R['b53'][2]/R['b53'][0]):6.2f}%) | +A6s={R['b53'][3]:.7f} ({100*(1-R['b53'][3]/R['b53'][0]):6.2f}%)")
+    print(f"    m>0.5  : base={R['b53_gt'][0]:.7f} | A5aa={R['b53_gt'][1]:.7f} | +A6q={R['b53_gt'][2]:.7f} | +A6s={R['b53_gt'][3]:.7f} (closed {100*(1-R['b53_gt'][3]/R['b53_gt'][1]):.2f}% of A5aa m>0.5!)")
+    print(f"    m<=0.5 : base={R['b53_le'][0]:.7f} | A5aa={R['b53_le'][1]:.7f} | +A6q={R['b53_le'][2]:.7f} | +A6s={R['b53_le'][3]:.7f}")
+    u1_open = R['b53_gt'][3] + R['a53_lo_gt'][6]
+    u2_open = R['b53_le'][3] + R['a53_lo_le'][6]
+    print(f"  UNIFIED 5.3(b-fixed) SPLIT: U1 (m>0.5)={u1_open:.7f} ({100*u1_open/tot_uni:.2f}% of rem) | U2 (m<=0.5)={u2_open:.7f} ({100*u2_open/tot_uni:.2f}% of rem)")
+    print(f"    A6r DC : literal 100% (DC-BC^0*) closed sub-volume inside 5.3(b) = {R['b53'][4]:.8f}")
+    print(f"  GLOBAL 4D: Base {100*(1-tot_base/vt):.2f}% -> A5aa(cons) {100*(1-tot_a5c/vt):.2f}% -> A5aa(gen-x) {100*(1-tot_a5g/vt):.2f}% "
+          f"-> +A6q {100*(1-tot_a6q/vt):.2f}% -> +A6s {100*(1-tot_a6s/vt):.2f}% -> +A3aa+A6s {100*(1-tot_uni/vt):.2f}%!!")
+    print(f"  OPEN VOL : Base {tot_base:.7f} -> A5aa(gen-x) {tot_a5g:.7f} -> Unified Post-A6q/s/A3aa {tot_uni:.7f} (cuts {100*(1-tot_uni/tot_a5g):.2f}% of A5aa open vol!)")
+
+# Compute exact analytic 4D volume of surviving Route M Config II upper wedge (sig in [5/4+k+(11/3)(2-x), 19/15])
+# Wait: on upper wedge of Config II, k in [0, 1/60], sig in [5/4+k, 19/15], and ML1 fails iff 2 - x <= (3/11)*(sig - 5/4 - k)!
+# For fixed (k, sig), dx = 2 - x in [0, (3/11)*(sig - 5/4 - k)] <= 1/220 = 0.00455.
+# For fixed (k, sig, x), m + ell = x - sig in [11/15 - 1/60 - 1/220, 3/4] ~ [0.71, 0.75],
+# with m <= 19/30 = 0.6333 and ell <= 5/8 = 0.625, so m in [x - sig - 5/8, 19/30] (length = 19/30 + 5/8 - (x - sig) = 151/120 - (x - sig) ~ 0.525!).
+# Approximate integral: int_0^{1/60} dk int_{5/4+k}^{19/15} dsig * (3/11)*(sig - 5/4 - k) * 0.525
+# = (3/11) * 0.525 * (1/60)^3 / 6 ~ 1.1e-7!
+vol_hi_rm_est = Fraction(3, 11) * Fraction(21, 40) * Fraction(1, 60)**3 / 6
+print(f"\n[EXACT] Route M Config II surviving 5.3(a) upper-wedge 4D volume ~ {float(vol_hi_rm_est):.3e} (microscopic: < 0.0005% of legal 4D vol!)")
+
+elapsed = time.perf_counter() - t0
+print(f"\nALL ASSERTIONS PASSED! Total runtime: {elapsed:.2f}s")

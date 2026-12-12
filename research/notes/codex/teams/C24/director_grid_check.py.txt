@@ -1,0 +1,180 @@
+"""Finite algebra checks on the C16 balanced physical example; no GRH input."""
+
+import cmath
+import math
+from fractions import Fraction
+
+
+def mu(n):
+    result = 1
+    p = 2
+    while p * p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            result = -result
+        p += 1
+    return -result if n > 1 else result
+
+
+def divisors(n):
+    return [d for d in range(1, n + 1) if n % d == 0]
+
+
+def phase(t):
+    return cmath.exp(2j * math.pi * t)
+
+
+def raw_fold(q, beta):
+    # C16's actual first db-cell at its explicitly fixed cutoff.
+    Q, D, M, L = 1024, 512, 4, 8
+    assert 2 * D - 1 <= Q ** (27 / 20) / 4 <= D * L
+    assert 8 * D * M * L <= Q**2 / 2
+    mangoldt = {4: math.log(2), 5: math.log(5), 7: math.log(7)}
+    result = [0j] * q
+    for d in range(D, 2 * D):
+        sign = mu(d)
+        if not sign:
+            continue
+        for m, lm in mangoldt.items():
+            for b in range(L, min(2 * L, (2 * D * L - 1) // d + 1)):
+                assert D * L <= d * b < 2 * D * L
+                n = d * m * b
+                result[n % q] += sign * lm * phase(n * beta)
+    return result
+
+
+def high_projector_row(q, a, units):
+    # Signed measure of the genuine sum of all conductor fibers above Z at a.
+    z = 1024 ** (23 / 64)
+    weights = dict.fromkeys(units, 0.0)
+    for f in divisors(q):
+        if f <= z:
+            continue
+        for s in divisors(f):
+            c = mu(f // s)
+            if c:
+                fiber = [u for u in units if (u - a) % s == 0]
+                for u in fiber:
+                    weights[u] += c / len(fiber)
+    assert abs(sum(weights.values())) < 1e-12
+    return [(u, w) for u, w in weights.items() if abs(w) > 1e-14]
+
+
+def mixture_check():
+    powers = ((2, 3), (3, 2), (5, 1))
+    universe = math.prod(p ** e for p, e in powers)
+    laws = []
+    for p, e in powers:
+        pe = p**e
+        local = dict.fromkeys((x for x in range(pe) if x % p), Fraction())
+        for j in range(e + 1):
+            mass = Fraction(1, (j + 1) * (j + 2)) if j < e else Fraction(1, e + 1)
+            fiber = [x for x in local if (x - 1) % p**j == 0]
+            for x in fiber:
+                local[x] += mass / len(fiber)
+        assert sum(local.values()) == 1
+        laws.append(local)
+    global_law = {
+        x: math.prod(law[x % p**e] for (p, e), law in zip(powers, laws))
+        for x in range(universe) if math.gcd(x, universe) == 1
+    }
+    assert sum(global_law.values()) == 1
+    checks = 0
+    for modulus in divisors(universe):
+        units = [x for x in range(modulus) if math.gcd(x, modulus) == 1]
+        measures = dict.fromkeys(units, Fraction())
+        for x, mass in global_law.items():
+            measures[x % modulus] += mass
+        for d in divisors(modulus):
+            fiber = [x for x in units if (x - 1) % d == 0]
+            lower = Fraction(1, len(divisors(modulus)) ** 2 * len(fiber))
+            for x in fiber:
+                assert measures[x] >= lower
+                checks += 1
+    return checks
+
+
+def source_grid_check():
+    # Check two moving interval tests through the repeated-factor residue map.
+    coordinates = tuple(range(4, 17))
+    tests = 0
+    for partner in (35, 48, 54, 60, 63, 70, 72):
+        selector = next(a for a in range(5, partner) if math.gcd(a, partner) == 1)
+        intervals = {
+            m: {(m * m + 3 * m + 4 + v) % partner for v in range(-3, 4)}
+            for m in coordinates
+        }
+        for multiple in (1, 2, 6, 14):
+            gamma = math.gcd(multiple, partner)
+            period = partner // gamma
+            direct = sum(sum((multiple * q * selector * m) % partner in intervals[m]
+                             for m in coordinates) ** 2 for q in range(period))
+            paired = 0
+            for m in coordinates:
+                for n in coordinates:
+                    d = math.gcd(m, n)
+                    g = math.gcd(d, period)
+                    s = period // g
+                    x, y = m // d, n // d
+                    p = [z for z in range(s) if gamma * g * z in intervals[m]]
+                    r = [z for z in range(s) if gamma * g * z in intervals[n]]
+                    paired += g * sum((y * a - x * b) % s == 0 for a in p for b in r)
+            assert direct == paired
+            tests += 1
+    return tests
+
+
+def main():
+    q, a, h = 804, 25, 1031
+    units = [u for u in range(q) if math.gcd(u, q) == 1]
+    assert a in units and len(units) == 264
+    assert all(h % p for p in range(2, math.isqrt(h) + 1))
+    beta = 1 / (q * 1024)
+    rx = raw_fold(q, beta)
+    roots = [phase(j / q) for j in range(q)]
+    grid = [sum(x * roots[(n * b) % q] for n, x in enumerate(rx))
+            for b in range(q)]
+    weights = high_projector_row(q, a, units)
+
+    values = [abs(sum(w * grid[(b + u) % q] for u, w in weights)) ** 4
+              for b in range(q)]
+    bins = [sum(x * roots[(-b * r) % q] for b, x in enumerate(values)) / q
+            for r in range(q)]
+
+    # Independent route: project each original linear wave, then fold twice.
+    ux = [x * sum(w * roots[(u * n) % q] for u, w in weights)
+          for n, x in enumerate(rx)]
+    two = [sum(x * ux[(n - r) % q].conjugate() for n, x in enumerate(ux))
+           for r in range(q)]
+    arith_bins = [sum(x * two[(n - r) % q].conjugate() for n, x in enumerate(two))
+                  for r in range(q)]
+    scale = max(1.0, abs(bins[0]))
+    fold_error = max(abs(x - y) for x, y in zip(bins, arith_bins)) / scale
+    assert fold_error < 1e-11
+
+    # Finite Fejer bump: exact mean 1/m and known Fourier weights on |j|<m.
+    m = 9
+    sector_error = 0.0
+    for alpha in (0.0, 1 / 13, 4 / 9, 0.5):
+        lhs = sum(bins[r] * abs(sum(phase(k * (h * r / q - alpha))
+                                   for k in range(m)) / m) ** 2 for r in range(q))
+        rhs = sum((m - abs(j)) / m**2 * phase(-j * alpha) * values[(j * h) % q]
+                  for j in range(1 - m, m))
+        norm = max(1.0, abs(rhs), scale)
+        sector_error = max(sector_error, abs(lhs - rhs) / norm)
+        remainder = sum((m - abs(j)) / m**2 * values[(j * h) % q]
+                        for j in range(1 - m, m) if j)
+        assert abs(lhs - values[0] / m) <= remainder + 1e-10 * norm
+    assert sector_error < 1e-11
+
+    print(f"q={q}, phi={len(units)}, a={a}, beta=+Delta, high conductor only")
+    print(f"all {q} folded bins: relative error {fold_error:.3g}; zero bin {bins[0].real:.9g}")
+    print(f"four sector centers at h={h}: max relative error {sector_error:.3g}")
+    print(f"selector lift law: {mixture_check()} exact CRT marginal dominations")
+    print(f"source-grid count: {source_grid_check()} exact paired interval incidences")
+
+
+if __name__ == "__main__":
+    main()

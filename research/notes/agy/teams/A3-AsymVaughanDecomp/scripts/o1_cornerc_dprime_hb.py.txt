@@ -1,0 +1,209 @@
+"""
+Exact rational (Fraction) verification for R6-W1-A3ba:
+  1. Independent audit of O1-MID (s0 in [1/4, 3/4], Corner C, C_full, C1, Lemma P)
+  2. Independent audit of O1-PD (A.3 window theorem, 6 factorizations, Certificate B)
+  3. Independent audit of O1-CZ (Lemma Q, repaired Lemma S', repaired Lemma F) & BI-CZ incidence ratio
+  4. Centering explosion of d-prime: E_2(Lambda_Q * 1_L) & E_2((Lambda_Q - 1_Q) * 1_L)
+  5. Type I closure theorem (Corner C, endpoint, full circle) & Asymmetric Vaughan on I_4^0(F_P)
+  6. Type II Window-Collapse theorem & Selberg-sieve majorant duality barriers
+"""
+from fractions import Fraction as F
+
+TARGET_E2 = F(13, 4)
+TARGET_I4 = F(19, 4)
+
+
+def section(title: str) -> None:
+    print("\n" + "=" * 78)
+    print(title)
+    print("=" * 78)
+
+
+def test_o1_mid() -> None:
+    section("1. O1-MID Audit: sup x L^2 Budget, Corner C, C_full, C1, Lemma P")
+    # E_2^0 << Q^{2 + s0 + k0} + Q^{5/2 + s0}, with k0 in [s0, 3/4]
+    pts = [
+        ("s0=1/4, k0=3/4 (paid, margin 1/4)", F(1, 4), F(3, 4)),
+        ("s0=3/8, k0=3/4 (paid, margin 1/8)", F(3, 8), F(3, 4)),
+        ("s0=1/2, k0=1/2 (paid, margin 1/4)", F(1, 2), F(1, 2)),
+        ("s0=1/2, k0=3/4 (ENDPOINT of C, margin 0)", F(1, 2), F(3, 4)),
+        ("s0=9/16, k0=5/8 (paid: k0 < 5/4 - s0 = 11/16)", F(9, 16), F(5, 8)),
+        ("s0=5/8, k0=5/8 (C boundary, margin 0)", F(5, 8), F(5, 8)),
+        ("s0=5/8, k0=3/4 (C peak, 27/8, gap 1/8)", F(5, 8), F(3, 4)),
+        ("s0=3/4, k0=3/4 (top shell in C_full, 7/2, gap 1/4)", F(3, 4), F(3, 4)),
+    ]
+    for label, s0, k0 in pts:
+        assert s0 <= k0 <= F(3, 4)
+        e_main = F(2) + s0 + k0
+        e_sec = F(5, 2) + s0
+        e_tot = max(e_main, e_sec)
+        margin = TARGET_E2 - e_tot
+        print(f"  {label:50s} | exp={str(e_tot):5s} | margin={margin}")
+    # Verify C1: E_2^0(c_beta) = Q^{2+s0+k0}, L^2 = Q^{s0+k0}, GRH violation at r=Q^{1/2}
+    r_exp = F(1, 2)
+    c1_twist = F(1) - r_exp / 2  # Q / sqrt(r) = Q^{3/4}
+    grh_hs1 = F(1, 2)
+    assert c1_twist == F(3, 4) and c1_twist - grh_hs1 == F(1, 4)
+    print(f"  C1 GRH HS-1 violation at r=Q^{r_exp}: twist=Q^{c1_twist} vs GRH=Q^{grh_hs1} (excess Q^{c1_twist - grh_hs1})")
+    # Lemma P: max(3/2 + 3*pi, 1 + 4*pi) < 13/4
+    pi_crit_1 = (TARGET_E2 - F(3, 2)) / 3
+    pi_crit_2 = (TARGET_E2 - F(1)) / 4
+    assert pi_crit_1 == F(7, 12) and pi_crit_2 == F(9, 16) and min(pi_crit_1, pi_crit_2) == F(9, 16)
+    print(f"  Lemma P critical support exponent: min({pi_crit_1}, {pi_crit_2}) = {min(pi_crit_1, pi_crit_2)}")
+
+
+def test_o1_pd() -> None:
+    section("2. O1-PD Audit: A.3 Window Theorem & All 6 Factorizations of F_P")
+    # X = Q^2, U = Q^u, M_A = Q^{2-u}, theta_0 = max(u, 2 - u/2), I_4^0 = 2*theta_0 + 2
+    u_low = F(5, 4)   # 2 - u/2 < 11/8 => u > 5/4
+    u_high = F(11, 8) # u < 11/8
+    u_opt = F(4, 3)   # u = 2 - u/2 => u = 4/3
+    assert 2 - u_low / 2 == F(11, 8)
+    assert max(u_opt, 2 - u_opt / 2) == F(4, 3)
+    i4_opt = 2 * F(4, 3) + 2
+    assert i4_opt == F(14, 3) and TARGET_I4 - i4_opt == F(1, 12)
+    print(f"  A.3 window: u in ({u_low}, {u_high}), M_A in ({2-u_high}, {2-u_low}); opt u={u_opt} => I4={i4_opt} (margin +{TARGET_I4-i4_opt})")
+
+    assigns = [
+        ("(a)   p~Q", F(1), F(1)),
+        ("(b)   Lambda_M~Q^{1/2}", F(3, 2), F(1, 2)),
+        ("(c)   p*m~Q^{3/2}", F(1, 2), F(3, 2)),
+        ("(c')  p*l~Q^{3/2}", F(1, 2), F(3, 2)),
+        ("(c'') l*m~Q", F(1), F(1)),
+        ("(c''')l~Q^{1/2}", F(3, 2), F(1, 2)),
+    ]
+    for name, u, ma in assigns:
+        assert u + ma == 2
+        t_case0 = u
+        t_case3 = u / 2 + ma  # = 2 - u/2
+        t0 = min(F(3, 2), max(t_case0, t_case3))
+        i4 = 2 * t0 + 2
+        assert i4 == 5
+        print(f"  {name:24s} | u={str(u):4s} M_A={str(ma):4s} | C0={str(t_case0):4s} C3={str(t_case3):4s} | theta0={t0} | I4={i4} (gap {i4-TARGET_I4})")
+
+
+def test_o1_cz_and_bicz() -> None:
+    section("3. O1-CZ Repairs & BI-CZ Incidence Ratio in Corner C")
+    # Repair 3: Lemma F minor-arc error:
+    # Wrong (partial sum): sqrt(s*M_A)*(1 + |eta|*M_A) at s=1..sqrt(M_A), |eta|=1/(s*sqrt(M_A))
+    # True (explicit formula): sqrt(s*M_A*(1 + |eta|*M_A)) <= sqrt(2)*M_A^{3/4}
+    m_exp = F(1, 2)
+    for s_exp in [F(0), F(1, 8), F(1, 4)]:
+        eta_exp = -s_exp - m_exp / 2
+        wrong_err = (s_exp + m_exp) / 2 + max(F(0), eta_exp + m_exp)
+        true_err = (s_exp + m_exp + max(F(0), eta_exp + m_exp)) / 2
+        assert true_err == F(3, 4) * m_exp
+        print(f"  Lemma F (M_A=Q^{m_exp}, s=Q^{s_exp}): wrong_partial_sum=Q^{wrong_err} vs true_GRH=Q^{true_err} (target Q^{F(3,4)*m_exp})")
+
+    # BI-CZ incidence ratio in Corner C:
+    # |X| <= Q^{2 - 2*aM}, K_max <= Q^{s0 + 2*k0 - 3/2 + 2*rho}, I >= Q^{3/4 + 4*rho + 1 - aM - rho}
+    # Ratio (|X| * K_max) / I = Q^{s0 + 2*k0 - 5/4 - aM - rho}
+    print("  BI-CZ incidence ratio log_Q(|X|*K_max / I(Theta, X)) at rho=0:")
+    for name, s0, k0 in [("Endpoint (1/2, 3/4)", F(1, 2), F(3, 4)), ("Peak (5/8, 3/4)", F(5, 8), F(3, 4))]:
+        for aM in [F(3, 4), F(5, 8), F(1, 2)]:
+            ratio = s0 + 2 * k0 - F(5, 4) - aM
+            print(f"    {name:20s} | alpha_M={str(aM):4s} | log_Q(|X|*K_max / I) = {ratio}")
+    assert F(1, 2) + 2 * F(3, 4) - F(5, 4) - F(3, 4) == 0
+
+
+def test_centering_dprime() -> None:
+    section("4. Exact Centering Cost of d-Prime: Lambda_Q*1_L & (Lambda_Q - 1_Q)*1_L")
+    # q=1 spike for uncentered Lambda_Q * 1_L: (Q^{3/2})^4 * Q^{-3/2} = Q^{9/2}
+    e2_q1 = 4 * F(3, 2) - F(3, 2)
+    assert e2_q1 == F(9, 2)
+    print(f"  Uncentered Lambda_Q*1_L at q=1:         Q^{e2_q1} (excess over 13/4: +Q^{e2_q1 - TARGET_E2})")
+
+    # Mean-subtracted (Lambda_Q - 1_Q)*1_L:
+    # q=1 drops to (L * Q^{1/2})^4 * S^{-1} = Q^{5/2}
+    e2_sub_q1 = 4 * F(1) - F(3, 2)
+    assert e2_sub_q1 == F(5, 2)
+    print(f"  Mean-subtracted (Lambda_Q-1_Q)*1_L q=1: Q^{e2_sub_q1} (paid, margin {TARGET_E2 - e2_sub_q1})")
+
+    # Primes q ~ Q^{s0} in (2L, Q^{3/4}]: mean = -Q^{3/2}/q, sum over q prime, (a,q)=1, |gamma|<=1/(10S)
+    # = R0 * R0 * S^{-1} * (Q^{3/2}/R0)^4 = Q^{9/2 - 2*s0} / log Q
+    for s0 in [F(1, 2), F(9, 16), F(5, 8), F(3, 4)]:
+        e2_chi0 = 2 * s0 - F(3, 2) + 4 * (F(3, 2) - s0)
+        assert e2_chi0 == F(9, 2) - 2 * s0
+        status = "EXCEEDS 13/4!" if e2_chi0 > TARGET_E2 else ("HITS 13/4!" if e2_chi0 == TARGET_E2 else "below 13/4")
+        print(f"  (Lambda_Q-1_Q)*1_L chi0 @ s0={str(s0):4s}:      Q^{str(e2_chi0):4s}/log Q  ({status}, diff={e2_chi0 - TARGET_E2})")
+
+
+def test_type_i_and_vaughan() -> None:
+    section("5. Type I Closure Theorem & Asymmetric Vaughan on I_4^0(F_P)")
+    # Type I: c_I = alpha_M * 1_{Q/M} * 1_L, M = Q^m
+    # Pointwise sup: Q^{m+1/2} + Q^{k0} (vanishing if m + k0 < 1)
+    # B12-1' (GRH-flat alpha_M): Q^{s0+k0} + Q^{s0+1/2}
+    # E_2^0 <= Q^{max(2m+1+s0+k0, 3k0+s0, 2m+3/2+s0, 2k0+1/2+s0)}
+    for label, s0, k0 in [
+        ("Endpoint (1/2, 3/4)", F(1, 2), F(3, 4)),
+        ("Corner C peak (5/8, 3/4)", F(5, 8), F(3, 4)),
+        ("Top shell (3/4, 3/4)", F(3, 4), F(3, 4)),
+    ]:
+        m_crit_main = (TARGET_E2 - 1 - s0 - k0) / 2
+        m_crit_sec = (TARGET_E2 - F(3, 2) - s0) / 2
+        m_crit = min(m_crit_main, m_crit_sec)
+        e_k0_term = max(3 * k0 + s0, 2 * k0 + F(1, 2) + s0)
+        assert e_k0_term < TARGET_E2
+        m_vanish = 1 - k0
+        # Arbitrary (non-GRH-flat) alpha_M uses A = Q^{m+1/2} in B12-1': extra term 3m + 3/2 + s0 < 13/4
+        m_crit_arb = min(m_crit, (TARGET_E2 - F(3, 2) - s0) / 3)
+        print(f"  {label:24s} | Type I paid m < {str(m_crit):4s} (arb alpha: m < {str(m_crit_arb):4s}) | vanish m < {m_vanish} | k0-term={e_k0_term}")
+
+    assert (TARGET_E2 - 1 - F(5, 8) - F(3, 4)) / 2 == F(7, 16)
+    assert (TARGET_E2 - 1 - F(1, 2) - F(3, 4)) / 2 == F(1, 2)
+    assert (TARGET_E2 - 1 - F(3, 4) - F(3, 4)) / 2 == F(3, 8)
+
+    # Asymmetric Vaughan in I_4^0(F_P): U_V = Q^{1/4}, V_V = Q^{1/8}, UV = Q^{3/8}
+    u_v, v_v = F(1, 4), F(1, 8)
+    assert u_v + v_v == F(3, 8)
+    # Top-shell sup of Type I: Q^{1+m}, I_2^0: Q^2 => I_4^0 = Q^{4+2m} < 19/4 <=> m < 3/8
+    m_i4_crit = (TARGET_I4 - 4) / 2
+    assert m_i4_crit == F(3, 8)
+    b_max = 1 - u_v  # Q/U_V = Q^{3/4}
+    assert b_max == F(3, 4)
+    print(f"  I_4^0(F_P) Asymmetric Vaughan (U_V=Q^{u_v}, V_V=Q^{v_v}):")
+    print(f"    Type I_1 (m <= {u_v}): I_4^0 <= Q^{4 + 2*u_v} < Q^{TARGET_I4} (PAID, margin {TARGET_I4 - (4+2*u_v)})")
+    print(f"    Type I_2 (m <  {u_v+v_v}): I_4^0 <  Q^{4 + 2*(u_v+v_v)} = Q^{TARGET_I4} (PAID for UV = Q^{{3/8-delta}})")
+    print(f"    Type II upper b in (5/8, {b_max}): INSIDE A.3 prime window (5/8, 3/4) (PAID by A.3)")
+    print(f"    Type II residual: b in ({v_v}, 5/8], a in ({u_v}, 1-b], c = 1-a-b < 5/8 (contains balanced (1/2,1/2))")
+
+
+def test_type_ii_and_selberg_barriers() -> None:
+    section("6. Type II Window-Collapse & Selberg-Sieve Majorant Barriers")
+    # Single-layer duality on E_2^0 (S = Q^{3/2}): theta_0(u1) = max(u1, 3/2 - u1/2)
+    best_u1 = F(1)
+    best_t0 = max(best_u1, F(3, 2) - best_u1 / 2)
+    assert best_t0 == F(1)
+    for u1 in [F(1, 2), F(3, 4), F(7, 8), F(1), F(9, 8), F(5, 4)]:
+        t0 = max(u1, F(3, 2) - u1 / 2)
+        assert t0 >= F(1)
+        print(f"  E_2^0 single-layer u1={str(u1):4s} (M1={str(F(3,2)-u1):4s}) => Case0={str(u1):4s}, Case3={str(F(3,2)-u1/2):4s}, max={t0} (>= 1)")
+
+    # Vinogradov bilinear pointwise bound on S = Q^{3/2}: V^2 >= S^2 * Q^{-3/4} = Q^{9/4} => V >= Q^{9/8}
+    vino_v = (2 * F(3, 2) - F(3, 4)) / 2
+    assert vino_v == F(9, 8)
+    print(f"  Vinogradov Type II pointwise barrier on S=Q^{{3/2}}: V >= Q^{vino_v} (worse than Lemma S = Q^1)")
+
+    # Selberg majorant nu_D (level D = Q^theta) duality barriers:
+    # 1. Corner C exact barrier (C1 saturation): V <= Q / log Q (exp = 1); abs-value on m<=D gives Q^{1 + theta/2}
+    # 2. Top-shell Grouping A (p outside, r=lm inside): Q * Q * N1^2 * Q = N1^2 * Q^3 => V <= Q^{3/2}
+    # 3. Top-shell Grouping B (r=pl outside, m inside): U * U * N1^2 = N1^2 * Q^3 => V <= Q^{3/2}
+    sel_c_exact = F(1)
+    sel_top_a = F(3, 2)
+    sel_top_b = F(3, 2)
+    print(f"  Selberg majorant duality barriers:")
+    print(f"    Corner C exact barrier:    V <= Q^{sel_c_exact}/log Q  (zero power saving over Lemma S; abs on m<=D loses Q^{{vartheta/2}})")
+    print(f"    Top-shell Grouping A (p):  V <= Q^{sel_top_a}        (Certificate A Case 3 barrier, I_4^0 = Q^5)")
+    print(f"    Top-shell Grouping B (pl): V <= Q^{sel_top_b}/log Q  (Certificate B Case 0 barrier, I_4^0 = Q^5)")
+    print(f"    Majorant dominance fails:  nu_D is Type I (paid for vartheta<7/16 in C, <3/8 in I_4^0),")
+    print(f"                               yet 0 <= f_tilde <= nu_D hits Q^{{2+s0+k0}} (C) and Q^{{5-gamma}} (I_4^0).")
+
+
+if __name__ == "__main__":
+    test_o1_mid()
+    test_o1_pd()
+    test_o1_cz_and_bicz()
+    test_centering_dprime()
+    test_type_i_and_vaughan()
+    test_type_ii_and_selberg_barriers()
+    print("\nALL EXACT RATIONAL CHECKS PASSED!")

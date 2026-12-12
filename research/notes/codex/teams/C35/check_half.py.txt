@@ -1,0 +1,114 @@
+"""Arithmetic tests for HALF.md. These test identities, not large-value claims."""
+from fractions import Fraction as F
+from math import gcd, prod, isqrt, pi
+from itertools import product
+from cmath import exp
+
+
+def prime(n):
+    return n >= 2 and all(n % k for k in range(2, isqrt(n)+1))
+
+
+def character_check(factors):
+    q = prod(factors)
+    units = [a for a in range(1, q) if gcd(a, q) == 1]
+    order = len(units)
+    logs = []
+    for f in factors:
+        n = sum(gcd(a, f) == 1 for a in range(f))
+        gen = next(x for x in range(1, f) if gcd(x, f) == 1 and
+                   len({pow(x, j, f) for j in range(n)}) == n)
+        logs.append({pow(gen, j, f): j for j in range(n)})
+    assert prod(map(len, logs)) == order
+    chars = []
+    for indices in product(*(range(len(ls)) for ls in logs)):
+        chars.append({u: exp(2j*pi*sum(m*ls[u % f]/len(ls)
+                                      for m, ls, f in zip(indices, logs, factors)))
+                      for u in units})
+    err, tests = 0., 0
+    for length in (2, 4, 7, 11):
+        residues = [u for u in units if 0 < min(u, q-u) <= length]
+        mean = len(residues)/order
+        freqs = [sum(chi[u].conjugate() for u in residues) for chi in chars]
+        L = max(abs(z) for z in freqs[1:])
+        inv = {u: sum(z*chi[u] for z, chi in zip(freqs, chars))/order for u in units}
+        err = max(err, max(abs(inv[u] - (u in residues)) for u in units))
+        for a in units[::3]:
+            xx = {u: exp(1j*u**.5) for u in units if prime(u)}
+            yy = {v: exp(-.72j*v) for v in units[::2]}
+            actual = sum(x*y*(((a*u*v % q) in residues)-mean)
+                         for u, x in xx.items() for v, y in yy.items())
+            assert abs(actual) <= L*(len(xx)*len(yy))**.5 + 1e-9
+            tests += 1
+    return err, tests
+
+
+def records(A, c):
+    pp = [p for p in range(A, 2*A) if prime(p)]
+    bound = isqrt(A**3)
+    w = F(1, round(A**(1/3)))
+    tests, composite, distinct = 0, 0, 0
+    for q in range(bound, bound+20):
+        for u in range(5, 100, 4):
+            if gcd(u, q) > 1:
+                continue
+            a = pow(u, -1, q)
+            y = F(a, q)
+            ts = {t: int(t*y) for t in pp if w <= (t*y) % 1 <= 2*w}
+            tri = [(t, s, 2*s-t) for t in ts for s in ts
+                   if t < s and 2*s-t in ts and ts[t]+ts[2*s-t] == 2*ts[s]]
+            if not tri:
+                continue
+            for j in range(isqrt(A), 2*isqrt(A)):
+                for h in range(1, isqrt(A)):
+                    js = [(j+i, h-i) for i in range(3)]
+                    vl = [(b*q+k*u, b*a+k*((a*u-1)//q)) for b, k in js]
+                    if not all(A*A <= v <= 2*A*A and gcd(l, v) == 1 for v, l in vl):
+                        continue
+                    if any(abs(F(l, v)-y) > F(1, A**3) for v, l in vl):
+                        continue
+                    if any(gcd(c, v)>1 for v, _ in vl):
+                        continue
+                    assert all(v*a-l*q == k for (v, l), (_, k) in zip(vl, js))
+                    assert all(x+z == 2*b for x, b, z in zip(*vl))
+                    assert abs(vl[0][0]*vl[1][1]-vl[0][1]*vl[1][0]) == h+j
+                    for cols in tri[:4]:
+                        assert cols[0]*ts[cols[1]] != cols[1]*ts[cols[0]]
+                        used = set(cols)
+                        cells = set()
+                        good = True
+                        for i, (v, l) in enumerate(vl):
+                            p = next(p for p in pp if p not in used and v % p)
+                            used.add(p)
+                            b = (l*pow(c*p, -1, v)) % v
+                            theta = F(b, v)+F(i-1, 100*c*A**4)
+                            r = (c*p*b-l)//v
+                            assert abs(c*p*theta-r-y) <= F(2, A**3)
+                            residues = []
+                            for t in cols:
+                                cell = round(c*t*theta*A**3) % A**3
+                                cells.add(cell)
+                                n = ts[t]
+                                yy = F(cell, A**3)
+                                rhs = F(t*r+n, p)+(t*y-n)/p
+                                assert abs((yy-rhs)-round(yy-rhs)) <= F(5, A**3)
+                                residues.append((t*r+n)%p)
+                            assert (residues[0]+residues[2]-2*residues[1]) % p == 0
+                            good &= 0 not in residues and len(set(residues)) == 3
+                        tests += 1
+                        composite += not prime(q)
+                        distinct += good and len(cells) == 9
+                        if tests >= 150:
+                            return tests, composite, distinct
+    return tests, composite, distinct
+
+
+if __name__ == '__main__':
+    specs = [(4, 9), (5, 7), (3, 25), (11, 13), (4, 27), (121,), (169,)]
+    vals = [character_check(s) for s in specs]
+    assert max(v[0] for v in vals) < 1e-11
+    print("Character tests, max absolute error", sum(v[1] for v in vals), max(v[0] for v in vals))
+    arith = [records(A, c) for A in (97, 149, 211, 283) for c in (1, 2, 5)]
+    print("3 by 3 records, composite q, distinct cells and unit residues",
+          tuple(map(sum, zip(*arith))))
+    assert all(t > 0 and d > 0 for t, _, d in arith)

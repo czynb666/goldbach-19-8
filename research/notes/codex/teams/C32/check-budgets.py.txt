@@ -1,0 +1,105 @@
+"""Exact exponent and arithmetic checks for the director's joint bounds."""
+from fractions import Fraction as F
+from itertools import combinations
+from math import gcd,lcm
+from functools import lru_cache
+
+B=F(1,2)
+W=F(9,32)
+K=F(5,64)
+budget=4+F(5,32)
+assert 5-3*W==budget==5-2*F(27,64)
+assert 4+F(3,16)-budget==F(1,32)
+assert F(7,32)+W/3==F(5,16)
+def unreduced(u):
+    return 4*(B+K+u),7*B+K+2*u
+assert max(unreduced(F(7,32)))==4+F(1,64)
+assert unreduced(B)==(4+F(5,16),4+F(37,64))
+T=F(5,16)
+assert max(4*(B+K+T),3+2*K+3*T)==4+F(3,32)
+assert 7*B+3*F(7,32)==budget
+assert 4+8*F(69,128)/2-2==budget
+assert F(119,128)==B+F(27,64)+F(2,256)
+
+# On each half of the polygon of (26) all exponents are affine.
+def vertices(rows):
+    for (a,b,c),(d,e,f) in combinations(rows,2):
+        det=a*e-b*d
+        if not det: continue
+        p=F(c*e-b*f,det)
+        t=F(a*f-c*d,det)
+        if all(i*p+j*t<=k for i,j,k in rows):
+            yield p,t
+
+def maxima(rows):
+    values=[]
+    for p,t in vertices(rows):
+        m=min(p,t)
+        values.append((4*(B+K+m),3+2*K+t+2*m,
+                       3+p+t+2*m,F(5,2)+2*K+p+t+2*m))
+    return tuple(max(v) for v in zip(*values))
+
+for a,b in ((1,3),(3,1)):
+    ordering=(1,-1,0) if a==3 else (-1,1,0)
+    box=[(-1,0,0),(0,-1,0),(1,0,F(119,128)),(0,1,B)]
+    checks=maxima(box+[ordering,(a,b,F(37,32))])
+    print('joint', (a,b),*(str(c) for c in checks))
+    assert checks[0]<=3+F(15,32)
+    assert checks[1]<=4+F(3,32)
+    assert checks[2]==budget and checks[3]<=3+F(13,16)
+
+@lru_cache(None)
+def divs(n):
+    return tuple(d for d in range(1,n+1) if n%d==0)
+@lru_cache(None)
+def mu(n):
+    return 1 if n==1 else -sum(mu(b) for b in divs(n) if b<n)
+
+checks=0
+for q0 in (64,75,84,90,96,99):
+    for q in range(51,101):
+        if q==q0: continue
+        for d in range(50,180):
+            for bound in (4,13,29):
+                lhs=lcm(gcd(d,q0),gcd(d,q))<bound
+                rhs=sum(mu(b) for g in divs(q) for b in divs(q//g)
+                        if d%(g*b)==0 and lcm(gcd(d,q0),g)<bound)
+                assert int(lhs)==rhs
+                checks+=1
+print('lcm divisor identity',checks)
+
+def signed(a,m):
+    return (a+m//2)%m-m//2
+
+primes={11,13,16,17,19}
+counts=shared=composite=0
+for q0,a0 in ((64,11),(75,8),(84,5),(90,17),(96,17),(99,13)):
+    assert gcd(q0,a0)==1
+    for q in range(51,101):
+        if q==q0: continue
+        h=gcd(q,q0)
+        for d in range(50,180):
+            g0,g=gcd(d,q0),gcd(d,q)
+            hp=gcd(h,d)
+            A=h//hp
+            assert gcd(g,h)==gcd(g0,h)==hp
+            assert gcd(q//g,q0//g0)==A
+            assert h==A*gcd(g0,g) and lcm(g0,g)%hp==0
+            u,v=g//hp,g0//hp
+            assert gcd(u,A)==gcd(v,A)==1
+            for n in primes:
+                if gcd(n,q)!=1: continue
+                y=(d//g*n)%A
+                assert gcd(y,A)==1
+                x=(u*pow(v,-1,A)*y*pow(n,-1,A))%A
+                assert d//g0%A==x
+                for m in primes:
+                    if gcd(m,q0)!=1: continue
+                    ls=signed(d*m*a0,q0)//g0
+                    assert ls%A==(a0*m*x)%A
+                    counts+=1
+                    shared+=A>1
+                    composite+=gcd(g0,A)>1 or gcd(g,A)>1
+print('shared-modulus',counts,'nontrivial',shared,'overlap',composite)
+assert 2*K+F(27,32)==1 and 2*K+W+B<1
+assert F(37,32)+F(27,32)==2

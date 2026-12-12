@@ -1,0 +1,137 @@
+"""Exact small-group checks of the common-unit transference in the DC kernel."""
+
+from fractions import Fraction as F
+from functools import cache
+from itertools import product
+from math import gcd, lcm, prod
+
+
+@cache
+def divs(n):
+    return tuple(d for d in range(1, n+1) if n % d == 0)
+
+
+@cache
+def units(q):
+    return tuple(a for a in range(q) if gcd(a, q) == 1)
+
+
+@cache
+def mu(n):
+    return 1 if n == 1 else -sum(mu(d) for d in divs(n)[:-1])
+
+
+def factors(n):
+    fs = []
+    for p in range(2, n+1):
+        e = 0
+        while n % p == 0:
+            e += 1
+            n //= p
+        if e:
+            fs.append((p, e))
+    return fs
+
+
+def level(j, e):
+    return F(1, e+1) if j == e else F(1, (j+1)*(j+2))
+
+
+def master(q):
+    fs = factors(q)
+    return {a: prod(sum(level(j, e) * F(len(units(p**j)), len(units(p**e)))
+                        for j in range(e+1) if (a-1) % (p**j) == 0)
+                    for p, e in fs) for a in units(q)}
+
+
+def check_domination():
+    qs = (8, 9, 12, 15, 18, 20)
+    big = lcm(*qs)
+    prob = master(big)
+    assert sum(prob.values()) == 1
+    cases = 0
+    for l in sorted({lcm(q, r) for q in qs for r in qs if q != r}):
+        marginal = {a: sum(w for b, w in prob.items() if b % l == a) for a in units(l)}
+        assert marginal == master(l)
+        for d in divs(l):
+            fiber = [a for a in units(l) if (a-1) % d == 0]
+            for a in fiber:
+                assert len(divs(l))**3 * marginal[a] * len(fiber) >= 1
+                cases += 1
+    return cases
+
+
+@cache
+def chars(q):
+    # Only used at divisors of 24, whose unit groups have exponent at most two.
+    u = units(q)
+    assert all((a*a-1) % q == 0 for a in u)
+    out = []
+    for vals in product((-1, 1), repeat=len(u)):
+        f = dict(zip(u, vals))
+        if all(f[(a*b) % q] == f[a]*f[b] for a in u for b in u):
+            out.append(f)
+    assert len(out) == len(u)
+    return out
+
+
+def conductors(q, f):
+    u = units(q)
+    cond = next(d for d in divs(q)
+                if all(f[a] == f[b] for a in u for b in u if (a-b) % d == 0))
+    means = {}
+    for d in divs(q):
+        fiber = [a for a in u if (a-1) % d == 0]
+        means[d] = F(sum(f[a] for a in fiber), len(fiber))
+    for exact in divs(q):
+        assert sum(mu(exact//d)*means[d] for d in divs(exact)) == (cond == exact)
+    return cond
+
+
+def check_filters():
+    tested = 0
+    for q in (4, 8, 12, 24):
+        for r in (4, 8, 12, 24):
+            if q == r:
+                continue
+            l = lcm(q, r)
+            for chi, psi in product(chars(q), chars(r)):
+                c1, c2 = conductors(q, chi), conductors(r, psi)
+                kap = {a: chi[a % q]*psi[a % r] for a in units(l)}
+                cq = conductors(l, kap)
+                assert lcm(c1, c2) % cq == 0
+                tested += 1
+    return tested
+
+
+def check_coupled_choices():
+    qs = (8, 12, 24)
+    edges = [(i, j) for i in range(3) for j in range(3) if i != j]
+
+    def kernel(i, j, a, b):
+        return ((a+3*b+i*j) % (qs[i]+1))-((2*b+a*j) % (qs[j]+1))
+
+    def bill(a):
+        return sum(kernel(i, j, a[i], a[j])**2 for i, j in edges)
+
+    cap = max(bill(a) for a in product(*(units(q) for q in qs)))
+    rows = [{v: sum(F(1, len(divs(q)) * (len(units(q))//len(units(d))))
+                    for d in divs(q) if (v-1) % d == 0) for v in units(q)} for q in qs]
+    avg = 0
+    for u, p in master(lcm(*qs)).items():
+        for v in product(*(units(q) for q in qs)):
+            mass = p*prod(row[x] for row, x in zip(rows, v))
+            avg += mass*bill(tuple((-x*u) % q for q, x in zip(qs, v)))
+    assert 0 < avg <= cap
+    # Independent endpoint draws would dilute the diagonal conditional kernel.
+    independent = F(sum((a-b) % 12 == 0 for a in units(12) for b in units(24)),
+                    len(units(12))*len(units(24)))
+    assert independent == F(1, 4)
+    return cap, avg
+
+
+if __name__ == '__main__':
+    print('Master-law marginal and fiber checks:', check_domination())
+    print('Exact endpoint and quotient character pairs:', check_filters())
+    cap, avg = check_coupled_choices()
+    print(f'Fixed-selector cap {cap}; jointly sampled bill {avg}; independent coincidence 1/4')

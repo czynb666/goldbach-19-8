@@ -1,0 +1,426 @@
+"""
+Exact rational (fractions.Fraction) & Mertens-compliant finite-scale verification
+for A6an: A6ah Thm 2.1 Moment Reductions (L^4/L^6/L^8 across C4, C23, C1),
+Unconditional Sharp-Cutoff Codex (X_m, P_m) Transfer, A6l Pieces 1-4 Zero-Hole Repair,
+and Universal L^{2p} Witness-II Barrier.
+
+Runs in <5s, pure stdlib, .
+"""
+
+from fractions import Fraction
+import math
+import cmath
+import random
+
+F = Fraction
+
+
+def sieve_primes(n):
+    is_p = [True] * (n + 1)
+    is_p[0] = is_p[1] = False
+    for i in range(2, int(n ** 0.5) + 1):
+        if is_p[i]:
+            for j in range(i * i, n + 1, i):
+                is_p[j] = False
+    return [i for i in range(2, n + 1) if is_p[i]]
+
+
+def mobius_upto(n):
+    mu = [1] * (n + 1)
+    is_p = [True] * (n + 1)
+    for i in range(2, n + 1):
+        if is_p[i]:
+            for j in range(i, n + 1, i):
+                is_p[j] = False
+                mu[j] = -mu[j]
+            sq = i * i
+            for j in range(sq, n + 1, sq):
+                mu[j] = 0
+    mu[0] = 0
+    return mu
+
+
+def test_section1_moment_thresholds():
+    print("=== §1. Exact L^{2p} Moment Thresholds & Global q=1 Major-Arc Floor ===")
+    corners = [
+        ("C1", F(3, 4), F(5, 8), F(5, 8)),
+        ("C23", F(7, 8), F(5, 8), F(1, 2)),
+        ("C4", F(1, 1), F(5, 8), F(3, 8)),
+    ]
+    for name, sig, ell, m in corners:
+        b = sig + ell
+        assert sig + ell + m == F(2, 1), f"x != 2 at {name}"
+        assert sig <= F(1, 1), f"D > Q at {name}"
+        # Trace target B Q^{7/4} = Q A D^2
+        tr_tgt = b + F(7, 4)
+        tr_triv = F(1, 1) + m + 2 * sig
+        assert tr_tgt == tr_triv, f"Not 0+ tie at {name}"
+        # Occupancy n_max = max(Q^2/B, Q/L') = max(m, 1 - ell) = m (since sig <= 1)
+        n_max = max(F(2, 1) - b, F(1, 1) - ell)
+        assert n_max == m
+
+        # Critical p: (p-1)*(sig - 5/8) > 1/4
+        p_crit = F(1, 1) + F(1, 4) / (sig - F(5, 8))
+        print(f"Corner {name} ({sig}, {ell}, {m}), b={b}, tr_tgt={tr_tgt}, n_max={n_max}, p_crit={p_crit}:")
+        for p in (2, 3, 4):
+            # Tr << (QA)^{1-1/p} * (n_max * B * M_{2p})^{1/p}
+            # log_Q M_{2p}^req = p * (tr_tgt - (1 - 1/p)*(1+m)) - (n_max + b)
+            pref = (1 - F(1, p)) * (1 + m) + F(1, p) * (n_max + b)
+            m_req = p * (tr_tgt - pref)
+            formula_m_req = (2 * p - 1) * sig + F(3, 8)
+            assert m_req == formula_m_req, f"Formula mismatch {m_req} != {formula_m_req}"
+
+            # True Parseval floor B^p
+            pars = p * b
+            delta_pars = m_req - pars
+            assert delta_pars == (p - 1) * (sig - F(5, 8)) - F(1, 4)
+
+            # A6h / sharp-general bound D^{2p-2} B
+            a6h = (2 * p - 2) * sig + b
+            gap_a6h = a6h - m_req
+            # UNIVERSAL Q^{+1/4} LAW!
+            assert gap_a6h == F(1, 4), f"Universal 1/4 law failed: {gap_a6h}"
+
+            # Global q=1 major-arc floor B^{p-1} (L')^p
+            q1_floor = (p - 1) * b + p * ell
+            q1_margin = m_req - q1_floor
+            assert q1_margin == p * (sig - F(5, 4)) + F(1, 1)
+
+            # Minor-arc A_F on m(L' Q^{-delta}): B^{p-1} (L')^2
+            af_minor = (p - 1) * b + 2 * ell
+            assert af_minor < pars, f"Minor-arc A_F not below Parseval: {af_minor} vs {pars}"
+
+            print(
+                f"  L^{2*p} (p={p}): req={m_req}, B^p={pars} (headroom={delta_pars}), "
+                f"D^{2*p-2}B={a6h} (need_save={gap_a6h}), "
+                f"global_q1={q1_floor} (margin={q1_margin}), minor_AF={af_minor}"
+            )
+
+    # Check exact table values claimed in report
+    assert (2 * 2 - 1) * F(1, 1) + F(3, 8) - 2 * F(13, 8) == F(1, 8)   # C4 L^4: +1/8
+    assert (2 * 3 - 1) * F(1, 1) + F(3, 8) - 3 * F(13, 8) == F(1, 2)   # C4 L^6: +1/2
+    assert (2 * 4 - 1) * F(1, 1) + F(3, 8) - 4 * F(13, 8) == F(7, 8)   # C4 L^8: +7/8
+    assert (2 * 2 - 1) * F(7, 8) + F(3, 8) - 2 * F(3, 2) == F(0, 1)    # C23 L^4: 0 (tie)
+    assert (2 * 3 - 1) * F(7, 8) + F(3, 8) - 3 * F(3, 2) == F(1, 4)    # C23 L^6: +1/4
+    assert (2 * 4 - 1) * F(7, 8) + F(3, 8) - 4 * F(3, 2) == F(1, 2)    # C23 L^8: +1/2
+    assert (2 * 2 - 1) * F(3, 4) + F(3, 8) - 2 * F(11, 8) == F(-1, 8)  # C1 L^4: -1/8
+    assert (2 * 3 - 1) * F(3, 4) + F(3, 8) - 3 * F(11, 8) == F(0, 1)   # C1 L^6: 0 (tie)
+    assert (2 * 4 - 1) * F(3, 4) + F(3, 8) - 4 * F(11, 8) == F(1, 8)   # C1 L^8: +1/8
+    print("  [PASS] All §1 exact rational moment laws verified!")
+
+
+def test_section2_sharp_cutoff_transfer():
+    print("\n=== §2. Exact Sharp-Cutoff Codex (X_m, P_m) Transfer of A6ah Thm 2.1 ===")
+    corners = [
+        ("C1", F(3, 4), F(5, 8), F(5, 8)),
+        ("C23", F(7, 8), F(5, 8), F(1, 2)),
+        ("C4", F(1, 1), F(5, 8), F(3, 8)),
+    ]
+    for name, sig, ell, m in corners:
+        b = sig + ell
+        tr_tgt = b + F(7, 4)
+        # 1. Codex P_m trace: sum_q sum_m |P_m(q)|^2 << Q * B * (B A^2 / Q^2 + Q^2 / B + A) = Q^3
+        p_term1 = b + 2 * m - 2
+        p_term2 = 2 - b
+        p_term3 = m
+        assert p_term1 == m and p_term2 == m and p_term3 == m
+        tr_p = F(1, 1) + b + m
+        assert tr_p == F(3, 1)
+        margin_p = tr_tgt - tr_p
+        assert margin_p == b - F(5, 4) and margin_p >= F(1, 8)
+
+        # 2. X_m^low (r <= T = L'):
+        # v != 0 count per q: Q/D + A T / D; v = 0 count per q: A T / Q
+        # Trace: Q * D^2 * (Q/D + A L' / D) = Q^2 D + Q A D L' = Q^2 D + Q^3
+        tr_xlow_1 = F(2, 1) + sig
+        tr_xlow_2 = F(1, 1) + m + sig + ell
+        assert tr_xlow_2 == F(3, 1)
+        margin_xlow_1 = tr_tgt - tr_xlow_1
+        margin_xlow_2 = tr_tgt - tr_xlow_2
+        assert margin_xlow_1 == F(3, 8)
+        assert margin_xlow_2 == b - F(5, 4)
+
+        # 3. Subcase (a) vacuity: B/(2Q) <= L'/2 < T = L'
+        assert b - F(1, 1) <= ell
+        print(
+            f"  {name}: Tr(G_P)=Q^{tr_p} (margin={margin_p}), "
+            f"Tr(G_Xlow)=Q^{max(tr_xlow_1, tr_xlow_2)} (margins={margin_xlow_1},{margin_xlow_2}), "
+            f"B/Q=Q^{b-1} <= L'=Q^{ell} [Subcase(a)=EMPTY]"
+        )
+    print("  [PASS] All §2 unconditional sharp-cutoff transfer checks verified!")
+
+
+def test_section3_a6l_pieces_and_repair():
+    print("\n=== §3. A6l Pieces 1-4 Across C4 (L^4), C23 (L^6), C1 (L^8) + C4 Zero-Hole Repair ===")
+    # C4 (L^4): sig=1, ell=5/8, b=13/8, target = 27/8
+    sig, ell, b = F(1, 1), F(5, 8), F(13, 8)
+    tgt_c4 = F(27, 8)
+    # Piece 1: B (L')^2 = 23/8
+    p1_c4 = b + 2 * ell
+    assert p1_c4 == F(23, 8) and tgt_c4 - p1_c4 == F(1, 2)
+    # Piece 2 & 3: R_0 D^2 H <= 27/8 <=> R_0 + H <= 11/8
+    assert tgt_c4 - 2 * sig == F(11, 8)
+    q_low_c4 = F(11, 8) - ell  # 3/4
+    h_low_c4 = F(11, 8) - sig  # 3/8
+    assert q_low_c4 == F(3, 4) and h_low_c4 == F(3, 8)
+
+    # C4 Zero-Hole Piece 4 Repair (P0-56 CLOSED via q'-adaptive K(q') = Q^{1/2 + 2d/3} (q')^{-2/3}):
+    # Verify constant-K0 failure first: at K0=Q^{1/12}, q' ~ L'/(2K0) = Q^{13/24} gives D^2 B / K0 = Q^{85/24} > 27/8 (+1/6 excess!)
+    assert (2 * sig + b) - F(1, 12) == F(85, 24)
+    assert F(85, 24) - tgt_c4 == F(1, 6)
+    # q'-adaptive endpoints (at delta -> 0; delta-coefficients verified symbolically in verify_a6az_p056_and_a6am.py):
+    q1_exp = F(3, 8)
+    q2_exp = F(21, 32)
+    m_max_exp = q2_exp - ell
+    assert m_max_exp == F(1, 32) and q2_exp > ell
+    # Check Subcase A (R' < Q_1): 8 R' D^3 <= Q_1 D^3 = 27/8
+    assert q1_exp + 3 * sig == tgt_c4
+    # Check Subcase B (Q_1 <= R' <= Q_2) on a dense rational grid of R':
+    # K(R') = Q^{1/2} (R')^{-2/3}
+    for num in range(12, 22):  # R' = num/32 in [3/8, 21/32]
+        r_exp = F(num, 32)
+        k_exp = F(1, 2) - F(2, 3) * r_exp
+        # (i) Valid widening: K(R') >= L'/(2 R') <=> k_exp >= ell - r_exp
+        assert k_exp >= ell - r_exp
+        # (ii) K(R') >= 1/16 > 0
+        assert k_exp >= F(1, 16)
+        # (iii) Disjointness: Delta(R') * Q_2 * R' <= Delta(Q_2) * Q_2^2 = -1/4 < 0
+        assert (k_exp - b) + r_exp + q2_exp <= F(-1, 4)
+        # (iv) Pointwise |P(theta)| << q' K(q') <= Q^{23/32} < D = 1
+        assert r_exp + k_exp <= F(23, 32) < sig
+        # (v) L^2 A_F absorption: L' <= R' K(R')
+        assert ell <= r_exp + k_exp
+        # (vi) Bound 1 (unsplit F on M_adap): K(R') D^2 (R')^2 <= 27/8
+        assert k_exp + 2 * sig + 2 * r_exp <= tgt_c4
+        # (vii) Bound 2 (A_FI^raw outside M_adap): B^3 / ((R')^2 K(R')^3) == 27/8 IDENTICALLY!
+        assert 3 * b - 2 * r_exp - 3 * k_exp == tgt_c4
+    # Check Lemma 6.1 BOTH terms: ((M_max L')^2 + B) B
+    lem61_term1 = 2 * (m_max_exp + ell) + b  # 47/16
+    lem61_term2 = 2 * b                      # 26/8 = 52/16 (dominates!)
+    assert lem61_term1 == F(47, 16) and lem61_term2 == F(26, 8)
+    assert max(lem61_term1, lem61_term2) == F(26, 8) and tgt_c4 - F(26, 8) == F(1, 8)
+    print(
+        f"  C4 L^4 q'-Adaptive Repair (P0-56 CLOSED): Q1={q1_exp}, Q2={q2_exp} (> L'=5/8), "
+        f"M_max={m_max_exp}, K(q')=Q^(1/2)(q')^(-2/3), Bound1<=27/8, Bound2==27/8, "
+        f"Lem6.1=max({lem61_term1},{lem61_term2})={F(26,8)} (margin=1/8)"
+    )
+
+    # C23 (L^6) & C1 (L^8) Piece 2-3 ridge q ~ L' check:
+    for name, s, e, p in [("C23", F(7, 8), F(5, 8), 3), ("C1", F(3, 4), F(5, 8), 4)]:
+        bb = s + e
+        tgt = (2 * p - 1) * s + F(3, 8)
+        # R_0 D^{2p-2} H at R_0 = L', H = L':
+        ridge_lprime = e + (2 * p - 2) * s + e
+        # Trivial at R_0 = L', H = L' (no GRH L^2): D^{2p-2} B
+        triv_lprime = (2 * p - 2) * s + bb
+        # Random / sqrt-cancellation at q ~ L': (L')^{2p} / (D L') * (L')^2 * (D/L')^p = D^{p-1} (L')^{p+1} = B^p * (L'/D)
+        rand_lprime = p * bb + e - s
+        print(
+            f"  {name} L^{2*p} ridge q~L': tgt={tgt}, GRH_L2_bound={ridge_lprime} "
+            f"(excess={ridge_lprime - tgt}), triv={triv_lprime}, sqrt_cancel={rand_lprime} "
+            f"(margin={tgt - rand_lprime})"
+        )
+    # Exact check: C23 L^6 ties at q~L' (0), C1 L^8 exceeds by +1/8!
+    assert F(5, 8) + 4 * F(7, 8) + F(5, 8) - (5 * F(7, 8) + F(3, 8)) == F(0, 1)
+    assert F(5, 8) + 6 * F(3, 4) + F(5, 8) - (7 * F(3, 4) + F(3, 8)) == F(1, 8)
+    print("  [PASS] All §3 A6l extension & zero-hole repair checks verified!")
+
+
+def test_section4_universal_witness_ii():
+    print("\n=== §4. Universal L^{2p} Witness-II Barrier Across C1, C23, C4 ===")
+    corners = [
+        ("C1", F(3, 4), F(5, 8)),
+        ("C23", F(7, 8), F(5, 8)),
+        ("C4", F(1, 1), F(5, 8)),
+    ]
+    for name, sig, ell in corners:
+        b = sig + ell
+        u_exp = sig - ell  # U = D / L'
+        v1_min = sig / 2   # balanced V_1 = sqrt(D)
+        p2_min = v1_min - u_exp  # p_2 ~ V_1 / U >= L' / sqrt(D)
+        assert p2_min == ell - sig / 2
+        assert p2_min >= F(1, 8), f"p_2 too small at {name}: {p2_min}"
+        # Check p_1 p_2 ~ D / U = L' < D = q
+        assert ell < sig
+        # Check wrap-around saving p_2^{-1} <= Q^{-p2_min}
+        # Check Holder lower bound for p = 2, 3, 4:
+        # L ~ D^2, N ~ D^2 / U => I_{2p} >= L^{2p} / N^{2p-1} = D^2 U^{2p-1}
+        # M_{2p} = (L')^{2p} / D^2 * I_{2p} = (L')^{2p} * (D/L')^{2p-1} = D^{2p-1} L' = D^{2p-2} B
+        for p in (2, 3, 4):
+            i_2p = 2 * sig + (2 * p - 1) * u_exp
+            m_2p = 2 * p * ell - 2 * sig + i_2p
+            assert m_2p == (2 * p - 2) * sig + b
+            m_req = (2 * p - 1) * sig + F(3, 8)
+            assert m_2p - m_req == F(1, 4)
+        print(
+            f"  {name}: U=Q^{u_exp}, V1_min=Q^{v1_min}, p2_min=Q^{p2_min} "
+            f"(wrap saving >= Q^-{p2_min}), saturates D^(2p-2)B/(log Q)^(2p+2) (+1/4 above M_req) for all p=2,3,4!"
+        )
+    print("  [PASS] All §4 universal Witness-II barrier checks verified!")
+
+
+def best_dirichlet_min_r(x, r_max):
+    """Exact minimum-denominator Dirichlet approximation |x - b/r| <= 1/(r_max * r) with 1 <= r <= r_max."""
+    x_mod = x % 1.0
+    for r in range(1, r_max + 1):
+        b = round(r * x_mod)
+        if math.gcd(b, r) == 1:
+            if abs(r * x_mod - b) <= 1.0 / r_max + 1e-13:
+                return b, r, x_mod - b / r
+    # Fallback via Farey / closest (always exists by Dirichlet's theorem)
+    best = None
+    for r in range(1, r_max + 1):
+        b = round(r * x_mod)
+        if math.gcd(b, r) == 1:
+            err = abs(r * x_mod - b)
+            if best is None or err < best[0]:
+                best = (err, b, r, x_mod - b / r)
+    return best[1], best[2], best[3]
+
+
+def test_section5_finite_scale_probes():
+    print("\n=== §5. Mertens-Compliant Finite-Scale Structural Checks (NOT asymptotic claims!) ===")
+    # §5A: Exact sharp-cutoff F_beta = X_m^high + X_m^low + P_m identity & cell occupancy bound
+    mu = mobius_upto(200)
+    rng = random.Random(20261211)
+    print("  [§5A] Sharp-cutoff (X_m, P_m) exact decomposition & Subcase-(a)-empty occupancy check:")
+    for Q, D, Lp, A, label in [
+        (32, 14, 10, 8, "C1-like"),
+        (36, 20, 10, 6, "C23-like"),
+        (36, 30, 10, 5, "C4-like"),
+    ]:
+        B = D * Lp
+        tau = 1.73  # short twist
+        # Build sharp-cutoff beta_n = 1_{[B, 2B)}(n) (mu_D * 1_{L'})(n) (n/B)^{i tau}
+        qs = list(range(Q // 2 + 1, Q + 1))
+        # Random fixed unit selector
+        sel = {}
+        for q in qs:
+            units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+            sel[q] = rng.choice(units)
+
+        max_decomp_err = 0.0
+        occ_high = {}
+        r_max = 10 * D
+        tr_p_val = 0.0
+        tr_xlow_val = 0.0
+        tr_xhigh_val = 0.0
+        for q in qs:
+            a_q = sel[q]
+            for m in range(max(1, A // 2), 3 * A):
+                x = (m * a_q / q) % 1.0
+                b_dir, r_dir, gamma = best_dirichlet_min_r(x, r_max)
+                # Direct evaluation of F_beta, X_m, P_m
+                f_val = 0j
+                p_val = 0j
+                x_val = 0j
+                for d in range(D, 2 * D):
+                    md = mu[d]
+                    if md == 0:
+                        continue
+                    l_lo = max(Lp, (B + d - 1) // d)
+                    l_hi = min(2 * Lp - 1, (2 * B - 1) // d)
+                    if l_lo > l_hi:
+                        continue
+                    s_inner = 0j
+                    for l in range(l_lo, l_hi + 1):
+                        n = d * l
+                        phase = cmath.exp(2j * math.pi * n * x + 1j * tau * math.log(n / B))
+                        s_inner += phase
+                    term = md * s_inner
+                    f_val += term
+                    if d % r_dir == 0:
+                        p_val += term
+                    else:
+                        x_val += term
+                err = abs(f_val - (x_val + p_val))
+                if err > max_decomp_err:
+                    max_decomp_err = err
+                tr_p_val += abs(p_val) ** 2
+                if r_dir <= Lp:
+                    tr_xlow_val += abs(x_val) ** 2
+                else:
+                    tr_xhigh_val += abs(x_val) ** 2
+                    cell = int(x * B) % B
+                    occ_high[cell] = occ_high.get(cell, 0) + 1
+
+        max_occ = max(occ_high.values()) if occ_high else 0
+        occ_bound = 2 + 40 * Q / Lp + 8 * (Q * Q) / B
+        print(
+            f"    {label} (Q={Q}, D={D}, L'={Lp}, A={A}, B={B}, log(Y)={2*math.log(Q):.2f}): "
+            f"max_decomp_err={max_decomp_err:.2e}, max_occ_high={max_occ} <= bound={occ_bound:.1f} "
+            f"(ratio={max_occ/occ_bound:.4f}), Tr_P={tr_p_val:.1f}, Tr_Xlow={tr_xlow_val:.1f}, Tr_Xhigh={tr_xhigh_val:.1f}"
+        )
+        assert max_decomp_err < 1e-10
+        assert max_occ <= occ_bound
+
+    # §5B: Finite-scale C4 balanced Witness II check (V_1 < U^2 regime: p_2 < U!)
+    print("  [§5B] Finite-scale C4 balanced Witness II check (V_1 < U^2, p_2 < U disjoint primes):")
+    # Pick scale where U_1 ~ V_1 ~ sqrt(D), U = D/L' > p_2 ~ V_1/U
+    D_w = 2400
+    U_w = 40  # ~ D^{3/8} analog (U^2 = 1600 > V_1 = 50? Let's make V_1 = 200, U_1 = 12 => D = 2400, p_2 ~ V_1/U = 5 < U = 40!)
+    # Better: D_w = 2500, U_1 = 50, V_1 = 50? Wait p_2 ~ V_1/U needs V_1/U >= 5 so take D_w = 360000? Keep fast!
+    # Take D_w = 40000, sqrt(D) = 200, U = 25 (U^2 = 625 > V_1 = 200!), p_2 in [6, 12) primes = {7, 11}, R in [25, 50) primes!
+    D_w = 40000
+    U1_w = 200
+    V1_w = 200
+    U_w = 25
+    assert V1_w < U_w * U_w, "Must test V_1 < U^2 regime!"
+    P1 = [p for p in sieve_primes(int(1.2 * U1_w)) if p >= U1_w]
+    P2 = [p for p in sieve_primes(14) if p >= 5]  # {5, 7, 11, 13} (even size 4 for exact pairing!)
+    R_set = [p for p in sieve_primes(2 * U_w) if p >= U_w]  # {29, 31, 37, 41, 43, 47}
+    assert set(P1).isdisjoint(P2) and set(P1).isdisjoint(R_set) and set(P2).isdisjoint(R_set)
+    # Paired balanced signs sum(eps) = 0
+    eps = {P2[i]: (1 if i % 2 == 0 else -1) for i in range(len(P2))}
+    assert sum(eps.values()) == 0
+    # Verify unique factorization of v = p_2 * r
+    b_map = {}
+    for p2 in P2:
+        for r in R_set:
+            v = p2 * r
+            assert v not in b_map, f"Collision at v={v}!"
+            b_map[v] = eps[p2]
+    assert sum(b_map.values()) == 0  # Exact q=1 principal cancellation!
+    # Check k=0 exact correlation on a sample of primes q in [D_w, D_w + 200]
+    mu_u = mobius_upto(int(1.2 * U1_w) + 5)
+    # Compute average normalized correlation per (q, p1, p2) at r in R_set
+    q_sample = [q for q in sieve_primes(D_w + 400) if q >= D_w][:10]
+    k0_hits = []
+    wrap_hits = []
+    for q in q_sample:
+        for p1 in P1[:5]:
+            for p2 in P2:
+                a_inv = pow(p1 * p2, -1, q)
+                # Count exact k=0 hits u*v = p1*p2*r and k!=0 hits u*v ≡ p1*p2*r (mod q) with r in R_set
+                s_k0 = 0
+                s_wrap = 0
+                for u in P1:
+                    mu_u_val = mu_u[u]
+                    for v, bv in b_map.items():
+                        res = (a_inv * u * v) % q
+                        if res in R_set:
+                            val = mu_u[p1] * eps[p2] * mu_u_val * bv
+                            if u * v == p1 * p2 * res:
+                                s_k0 += val
+                            else:
+                                s_wrap += val
+                k0_hits.append(s_k0)
+                wrap_hits.append(s_wrap)
+    avg_k0 = sum(k0_hits) / len(k0_hits)
+    avg_wrap = sum(wrap_hits) / len(wrap_hits)
+    print(
+        f"    D={D_w} (log D={math.log(D_w):.2f}), U1=V1={U1_w} < U^2={U_w**2} (|P2|={len(P2)}, |R|={len(R_set)}): "
+        f"sum(b_v)={sum(b_map.values())}, unique_v={len(b_map)}/{len(P2)*len(R_set)}, "
+        f"avg_k0_corr={avg_k0:.3f} (exact |R|={len(R_set)}), avg_wrap_corr={avg_wrap:.4f}"
+    )
+    assert abs(avg_k0 - len(R_set)) < 1e-12
+    print("  [PASS] All §5 finite-scale structural checks verified!")
+
+
+if __name__ == "__main__":
+    test_section1_moment_thresholds()
+    test_section2_sharp_cutoff_transfer()
+    test_section3_a6l_pieces_and_repair()
+    test_section4_universal_witness_ii()
+    test_section5_finite_scale_probes()
+    print("\nALL A6an CHECKS PASSED (exit 0)!")

@@ -1,0 +1,137 @@
+"""Phase 3 Polytope Audit (<10s): M7+B8c§7 8D/9D Shrinkage & UV=2Y T3 Core."""
+import sys, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from nonboundary_polytope import F, solve_lp_exact, to_lp_system, halton_points, base_8d_box_and_ineqs
+
+def eval_p3(k, x, lv, eta0, mode="strict"):
+    r = 1.0 - k
+    l2o, l2n = min(x, r + max(x - 1.0, r) + 4.0 * eta0), min(x, x - k + 4.0 * eta0)
+    l2 = l2o if mode in ("base", "b8c") else l2n
+    s1 = max(x - lv, r) if (mode not in ("base", "b8c") and x <= 2.0 - k) else max(x - lv, 1.0, x - 1.0 + k)
+    g1, g2 = 3.0 * x - 4.75, 2.0 * s1 + l2 - 4.75
+    g3 = (2.0 - k) + 4.0 * eta0 + 2.0 * max(x - 1.0 + k - lv, 0.0) + 2.0 * max(lv, r) - 4.75
+    g4 = min(2.5 * x - 4.75, 1.5 * x + (min(l2o, l2n + 4.0 * eta0) if mode == "m7_cons" else l2) - 4.75)
+    ex = max(x - 2.0 + k, 0.0)
+    g5 = x + 3.0 * r + 2.0 * ex + 8.0 * eta0 - 4.75
+    if mode not in ("base", "b8c"): g5 = min(g5, 2.0 * x + 1.0 - 2.0 * k + 2.0 * ex + 8.0 * eta0 - 4.75)
+    if mode in ("b8c", "strict"): gb = (2.0 * x - 1.0 + l2 - 4.75) if x >= 2.0 - k else 9.0
+    elif mode == "unif": gb = x + max(r, x - 1.0) + l2n - 4.75
+    elif mode == "short": gb = 2.0 * x - 1.0 + l2n - 4.75
+    else: gb = 9.0
+    gp = min(g1, g2, g3, g4, g5, gb)
+    br = x + max(r - 0.5 * x, 0.0) + (1.75 - 8.0 * eta0) * r + 4.0 * eta0
+    gm = min(r + 2.0 * max(x - lv, r) + min(k, lv) - br, x + max(x, 2.0 * r) - br, r + 1.5 * x - br)
+    return (gp < 0.0 or gm < 0.0), gp, gm
+
+def empty_stat():
+    return dict(w=0.0, bc={c: 0.0 for c in ("a", "bM", "bL")}, bgp={c: 0.0 for c in ("a", "bM", "bL")},
+                bmx={c: 0.0 for c in ("a", "bM", "bL")}, bmm={c: 0.0 for c in ("a", "bM", "bL")},
+                gbin=[0.0]*5, kw=[0.0]*5, kgs=[0.0]*5, kmx=[0.0]*5, min_s=9.0, max_l=0.0, min_x=9.0)
+
+def upd_stat(st, jac, k, sig, ell, x, bc, gp, gm):
+    st["w"] += jac; st["bc"][bc] += jac; st["bgp"][bc] += jac * gp
+    if gp > st["bmx"][bc]: st["bmx"][bc] = gp
+    if gm > st["bmm"][bc]: st["bmm"][bc] = gm
+    st["gbin"][min(4, max(0, int(gp / 0.05)))] += jac
+    ki = min(4, int(k / 0.05)); st["kw"][ki] += jac; st["kgs"][ki] += jac * gp
+    if gp > st["kmx"][ki]: st["kmx"][ki] = gp
+    st["min_s"], st["max_l"], st["min_x"] = min(st["min_s"], sig), max(st["max_l"], ell), min(st["min_x"], x)
+
+def fmt_stat(tag, st, w_tot, kw_tot):
+    w = st["w"]; print(f"  [{tag}] vol={100*w/w_tot:.2f}% (min_x={st['min_x']:.4f}, min_sig={st['min_s']:.4f}, max_ell={st['max_l']:.4f})")
+    print("    B12-G:", ", ".join(f"{c}:{100*st['bc'][c]/w:.1f}%(mp={st['bgp'][c]/st['bc'][c]:.4f},xp={st['bmx'][c]:.4f},xm={st['bmm'][c]:.4f})" for c in ("a","bM","bL") if st["bc"][c]))
+    print("    gap_phys[0..25]:", [round(100*v/w, 1) for v in st["gbin"]], "% | k-share:", [round(100*v/w, 1) for v in st["kw"]], "%")
+    print("    shell-unp%:", [round(100*st["kw"][i]/kw_tot[i], 2) for i in range(5)], "| k-mean_gp:", [round(st["kgs"][i]/st["kw"][i], 4) if st["kw"][i] else 0 for i in range(5)], "| k-max_gp:", [round(v, 4) for v in st["kmx"]])
+
+def run_8d(h_pts, eta0):
+    modes = ("base", "m7", "m7_cons", "b8c", "strict", "unif", "short")
+    sts = {m: empty_stat() for m in modes}; w_tot = 0.0; kw_tot = [0.0]*5
+    for h in h_pts:
+        v = 0.0625 + (1.0/12.0 - 0.0625) * h[0]; k = 0.25 * h[1]; ell = 0.625 * h[2]; u = 1.5 - 2.0 * v
+        sig = (u - ell) + ell * h[3]; rem = 2.0 - sig - ell; ms = rem * (h[4] ** 0.25)
+        c0, c1, c2 = sorted((h[5], h[6], h[7])); m1, m2, n1, n2 = ms*c0, ms*(c1-c0), ms*(c2-c1), ms*(1.0-c2)
+        if m1 > 0.25 + v or m2 > 0.25 + v or n1 >= 0.625 or n2 >= 0.625: continue
+        jac = ell * (rem ** 4) / 24.0; w_tot += jac; kw_tot[min(4, int(k/0.05))] += jac
+        x = sig + ell + ms; lv = max(ell, n1, n2); bc = "a" if sig >= 1.0 + k else ("bM" if ms > ell else "bL")
+        for m in modes:
+            p, gp, gm = eval_p3(k, x, lv, eta0, m)
+            if not p: upd_stat(sts[m], jac, k, sig, ell, x, bc, gp, gm)
+    print(f"\n=== 8D NON-BOUNDARY (eta0={eta0}, N={len(h_pts)}) ===")
+    bvol = sts["base"]["w"]
+    for m in modes: print(f"  mode={m:7s}: HC={100*sts[m]['w']/w_tot:.2f}% (delta={-100*(bvol-sts[m]['w'])/bvol:+.2f}% of base)")
+    for m in ("base", "strict", "unif"): fmt_stat(f"8D-{m}", sts[m], w_tot, kw_tot)
+
+def run_uv2y(h_pts, eta0, eta):
+    u, v = 1.375 - eta, 0.625 + eta
+    modes = ("base", "strict", "unif"); sts = {m: empty_stat() for m in modes}
+    w_tot = w_hi = w_sl = w7_tot = w7_st = w7_un = 0.0; kw_tot = [0.0]*5
+    for h in h_pts:
+        k = 0.25 * h[0]; sig = u * h[1]; ms = v * h[2]; lmax = 2.0 - sig - ms; ell = lmax * h[3]
+        jac = lmax; w_tot += jac; kw_tot[min(4, int(k/0.05))] += jac; x = sig + ell + ms
+        if x >= u: w_hi += jac
+        if sig + ell >= u: w_sl += jac
+        bc = "a" if sig >= 1.0 + k else ("bM" if ms > ell else "bL")
+        for m in modes:
+            p, gp, gm = eval_p3(k, x, ell, eta0, m)
+            if not p: upd_stat(sts[m], jac, k, sig, ell, x, bc, gp, gm)
+        # 7D HB(2)-split Lambda_V check (m1,m2 <= v/2, n1,n2 >= 0, sum=ms <= v)
+        ms7 = v * (h[4] ** 0.25); c0, c1, c2 = sorted((h[5], h[6], h[7]))
+        m1, m2, n1, n2 = ms7*c0, ms7*(c1-c0), ms7*(c2-c1), ms7*(1.0-c2)
+        if m1 <= 0.5 * v and m2 <= 0.5 * v:
+            l7 = 2.0 - sig - ms7; e7 = l7 * h[3]; j7 = l7 * (v ** 4) / 24.0; w7_tot += j7
+            if not eval_p3(k, sig + e7 + ms7, max(e7, n1, n2), eta0, "strict")[0]: w7_st += j7
+            if not eval_p3(k, sig + e7 + ms7, max(e7, n1, n2), eta0, "unif")[0]: w7_un += j7
+    vol4 = 0.25 * u * v
+    print(f"\n=== UV=2Y T3 (eta0={eta0}, eta={eta}, Vol4={vol4:.6f}) ===")
+    for m in modes:
+        w = sts[m]["w"]; print(f"  4D-{m:6s}: %allT3={100*w/w_tot:.2f}% (Vol4={vol4*w/w_tot:.6f}), %hi(x>=u)={100*w/w_hi:.2f}%, %sl(s+l>=u)={100*w/w_sl:.2f}%")
+    print(f"  7D-HB2(Lambda_V): strict={100*w7_st/w7_tot:.2f}%, unif={100*w7_un/w7_tot:.2f}% of all 7D T3")
+    for m in ("base", "strict", "unif"): fmt_stat(f"T3-{m}", sts[m], w_tot, kw_tot)
+
+def run_lp_peaks(eta0, eta):
+    def t_le(c, d): return (tuple(-ci for ci in c) + (F(1),), d)
+    print(f"\n=== EXACT LP PEAKS (eta0={eta0}, eta={eta}) ===")
+    lbs8, ubs8, in8 = base_8d_box_and_ineqs(False); l9, u9 = lbs8 + [F(0)], ubs8 + [F(5)]
+    for name, dim, lbs, ubs, base_in, k_i, x_idx, l_idxs, sig_i in [
+        ("9D-NonBdry", 9, l9, u9, [(a+(F(0),), b) for a, b in in8], 1, range(2,8), (3,6,7), 2),
+        ("5D-UV2Y-T3", 5, [F(0)]*5, [F(1,4), F(11,8)-eta, F(2), F(5,8)+eta, F(5)],
+         [(tuple(F(0) if i in (0,4) else F(1) for i in range(5)), F(2))], 0, (1,2,3), (2,), 1),
+    ]:
+        # Check exact min_sigma & max_gap_phys per k
+        min_sig = F(9); out = []
+        for kfix in (None, F(0), F(1,20), F(1,10), F(3,20), F(1,5), F(1,4)):
+            best = -F(1)
+            for reg in range(3):
+                ex = []
+                if kfix is not None:
+                    r1 = [F(0)]*dim; r1[k_i] = F(1); ex += [(tuple(r1), kfix), (tuple(-v for v in r1), -kfix)]
+                rk = [F(0)]*dim; rk[k_i] = F(1) if reg == 0 else -F(1); ex.append((tuple(rk), 4*eta0 if reg == 0 else -4*eta0))
+                if reg > 0:
+                    rx = [F(1) if (i == k_i or i in x_idx) else F(0) for i in range(dim)]
+                    ex.append((tuple(rx if reg == 1 else [-v for v in rx]), F(2) if reg == 1 else -F(2)))
+                l2c = [F(1) if i in x_idx else (-F(1) if (reg > 0 and i == k_i) else F(0)) for i in range(dim-1)]
+                l2d = F(0) if reg == 0 else 4*eta0
+                for lv in l_idxs:
+                    c2 = [2*(F(1) if i in x_idx else F(0)) + l2c[i] for i in range(dim-1)]; c2[lv] -= F(2)
+                    ex.append(t_le(c2, l2d - F(19,4)))
+                ex.append(t_le([F(5,2) if i in x_idx else F(0) for i in range(dim-1)], -F(19,4)))
+                ex.append(t_le([F(3,2)*(F(1) if i in x_idx else F(0)) + l2c[i] for i in range(dim-1)], l2d - F(19,4)))
+                if reg == 1: ex.append(t_le([F(2) if i in x_idx else (-F(2) if i == k_i else F(0)) for i in range(dim-1)], F(1) + 8*eta0 - F(19,4)))
+                if reg == 2: ex.append(t_le([F(2)*(F(1) if i in x_idx else F(0)) + l2c[i] for i in range(dim-1)], l2d - F(1) - F(19,4)))
+                A, b = to_lp_system(lbs, ubs, base_in + ex)
+                st, val, _ = solve_lp_exact([F(0)]*(dim-1) + [F(1)], A, b)
+                if st == "optimal" and val > best: best = val
+                if kfix is None:
+                    c_ms = [F(0)]*dim; c_ms[sig_i] = -F(1)
+                    st2, v2, _ = solve_lp_exact(c_ms, A, b)
+                    if st2 == "optimal" and -v2 < min_sig: min_sig = -v2
+            out.append(f"{'ALL' if kfix is None else f'{float(kfix):.2f}'}={float(best):.4f}({best})")
+        print(f"  {name} min_sig={float(min_sig):.4f}({min_sig}) | max_gp: " + ", ".join(out))
+
+if __name__ == "__main__":
+    t0 = time.time(); h8 = halton_points(120000, 8)
+    for e0 in (0.005, 0.0): run_8d(h8, e0)
+    for e0, eta in ((0.005, 0.005), (0.005, 0.0), (0.0, 0.0)): run_uv2y(h8, e0, eta)
+    run_lp_peaks(F(1, 200), F(1, 200)); run_lp_peaks(F(0), F(0))
+    print(f"\nElapsed: {time.time() - t0:.2f}s")

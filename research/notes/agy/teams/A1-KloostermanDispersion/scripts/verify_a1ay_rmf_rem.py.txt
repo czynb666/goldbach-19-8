@@ -1,0 +1,299 @@
+"""
+verify_a1ay_rmf_rem.py — Pure Python 3 verification script for A1ay (R6 Wave 3, Slot 1).
+Strictly obeys Mertens rule: ZERO asymptotic power-saving extrapolation; ONLY exact
+rational Fraction exponent checks + finite-scale algebraic identities and refutations.
+"""
+import cmath
+import math
+from fractions import Fraction
+
+
+def sieve_primes(n):
+    is_p = [True] * (n + 1)
+    is_p[0] = is_p[1] = False
+    for i in range(2, int(n ** 0.5) + 1):
+        if is_p[i]:
+            for j in range(i * i, n + 1, i):
+                is_p[j] = False
+    return is_p
+
+
+def von_mangoldt(n):
+    lam = [0.0] * (n + 1)
+    is_p = sieve_primes(n)
+    for p in range(2, n + 1):
+        if is_p[p]:
+            lp = math.log(p)
+            pk = p
+            while pk <= n:
+                lam[pk] = lp
+                pk *= p
+    return lam
+
+
+def bump_w(x):
+    """Smooth Gaussian bump centered at 1.5 (effectively supported on (0.5, 2.5), machine-precision Poisson decay)."""
+    t = (x - 1.5) / 0.22
+    if abs(t) > 10.0:
+        return 0.0
+    return math.exp(-math.pi * t * t)
+
+
+def test_1_exact_smooth_despiking():
+    """Verify exact smooth de-spiking identity:
+    T_ring(d) = T(d) - T_tilde(d) vanishes at EVERY spike coordinate d_0 in E(theta)
+    (including q | d_0) and matches T(d) off E(theta) to machine precision!
+    """
+    Q = 400
+    M = 20
+    L = 20
+    lam = von_mangoldt(2 * M)
+    primes_M = [(p, lam[p]) for p in range(M, 2 * M) if lam[p] > 0]
+
+    # Build c'(n) = sum_{p*ell = n} Lambda(p) w(ell/L) and c_tilde(n) = sum_p (Lambda(p)/p) w(n/(p*L))
+    n_max = int(2 * M * 3.0 * L) + 5
+    c_raw = [0.0] * (n_max + 1)
+    c_tilde = [0.0] * (n_max + 1)
+    for p, lp in primes_M:
+        for ell in range(1, int(3.0 * L) + 2):
+            wv = bump_w(ell / L)
+            if wv != 0.0 and p * ell <= n_max:
+                c_raw[p * ell] += lp * wv
+        for n in range(1, n_max + 1):
+            wv = bump_w(n / (p * L))
+            if wv != 0.0:
+                c_tilde[n] += (lp / p) * wv
+    c_ring = [c_raw[n] - c_tilde[n] for n in range(n_max + 1)]
+    nz_raw = [(n, v) for n, v in enumerate(c_raw) if abs(v) > 1e-16]
+    nz_tilde = [(n, v) for n, v in enumerate(c_tilde) if abs(v) > 1e-16]
+
+    # Test on composite q=336 in (Q/2, Q], a=65 (coprime to 336), beta=1e-6 (|beta| <= 1/(qQ)=7.4e-6)
+    q = 336
+    a = 65
+    beta = 1e-6
+    theta = a / q + beta
+    assert math.gcd(a, q) == 1
+
+    max_spike_T = 0.0
+    max_spike_Tring = 0.0
+    max_nonspike_diff = 0.0
+    spike_count = 0
+    for d in range(Q, 2 * Q):
+        dist = abs((d * theta + 0.5) % 1.0 - 0.5)
+        if dist <= 0.008 or dist >= 0.03:
+            T_d = sum(v * cmath.exp(2j * math.pi * n * d * theta) for n, v in nz_raw)
+            Tt_d = sum(v * cmath.exp(2j * math.pi * n * d * theta) for n, v in nz_tilde)
+            Tr_d = T_d - Tt_d
+            if dist <= 0.008:  # spike neighborhood ||d*theta|| <= O(1/Q)
+                spike_count += 1
+                max_spike_T = max(max_spike_T, abs(T_d))
+                max_spike_Tring = max(max_spike_Tring, abs(Tr_d))
+            else:  # off-spike ||d*theta|| >= 0.03 >> 1/Q
+                max_nonspike_diff = max(max_nonspike_diff, abs(Tt_d))
+
+    # Also test exact q | d (d = 2*q = 672)
+    d_mult = 2 * q
+    T_mult = sum(v * cmath.exp(2j * math.pi * n * d_mult * theta) for n, v in nz_raw)
+    Tr_mult = sum((c_raw[n] - c_tilde[n]) * cmath.exp(2j * math.pi * n * d_mult * theta) for n in range(1, n_max + 1))
+
+    print(f"[Check 1] Exact Smooth De-Spiking (Q={Q}, q={q}, a={a}, beta={beta}):")
+    print(f"  spike coords tested={spike_count}: max|T(d0)|={max_spike_T:.3f}, max|T_ring(d0)|={max_spike_Tring:.3e}")
+    print(f"  q|d (d={d_mult}): |T(d)|={abs(T_mult):.3f}, |T_ring(d)|={abs(Tr_mult):.3e}")
+    print(f"  off-spike: max|T_tilde(d)|={max_nonspike_diff:.3e}")
+    assert max_spike_T > 50.0
+    assert max_spike_Tring < 1e-8
+    assert abs(Tr_mult) < 1e-8
+    assert max_nonspike_diff < 1e-8
+
+
+def test_2_p0_58_and_wtrick_explosion():
+    """Verify A5bt2 P0-58 (q=2 explosion of Lambda_Q - w_Q) AND strengthened
+    W-tricked prime-q explosion at q in (2*sqrt(Q), Q^{5/8}]!
+    """
+    Q = 1000
+    L = 31  # ~ sqrt(Q)
+    lam = von_mangoldt(2 * Q)
+    is_p = sieve_primes(2 * Q)
+
+    # 2A: P0-58 check for Lambda - 1 on [Q, 2Q) at theta = 1/2
+    s_all = sum(lam[d] - 1.0 for d in range(Q, 2 * Q))
+    s_odd = sum(lam[d] - 1.0 for d in range(Q, 2 * Q) if d % 2 == 1)
+    s_alt = sum(((-1) ** d) * (lam[d] - 1.0) for d in range(Q, 2 * Q))
+    # Convolution at theta = 1/2
+    S_half = sum(
+        (lam[d] - 1.0) * ((-1) ** (d * ell))
+        for d in range(Q, 2 * Q)
+        for ell in range(L, 2 * L)
+    )
+    ratio_half = S_half / (-0.5 * Q * L)
+
+    # 2B: Strengthened W-trick check: subtract P(z)-rough approximant with z=7 (P(7)=210)
+    # W_sieve(d) = (210/48) * 1_{(d,210)=1}
+    P_z = 210
+    phi_Pz = 48
+    weight = P_z / phi_Pz
+    diff_wtrick = [
+        lam[d] - (weight if math.gcd(d, P_z) == 1 else 0.0)
+        for d in range(2 * Q)
+    ]
+    # Check cancellation at q = 2 (cured by W-trick!)
+    S_wtrick_half = sum(
+        diff_wtrick[d] * ((-1) ** (d * ell))
+        for d in range(Q, 2 * Q)
+        for ell in range(L, 2 * L)
+    )
+    # Check explosion at prime q = 67 > 2*L = 62 (NOT cured by W-trick!)
+    q_mid = 67
+    assert is_p[q_mid] and q_mid > 2 * L
+    # Unit-averaged principal character mean E_{a in U_q} hat(diff_wtrick * 1_L)(a/q)
+    # = (1/(q-1)) sum_{d in [Q,2Q)} diff_wtrick[d] * sum_{ell in [L,2L)} c_q(d*ell)
+    # Since q=67 > 2L, c_q(d*ell) = -1 if q not| d, and (q-1) if q | d!
+    princ_q67 = 0.0
+    for d in range(Q, 2 * Q):
+        cq = (q_mid - 1) if (d % q_mid == 0) else -1
+        princ_q67 += diff_wtrick[d] * cq * L
+    princ_q67 /= (q_mid - 1)
+    expected_q67 = -(Q * L) / (q_mid - 1)
+    ratio_q67 = princ_q67 / expected_q67
+
+    print(f"[Check 2] P0-58 (q=2) & Strengthened W-Trick (q={q_mid} > 2L) Refutation (Q={Q}, L={L}):")
+    print(f"  sum(Lambda-1)={s_all:.2f}, sum_(d,2)=1={s_odd:.2f} (expected +500), alt={s_alt:.2f}")
+    print(f"  hat((Lambda-1)*1_L)(1/2)={S_half:.2f} vs -QL/2={-0.5*Q*L:.1f} (ratio={ratio_half:.4f})")
+    print(f"  W-trick(z=7): at q=2 cured -> {S_wtrick_half:.2f}; at q={q_mid} EXPLODES -> {princ_q67:.2f} vs -QL/(q-1)={expected_q67:.2f} (ratio={ratio_q67:.4f})")
+    assert 0.9 < ratio_half < 1.15
+    assert abs(S_wtrick_half) < 0.05 * Q * L
+    assert 0.80 < ratio_q67 < 1.25
+
+
+def test_3_fbohr_prime_parseval_refutation():
+    """Verify our NEW P0 refutation of A1at Thm 2.3(3)(iii):
+    At convergent denominator r = q_n ~ Q^{5/8} (> Q^{1/2}!), Parseval over chi mod r
+    proves UNCONDITIONALLY that RMS(|S_chi(g_m * Lambda_P)|) >> Q^{9/16} >> Q^{1/2}!
+    """
+    alpha = (math.sqrt(5) - 1.0) / 2.0  # golden ratio (badly approximable)
+    # Fibonacci convergent denominators: 144, 233, 377, 610, 987
+    # Test Q=16000 -> Q^{1/2}=126.5, Q^{5/8}=425.7, Q^{9/16}=232.0; pick r = 377 (closest fib ~ Q^{5/8})!
+    # Also test Q=4000 -> Q^{1/2}=63.2, Q^{5/8}=178.9, Q^{9/16}=106.4; pick r = 233 (prime fib ~ Q^{5/8})!
+    print("[Check 3] Unconditional Parseval Refutation of A1at Thm 2.3(3)(iii) (F_Bohr^P at r=q_n ~ Q^{5/8}):")
+    for Q, r in [(4000, 233), (16000, 377), (64000, 987)]:
+        is_p = sieve_primes(2 * Q)
+        delta = 0.25 * (Q ** -0.25)
+        A = [0.0] * r
+        total_sum = 0.0
+        hit_mass = 0.0
+        hit_classes = set()
+        for p in range(Q, 2 * Q):
+            if is_p[p] and math.gcd(p, r) == 1:
+                dist = abs((p * alpha + 0.5) % 1.0 - 0.5)
+                in_bohr = dist <= delta
+                val = math.log(p) * ((1.0 if in_bohr else 0.0) - 2.0 * delta)
+                A[p % r] += val
+                total_sum += val
+                if in_bohr:
+                    hit_mass += math.log(p) * (1.0 - 2.0 * delta)
+                    hit_classes.add(p % r)
+        phi_r = sum(1 for u in range(1, r) if math.gcd(u, r) == 1)
+        mean_u = total_sum / phi_r
+        # Exact Parseval: (1/phi(r)) sum_{chi != chi_0 mod r} |S_chi|^2 = sum_{u in U_r} (A(u) - mean_u)^2
+        ms = sum((A[u] - mean_u) ** 2 for u in range(1, r) if math.gcd(u, r) == 1)
+        rms = math.sqrt(ms)
+        # Exact Cauchy-Schwarz lower bound over hit_classes (only counting u in hit_classes):
+        hit_sum = sum(A[u] - mean_u for u in hit_classes)
+        cs_lb = abs(hit_sum) / math.sqrt(len(hit_classes))
+        q_half = Q ** 0.5
+        q_9_16 = Q ** (9 / 16)
+        print(f"  Q={Q}, r={r} (r/Q^0.5={r/q_half:.2f}, |hit_classes|={len(hit_classes)}/{phi_r}): "
+              f"RMS|S_chi|={rms:.2f} >= CS_LB={cs_lb:.2f}, "
+              f"RMS/Q^(1/2)={rms/q_half:.3f}, RMS/Q^(9/16)={rms/q_9_16:.3f}")
+        assert rms >= cs_lb - 1e-9
+        assert rms / q_9_16 > 0.50
+    assert rms > q_half  # at Q=64000 cleanly > Q^{1/2}!
+
+
+def test_4_p_psi_lin_inner_product():
+    """Verify A1at Thm 1.3(2) P1-A1at-2:
+    On I = [Q, 5Q/4) (eta=1/4), continuous inner product hits 0.000000 at (r1,r2)=(0.5, 0.75);
+    On I = [Q, 11Q/10) (eta=1/10), minimum over all (r1,r2) in [0.5, 1]^2 is >= +0.024 > 0!
+    """
+    def cont_inner(eta, r1, r2):
+        # Intervals on [1, 2): S_i = [1, 1+eta] union ([1+r_i, 1+r_i+eta] cap [1, 2])
+        def meas_cap(a1, b1, a2, b2):
+            lo = max(a1, a2)
+            hi = min(b1, b2)
+            return max(0.0, hi - lo)
+        def segs(r):
+            s = [(1.0, 1.0 + eta)]
+            if 1.0 + r < 2.0:
+                s.append((1.0 + r, min(2.0, 1.0 + r + eta)))
+            return s
+        s1, s2 = segs(r1), segs(r2)
+        m1 = sum(b - a for a, b in s1)
+        m2 = sum(b - a for a, b in s2)
+        m12 = sum(meas_cap(a1, b1, a2, b2) for a1, b1 in s1 for a2, b2 in s2)
+        d1 = eta / r1
+        d2 = eta / r2
+        return m12 - d1 * m2 - d2 * m1 + d1 * d2
+
+    val_bad = cont_inner(0.25, 0.50, 0.75)
+    min_good = min(
+        cont_inner(0.10, 0.50 + 0.005 * i, 0.50 + 0.005 * j)
+        for i in range(101)
+        for j in range(101)
+    )
+    print(f"[Check 4] P_psi^lin Inner Product (P1-A1at-2):")
+    print(f"  eta=0.25 at (r1=0.50, r2=0.75): inner = {val_bad:.6f} (HITS ZERO!)")
+    print(f"  eta=0.10 min over [0.5, 1.0]^2: inner = {min_good:.6f} (theoretical lower bound >= 0.024)")
+    assert abs(val_bad) < 1e-12
+    assert min_good >= 0.024
+
+
+def test_5_exact_rational_exponents():
+    """Exact fractions.Fraction verification of all exponents in A1ay Missions 1 & 2."""
+    # RMF-rem(3/16) -> M2 delta
+    kappa = Fraction(3, 16)
+    m2_exp = (14 + kappa) / 3
+    delta_m2 = Fraction(19, 4) - m2_exp
+    assert m2_exp == Fraction(227, 48)
+    assert delta_m2 == Fraction(1, 48)
+
+    # New B12-1' for PM(1) sequences: E2^0(R0) <= Q^{11/4 + s0}
+    # Lower half s0 <= 1/2 gives <= 13/4!
+    assert Fraction(11, 4) + Fraction(1, 2) == Fraction(13, 4)
+    assert Fraction(11, 4) + Fraction(3, 4) == Fraction(7, 2)
+
+    # A1ar Thm 2.2 low-freq core N_sym^lo(Q^rho) <= Q^{3 + 2*rho}
+    # Beats RMF-rem(3/16) (4 + 3/16 = 67/16) for rho < (67/16 - 3)/2 = 19/32
+    rho_rmf = (Fraction(4) + kappa - 3) / 2
+    assert rho_rmf == Fraction(19, 32)
+    # Beats Q^5 baseline for all rho < 1; high-freq main arcs 11/2 - rho < 5 for rho > 1/2
+    assert Fraction(11, 2) - Fraction(1, 2) == 5
+
+    # RT-4 floor on R-MF: Q^{3/2} * Q^3 = Q^{9/2} => kappa_floor = 1/2 > 1/4
+    assert Fraction(3, 2) + 3 - 4 == Fraction(1, 2)
+
+    # F_Bohr^P exact Parseval tent function on sigma in [3/8, 3/4]:
+    # Composite q_j = k*r (sigma in [3/8, 1/2]): 3/4 - sigma/2
+    # Convergent r = q_n (sigma in [1/2, 5/8]): 1/4 + sigma/2
+    # Convergent r = q_n (sigma in [5/8, 3/4]): 7/8 - sigma/2
+    assert Fraction(3, 4) - Fraction(3, 8) / 2 == Fraction(9, 16)
+    assert Fraction(3, 4) - Fraction(1, 2) / 2 == Fraction(1, 2)
+    assert Fraction(1, 4) + Fraction(1, 2) / 2 == Fraction(1, 2)
+    assert Fraction(1, 4) + Fraction(5, 8) / 2 == Fraction(9, 16)
+    assert Fraction(7, 8) - Fraction(5, 8) / 2 == Fraction(9, 16)
+    assert Fraction(7, 8) - Fraction(3, 4) / 2 == Fraction(1, 2)
+
+    # O1-PD Cert B 0-GRH Polya-Vinogradov upgrade:
+    # sum_{d <= Q^gamma} (Q^gamma/d) * Q^{(1+gamma)/2} = Q^{1/2 + 3*gamma/2} = N_0 * Q^{-1/2 + gamma/2}
+    # At max gamma = 1/4: exponent saving is 1/2 - 1/8 = 3/8 > 0!
+    assert Fraction(1, 2) - Fraction(1, 4) / 2 == Fraction(3, 8)
+
+    print("[Check 5] Exact fractions.Fraction Exponents: ALL 13 ASSERTIONS PASSED!")
+
+
+if __name__ == "__main__":
+    test_1_exact_smooth_despiking()
+    test_2_p0_58_and_wtrick_explosion()
+    test_3_fbohr_prime_parseval_refutation()
+    test_4_p_psi_lin_inner_product()
+    test_5_exact_rational_exponents()
+    print("ALL 5 VERIFICATION SUITES PASSED!")

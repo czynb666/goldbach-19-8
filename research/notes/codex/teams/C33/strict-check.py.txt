@@ -1,0 +1,137 @@
+from fractions import Fraction as F
+from itertools import combinations, product
+class L(tuple):
+ def __new__(cls,*v): return tuple.__new__(cls,tuple(map(F,v)))
+ def __add__(s,t):
+  if not isinstance(t,L): t=L(t,*[0]*(len(s)-1))
+  return L(*(i+j for i,j in zip(s,t)))
+ __radd__=__add__
+ def __mul__(s,c):return L(*(x*c for x in s))
+ __rmul__=__mul__
+ def __neg__(s):return s*(-1)
+ def __sub__(s,t):return s+(-t)
+ def __rsub__(s,t):return t+(-s)
+ def __truediv__(s,c):return s*F(1,c)
+ def __call__(s,x):return s[0]+sum(i*j for i,j in zip(s[1:],x))
+def vars(k):return [L(0,*(int(i==j) for j in range(k))) for i in range(k)]
+def pts(test):
+ n=len(test[0])-1
+ for E in combinations(test,n):
+  m=list(E)
+  for i in range(n):
+   j=next((j for j in range(i,n) if m[j][i+1]),None)
+   if j==None:break
+   m[j],m[i]=m[i],m[j]
+   m[i]=m[i]/m[i][i+1]
+   for k in range(n):
+    if k!=i and m[k][i+1]:m[k]=m[k]-m[i]*m[k][i+1]
+  else:
+   x=tuple(-t[0] for t in m)
+   if all(e(x)>=0 for e in test): yield x
+
+def verify(w,tests):
+ vertices=set(pts(w))
+ assert vertices
+ assert all(t(x)>=0 for t in tests for x in vertices)
+ return vertices
+d0=F(23,1000)
+D0=F(1,20)+d0
+C=F(1,2)+2*d0
+def certify(name,w,tests):
+ vt=verify(w,tests)
+ gaps=[min(f(x) for x in vt) for f in tests]
+ assert min(gaps)>0,(name,gaps)
+ print(name,len(vt),', '.join(map(str,gaps)))
+ return vt
+for small,sig,sg in product([0,1],[1,2],[-1,1]):
+ w,u,d,s=vars(4)
+ a=F(2,5)+d
+ v=F(6,5)+w
+ g=2-v
+ cuts=[w,D0-w-u,s,u-s]
+ cuts+=([d+4*w/3,-d,2*D0/7-w] if small else [d+w/2,w/3-d])
+ cuts+=([3*w+d-s]+([5*w/2-s] if small else []) if sig==1 else [u+3*w+d-3*s])
+ y=w+2*d-2*s
+ cuts+=[sg*y]
+ lam=y if sg==1 else 0
+ H=2*u+2*s+lam
+ Z=v-2*u+2*H
+ checks=[4*a-Z,2-a-Z,6+5*a-5*Z,g-2*H-2*Z+2+2*a,
+          g-2*H-Z+1-u+s+a,g-2*H,a-H-s]
+ if sig==2 or sg==1:checks+=[2-14*u-24*s-5*w+5*d-12*lam]
+ vt=certify(("five",small,sig,sg),cuts,checks)
+ assert min(f(x) for f in checks for x in vt)>0
+
+e,t,u,s=vars(4)
+a=F(1,4)-e
+nu=F(5,4)+t
+g=2-nu
+A=6*a-nu-4*u-6*s
+qcuts=[e+d0,3*t-e,d0-u-t,u-s,s]
+def testgraph(j,H,Z):
+ ell=2+(j-2)*a
+ X=g-j*H
+ T=a-H-s
+ r=2*Z-ell-2*a
+ checks=[T,F(8,5)-Z,X,X-2*Z+ell+a,X-Z+1-u/2+a,X-F(j,j-2)*r]
+ return checks+([T-r] if j==3 else [8*a-Z,ell-j*a-Z])
+smallcuts=[a+t+C-F(3,4),F(19,100)-a,d0-u-t,u-s,s]
+certify("small",smallcuts,testgraph(4,3*(u+s),nu+10*u+13*s))
+for case,j in product([1,2],[3,4]):
+ cuts=qcuts+[3*t-e-s if case==1 else 3*t+u-e-3*s,A if j==3 else -A]
+ H=(j-1)*(u+s)
+ Z=nu-2*u+(j-3)*s+j*H-(j-3)*u
+ checks=testgraph(j,H,Z)
+ if j==3 and case==2:checks+=[2-2*a-Z]
+ certify(("quarter",case,j),cuts,checks)
+cuts=qcuts+[3*t-e-s,t+4*u+6*s-2*e-F(1,4)]
+H=3*(u+s)
+Z=nu+6*u+10*s
+ell=2+2*a
+D=2*a-H
+r=2*Z-ell-2*a
+delta=u-s
+b1=D-a-r
+b2=2*b1+2*D-3*a
+def hybrid(a,H,Z,ell,g,hmin,extra):
+ D=2*a-H
+ r=2*Z-ell-2*a
+ return [6*a-Z,ell-3*a-Z,F(17,10)-Z,D-a-extra,
+  2*D-r-Z+a+g,2*D-r-4*a+g,2*D-Z+a+g,2*D-4*a+g,
+  g-3*H-r,g-3*H-Z+hmin+2*a,g-3*H,g-a]
+certify("T",cuts,hybrid(a,H,Z,ell,g,1-u/2,s)+[r])
+V=set(pts(cuts+[-b1]))|set(pts(cuts+[-b2]))
+print('residual',len(V))
+for label,f in [('a',a),('t',t),('u',u),('s',s),('d',delta),('b1',b1),('b2',b2),('Z',Z)]:
+ print(label,min(float(f(x)) for x in V),max(float(f(x)) for x in V))
+def residual(name,tests):
+ gaps=[min(f(x) for x in V) for f in tests]
+ print(name,', '.join(map(str,gaps)))
+ if min(gaps)<=0:
+  for f in tests:
+   v=min(V,key=f)
+   if f(v)<=0:print('FAIL',f(v),tuple(map(str,v)),list(map(float,v)))
+ assert min(gaps)>0
+assert len(V)==8
+assert all(F("0.27075")<=a(x)<=F("0.273") and -F(".00017")<=t(x)<=F(".000563") and F(".02243")<=s(x)<=u(x)<=F(".02317") and delta(x)<F(".00068") for x in V)
+z=F(4,1000)
+H1=H+9*delta-3*z
+Z1=Z+24*delta-7*z
+D1=2*a-H1
+r1=2*Z1-ell-2*a
+residual("T restricted",hybrid(a,H1,Z1,ell,g,1-u/2,u)+[D1-a-r1,2*D1-3*a])
+for b in [a,C-a]:
+ B=2-a
+ J=nu-2*s
+ lam=J+2*b-B
+ H2=3*z+9*delta+2*lam
+ Z2=J+3*delta+3*H2
+ D2=2*b-H2
+ ell2=B+2*b
+ r2=2*Z2-ell2-2*b
+ G=g-a-2*delta
+ residual("nested",hybrid(b,H2,Z2,ell2,G,1-a-delta,delta)+[
+  lam, B-b-Z2,F(17,10)-Z2-a, D2-b-r2,2*D2-3*b-delta,
+  b-2*z-5*delta-lam, a-(nu-1)-delta,3*b-a-2*(nu-1)])
+
+  # no mutation of V occurs after the first restriction

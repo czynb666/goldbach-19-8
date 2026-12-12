@@ -1,0 +1,142 @@
+"""Polarizations in a three-coordinate common direction. Run with python3 -B."""
+from fractions import Fraction as F
+from functools import cache
+from math import factorial as fact, prod
+from check_hypersurface import (C, N, D, compositions, differences_at_zero,
+                                leading_values)
+
+
+def J(a,c,m,n):
+    # Count matches using just the first 3 indices in each support.
+    total = 0
+    for t in range(1,min(m,n)+1):
+        z = C(a-1,m-t)
+        w = C(c-1,n-t)
+        total += (C(a,m-t)+t*z)*(C(c,n-t)+t*w)-t*(t+1)//2*z*w
+    return total
+
+
+def direct():
+    count=0
+    for a in range(3,7):
+        for c in range(3,7):
+            for m in range(5):
+                for n in range(5):
+                    s=sum(min(x[0]+x[1],y[1]+y[2],x[0]+y[2])
+                              for x in compositions(a,m) for y in compositions(c,n))
+                    assert s==J(a,c,m,n)
+                    count+=N(a,c,m,n)
+    print("monomial pairs",count)
+
+
+@cache
+def jet_lead(a,c):
+    d=a+c-1
+    table=[]
+    for b in range(1,d+2):
+        seq=[J(a,c,b*j,j) for j in range(d+1)]
+        table.append(F(list(differences_at_zero(seq))[-1],fact(d)))
+    return list(differences_at_zero(table))
+
+
+def evaluate(leading,a,c,rho):
+    z,w=0,1
+    for i,d in enumerate(leading(a,c)):
+        z+=w*d
+        w*=F(rho-1-i,i+1)
+    return z*fact(a-1)*fact(c-1)/rho**(a-1)
+
+
+def costs(a,c,rho):
+    rho=F(rho)
+    jet=evaluate(jet_lead,a,c,rho)
+    paid=evaluate(leading_values,a,c,rho)
+    real=(1+F(1,10**5))*(rho+1)-F('.99995')*(rho/a+F(1,c))
+    return (F('2.5')*paid-real)/jet
+
+
+def equal(l,h,slope):
+    i=prod(F(2*j,2*j+1) for j in range(1,l))
+    jet=evaluate(jet_lead,l,l,F(1))
+    assert 1-i==evaluate(leading_values,l,l,F(1))
+    assert F(2,2*l-1)>2*F(slope)/l
+    return (F('2.5')*(1-i)-2*(1+F('.00001')-F(h)/l))/jet
+
+if __name__=='__main__':
+    direct()
+    for c in range(4,8):
+        for a in range(c+1,17-c):
+            r=max((F(k,100) for k in range(100,301)),key=lambda x:costs(a,c,x))
+            print(a,c,float(r),float(costs(a,c,r)))
+    for l,h,slope in [(4,'1.667','.50'),(5,'1.6592','.50'),
+                      (6,'1.6293','.49'),(7,'1.600','.42'),(8,'1.530','.42')]:
+        print(l,l,float(equal(l,h,slope)))
+
+
+def check_bounds():
+    for c in range(4,8):
+        for a in range(c+2,17-c):
+            assert costs(a,c,'1.75')>F('1.87')
+        rho=('1.47','1.32','1.25','1.20')[c-4]
+        assert costs(c+1,c,rho)>F(('.663','.656','.692','.759')[c-4])
+    for l,h,slope,bound in [(4,'1.667','.50','.580'),(5,'1.6592','.50','.581'),
+                            (6,'1.6293','.49','.577'),(7,'1.600','.42','.598'),
+                            (8,'1.530','.42','.573')]:
+        assert equal(l,h,slope)>F(bound)
+    print("all strict thresholds passed")
+
+
+def check_coefficients():
+    from random import Random
+    from math import gcd
+    random=Random(347912)
+    count=0
+    for p in (2,3,5,7):
+        for e in range(1,6):
+            mod=p**e
+            units=[x for x in range(1,mod) if x%p]
+            for _ in range(150):
+                b,w=random.choices(units,k=2)
+                z=w*pow(b,-1,mod)%mod
+                A=random.choice([random.randint(1,500),b])
+                B=random.choice([random.randint(1,500),w])
+                q=gcd(A,B)
+                A,B=A//q,B//q
+                d=gcd(mod,b*B-w*A)
+                if (B-z*A)%(p*d)==0:
+                    z+=mod
+                assert (B-z*A)%d==0 and (B-z*A)%(p*d)
+                # Put L(ub)=A T(vb), L(uw)=B T(vw) over the integers.
+                v=[random.randint(-10,10) for _ in range(3)]
+                t=[random.randint(-10,10) for _ in range(3)]
+                for i,j in ((0,1),(0,2),(1,2)):
+                    bracket=t[i]*v[j]-v[i]*t[j]
+                    lead=B*t[i]*v[j]+z*A*v[i]*t[j]-B*t[j]*v[i]-z*A*v[j]*t[i]
+                    assert lead==(B-z*A)*bracket
+                count+=1
+    print("mixed leading forms and local lifts",count)
+
+
+if __name__=='__main__':
+    check_bounds()
+    check_coefficients()
+
+
+def check_adjacent():
+    for c in range(4,8):
+        a=c+1
+        rho=F(('1.47','1.32','1.25','1.20')[c-4])
+        j=evaluate(jet_lead,a,c,rho)
+        paid=evaluate(leading_values,a,c,rho)
+        rhs=(1+F('.00001'))*(1+rho)-F('2.5')*paid+j
+        M=F('1.998')+(rhs-F('.999')*(rho/a+F(1,c)))*max(a/rho,c)
+        T=M/(F(a-1,a-2)+F(c-1,c-2))
+        B0=F(('2.469','2.452','2.393','2.301')[c-4])
+        T0=F(('.872','.950','.977','.973')[c-4])
+        assert M<B0 and T<T0 and T0<F('.978')
+        assert B0+(2-F(1,a))*T0<F('4.21')
+        print("adjacent",a,c,float(M),float(T),float(M+(2-F(1,a))*T))
+
+
+if __name__=='__main__':
+    check_adjacent()

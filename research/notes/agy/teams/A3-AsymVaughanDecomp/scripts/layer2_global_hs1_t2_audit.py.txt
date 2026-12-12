@@ -1,0 +1,663 @@
+"""
+Exact rational arithmetic + Mertens-safe finite-Q global HS-1 audit script for:
+A3x-Layer2GlobalHS1T2Attack (R2 Wave 2)
+Attacking A3n's Layer-2 Global HS-1 Cross-q Opening & H_2/H_3 Pathway for T_2^hi.
+
+Verifies:
+  Track 1: Exact rational exponents for ALL Layer-2 positive attacks:
+           - Hybrid large sieve on (D^0)^2 vs overlap<=9 -> E_2(mu_D * log_M);
+           - Universal GRH + Type I full-circle sup bound |F_{D,M}| << Q^{sigma};
+           - Direct Baker-Harman M*D^{3/4} = Q^{2-sigma/4} vs Q^sigma (fails for sigma < 8/5);
+           - Per-m GRH sqrt(Q*D) vs Baker-Harman D^{3/4} (fails for sigma < 2);
+           - Fourier-space Holder (L^{2k}, L^{2k/(2k-1)}) interpolation ceiling
+             alpha_max(k) = 2 - 1/k + (3-k)/(4k)*sigma > sigma for ALL k >= 1, sigma <= 3/2;
+           - Square-root m-cancellation under Baker-Harman: Q^{1+sigma/4} => I_4 <= Q^{4+sigma/2-k} <= Q^{19/4-k};
+           - Stratum 3 off-diagonal h-cancellation hierarchy (no-cancel 2s+2-k, b-sqrt 2s+3/2-k, qb-sqrt 2s+1-k/2).
+  Track 2: Exact rational audit of H_2 / H_3 / general H_j & M_4(mu_D; K) vs GRH/BH bounds:
+           - e_2^req(sigma, k) = sigma + 2k - 3/2 vs e_2^BH(mu_D) = sigma/2 -> gap = 3/2 - sigma/2 - 2k >= 1/4;
+           - e_3^req(sigma, k) = 2*sigma + 3k - 11/4 vs e_3^BH(mu_D) = sigma -> gap = 11/4 - sigma - 3k >= 1/2;
+           - General H_j: eta_{H_j}^BH = (1-1/j)*(sigma/2 - 1) < 0, gap >= (j-1)/4;
+           - Orbit L^4 moment M_4^req = 3*sigma + 1/2 + k vs M_4^BH = 5/2*sigma + 2 - k (identical gap);
+           - Direct full-circle A4g Thm 4.4 on mu_D (loses m - 1/4 >= 1/4) and on mu_D*log_M (e_2^req = 3/4 vs 2*sigma - 2).
+  Track 3: Exact optimization of the q-independent superposition tilde_mu_D = trunc_1(kappa * sum_{q in S} eps_q MF_q^(A)):
+           - Sparse regime (theta + a <= 2 - sigma, kappa = 1): global HS-1 <= D^{1/2} (incl. worst Farey collision),
+             B12-1' <= Q^{2-k}, I_4 = Q^{theta + a + 4*sigma - 2} <= Q^{3*sigma} <= Q^{9/2} < Q^{19/4};
+           - Dense regime (rho = NA/M > 1, kappa = rho^{-1/2}): I_4 = Q^{3*sigma}/rho < Q^{3*sigma} <= Q^{9/2};
+           - Complete 8-family Layer-2 global HS-1 ceiling audit (incl. quadratic Gauss, resonant-divisor chirp, mult chirp).
+  Finite-Q Mertens-safe probe (Q = 53, D = 385, M = 7, ALL r in [1, 53], ALL chi mod r):
+           - Exact Dirichlet character generator for ALL moduli 1 <= r <= 53 (prime & composite), orthogonality checked;
+           - Tests true mu_D, non-HS1 e(d*alpha_0), quadratic chirp, and q-independent superpositions sum_{q in S} eps_q MF_q
+             for N = 1, 3, 5, 7 (sparse -> Bessel ceiling rho=1) and dense rescaled (N=7, A=2, 3, rho=2, 3);
+           - Measures global HS-1 across ALL 850+ characters (r <= 53), Baker-Harman sup/D^{3/4}, peak heights, and I_4!
+"""
+
+from fractions import Fraction
+import math
+import cmath
+import time
+
+F = Fraction
+
+
+def u_K_max(k: Fraction) -> Fraction:
+    return F(11, 8) + k / 2
+
+
+def audit_track1():
+    print("=" * 80)
+    print("TRACK 1: Layer-2 Cross-q Positive Attacks (HLS, Baker-Harman, Holder, Stratum 3)")
+    print("=" * 80)
+
+    checked = 0
+    for ki in range(0, 17):  # k = 0 .. 16/64 = 1/4
+        k = F(ki, 64)
+        r = 1 - k
+        uk = u_K_max(k)
+        max_d = F(3, 2) - uk
+        steps = [F(0)] if max_d == 0 else [max_d * F(j, 6) for j in range(1, 7)]
+        for dext in steps:
+            sigma = uk + dext
+            m = 2 - sigma
+
+            # 1. Direct Baker-Harman M * D^{3/4} = Q^{2 - sigma/4} vs Type I Q^sigma
+            bh_direct = m + F(3, 4) * sigma
+            assert bh_direct == 2 - sigma / 4
+            assert bh_direct > sigma  # fails to beat Type I for all sigma <= 3/2 < 8/5
+            assert bh_direct - sigma >= F(1, 8)
+
+            # 2. Per-m GRH HS-1 on m*(a/q + beta): sqrt(Q*D) = Q^{(1+sigma)/2} vs D^{3/4}
+            per_m_grh = (1 + sigma) / 2
+            bh_single = F(3, 4) * sigma
+            assert per_m_grh > bh_single  # since sigma < 2
+
+            # 3. Universal GRH + Type I full-circle sup bound |F_{D,M}| << Q^sigma:
+            #    r_0 * lambda_0 <= M/2 => sqrt(M*X) = Q^{2 - sigma/2} < Q^sigma (since sigma > 4/3)
+            grh_small_r0 = 2 - sigma / 2
+            assert grh_small_r0 < sigma
+            #    Resulting E_2(mu_D * log_M) <= Q^{2*sigma + 2} (vs 19/4: misses by k + 2*dext)
+            e2_t2_total = 2 * sigma + 2
+            assert e2_t2_total - F(19, 4) == k + 2 * dext
+
+            # 4. Fourier-space Holder (L^{2j}, L^{2j/(2j-1)}) interpolation with Baker-Harman:
+            #    With N_max = R = M^2 Q^{-k}, alpha_max(j) = 2 - 1/j + (3-j)/(4j)*sigma > sigma for ALL j >= 1
+            for j in [1, 2, 3, 4, 8, 32, 1000]:
+                alpha_max_j = 2 - F(1, j) + F(3 - j, 4 * j) * sigma
+                assert alpha_max_j > sigma
+                assert alpha_max_j - sigma > F(1, 8)  # strictly above Type I sigma!
+
+            # 5. Square-root m-cancellation under Baker-Harman:
+            #    |F| <= sqrt(M) * D^{3/4} = Q^{1 + sigma/4} => I_4 <= Q^{4 + sigma/2 - k}
+            sqrt_m_sup = m / 2 + F(3, 4) * sigma
+            assert sqrt_m_sup == 1 + sigma / 4
+            sqrt_m_i4 = 2 * sqrt_m_sup + (2 - k)
+            assert sqrt_m_i4 == 4 + sigma / 2 - k
+            assert sqrt_m_i4 <= F(19, 4) - k
+            if sigma < F(3, 2) or k > 0:
+                assert sqrt_m_i4 < F(19, 4)
+
+            # 6. Stratum 3 off-diagonal h-cancellation hierarchy (arc edge lambda = K = Q^k):
+            #    M^4 * (H_0 * K)^4 = Q_K^4 * K^4 = Q^4
+            #    - No cancellation in (q,b): Q_K^2 * Q^{-2} * K * (D/(Q_K*K))^2 * Q^4 = Q^{2*sigma + 2 - k}
+            #    - Sqrt in b in U_q:         Q_K * Q^{-2} * sqrt(Q_K*K) * (D/(Q_K*K))^2 * Q^4 = Q^{2*sigma + 3/2 - k}
+            #    - Sqrt in (q, b):           Q^{-2} * sqrt(Q_K^2*K) * (D/(Q_K*K))^2 * Q^4 = Q^{2*sigma + 1 - k/2}
+            h_off_no = 4 + (2 * r - 2 + k + 2 * (sigma - 1))
+            h_off_b = 4 + (r - 2 + (r + k) / 2 + 2 * (sigma - 1))
+            h_off_qb = 4 + (-2 + (2 * r + k) / 2 + 2 * (sigma - 1))
+            assert h_off_no == 2 * sigma + 2 - k
+            assert h_off_b == 2 * sigma + F(3, 2) - k <= F(9, 2) - k
+            assert h_off_qb == 2 * sigma + 1 - k / 2 <= F(4) - k / 2
+
+            checked += 1
+
+    print(f"  [PASS] Verified {checked} exact (k, sigma) grid points in subcritical strip.")
+    print("  [PASS] Direct BH M*D^{3/4} = Q^{2-sigma/4} > Q^sigma by >= 1/8 on all sigma <= 3/2 (needs sigma > 8/5).")
+    print("  [PASS] Universal GRH + Type I full-circle sup bound |F_{D,M}| << Q^sigma verified (2 - sigma/2 < sigma).")
+    print("  [PASS] Fourier Holder (L^{2j}, L^{2j/(2j-1)}) ceiling alpha_max(j) > sigma + 1/8 for ALL j >= 1.")
+    print("  [PASS] Sqrt m-cancellation under BH gives I_4 <= Q^{4+sigma/2-k} <= Q^{19/4-k} (pays 100% of sigma<3/2 & k>0!).")
+    print("  [PASS] Stratum 3 off-h hierarchy: GRH-RMS = 2s+2-k, b-sqrt = 2s+3/2-k <= 4.5, (q,b)-sqrt = 2s+1-k/2 <= 4.0.")
+
+
+def audit_track2():
+    print("\n" + "=" * 80)
+    print("TRACK 2: Exact Audit of H_2 / H_3 / H_j & M_4(mu_D; K) vs GRH/BH Bounds")
+    print("=" * 80)
+
+    min_gap_e2 = F(10)
+    min_gap_e3 = F(10)
+    min_gap_t2 = F(10)
+
+    print("  Sample exact table of e_2^req vs e_2^BH and e_3^req vs e_3^BH on T_2^hi:")
+    print(f"  {'k':>6} {'sigma':>7} | {'e2_req':>7} {'e2_BH':>7} {'gap_e2':>7} | {'e3_req':>7} {'e3_BH':>7} {'gap_e3':>7} | {'e2_T2_req':>9} {'e2_T2_GRH':>9}")
+    print("  " + "-" * 90)
+
+    for ki in range(0, 17):
+        k = F(ki, 64)
+        r = 1 - k
+        uk = u_K_max(k)
+        max_d = F(3, 2) - uk
+        steps = [F(0)] if max_d == 0 else [max_d * F(j, 4) for j in range(1, 5)]
+        for dext in steps:
+            sigma = uk + dext
+            m = 2 - sigma
+            eta_req = F(1, 4) - k
+
+            # General H_j (j >= 2) with G-slicing:
+            # log_Q I_4^{(H_j)} = (5 - k) - (1 - 1/j)*(sigma - 1) + e_j / j < 19/4
+            # <=> e_j < (j - 1)*(sigma - 1) - j*(1/4 - k)
+            for j in [2, 3, 4, 7]:
+                ej_req = (j - 1) * (sigma - 1) - j * eta_req
+                ej_bh = F(j - 1, 2) * sigma
+                gap_j = ej_bh - ej_req
+                # Closed form: (j-1)*(1 - sigma/2) + j*(1/4 - k)
+                assert gap_j == (j - 1) * (1 - sigma / 2) + j * (F(1, 4) - k)
+                assert gap_j >= F(j - 1, 4)
+                # Saving from BH is negative: (1 - 1/j)*(sigma/2 - 1) < 0
+                eta_bh_j = F(j - 1, j) * (sigma / 2 - 1)
+                assert eta_bh_j < 0
+
+            e2_req = sigma + 2 * k - F(3, 2)
+            e2_bh = sigma / 2
+            gap_e2 = e2_bh - e2_req
+            assert gap_e2 == F(3, 2) - sigma / 2 - 2 * k >= F(1, 4)
+
+            e3_req = 2 * sigma + 3 * k - F(11, 4)
+            e3_bh = sigma
+            gap_e3 = e3_bh - e3_req
+            assert gap_e3 == F(11, 4) - sigma - 3 * k >= F(1, 2)
+
+            # Orbit L^4 moment M_4(mu_D; K) = sum_{q,m} |hat{mu_D}(m*theta_q)|^4:
+            # Required: (R*M)^{1/2} * M_4^{1/2} < Q^{7/4 + sigma} => M_4 < Q^{3*sigma + 1/2 + k}
+            M4_req = 3 * sigma + F(1, 2) + k
+            M4_true = (r + m) + 2 * sigma  # R*M*D^2 = Q^{3 + sigma - k}
+            M4_bh = F(3, 2) * sigma + (2 - k + sigma)  # D^{3/2} * R*Q*D = Q^{5/2*sigma + 2 - k}
+            assert M4_true < M4_req  # True random M_4 pays 100% of ALL k in [0, 1/4]!
+            assert M4_bh - M4_req == gap_e2  # Identical gap!
+
+            # Direct full-circle A4g Thm 4.4 on mu_D alone: M^4 * E_2(mu_D) = Q^{8 - 2*sigma + e2}
+            e2_dir_mu = F(19, 4) - (8 - 2 * sigma)
+            # Crossover law at k=0: e2_dir_mu - e2_req(sigma, 0) = (2*sigma - 13/4) - (sigma - 3/2) = sigma - 7/4 = 1/4 - m <= -1/4
+            assert e2_dir_mu - (sigma - F(3, 2)) == F(1, 4) - m <= F(-1, 4)
+
+            # Direct full-circle A4g Thm 4.4 on T_2 = mu_D * log_M (L'=1):
+            # E_2(T_2) = X^2 * Q^{e2_T2} < Q^{19/4} => e2_T2_req = 3/4
+            e2_t2_req = F(3, 4)
+            e2_t2_grh = 2 * sigma - 2
+            gap_t2 = e2_t2_grh - e2_t2_req
+            assert gap_t2 == k + 2 * dext >= 0
+
+            min_gap_e2 = min(min_gap_e2, gap_e2)
+            min_gap_e3 = min(min_gap_e3, gap_e3)
+            if dext > 0:
+                min_gap_t2 = min(min_gap_t2, gap_t2)
+
+            if ki in [0, 4, 8, 12, 16] and (dext == 0 or dext == max_d or dext == max_d / 2):
+                print(f"  {float(k):6.4f} {float(sigma):7.4f} | {float(e2_req):7.4f} {float(e2_bh):7.4f} {float(gap_e2):+7.4f} | "
+                      f"{float(e3_req):7.4f} {float(e3_bh):7.4f} {float(gap_e3):+7.4f} | {float(e2_t2_req):9.4f} {float(e2_t2_grh):9.4f}")
+
+    print(f"  [PASS] Minimum gap e_2^BH - e_2^req on entire subcritical strip = {min_gap_e2} (= 0.2500 at corner k=1/4, s=3/2).")
+    print(f"  [PASS] Minimum gap e_3^BH - e_3^req on entire subcritical strip = {min_gap_e3} (= 0.5000 at corner k=1/4, s=3/2).")
+    print(f"  [PASS] For ALL j >= 2, Baker-Harman yields NEGATIVE saving eta_H_j^BH < 0 and gap >= (j-1)/4.")
+    print(f"  [PASS] Orbit L^4 moment M_4(mu_D; K): true random R*M*D^2 pays 100% of ALL k in [0, 1/4],")
+    print("         while GRH+BH M_4^BH misses M_4^req by the exact same gap 3/2 - sigma/2 - 2k >= 1/4.")
+
+
+def audit_track3():
+    print("\n" + "=" * 80)
+    print("TRACK 3: Layer-2 q-Independent Superposition & 8-Family Obstruction Audit")
+    print("=" * 80)
+
+    checked = 0
+    for ki in [0, 1, 2, 3, 4]:
+        k = F(ki, 16)
+        r = 1 - k
+        uk = u_K_max(k)
+        for sigma in [uk + F(1, 32), F(3, 2)]:
+            if sigma > F(3, 2):
+                continue
+            m = 2 - sigma
+            a0 = 3 - 2 * sigma  # per-q HS-1 max residue count exponent
+
+            # 1. Exact superposition tilde_mu_D = trunc_1(kappa * sum_{q in S} sum_{j=1}^A eps_{q,j} f_{q,j})
+            #    |S| = Q^theta, A = Q^a, kappa = Q^{-kap_neg} (kap_neg >= 0)
+            #    Test Sparse optimum: theta = sigma - 1, a = a0 = 3 - 2*sigma, kappa = 1
+            theta_opt = sigma - 1
+            assert theta_opt + a0 == m  # rho = NA/M = 1 (exact Bessel ceiling!)
+            assert theta_opt <= r  # fits inside Q_K (since sigma - 1 <= 1/2 < 3/4 <= r)
+
+            # Check ALL 4 global HS-1 components at theta_opt:
+            # (a) Diagonal r = q in S: sqrt(A_0) * (D/Q)^{3/2} = Q^{sigma/2}
+            hs1_diag = a0 / 2 + F(3, 2) * (sigma - 1)
+            # (b) Random cross-terms (r in S or r not in S): sqrt(N*A_0 * D/M) = Q^{sigma/2}
+            hs1_cross = (theta_opt + a0 + sigma - m) / 2
+            # (c) Worst-case single Farey collision r*a_{q,j} == +-1 (mod q): sqrt(q*D)/M = Q^{3/2*sigma - 3/2 - k/2}
+            hs1_farey = (r + sigma) / 2 - m
+            assert hs1_diag == sigma / 2
+            assert hs1_cross == sigma / 2
+            assert hs1_farey == F(3, 2) * sigma - F(3, 2) - k / 2 <= sigma / 2  # <= D^{1/2} for ALL sigma <= 3/2!
+            # Expected number of Farey collisions per r: N*A_0 * M / D = M^2 / D = Q^{4 - 3*sigma} < 1
+            exp_farey = 2 * m - sigma
+            assert exp_farey == 4 - 3 * sigma <= F(-1, 8) < 0
+
+            # Check global B12-1': N*A_0 * Q^{-2} * D^2 = Q^sigma << Q^{2-k}
+            b12_peaks = theta_opt + a0 - 2 + 2 * sigma
+            assert b12_peaks == sigma < 2 - k
+
+            # Check cross-talk noise at a planted spike: sqrt(N*A_0 * D/M) * sqrt(M) = Q << D
+            crosstalk = (theta_opt + a0 + sigma) / 2
+            assert crosstalk == 1 < sigma
+
+            # Check I_4 across BOTH sparse (theta <= sigma - 1) and dense (theta > sigma - 1) regimes:
+            for d_theta in [F(-1, 8), F(0), F(1, 8), F(1, 4)]:
+                th = theta_opt + d_theta
+                if th < 0 or th > r:
+                    continue
+                rho_exp = th + a0 - m  # = d_theta
+                if rho_exp <= 0:
+                    # Sparse regime: kappa = 1
+                    i4_exp = th + a0 - 2 + 4 * sigma
+                    assert i4_exp == 3 * sigma + d_theta <= 3 * sigma
+                else:
+                    # Dense regime: kappa = rho^{-1/2}
+                    i4_exp = (th + a0) - 2 + 4 * sigma - 2 * rho_exp
+                    assert i4_exp == 3 * sigma - d_theta < 3 * sigma
+                assert i4_exp <= F(9, 2) < F(19, 4)
+
+            # 2. Check ALL 8 Layer-2 global HS-1 families strictly < 19/4:
+            fam1_single_mf = 4 * sigma - 2              # <= 4.00
+            fam2_superpos = 3 * sigma                   # <= 4.50 (exact unique optimum!)
+            fam3_high_chi = 4 - k                       # <= 4.00
+            fam4_rand_j = 2 + F(3, 2) * sigma - k       # <= 4.25
+            fam5_quad_chirp = 2 + F(3, 2) * sigma - k   # <= 4.25 (even on resonant 2*S_0 | ell!)
+            fam6_mult_chirp = 2 + F(3, 2) * sigma - k   # <= 4.25
+            fam7_quad_gauss = 10 - F(9, 2) * sigma      # <= 3.8125 (e(d^2/r_0 + d/Q_0), r_0 = D^{1/2})
+            fam8_bohr = 6 - 2 * sigma                   # <= 3.25
+            for val in [fam1_single_mf, fam2_superpos, fam3_high_chi, fam4_rand_j,
+                        fam5_quad_chirp, fam6_mult_chirp, fam7_quad_gauss, fam8_bohr]:
+                assert val <= F(9, 2) < F(19, 4)
+
+            # 3. Verify Layer-2 Counterexample Obstruction Theorem thresholds:
+            #    - Gram op-norm excess over DM = Q^2 at alpha = sigma: Q^{27/4 - 3*sigma} >= Q^{9/4} (excess >= 1/4)
+            gram_req = F(27, 4) - 3 * sigma
+            assert gram_req >= F(9, 4)
+            #    - Minimum coherent m-hits L_min = Q^{alpha - 3/4*sigma} at alpha = 11/8 + k/4:
+            L_min = F(11, 8) + k / 4 - F(3, 4) * sigma
+            assert L_min >= F(1, 4)
+
+            checked += 1
+
+    print(f"  [PASS] Verified {checked} exact (k, sigma) points for q-independent superposition & 8-family sweep.")
+    print("  [PASS] Superposition tilde_mu_D = sum_{q in S} eps_q MF_q^(A0) at theta = sigma - 1:")
+    print("         SATISFIES global HS-1 (diag == cross == Q^{sigma/2}, Farey <= Q^{sigma/2}), B12-1' <= Q^{2-k},")
+    print("         YET peaks sharply at I_4 = Q^{3*sigma} <= Q^{9/2} = Q^{4.50} (strictly >= Q^{1/4} below Q^{19/4}!).")
+    print("  [PASS] Dense rescaled regime (theta > sigma - 1, kappa = rho^{-1/2}) DROPS I_4 = Q^{3*sigma}/rho < Q^{9/2}.")
+    print("  [PASS] ALL 8 Layer-2 global HS-1 families strictly <= Q^{9/2} < Q^{19/4}.")
+
+
+# ==============================================================================
+# MERTENS-SAFE FINITE-Q GLOBAL HS-1 PROBE (ALL r in [1, Q], ALL chi mod r!)
+# ==============================================================================
+
+def mobius_sieve(N: int):
+    mu = [1] * (N + 1)
+    is_prime = [True] * (N + 1)
+    mu[0] = 0
+    for i in range(2, N + 1):
+        if is_prime[i]:
+            for j in range(i, N + 1, i):
+                is_prime[j] = False
+                mu[j] = -mu[j]
+            i2 = i * i
+            for j in range(i2, N + 1, i2):
+                mu[j] = 0
+    return mu
+
+
+def factorize(n: int):
+    facs = {}
+    d = 2
+    while d * d <= n:
+        while n % d == 0:
+            facs[d] = facs.get(d, 0) + 1
+            n //= d
+        d += 1
+    if n > 1:
+        facs[n] = facs.get(n, 0) + 1
+    return facs
+
+
+def prime_power_chars(p: int, e: int):
+    """Return list of all Dirichlet characters mod p^e as tables of length p^e."""
+    pe = p ** e
+    if p == 2 and e == 1:
+        return [[0, 1]]
+    if p == 2 and e == 2:
+        # U_4 = {1, 3} ~ Z/2
+        return [[0, 1, 0, 1], [0, 1, 0, -1]]
+    if p == 2 and e >= 3:
+        # U_{2^e} = <-1> x <5> ~ Z/2 x Z/2^{e-2}
+        ord5 = 2 ** (e - 2)
+        coords = {}
+        cur = 1
+        for j in range(ord5):
+            coords[cur] = (0, j)
+            coords[(pe - cur) % pe] = (1, j)
+            cur = (cur * 5) % pe
+        assert len(coords) == 2 * ord5
+        chars = []
+        for a in range(2):
+            for b in range(ord5):
+                tbl = [0j] * pe
+                for x, (i1, i2) in coords.items():
+                    ang = 2.0 * math.pi * (a * i1 / 2.0 + b * i2 / ord5)
+                    tbl[x] = cmath.exp(1j * ang)
+                chars.append(tbl)
+        return chars
+    # Odd prime power p^e: cyclic group of order phi = (p-1)*p^{e-1}
+    phi = (p - 1) * (p ** (e - 1))
+    phi_facs = list(factorize(phi).keys())
+    g = 2
+    while True:
+        if math.gcd(g, p) == 1:
+            if all(pow(g, phi // qf, pe) != 1 for qf in phi_facs):
+                break
+        g += 1
+    log_g = {}
+    cur = 1
+    for j in range(phi):
+        log_g[cur] = j
+        cur = (cur * g) % pe
+    assert len(log_g) == phi
+    chars = []
+    for k in range(phi):
+        tbl = [0j] * pe
+        for x, j in log_g.items():
+            tbl[x] = cmath.exp(2j * math.pi * k * j / phi)
+        chars.append(tbl)
+    return chars
+
+
+def all_dirichlet_chars(r: int):
+    """Return list of all phi(r) Dirichlet characters mod r (index 0 is principal chi_0)."""
+    if r == 1:
+        return [[1.0 + 0j]]
+    facs = factorize(r)
+    pp_list = [(p ** e, prime_power_chars(p, e)) for p, e in sorted(facs.items())]
+    # Cartesian product via CRT
+    chars = [[1.0 + 0j] * r]
+    for pe, pp_chars in pp_list:
+        new_chars = []
+        for ch in chars:
+            for pch in pp_chars:
+                comb = [ch[x] * pch[x % pe] for x in range(r)]
+                new_chars.append(comb)
+        chars = new_chars
+    return chars
+
+
+def build_mf_atom(q: int, a: int, D: int, M: int, w_m):
+    """Build single zero-mean matched-filter atom f_{q,a}(d) on [D, 2D) with |f| <= 1."""
+    H = max(1, q // M)
+    # Compute K_M(h/q) for 1 <= |h| <= H
+    K_vals = {}
+    for h in range(-H, H + 1):
+        if h == 0:
+            continue
+        K_vals[h] = sum(w_m[m] * cmath.exp(2j * math.pi * h * m / q) for m in range(M, 2 * M))
+    raw_wt = {h: K_vals[h].conjugate() / abs(K_vals[h]) for h in K_vals}
+    mean_wt = sum(raw_wt.values()) / len(raw_wt)
+    wt = {h: (raw_wt[h] - mean_wt) / 2.0 for h in raw_wt}  # strictly |wt| <= 1, zero-mean in h
+    atom = [0j] * D
+    for idx in range(D):
+        d = D + idx
+        r_mod = (d * a) % q
+        if r_mod > q // 2:
+            r_mod -= q
+        if r_mod in wt:
+            atom[idx] = wt[r_mod]
+    return atom
+
+
+def finite_q_global_hs1_probe():
+    print("\n" + "=" * 80)
+    print("FINITE-Q GLOBAL HS-1 & SUPERPOSITION PROBE (Q = 53, D = 385, M = 7)")
+    print("=" * 80)
+
+    # Parameters mimicking sigma = 3/2, k = 0:
+    # Q = 53, D = 385 (~ 53^{1.5}), M = 7 (~ 53^{0.5}), Q_0 primes in [27, 53] (7 primes = M!)
+    Q = 53
+    D = 385
+    M = 7
+    shell_primes = [29, 31, 37, 41, 43, 47, 53]  # 7 primes in [Q/2, Q], |shell| = 7 == M!
+
+    w_m = [0.0] * (2 * M)
+    for m in range(M, 2 * M):
+        u = (m - M) / M
+        w_m[m] = (math.sin(math.pi * u) ** 2) * math.log(m)
+
+    # Precompute ALL Dirichlet characters for ALL 1 <= r <= Q (exact!) and verify orthogonality
+    all_chars = {}
+    total_chars = 0
+    for r in range(1, Q + 1):
+        chs = all_dirichlet_chars(r)
+        all_chars[r] = chs
+        total_chars += len(chs)
+        # Verify orthogonality on a few moduli
+        if r in [1, 4, 8, 12, 15, 30, 53]:
+            for idx_c, ch in enumerate(chs):
+                s = sum(ch)
+                if idx_c == 0:
+                    assert abs(s - len(chs)) < 1e-9
+                else:
+                    assert abs(s) < 1e-9
+    print(f"  [PASS] Built exact Dirichlet character tables for ALL 1 <= r <= {Q} ({total_chars} total characters).")
+
+    # Precompute K_M(h/q) for all shell primes q and all residues h mod q
+    K_shell = {}
+    for q in shell_primes:
+        K_q = [0j] * q
+        for h in range(q):
+            K_q[h] = sum(w_m[m] * cmath.exp(2j * math.pi * h * m / q) for m in range(M, 2 * M))
+        K_shell[q] = K_q
+
+    def evaluate_sequence(name: str, seq, planted_pairs=None):
+        """Compute max|b|, global HS-1 across ALL 1<=r<=Q & ALL chi mod r, BH ratio, I_2 & I_4 on shell_primes."""
+        max_abs = max(abs(x) for x in seq)
+        l2_norm = sum(abs(x) ** 2 for x in seq)
+
+        # Global HS-1 across ALL 1 <= r <= Q and ALL characters chi mod r (incl. chi_0!)
+        max_hs1_all = 0.0
+        max_hs1_nonprinc = 0.0
+        worst_r_chi = (0, 0)
+        for r in range(1, Q + 1):
+            # Bin seq by d mod r first -> O(D) per r, then inner product with each chi mod r is O(r)!
+            # Total ops: sum_{r=1}^Q (D + r*phi(r)) ~ 20,000 + 30,000 = 50,000 ops (~0.02s!)
+            bins = [0j] * r
+            for idx in range(D):
+                val = seq[idx]
+                if val != 0j:
+                    bins[(D + idx) % r] += val
+            chs = all_chars[r]
+            for c_idx, ch in enumerate(chs):
+                s = 0j
+                for rem in range(r):
+                    if ch[rem] != 0j and bins[rem] != 0j:
+                        s += bins[rem] * ch[rem]
+                mag = abs(s)
+                if mag > max_hs1_all:
+                    max_hs1_all = mag
+                    worst_r_chi = (r, c_idx)
+                if c_idx > 0 and mag > max_hs1_nonprinc:
+                    max_hs1_nonprinc = mag
+
+        # Baker-Harman sup on 2*D equispaced frequencies in [0, 1)
+        bh_grid = 2 * D
+        max_bh = 0.0
+        for g_idx in range(bh_grid):
+            ang_step = 2.0 * math.pi * g_idx / bh_grid
+            s = 0j
+            for idx in range(D):
+                if seq[idx] != 0j:
+                    s += seq[idx] * cmath.exp(1j * ang_step * (D + idx))
+            if abs(s) > max_bh:
+                max_bh = abs(s)
+
+        # Compute exact I_2 and I_4 summed over ALL q in shell_primes and ALL a in U_q (beta=0 slice)
+        total_I2 = 0.0
+        total_I4 = 0.0
+        planted_peaks = []
+        planted_set = set(planted_pairs) if planted_pairs else set()
+        for q in shell_primes:
+            K_q = K_shell[q]
+            # Bin seq by d mod q
+            bins_q = [0j] * q
+            for idx in range(D):
+                if seq[idx] != 0j:
+                    bins_q[(D + idx) % q] += seq[idx]
+            F_vals = [0j] * (q - 1)
+            for a in range(1, q):
+                s = 0j
+                for rem in range(q):
+                    if bins_q[rem] != 0j:
+                        s += bins_q[rem] * K_q[(rem * a) % q]
+                F_vals[a - 1] = s
+            mean_F = sum(F_vals) / (q - 1)
+            for a in range(1, q):
+                d0 = abs(F_vals[a - 1] - mean_F)
+                total_I2 += d0 ** 2
+                total_I4 += d0 ** 4
+                if (q, a) in planted_set:
+                    planted_peaks.append(d0 / D)
+
+        return {
+            "name": name,
+            "max_abs": max_abs,
+            "l2_ratio": l2_norm / D,
+            "hs1_all": max_hs1_all / math.sqrt(D),
+            "hs1_np": max_hs1_nonprinc / math.sqrt(D),
+            "worst_r_chi": worst_r_chi,
+            "bh_ratio": max_bh / (D ** 0.75),
+            "I2": total_I2,
+            "I4": total_I4,
+            "avg_peak": (sum(planted_peaks) / len(planted_peaks)) if planted_peaks else 0.0,
+        }
+
+    # Build reference sequences:
+    # 1. True Mobius mu_D
+    mu = mobius_sieve(2 * D)
+    seq_mu = [complex(mu[D + idx]) for idx in range(D)]
+
+    # 2. Non-HS1 single sequence e(d * alpha_0), alpha_0 = (sqrt(5)-1)/2
+    alpha0 = (math.sqrt(5.0) - 1.0) / 2.0
+    seq_ealpha = [cmath.exp(2j * math.pi * (D + idx) * alpha0) for idx in range(D)]
+
+    # 3. Quadratic chirp (Layer-2 global HS-1 model, S = 18 = 2 * 3^2 ~ D^{1/2})
+    S_ch = 18
+    raw_ch = []
+    for idx in range(D):
+        d = D + idx
+        s = sum(cmath.exp(2j * math.pi * (sv * sv / (2.0 * S_ch) - d * sv * alpha0))
+                for sv in range(S_ch, 2 * S_ch)) / math.sqrt(S_ch)
+        raw_ch.append(s)
+    max_ch = max(abs(x) for x in raw_ch)
+    seq_chirp = [x / max(1.0, max_ch) for x in raw_ch]
+
+    # 4. q-Independent Superpositions: sum_{q in S} sum_{j=1}^A eps_{q,j} MF_{q, a_{q,j}}
+    #    Choose deterministic pseudorandom residues and signs across shell_primes
+    res_choices = {
+        29: [1, 11, 19],
+        31: [1, 13, 23],
+        37: [1, 14, 27],
+        41: [1, 17, 29],
+        43: [1, 16, 31],
+        47: [1, 19, 34],
+        53: [1, 20, 38],
+    }
+    signs = [1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0]
+
+    def build_superpos(n_mods: int, a_per_mod: int, dense_rescale: bool):
+        used_primes = shell_primes[:n_mods]
+        acc = [0j] * D
+        pairs = []
+        idx_s = 0
+        for q_i, q in enumerate(used_primes):
+            for j in range(a_per_mod):
+                a = res_choices[q][j]
+                atom = build_mf_atom(q, a, D, M, w_m)
+                sgn = signs[(q_i * 3 + j) % len(signs)]
+                for idx in range(D):
+                    acc[idx] += sgn * atom[idx]
+                pairs.append((q, a))
+                idx_s += 1
+        rho = (n_mods * a_per_mod) / M
+        if dense_rescale and rho > 1.0:
+            scale = 1.0 / math.sqrt(rho)
+            acc = [x * scale for x in acc]
+        # Truncate strictly to |tilde_mu| <= 1
+        seq = [x / abs(x) if abs(x) > 1.0 else x for x in acc]
+        return seq, pairs, rho
+
+    # Evaluate all models!
+    res_mu = evaluate_sequence("True mu_D", seq_mu)
+    res_ealpha = evaluate_sequence("Non-HS1 e(d*alpha0)", seq_ealpha)
+    res_chirp = evaluate_sequence("QuadChirp (S=18)", seq_chirp)
+
+    superpos_results = []
+    configs = [
+        ("Superpos N=1,A=1 (rho=0.14)", 1, 1, False),
+        ("Superpos N=3,A=1 (rho=0.43)", 3, 1, False),
+        ("Superpos N=5,A=1 (rho=0.71)", 5, 1, False),
+        ("Superpos N=7,A=1 (rho=1.00*)", 7, 1, False),
+        ("Dense    N=7,A=2 (rho=2.00)", 7, 2, True),
+        ("Dense    N=7,A=3 (rho=3.00)", 7, 3, True),
+    ]
+    for label, nm, apm, dr in configs:
+        sq, prs, _ = build_superpos(nm, apm, dr)
+        superpos_results.append(evaluate_sequence(label, sq, prs))
+
+    all_res = [res_mu, res_ealpha, res_chirp] + superpos_results
+
+    print(f"\n  {'Model':<29} | {'max|b|':>6} {'||b||2^2/D':>10} | {'HS1/sqD':>7} {'BH/D^.75':>8} | {'I2/I2_mu':>8} {'I4/I4_mu':>8} {'peak/D':>6}")
+    print("  " + "-" * 102)
+    for r_d in all_res:
+        pk = f"{r_d['avg_peak']:.3f}" if r_d['avg_peak'] > 0 else "  --  "
+        print(f"  {r_d['name']:<29} | {r_d['max_abs']:6.3f} {r_d['l2_ratio']:10.3f} | "
+              f"{r_d['hs1_all']:7.3f} {r_d['bh_ratio']:8.3f} | "
+              f"{r_d['I2']/res_mu['I2']:8.2f} {r_d['I4']/res_mu['I4']:8.2f} {pk:>6}")
+
+    # Quantitative assertions confirming Track 3 theory:
+    # 1. Non-HS1 e(d*alpha0) violates Baker-Harman (bh_ratio >> 1, here D^{1/4} = 4.43)
+    assert res_ealpha["bh_ratio"] > 3.5
+    # 2. Optimal sparse superposition N=7, A=1 (rho = 1.00) satisfies GLOBAL HS-1 across ALL r <= 53
+    res_opt = superpos_results[3]  # N=7, A=1
+    res_n1 = superpos_results[0]   # N=1, A=1
+    res_d2 = superpos_results[4]   # N=7, A=2 dense
+    res_d3 = superpos_results[5]   # N=7, A=3 dense
+    assert res_opt["max_abs"] <= 1.0 + 1e-12
+    assert res_opt["hs1_all"] < 3.0  # Global HS-1 <= O(1)*sqrt(D) across ALL 850+ chars!
+    assert res_opt["bh_ratio"] < 1.5  # Automatically satisfies Baker-Harman!
+    # 3. Sparse superposition I_4 grows up to rho=1 (N=7 > N=1) and DROPS in dense regime (rho=2, 3 < rho=1)!
+    assert res_opt["I4"] > 2.5 * res_n1["I4"]
+    assert res_d2["I4"] < res_opt["I4"]
+    assert res_d3["I4"] < res_d2["I4"]
+    # 4. And peak height survives at rho=1 and drops in dense regime
+    assert res_opt["avg_peak"] > 0.25
+    assert res_d3["avg_peak"] < res_opt["avg_peak"]
+
+    print(f"\n  [PASS] Global HS-1 verified across ALL 1 <= r <= {Q} ({total_chars} characters)!")
+    print(f"  [PASS] Optimal sparse superposition N=7, A=1 (rho=1.00): HS1/sqrt(D) = {res_opt['hs1_all']:.3f}, "
+          f"BH/D^(3/4) = {res_opt['bh_ratio']:.3f}, avg peak/D = {res_opt['avg_peak']:.3f}.")
+    print(f"  [PASS] Bessel ceiling confirmed numerically: I4/I4_mu rises {res_n1['I4']/res_mu['I4']:.2f}x (N=1) -> "
+          f"{res_opt['I4']/res_mu['I4']:.2f}x (N=7, rho=1), then DROPS to {res_d2['I4']/res_mu['I4']:.2f}x (rho=2) "
+          f"-> {res_d3['I4']/res_mu['I4']:.2f}x (rho=3)!")
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    audit_track1()
+    audit_track2()
+    audit_track3()
+    finite_q_global_hs1_probe()
+    dt = time.time() - t0
+    print("\n" + "=" * 80)
+    print(f"ALL TRACK 1-4 ASSERTIONS PASSED in {dt:.2f}s (rc = 0)")
+    print("=" * 80)

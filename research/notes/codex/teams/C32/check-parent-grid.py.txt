@@ -1,0 +1,59 @@
+"""Finite checks of the elementary identities in parent-grid-audit."""
+from fractions import Fraction as Fr
+from math import gcd,isqrt
+from functools import lru_cache
+from itertools import pairwise
+from collections import Counter
+from bisect import bisect_right
+C=Counter()
+@lru_cache(None)
+def divisors(n):return [i for i in range(1,n+1) if n%i==0]
+@lru_cache(None)
+def mu(n):return -sum(mu(i) for i in divisors(n) if i<n) if n>1 else 1
+@lru_cache(None)
+def phi(n):return sum(gcd(a,n)==1 for a in range(n))
+for h in range(1,100):
+    for b in range(h):
+        k=h//gcd(h,b)
+        c=sum(d*mu(h//d) for d in divisors(gcd(h,b)))
+        assert Fr(c,phi(h))==Fr(mu(k),phi(k))
+        C['reduction']+=1
+        if b==0:C['zero']+=1
+        if mu(h):
+            assert Fr(abs(c),phi(h)**2)==Fr(1,phi(gcd(h,b))*phi(k)**2)
+            C['squarefree']+=1
+for Y in [4,8,12,20,36,40,60,100,121,170,289,515]:
+    Q=isqrt(Y)
+    F=sorted(Fr(c,q) for q in range(1,Q+1) for c in range(q) if gcd(c,q)==1)
+    F=[F[-1]-1]+F+[Fr(1)]
+    edges=[]
+    for a,b in pairwise(F):
+        q,r=a.denominator,b.denominator
+        x=Fr(a.numerator+b.numerator,q+r)
+        assert Q<q+r<=2*Q and (q+r)**2>Y
+        assert x-a==Fr(1,q*(q+r)) and b-x==Fr(1,r*(q+r))
+        assert (x-a)*q*2*Q>=1 and (b-x)*r*2*Q>=1
+        edges.append(x)
+        C['mediant']+=1
+    for shift in (Fr(0),Fr(1,30),Fr(-3,29),edges[1],edges[-1]):
+        vals=sorted((shift+Fr(j,Y))%1 for j in range(Y))
+        for t in vals:
+            i=bisect_right(edges,t)
+            a=F[i]
+            q=a.denominator
+            assert q*q*(t-a)**2*Y<=1
+            C['cell']+=1
+            for h in range(1,q//2+1):
+                if h*2>=q:continue
+                assert abs(h*t-round(h*t))*2*q>=1
+                C['small denominator']+=1
+        for j in range(1,min(Y+1,35)):
+            cuts={b:[] for b in range(j)}
+            for t in vals:
+                u=round(j*t)
+                cuts[u%j].append(t-Fr(u,j))
+            for v in cuts.values():
+                for a,b in pairwise(sorted(v)):
+                    assert (b-a)*Y>=1
+                    C['same residue']+=1
+print(dict(C))

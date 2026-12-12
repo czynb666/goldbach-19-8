@@ -1,0 +1,447 @@
+import Mathlib
+
+/-!
+# Centered `P31X-1⁰` & Centered `Prop. 7.6⁰` Algebraic / Finite-Sum Specification
+
+Concise, self-contained pure-Mathlib Lean 4 specification (namespace `AgyCenteredP31X0`),
+designed as a modular algebraic layer atop `DyadicCurveBC18.lean` (`AgyDyadicCurveBC18`) and
+`GramFrobeniusIC.lean` (`BCleafOneEighth`), formalizing the core finite-sum / matrix /
+exponent steps of `A6i` Lemmas 2.1–2.2 & Theorems 2.3–2.4 (audited in `A6m`):
+
+1. **§1 Spectral Triangle Inequality & PSD `op × tr` Bound**:
+   - `opNorm_mul_conjTranspose_eq_sq`: `opNorm (X * Xᴴ) = (opNorm X) ^ 2`.
+   - `opNorm_sub_gram_le_two_mul_add_two_mul_frobSq`:
+     `opNorm ((V - M) * (V - M)ᴴ) ≤ 2 * opNorm (V * Vᴴ) + 2 * frobNormSq M`.
+   - `frobNormSq_gram_le_opNorm_mul_re_trace`:
+     for `G = V * Vᴴ`, `frobNormSq G ≤ opNorm G * (Matrix.trace G).re`.
+2. **§2 Exact GCD Sum (Zero `+1` Term for Both `A < q` and `A ≥ q`)**:
+   - `card_multiples_Icc_le_div`: `((Finset.Icc 1 N).filter (fun m => g ∣ m)).card ≤ N / g`.
+   - `sum_gcd_Icc_le_mul_card_divisors`:
+     `∑ m ∈ Finset.Icc 1 N, Nat.gcd m q ≤ N * (Nat.divisors q).card` for all `q > 0`, `N : ℕ`.
+3. **§3 Centered `P31X-1⁰` Chebyshev Step (`1 / Λ_K` Bonus), `Prop. 7.6⁰` Cancellation
+   (`Λ_K * (1 / Λ_K) = 1`), Global `R₁ ≤ Y^{3/4}` Bound, & `A5o` `L_γ^χ` Iron-Law Crossover**:
+   - `centered_p31x_chebyshev_inv_lambda`: exact `1 / Λ_K` bonus from dividing `op × tr`
+     by `(Λ_K B Q_K^{1 - c})²`.
+   - `centered_prop76_lambda_cancel`: exact `(1 / Λ_K) * (Λ_K * thr_K) = thr_K` and
+     `Q_K^{2c} * Q_K * Q_K^{1 - 2c - 3δ - ε} = Q_K^{2 - 3δ - ε}` cancellation.
+   - `centered_prop76_R1_sq_le`: `R₁² ≤ 516 * Q³` whenever `Q_K + A ≤ 129 * Q`.
+   - `a5o_iron_law_crossover` & `shell_adaptive_iron_law_margin`: exact `δ_S = 1/4`
+     crossover and `(3/2) k - 20 η₀` higher-shell margin.
+
+NOTE: Drafted without invoking local `lake`/`lean`; ready for
+`A8-LeanFormalBridge` compilation check.
+-/
+
+open Complex Finset
+open scoped Matrix
+
+namespace AgyCenteredP31X0
+
+noncomputable section
+
+/-! ============================================================================
+    SECTION 1: Matrix Operator-Norm Triangle Inequality & PSD `op × tr` Bound
+    ============================================================================ -/
+
+section MatrixTriangleAndOpTr
+
+/-- Continuous linear map on `EuclideanSpace ℂ` induced by a finite complex matrix
+(verbatim aligned with `AgyDyadicCurveBC18.opCLM`). -/
+def opCLM {m n : Type*} [Fintype m] [Fintype n] [DecidableEq n]
+    (A : Matrix m n ℂ) : EuclideanSpace ℂ n →L[ℂ] EuclideanSpace ℂ m :=
+  (Matrix.toEuclideanLin A).toContinuousLinearMap
+
+/-- Spectral / `ℓ² → ℓ²` operator norm of a finite complex matrix. -/
+def opNorm {m n : Type*} [Fintype m] [Fintype n] [DecidableEq n]
+    (A : Matrix m n ℂ) : ℝ :=
+  ‖opCLM A‖
+
+/-- Squared Frobenius (Hilbert–Schmidt) norm `∑ u, ∑ v, ‖A u v‖²`. -/
+def frobNormSq {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) : ℝ :=
+  ∑ u : m, ∑ v : n, ‖A u v‖ ^ 2
+
+theorem opCLM_apply_coord {m n : Type*} [Fintype m] [Fintype n] [DecidableEq n]
+    (A : Matrix m n ℂ) (x : EuclideanSpace ℂ n) (u : m) :
+    opCLM A x u = (A *ᵥ WithLp.ofLp x) u := rfl
+
+theorem opCLM_sub {m n : Type*} [Fintype m] [Fintype n] [DecidableEq n]
+    (A B : Matrix m n ℂ) :
+    opCLM (A - B) = opCLM A - opCLM B := by
+  ext x u
+  simp only [ContinuousLinearMap.sub_apply, PiLp.sub_apply, opCLM_apply_coord,
+    Matrix.sub_mulVec, Pi.sub_apply]
+
+theorem opCLM_mul {r k c : Type*} [Fintype r] [Fintype k] [DecidableEq k]
+    [Fintype c] [DecidableEq c]
+    (A : Matrix r k ℂ) (B : Matrix k c ℂ) :
+    opCLM (A * B) = (opCLM A).comp (opCLM B) := by
+  ext x u
+  simp only [ContinuousLinearMap.comp_apply, opCLM_apply_coord, Matrix.mulVec_mulVec]
+  rfl
+
+/-- Adjoint identification `opCLM (Aᴴ) = (opCLM A)†`. -/
+theorem opCLM_conjTranspose {m n : Type*} [Fintype m] [DecidableEq m]
+    [Fintype n] [DecidableEq n] (A : Matrix m n ℂ) :
+    opCLM Aᴴ = ContinuousLinearMap.adjoint (opCLM A) := by
+  unfold opCLM
+  rw [Matrix.toEuclideanLin_conjTranspose_eq_adjoint, LinearMap.adjoint_toContinuousLinearMap]
+
+/-- `C*`-identity for finite rectangular Gram matrices: `‖X * Xᴴ‖_op = ‖X‖_op²`. -/
+theorem opNorm_mul_conjTranspose_eq_sq {m n : Type*} [Fintype m] [DecidableEq m]
+    [Fintype n] [DecidableEq n] (X : Matrix m n ℂ) :
+    opNorm (X * Xᴴ) = opNorm X ^ 2 := by
+  unfold opNorm
+  rw [opCLM_mul, opCLM_conjTranspose]
+  have hcomp :
+      opCLM X ∘L ContinuousLinearMap.adjoint (opCLM X) =
+        ContinuousLinearMap.adjoint (ContinuousLinearMap.adjoint (opCLM X)) ∘L
+          ContinuousLinearMap.adjoint (opCLM X) := by
+    rw [ContinuousLinearMap.adjoint_adjoint]
+  rw [hcomp, ContinuousLinearMap.norm_adjoint_comp_self, LinearIsometryEquiv.norm_map, sq]
+
+/-- Operator norm is bounded by Frobenius norm: `‖M‖_op² ≤ ‖M‖_F²`. -/
+theorem opNorm_sq_le_frobNormSq {m n : Type*} [Fintype m] [Fintype n] [DecidableEq n]
+    (M : Matrix m n ℂ) :
+    opNorm M ^ 2 ≤ frobNormSq M := by
+  have hF : 0 ≤ frobNormSq M :=
+    Finset.sum_nonneg fun _ _ => Finset.sum_nonneg fun _ _ => sq_nonneg _
+  have hle : opNorm M ≤ Real.sqrt (frobNormSq M) := by
+    unfold opNorm
+    refine ContinuousLinearMap.opNorm_le_bound _ (Real.sqrt_nonneg _) fun x => ?_
+    have hsq : ‖opCLM M x‖ ^ 2 ≤ (Real.sqrt (frobNormSq M) * ‖x‖) ^ 2 := by
+      rw [mul_pow, Real.sq_sqrt hF, EuclideanSpace.norm_sq_eq (opCLM M x),
+        EuclideanSpace.norm_sq_eq x]
+      unfold frobNormSq
+      rw [Finset.sum_mul]
+      refine Finset.sum_le_sum fun u _ => ?_
+      have hrow : ‖opCLM M x u‖ ≤ ∑ v : n, ‖M u v‖ * ‖x v‖ := by
+        have hcoord : opCLM M x u = ∑ v : n, M u v * x v := rfl
+        calc
+          ‖opCLM M x u‖ = ‖∑ v : n, M u v * x v‖ := by rw [hcoord]
+          _ ≤ ∑ v : n, ‖M u v * x v‖ := norm_sum_le Finset.univ _
+          _ = ∑ v : n, ‖M u v‖ * ‖x v‖ := Finset.sum_congr rfl fun v _ => norm_mul _ _
+      exact (pow_le_pow_left₀ (norm_nonneg _) hrow 2).trans
+        (Finset.sum_mul_sq_le_sq_mul_sq Finset.univ (fun v => ‖M u v‖) (fun v => ‖x v‖))
+    exact le_of_sq_le_sq hsq (mul_nonneg (Real.sqrt_nonneg _) (norm_nonneg x))
+  calc
+    opNorm M ^ 2 ≤ Real.sqrt (frobNormSq M) ^ 2 :=
+      pow_le_pow_left₀ (norm_nonneg _) hle 2
+    _ = frobNormSq M := Real.sq_sqrt hF
+
+/-- **Centered Gram Operator-Norm Triangle Inequality (`A6i` Eq. (2.7))**:
+for any finite matrices `V, M : Matrix m n ℂ`,
+`‖(V - M)(V - M)ᴴ‖_op ≤ 2 ‖V Vᴴ‖_op + 2 ‖M‖_F²`. -/
+theorem opNorm_sub_gram_le_two_mul_add_two_mul_frobSq {m n : Type*}
+    [Fintype m] [DecidableEq m] [Fintype n] [DecidableEq n]
+    (V M : Matrix m n ℂ) :
+    opNorm ((V - M) * (V - M)ᴴ) ≤ 2 * opNorm (V * Vᴴ) + 2 * frobNormSq M := by
+  rw [opNorm_mul_conjTranspose_eq_sq (V - M), opNorm_mul_conjTranspose_eq_sq V]
+  have htri : opNorm (V - M) ≤ opNorm V + opNorm M := by
+    unfold opNorm
+    rw [opCLM_sub]
+    exact norm_sub_le _ _
+  have hsq : opNorm (V - M) ^ 2 ≤ (opNorm V + opNorm M) ^ 2 :=
+    pow_le_pow_left₀ (norm_nonneg _) htri 2
+  have htwo : (opNorm V + opNorm M) ^ 2 ≤ 2 * opNorm V ^ 2 + 2 * opNorm M ^ 2 := by
+    nlinarith [sq_nonneg (opNorm V - opNorm M)]
+  have hM : opNorm M ^ 2 ≤ frobNormSq M := opNorm_sq_le_frobNormSq M
+  linarith
+
+/-- Frobenius squared norm equals `Re(Tr(G * Gᴴ))` (and for Hermitian `G`, `Re(Tr(G^2))`). -/
+theorem frobNormSq_eq_re_trace_mul_conjTranspose {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    frobNormSq A = (Matrix.trace (A * Aᴴ)).re := by
+  unfold frobNormSq
+  rw [Matrix.trace, Matrix.diag, Complex.re_sum]
+  refine Finset.sum_congr rfl fun u _ => ?_
+  rw [Matrix.mul_apply, Complex.re_sum]
+  refine Finset.sum_congr rfl fun v _ => ?_
+  rw [Matrix.conjTranspose_apply, Complex.star_def, Complex.mul_conj,
+    Complex.normSq_eq_norm_sq, Complex.ofReal_re]
+
+/-- **PSD `op × tr` Inequality for Gram Matrices (`A6i` Thm 2.3 Step 3)**:
+for any finite rectangular matrix `V : Matrix m n ℂ`, `G = V * Vᴴ` satisfies
+`‖G‖_F² ≤ ‖G‖_op · Re(Tr(G))`. -/
+theorem frobNormSq_gram_le_opNorm_mul_re_trace {m n : Type*} [Fintype m] [DecidableEq m]
+    [Fintype n] [DecidableEq n] (V : Matrix m n ℂ) :
+    frobNormSq (V * Vᴴ) ≤ opNorm (V * Vᴴ) * (Matrix.trace (V * Vᴴ)).re := by
+  set G : Matrix m m ℂ := V * Vᴴ
+  have hH : G.IsHermitian := Matrix.isHermitian_mul_conjTranspose_self V
+  have hnn : ∀ i : m, 0 ≤ hH.eigenvalues i :=
+    Matrix.eigenvalues_self_mul_conjTranspose_nonneg V
+  -- Unitary diagonalization: `G = U * diag(λ) * U*`
+  set U : Matrix.unitaryGroup m ℂ := hH.eigenvectorUnitary
+  have hspec : G = (U : Matrix m m ℂ) * Matrix.diagonal (fun i => (hH.eigenvalues i : ℂ)) *
+      (star U : Matrix m m ℂ) := by
+    simpa [U, Function.comp_def, RCLike.ofReal_eq_complex_ofReal,
+      Unitary.conjStarAlgAut_apply] using hH.spectral_theorem
+  have htr : (Matrix.trace G).re = ∑ i : m, hH.eigenvalues i := by
+    conv_lhs => rw [hspec]
+    rw [Matrix.trace_mul_cycle, Unitary.coe_star_mul_self, Matrix.one_mul,
+      Matrix.trace_diagonal, Complex.re_sum]
+    refine Finset.sum_congr rfl fun i _ => Complex.ofReal_re _
+  have hGG : G * Gᴴ = (U : Matrix m m ℂ) *
+      Matrix.diagonal (fun i => ((hH.eigenvalues i ^ 2 : ℝ) : ℂ)) *
+      (star U : Matrix m m ℂ) := by
+    rw [hH.eq]
+    conv_lhs => rw [hspec]
+    calc
+      ((U : Matrix m m ℂ) * Matrix.diagonal (fun i => (hH.eigenvalues i : ℂ)) *
+            (star U : Matrix m m ℂ)) *
+          ((U : Matrix m m ℂ) * Matrix.diagonal (fun i => (hH.eigenvalues i : ℂ)) *
+            (star U : Matrix m m ℂ))
+        = (U : Matrix m m ℂ) * Matrix.diagonal (fun i => (hH.eigenvalues i : ℂ)) *
+            (((star U : Matrix m m ℂ) * (U : Matrix m m ℂ)) *
+              Matrix.diagonal (fun i => (hH.eigenvalues i : ℂ))) *
+            (star U : Matrix m m ℂ) := by simp only [Matrix.mul_assoc]
+      _ = (U : Matrix m m ℂ) *
+            (Matrix.diagonal (fun i => (hH.eigenvalues i : ℂ)) *
+              Matrix.diagonal (fun i => (hH.eigenvalues i : ℂ))) *
+            (star U : Matrix m m ℂ) := by
+          rw [Unitary.coe_star_mul_self, Matrix.one_mul]
+          simp only [Matrix.mul_assoc]
+      _ = (U : Matrix m m ℂ) *
+            Matrix.diagonal (fun i => ((hH.eigenvalues i ^ 2 : ℝ) : ℂ)) *
+            (star U : Matrix m m ℂ) := by
+          rw [Matrix.diagonal_mul_diagonal]
+          congr 2
+          ext i
+          push_cast
+          ring
+  have hfrob : frobNormSq G = ∑ i : m, hH.eigenvalues i ^ 2 := by
+    rw [frobNormSq_eq_re_trace_mul_conjTranspose, hGG, Matrix.trace_mul_cycle,
+      Unitary.coe_star_mul_self, Matrix.one_mul, Matrix.trace_diagonal, Complex.re_sum]
+    refine Finset.sum_congr rfl fun i _ => Complex.ofReal_re _
+  have heig_le : ∀ i : m, hH.eigenvalues i ≤ opNorm G := by
+    intro i
+    have hv_norm : ‖hH.eigenvectorBasis i‖ = 1 := hH.eigenvectorBasis.orthonormal.1 i
+    have hmul : opCLM G (hH.eigenvectorBasis i) =
+        (hH.eigenvalues i) • hH.eigenvectorBasis i := by
+      ext j
+      rw [PiLp.smul_apply, opCLM_apply_coord]
+      exact congrFun (hH.mulVec_eigenvectorBasis i) j
+    have h1 : ‖opCLM G (hH.eigenvectorBasis i)‖ = hH.eigenvalues i := by
+      rw [hmul, norm_smul, hv_norm, mul_one, Real.norm_of_nonneg (hnn i)]
+    calc
+      hH.eigenvalues i = ‖opCLM G (hH.eigenvectorBasis i)‖ := h1.symm
+      _ ≤ opNorm G * ‖hH.eigenvectorBasis i‖ := ContinuousLinearMap.le_opNorm _ _
+      _ = opNorm G := by rw [hv_norm, mul_one]
+  rw [hfrob, htr, Finset.mul_sum]
+  refine Finset.sum_le_sum fun i _ => ?_
+  calc
+    hH.eigenvalues i ^ 2 = hH.eigenvalues i * hH.eigenvalues i := sq _
+    _ ≤ opNorm G * hH.eigenvalues i := mul_le_mul_of_nonneg_right (heig_le i) (hnn i)
+
+end MatrixTriangleAndOpTr
+
+/-! ============================================================================
+    SECTION 2: Exact GCD Sum Bound (Zero `+1` Term, `A6i` Eq. (2.4))
+    ============================================================================ -/
+
+section ExactGcdSum
+
+/-- Exact count of multiples of `g > 0` in `Finset.Icc 1 N`: at most `N / g`. -/
+theorem card_multiples_Icc_le_div (N g : ℕ) (hg : 0 < g) :
+    ((Finset.Icc 1 N).filter (fun m => g ∣ m)).card ≤ N / g := by
+  have hsub : (Finset.Icc 1 N).filter (fun m => g ∣ m) ⊆
+      (Finset.Icc 1 (N / g)).image (fun k => k * g) := by
+    intro m hm
+    simp only [Finset.mem_filter, Finset.mem_Icc] at hm
+    rw [Finset.mem_image]
+    refine ⟨m / g, ?_, Nat.div_mul_cancel hm.2⟩
+    rw [Finset.mem_Icc]
+    have hg_le : g ≤ m := Nat.le_of_dvd hm.1.1 hm.2
+    exact ⟨Nat.div_pos hg_le hg, Nat.div_le_div_right hm.1.2⟩
+  calc
+    ((Finset.Icc 1 N).filter (fun m => g ∣ m)).card
+      ≤ ((Finset.Icc 1 (N / g)).image (fun k => k * g)).card := Finset.card_le_card hsub
+    _ ≤ (Finset.Icc 1 (N / g)).card := Finset.card_image_le
+    _ = N / g := by rw [Nat.card_Icc]; omega
+
+/-- **Exact GCD Sum Bound (`A6i` Lemma 2.1 Eq. (2.4))**:
+for EVERY `N : ℕ` and `q > 0` (covering BOTH `N < q` and `N ≥ q`, zero `+1` term!),
+`∑ m ∈ Finset.Icc 1 N, Nat.gcd m q ≤ N * (Nat.divisors q).card`. -/
+theorem sum_gcd_Icc_le_mul_card_divisors (N q : ℕ) (hq : 0 < q) :
+    ∑ m ∈ Finset.Icc 1 N, Nat.gcd m q ≤ N * (Nat.divisors q).card := by
+  have hmaps : ∀ m ∈ Finset.Icc 1 N, Nat.gcd m q ∈ Nat.divisors q := by
+    intro m _
+    rw [Nat.mem_divisors]
+    exact ⟨Nat.gcd_dvd_right m q, hq.ne'⟩
+  rw [← Finset.sum_fiberwise_of_maps_to hmaps (fun m => Nat.gcd m q)]
+  calc
+    ∑ g ∈ Nat.divisors q, ∑ m ∈ (Finset.Icc 1 N).filter (fun m => Nat.gcd m q = g),
+        Nat.gcd m q
+      = ∑ g ∈ Nat.divisors q,
+          ((Finset.Icc 1 N).filter (fun m => Nat.gcd m q = g)).card * g := by
+        refine Finset.sum_congr rfl fun g _ => ?_
+        have hconst : ∀ m ∈ (Finset.Icc 1 N).filter (fun m => Nat.gcd m q = g),
+            Nat.gcd m q = g := fun m hm => (Finset.mem_filter.mp hm).2
+        rw [Finset.sum_congr rfl hconst, Finset.sum_const, smul_eq_mul]
+    _ ≤ ∑ g ∈ Nat.divisors q,
+          ((Finset.Icc 1 N).filter (fun m => g ∣ m)).card * g := by
+        refine Finset.sum_le_sum fun g _ => ?_
+        refine Nat.mul_le_mul_right g (Finset.card_le_card ?_)
+        intro m hm
+        simp only [Finset.mem_filter] at hm ⊢
+        exact ⟨hm.1, hm.2 ▸ Nat.gcd_dvd_left m q⟩
+    _ ≤ ∑ g ∈ Nat.divisors q, (N / g) * g := by
+        refine Finset.sum_le_sum fun g hg => ?_
+        have hg_pos : 0 < g := Nat.pos_of_mem_divisors hg
+        exact Nat.mul_le_mul_right g (card_multiples_Icc_le_div N g hg_pos)
+    _ ≤ ∑ _g ∈ Nat.divisors q, N := by
+        refine Finset.sum_le_sum fun g _ => Nat.div_mul_le_self N g
+    _ = N * (Nat.divisors q).card := by
+        rw [Finset.sum_const, smul_eq_mul, mul_comm]
+
+theorem sum_gcd_Icc_le_mul_card_divisors_real (N q : ℕ) (hq : 0 < q) :
+    (∑ m ∈ Finset.Icc 1 N, (Nat.gcd m q : ℝ)) ≤ (N : ℝ) * ((Nat.divisors q).card : ℝ) := by
+  exact_mod_cast sum_gcd_Icc_le_mul_card_divisors N q hq
+
+end ExactGcdSum
+
+/-! ============================================================================
+    SECTION 3: Centered `P31X-1⁰` Chebyshev (`1 / Λ_K` Bonus), `Prop. 7.6⁰`
+    `Λ_K * (1 / Λ_K) = 1` Cancellation, `R₁ ≤ Y^{3/4}`, & `A5o` Iron Law
+    ============================================================================ -/
+
+section CenteredP31XAndProp76
+
+/-- **Centered `P31X-1⁰` `op × tr` Chebyshev Step with Exact `1 / Λ_K` Bonus (`A6i` Thm 2.3)**:
+dividing `|bad| · T₀² ≤ ‖G⁰‖_op · tr(G⁰)` by `T₀² = (Λ_K B Q_K^{1 - c})²` cancels `Q_K² B²`
+identically and produces the exact bonus factor `1 / Λ_K`. -/
+theorem centered_p31x_chebyshev_inv_lambda
+    {card_bad N_r opG trG C_op C_tr Λ_K B Q_K c K_sq K_tilde ρ r A N_nat : ℝ}
+    (hΛ : 0 < Λ_K) (hB : 0 < B) (hQ : 0 < Q_K)
+    (hCop : 0 ≤ C_op) (hCtr : 0 ≤ C_tr) (hNr : 0 ≤ N_r) (hop_nn : 0 ≤ opG)
+    (hcheb : card_bad * (Λ_K * B * Q_K ^ (1 - c)) ^ 2 ≤ opG * trG)
+    (hop : opG ≤ C_op * (K_sq * K_tilde * Q_K * B + ρ * (r * B + A * B * (1 + N_nat))))
+    (htr : trG ≤ C_tr * Λ_K * Q_K * B * N_r) :
+    card_bad ≤
+      C_op * C_tr * (1 / Λ_K) * N_r * Q_K ^ (2 * c) *
+        (K_sq * K_tilde + ρ * (r / Q_K + (A / Q_K) * (1 + N_nat))) := by
+  have hQpow_pos : 0 < Q_K ^ (1 - c) := Real.rpow_pos_of_pos hQ _
+  have hT_pos : 0 < (Λ_K * B * Q_K ^ (1 - c)) ^ 2 := by positivity
+  have htr_nn : 0 ≤ C_tr * Λ_K * Q_K * B * N_r := by positivity
+  have hprod : opG * trG ≤
+      (C_op * (K_sq * K_tilde * Q_K * B + ρ * (r * B + A * B * (1 + N_nat)))) *
+        (C_tr * Λ_K * Q_K * B * N_r) := by
+    calc
+      opG * trG ≤ opG * (C_tr * Λ_K * Q_K * B * N_r) :=
+        mul_le_mul_of_nonneg_left htr hop_nn
+      _ ≤ (C_op * (K_sq * K_tilde * Q_K * B + ρ * (r * B + A * B * (1 + N_nat)))) *
+            (C_tr * Λ_K * Q_K * B * N_r) :=
+        mul_le_mul_of_nonneg_right hop htr_nn
+  have hpow_mul : (Q_K ^ (1 - c)) ^ 2 * Q_K ^ (2 * c) = Q_K ^ (2 : ℝ) := by
+    rw [← Real.rpow_two, ← Real.rpow_mul hQ.le, ← Real.rpow_add hQ]
+    congr 1
+    ring
+  have hpow_eq : Q_K ^ (2 : ℝ) = Q_K ^ 2 := by norm_cast
+  have hQ2 : (Q_K ^ (1 - c)) ^ 2 * Q_K ^ (2 * c) = Q_K ^ 2 := hpow_mul.trans hpow_eq
+  have hid :
+      (C_op * (K_sq * K_tilde * Q_K * B + ρ * (r * B + A * B * (1 + N_nat)))) *
+          (C_tr * Λ_K * Q_K * B * N_r) =
+        (C_op * C_tr * (1 / Λ_K) * N_r * Q_K ^ (2 * c) *
+          (K_sq * K_tilde + ρ * (r / Q_K + (A / Q_K) * (1 + N_nat)))) *
+        (Λ_K * B * Q_K ^ (1 - c)) ^ 2 := by
+    have hT_expand : (Λ_K * B * Q_K ^ (1 - c)) ^ 2 = Λ_K ^ 2 * B ^ 2 * (Q_K ^ (1 - c)) ^ 2 := by
+      ring
+    rw [hT_expand]
+    calc
+      (C_op * (K_sq * K_tilde * Q_K * B + ρ * (r * B + A * B * (1 + N_nat)))) *
+          (C_tr * Λ_K * Q_K * B * N_r)
+        = C_op * C_tr * Λ_K * N_r * B ^ 2 * Q_K ^ 2 *
+            (K_sq * K_tilde + ρ * (r / Q_K + (A / Q_K) * (1 + N_nat))) := by
+          field_simp [hQ.ne']
+          ring
+      _ = C_op * C_tr * Λ_K * N_r * B ^ 2 * ((Q_K ^ (1 - c)) ^ 2 * Q_K ^ (2 * c)) *
+            (K_sq * K_tilde + ρ * (r / Q_K + (A / Q_K) * (1 + N_nat))) := by
+          rw [hQ2]
+      _ = (C_op * C_tr * (1 / Λ_K) * N_r * Q_K ^ (2 * c) *
+            (K_sq * K_tilde + ρ * (r / Q_K + (A / Q_K) * (1 + N_nat)))) *
+          (Λ_K ^ 2 * B ^ 2 * (Q_K ^ (1 - c)) ^ 2) := by
+          field_simp [hΛ.ne']
+          ring
+  have hle : card_bad * (Λ_K * B * Q_K ^ (1 - c)) ^ 2 ≤
+      (C_op * C_tr * (1 / Λ_K) * N_r * Q_K ^ (2 * c) *
+        (K_sq * K_tilde + ρ * (r / Q_K + (A / Q_K) * (1 + N_nat)))) *
+      (Λ_K * B * Q_K ^ (1 - c)) ^ 2 := by
+    exact hcheb.trans (hprod.trans_eq hid)
+  exact le_of_mul_le_mul_right hle hT_pos
+
+/-- **Exact `Λ_K * (1 / Λ_K) = 1` & `c`-Cancellation in Centered `Prop. 7.6⁰` (`A6i` Thm 2.4)**:
+with `thr_K = Q_K^{1 - 2c - 3δ - ε} Y^{-4η₀}`, the `1 / Λ_K` bonus from `P31X-1⁰` cancels
+the strengthened qualification threshold `Λ_K * thr_K` identically! -/
+theorem centered_prop76_lambda_cancel
+    {Λ_K Q_K Y c δ ε η₀ : ℝ} (hΛ : Λ_K ≠ 0) (hQ : 0 < Q_K) (hY : 0 < Y) :
+    Y ^ (4 * η₀) * (1 / Λ_K) * Q_K * Q_K ^ (2 * c) *
+        (Λ_K * (Q_K ^ (1 - 2 * c - 3 * δ - ε) * Y ^ (-(4 * η₀)))) =
+      Q_K ^ (2 - 3 * δ - ε) := by
+  have hY_cancel : Y ^ (4 * η₀) * Y ^ (-(4 * η₀)) = 1 := by
+    rw [← Real.rpow_add hY, add_neg_cancel, Real.rpow_zero]
+  have hQ_combine : Q_K * Q_K ^ (2 * c) * Q_K ^ (1 - 2 * c - 3 * δ - ε) =
+      Q_K ^ (2 - 3 * δ - ε) := by
+    calc
+      Q_K * Q_K ^ (2 * c) * Q_K ^ (1 - 2 * c - 3 * δ - ε)
+        = Q_K ^ (1 : ℝ) * Q_K ^ (2 * c) * Q_K ^ (1 - 2 * c - 3 * δ - ε) := by
+          rw [Real.rpow_one]
+      _ = Q_K ^ (1 + 2 * c) * Q_K ^ (1 - 2 * c - 3 * δ - ε) := by
+          rw [← Real.rpow_add hQ]
+      _ = Q_K ^ ((1 + 2 * c) + (1 - 2 * c - 3 * δ - ε)) := by
+          rw [← Real.rpow_add hQ]
+      _ = Q_K ^ (2 - 3 * δ - ε) := by congr 1; ring
+  calc
+    Y ^ (4 * η₀) * (1 / Λ_K) * Q_K * Q_K ^ (2 * c) *
+        (Λ_K * (Q_K ^ (1 - 2 * c - 3 * δ - ε) * Y ^ (-(4 * η₀))))
+      = (Y ^ (4 * η₀) * Y ^ (-(4 * η₀))) * ((1 / Λ_K) * Λ_K) *
+          (Q_K * Q_K ^ (2 * c) * Q_K ^ (1 - 2 * c - 3 * δ - ε)) := by ring
+    _ = 1 * 1 * Q_K ^ (2 - 3 * δ - ε) := by
+        rw [hY_cancel, one_div_mul_cancel hΛ, hQ_combine]
+    _ = Q_K ^ (2 - 3 * δ - ε) := by ring
+
+/-- **Conductor Range Verification (`R₁ ≤ √516 · Q^{3/2} ≤ 23 Y^{3/4}`)**:
+under `A + Q_K ≤ 129 Q` (all `δ_V < 1/4` blocks, `VRFW:25-26`) and `thr_K ≤ Q_K`,
+the maximum conductor `R₁` in `Prop. 7.6⁰` satisfies `R₁² ≤ 516 Q³`. -/
+theorem centered_prop76_R1_sq_le
+    {R₁ Q_K Q A thr_K : ℝ} (hQK : 0 < Q_K) (hQK_le : Q_K ≤ Q)
+    (hA_nn : 0 ≤ A) (hthr_nn : 0 ≤ thr_K) (hthr_le : thr_K ≤ Q_K)
+    (hQA : Q_K + A ≤ 129 * Q)
+    (hR1 : (R₁ / Q_K) ^ 2 ≤ 4 * (1 + A / Q_K) * thr_K) :
+    R₁ ^ 2 ≤ 516 * Q ^ 3 := by
+  have hQ_nn : 0 ≤ Q := le_trans hQK.le hQK_le
+  have h1 : (1 + A / Q_K) * thr_K ≤ Q_K + A := by
+    have h1a : 0 ≤ 1 + A / Q_K := by positivity
+    calc
+      (1 + A / Q_K) * thr_K ≤ (1 + A / Q_K) * Q_K :=
+        mul_le_mul_of_nonneg_left hthr_le h1a
+      _ = Q_K + A := by field_simp [hQK.ne']
+  have h2 : R₁ ^ 2 ≤ 4 * (Q_K + A) * Q_K ^ 2 := by
+    have hdiv : R₁ ^ 2 / Q_K ^ 2 ≤ 4 * (Q_K + A) := by
+      rw [← div_pow]
+      exact hR1.trans (by linarith)
+    exact (div_le_iff₀ (sq_pos_of_pos hQK)).mp hdiv
+  have h3 : Q_K ^ 2 ≤ Q ^ 2 := pow_le_pow_left₀ hQK.le hQK_le 2
+  have h4 : 4 * (Q_K + A) * Q_K ^ 2 ≤ 4 * (129 * Q) * Q ^ 2 := by
+    nlinarith [sq_nonneg Q_K, sq_nonneg Q]
+  nlinarith
+
+/-- **Exact `A5o` Theorem 1.1 (`L_γ^χ` Iron Law) Crossover at `δ_S = 1/4` (`δ_M = 1/8`)**:
+along `𝒞(δ_S)` at `K = 1`, `Centered Prop. 7.6⁰`'s `R₁(2)` exponent `3/2 - δ_S` strictly
+exceeds the `L_γ^χ` iron-law threshold `1 + δ_S` iff `δ_S < 1/4`. -/
+theorem a5o_iron_law_crossover (δ_S : ℝ) :
+    (3 / 2 : ℝ) - δ_S > 1 + δ_S ↔ δ_S < 1 / 4 := by
+  constructor <;> intro h <;> linarith
+
+/-- **Exact Shell-Adaptive Higher-Shell Iron-Law Margin**:
+at literal `δ_M = 1/8` (`δ_S(k) = (1/4 - k + 8η₀) / (1 - k)`), on every shell `k > (40/3) η₀`
+the `Prop. 7.6⁰` conductor exponent `5/4 - k/2 - 12η₀` strictly beats the shell-`K`
+`L_γ^χ` iron-law threshold `5/4 - 2k + 8η₀` by `(3/2) k - 20 η₀ > 0`. -/
+theorem shell_adaptive_iron_law_margin (k η₀ : ℝ) :
+    ((5 / 4 : ℝ) - k / 2 - 12 * η₀) - ((5 / 4 : ℝ) - 2 * k + 8 * η₀) =
+      (3 / 2 : ℝ) * k - 20 * η₀ := by
+  ring
+
+end CenteredP31XAndProp76
+
+end
+end AgyCenteredP31X0

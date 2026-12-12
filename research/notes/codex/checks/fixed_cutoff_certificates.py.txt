@@ -1,0 +1,147 @@
+"""Finite checks of exact ledger algebra and unit lifts; not analytic proofs."""
+
+from cmath import exp
+from fractions import Fraction as F
+from itertools import combinations, product
+from math import gcd, pi
+
+
+def solve_3x3(rows):
+    a = [list(map(F, row)) for row in rows]
+    for i in range(3):
+        pivot = next((j for j in range(i, 3) if a[j][i]), None)
+        if pivot is None:
+            return None
+        a[i], a[pivot] = a[pivot], a[i]
+        a[i] = [v / a[i][i] for v in a[i]]
+        for j in range(3):
+            if j != i:
+                t = a[j][i]
+                a[j] = [v - t * w for v, w in zip(a[j], a[i])]
+    return tuple(row[-1] for row in a)
+
+
+def check_parent(xi, *, wide=False, v=F(3, 40)):
+    # Coordinates (s, ell, m). Constants in real dyadic endpoints are treated
+    # separately in the proof; these are its limiting affine inequalities.
+    u = F(3, 2) - 2 * v
+    constraints = [(-1, 0, 0, 0), (1, -1, 0, 0), (0, 0, -1, 0), (1, 0, 1, 2 - u)]
+    if wide:
+        constraints.extend([(2, 0, 0, 4 * v - F(1, 4) - xi),
+                            (-1, 1, 0, F(1, 4) - 2 * v - xi)])
+    else:
+        assert v == F(3, 40)
+        constraints.append((2, 1, 0, F(1, 20) - xi))
+    checked = []
+    for high, cut in ((False, (1, 0, 1, F(15, 8) - u)),
+                      (True, (-1, 0, -1, u - F(15, 8)))):
+        halfspaces = constraints + [cut]
+        vertices = set()
+        for three in combinations(halfspaces, 3):
+            point = solve_3x3(three)
+            if point is not None and all(sum(a * p for a, p in zip(row[:3], point)) <= row[3]
+                                         for row in halfspaces):
+                vertices.add(point)
+        assert vertices
+        for s, ell, m in vertices:
+            d = u + s - ell
+            x = d + ell + m
+            if high:
+                w = F(3, 4) - d / (d + m)
+                if wide:
+                    assert F(1, 60) <= w <= F(9, 92)
+                    assert 3 * ell + max(3 * d + m, 2 * d + 3 * m) <= F(19, 4) - xi
+                else:
+                    assert F(7, 320) <= w <= F(1, 12) - xi / 6
+                    assert 4 * ell + 3 * d + m <= F(19, 4) - xi
+            else:
+                assert max(F(5, 2) * x, 3 * x - d) <= F(19, 4) - xi
+        checked.append(len(vertices))
+    return tuple(checked)
+
+
+def mobius(n):
+    result = 1
+    p = 2
+    while p * p <= n:
+        if n % p == 0:
+            n //= p
+            result = -result
+            if n % p == 0:
+                return 0
+        p += 1
+    return -result if n > 1 else result
+
+
+def check_lifts():
+    cases = 0
+    largest_error = 0.0
+    for q in range(2, 49):
+        units = [a for a in range(q) if gcd(a, q) == 1]
+        for r in range(1, q + 1):
+            if q % r:
+                continue
+            h = q // r
+            residues = [b for b in range(r) if gcd(b, r) == 1]
+            rho = F(len(units), h * len(residues))
+            for b, n in product(residues, range(q)):
+                lifts = [a for a in units if a % r == b]
+                lhs = sum(exp(2j * pi * ((a * n) % q) / q) for a in lifts) / len(lifts)
+                rhs = 0j
+                for m in range(1, h + 1):
+                    if h % m or gcd(m, r) != 1 or n % (h // m):
+                        continue
+                    v = n // (h // m)
+                    phase = ((pow(m, -1, r) * b * v) % r) / r if r > 1 else 0
+                    rhs += float(F(mobius(m), m) / rho) * exp(2j * pi * phase)
+                error = abs(lhs - rhs)
+                assert error < 1e-11, (q, r, b, n, error)
+                largest_error = max(largest_error, error)
+                cases += 1
+    return cases, largest_error
+
+
+def check_carrier_divisors():
+    # Synthetic signed columns: Fourier coefficient t of |A_k|² has k|t.
+    # Zero uses the column energies rather than a divisor estimate at zero.
+    columns = {k: {s: ((s + k)**2 + 3*k) % 11 - 5 for s in range(11, 19)}
+               for k in range(-9, 10) if k}
+    by_k, total = {}, {}
+    for k, values in columns.items():
+        a = by_k[k] = {}
+        for (s, u), (r, w) in product(values.items(), repeat=2):
+            t = k * (s - r)
+            a[t] = a.get(t, 0) + u*w
+            total[t] = total.get(t, 0) + u*w
+    assert total[0] == sum(u*u for values in columns.values() for u in values.values())
+    for t, amp in total.items():
+        if t:
+            ds = [a.get(t, 0) for k, a in by_k.items() if t % k == 0]
+            assert amp == sum(ds) and amp*amp <= len(ds) * sum(z*z for z in ds)
+    return len(columns), len(total)
+
+
+def check_sign_probes():
+    # Vanishing of each nonconstant coefficient checks the unit-circle identity
+    # |P(z)|²+|R(z)|²=2H exactly, not on a sample of angles.
+    p = r = (1,)
+    for _ in range(8):
+        h = len(p)
+        for j in range(h):
+            coeff = sum(p[k]*p[k+j] + r[k]*r[k+j] for k in range(h-j))
+            assert coeff == (2*h if not j else 0)
+        p, r = p+r, p+tuple(-a for a in r)
+    return h
+
+
+if __name__ == '__main__':
+    for xi in (F(1, 250), F(1, 100), F(49, 1000)):
+        print(f'xi={xi}: (short,long) exact vertex counts = {check_parent(xi)}')
+    for v in (F(1, 15), F(3, 40), F(2, 25)):
+        xi = F(1, 250)
+        print(f'RT-4 v={v}, xi={xi}: exact vertices = {check_parent(xi, wide=True, v=v)}')
+    count, error = check_lifts()
+    print(f'unit lifts q<=48: {count} additive-wave identities, max absolute error {error:.2e}')
+    columns, frequencies = check_carrier_divisors()
+    print(f'signed carrier divisor check: {columns} columns, {frequencies} total difference frequencies')
+    print(f'complementary sign-polynomial identity: checked through H={check_sign_probes()}')

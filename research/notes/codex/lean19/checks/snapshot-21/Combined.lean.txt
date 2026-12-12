@@ -1,0 +1,1187 @@
+import Conjectures.Goldbach.GrhGoldbachExceptionDensity
+import Mathlib
+
+-- GoldbachTransfer.lean
+
+/-!
+# From the dyadic 19/8 mean square to the 3/8 exceptional count
+
+The sole hypothesis of the final theorem is the unsmoothed dyadic estimate
+for the von Mangoldt convolution and the full Ramanujan series. The series
+and the positive lower bound on even inputs are handled below. The analytic
+estimate itself is an input, including any use of Dirichlet GRH to prove it.
+-/
+
+namespace Goldbach19
+
+open Finset ArithmeticFunction GoldbachDensity GoldbachDensityTransfer Filter
+open scoped Topology
+
+/-- The q-th term of the singular series with phase exp(-2πi n a/q).
+The term at q = 0 vanishes and the term at q = 1 is included. -/
+noncomputable def ramanujanMass (n q : ℕ) : ℂ :=
+  (((moebius q : ℤ) : ℂ) / (q.totient : ℂ)) ^ 2 *
+    ∑ a ∈ (range q).filter (fun a => a.Coprime q), rationalPhase n q a
+
+/-- The real-valued singular series. `singularSeries_hasSum` identifies its
+complexification with the full absolutely convergent series for n > 0. -/
+noncomputable def singularSeries (n : ℕ) : ℝ :=
+  ∑' q : ℕ, (ramanujanMass n q).re
+
+-- Adapted from the private prime-support computations in
+-- Conjectures.Goldbach.GrhGoldbachExceptionDensity. We also need the
+-- reindexing for absolute values to control the infinite sum.
+private theorem totient_primeSupport {S : Finset ℕ} (hS : ∀ p∈S, Nat.Prime p) :
+    (modulusOf S).totient = ∏ p∈S,(p-1) := by
+  classical
+  induction S using Finset.induction_on with
+  | empty => simp [modulusOf]
+  | insert p S hp ih =>
+    have hP := hS p (mem_insert_self ..)
+    have hS' q hq := hS q (mem_insert_of_mem hq)
+    change (∏ q ∈ insert p S,q).totient = _
+    rw [prod_insert hp,prod_insert hp,Nat.totient_mul,Nat.totient_prime hP,← ih hS']
+    · rfl
+    · apply Nat.coprime_prod_right_iff.mpr
+      intro q hq
+      exact (Nat.coprime_primes hP (hS' q hq)).mpr (fun e => hp (e ▸ hq))
+
+private theorem ramanujanMass_support (n : ℕ) {S : Finset ℕ} (hS : ∀ p∈S, Nat.Prime p) :
+    ramanujanMass n (modulusOf S) = (localProduct n S : ℂ) := by
+  let q := modulusOf S
+  have hF : q.primeFactors = S := Nat.primeFactors_prod hS
+  have hsquare : Squarefree q := by
+    have hh := Nat.squarefree_prod_primeFactors q
+    rw [hF] at hh
+    exact hh
+  have hμ : (((moebius q:ℤ):ℂ))^2 = 1 := by
+    exact_mod_cast moebius_sq_eq_one_of_squarefree hsquare
+  have hφ : (q.totient:ℂ) = ∏ p∈S, ((p:ℂ)-1) := by
+    rw [show q.totient = ∏ p∈S,(p-1) from totient_primeSupport hS,Nat.cast_prod]
+    apply prod_congr rfl
+    intro p hp
+    rw [Nat.cast_sub (hS p hp).one_le,Nat.cast_one]
+  have hR : (∑ a ∈ (range q).filter (fun a => a.Coprime q), rationalPhase n q a) =
+      ∏ p∈S, ((if p∣n then (p:ℂ) else 0)-1) := squarefree_ramanujan_sum S hS n
+  change (((moebius q : ℤ) : ℂ) / (q.totient : ℂ)) ^ 2 * _ = _
+  rw [div_pow,hμ,hR,hφ,← Finset.prod_pow]
+  unfold localProduct
+  push_cast
+  rw [one_div_mul_eq_div,← Finset.prod_div_distrib]
+  apply prod_congr rfl
+  intro p hp
+  by_cases h : p∣n
+  · simp [localTerm,h,field]
+  · simp [localTerm,h]
+
+private theorem ramanujanMass_nonSquarefree (n : ℕ) {q : ℕ} (h : ¬Squarefree q) :
+    ramanujanMass n q = 0 := by
+  simp [ramanujanMass,moebius_eq_zero_of_not_squarefree h]
+
+private theorem sum_by_support (n P : ℕ) (f : ℂ → ℝ) (hf : f 0 = 0) :
+    (∑ q ∈ range (P + 1), f (ramanujanMass n q)) =
+    ∑ s ∈ (primesThrough P).powerset,
+      if modulusOf s ≤ P then f (localProduct n s : ℂ) else 0 := by
+  classical
+  let T := (range (P + 1)).filter Squarefree
+  let U := ((primesThrough P).powerset).filter (fun s => modulusOf s ≤ P)
+  have hprime {s : Finset ℕ} (hs : s ∈ U) : ∀ p ∈ s, Nat.Prime p :=
+    fun _ hp => (mem_filter.mp ((mem_powerset.mp (mem_filter.mp hs).1) hp)).2
+  have hF {s : Finset ℕ} (hs : s ∈ U) : (modulusOf s).primeFactors = s :=
+    Nat.primeFactors_prod (hprime hs)
+  have heq : T = U.image modulusOf := by
+    ext q
+    constructor
+    · intro h
+      obtain ⟨hi,hsq⟩ := mem_filter.mp h
+      have hqu : q ≤ P := Nat.le_of_lt_succ (mem_range.mp hi)
+      have he : modulusOf q.primeFactors = q := Nat.prod_primeFactors_of_squarefree hsq
+      refine mem_image.mpr ⟨q.primeFactors,mem_filter.mpr ⟨mem_powerset.mpr ?_,by rwa [he]⟩,he⟩
+      intro p hp
+      exact mem_filter.mpr ⟨mem_range.mpr (Nat.lt_succ_of_le ((Nat.le_of_mem_primeFactors hp).trans hqu)),
+        (Nat.mem_primeFactors.mp hp).1⟩
+    · intro h
+      obtain ⟨s,hs,rfl⟩ := mem_image.mp h
+      have hsqp := Nat.squarefree_prod_primeFactors (modulusOf s)
+      rw [hF hs] at hsqp
+      exact mem_filter.mpr ⟨mem_range.mpr (Nat.lt_succ_of_le (mem_filter.mp hs).2),hsqp⟩
+  have hinj : Set.InjOn modulusOf (U : Set (Finset ℕ)) := by
+    intro s hs t ht he
+    exact (hF hs).symm.trans ((congrArg Nat.primeFactors he).trans (hF ht))
+  calc
+    _ = ∑ q ∈ T, f (ramanujanMass n q) := by
+      symm
+      apply sum_subset (filter_subset ..)
+      intro q hq hnq
+      have hs : ¬Squarefree q := fun h => hnq (mem_filter.mpr ⟨hq,h⟩)
+      rw [ramanujanMass_nonSquarefree n hs, hf]
+    _ = ∑ s ∈ U, f (ramanujanMass n (modulusOf s)) := by rw [heq,sum_image hinj]
+    _ = ∑ s ∈ U, f (localProduct n s : ℂ) :=
+      sum_congr rfl (fun _ hs => by rw [ramanujanMass_support n (hprime hs)])
+    _ = _ := sum_filter ..
+
+/-- Absolute convergence follows from the uniform weighted Euler-product bound. -/
+theorem ramanujanMass_summable {n : ℕ} (hn : 0 < n) :
+    Summable (ramanujanMass n) := by
+  obtain ⟨C, hC, hbound⟩ := weighted_euler_bound (show (0 : ℝ) < 1 by norm_num)
+  refine summable_norm_iff.mp (summable_of_sum_range_le (c := C * (n : ℝ) ^ (1 : ℝ))
+    (fun _ => norm_nonneg _) ?_)
+  rintro (_ | P)
+  · rw [range_zero, sum_empty]
+    positivity
+  rw [sum_by_support n P (fun z => ‖z‖) (by simp)]
+  refine le_trans ?_ ((weighted_singular_sum n P).le.trans (hbound n P hn))
+  refine sum_le_sum fun s hs => ?_
+  have hprime : ∀ p ∈ s, Nat.Prime p :=
+    fun _ hp => (mem_filter.mp ((mem_powerset.mp hs) hp)).2
+  have hpos : 1 ≤ modulusOf s := prod_pos fun p hp => (hprime p hp).pos
+  have hsq : 1 ≤ Real.sqrt (modulusOf s) := Real.one_le_sqrt.mpr (by exact_mod_cast hpos)
+  split_ifs
+  · rw [Complex.norm_real, Real.norm_eq_abs]
+    exact le_mul_of_one_le_left (abs_nonneg _) hsq
+  · positivity
+
+/-- The real part in the definition discards nothing. -/
+theorem singularSeries_hasSum {n : ℕ} (hn : 0 < n) :
+    HasSum (ramanujanMass n) (singularSeries n : ℂ) := by
+  have heq : (singularSeries n : ℂ) = ∑' q : ℕ, ramanujanMass n q := by
+    rw [singularSeries, Complex.ofReal_tsum]
+    refine tsum_congr fun q => ?_
+    by_cases hq : Squarefree q
+    · have hprime : ∀ p ∈ q.primeFactors, Nat.Prime p :=
+        fun _ hp => (Nat.mem_primeFactors.mp hp).1
+      have h := ramanujanMass_support n hprime
+      rw [show modulusOf q.primeFactors = q from Nat.prod_primeFactors_of_squarefree hq] at h
+      rw [h, Complex.ofReal_re]
+    · simp [ramanujanMass_nonSquarefree n hq]
+  rw [heq]
+  exact (ramanujanMass_summable hn).hasSum
+
+/-- The finite denominator truncations tend to the exact singular series. -/
+theorem truncatedSingular_tendsto {n : ℕ} (hn : 0 < n) :
+    Tendsto (truncatedSingular n) atTop (𝓝 (singularSeries n)) := by
+  have hs := Complex.hasSum_re (singularSeries_hasSum hn)
+  rw [Complex.ofReal_re] at hs
+  refine (hs.tendsto_sum_nat.comp (tendsto_add_atTop_nat 1)).congr' ?_
+  refine Eventually.of_forall fun P => ?_
+  change (∑ q ∈ range (P + 1), (ramanujanMass n q).re) = truncatedSingular n P
+  rw [sum_by_support n P Complex.re (by simp)]
+  simp only [Complex.ofReal_re, truncatedSingular]
+
+/-- An absolute floor for every positive even n, obtained by passing
+to the limit for fixed n in the finite singular-series lower bound. -/
+theorem singularSeries_lower {n : ℕ} (hn : 0 < n) (he : Even n) :
+    1 / 2 ≤ singularSeries n := by
+  obtain ⟨P₀,hP₀⟩ := truncated_singular_positive
+  refine ge_of_tendsto (truncatedSingular_tendsto hn) ?_
+  filter_upwards [eventually_ge_atTop P₀, eventually_ge_atTop n] with P hP hpn
+  have h1 : 1 ≤ P := by omega
+  exact hP₀ P hP n hn (hpn.trans (le_self_pow₀ h1 (by norm_num))) he
+
+/-- The dyadic hypothesis at a single ε gives the cumulative bound at
+that same ε. The exception set counts even integers from 4 to X with
+no representation as a sum of two primes. -/
+theorem exceptionalCount_of_meanSquare19_8 {ε : ℝ} (hε : 0 < ε)
+    (hMS : ∃ A : ℝ, ∃ N : ℕ, ∀ Y : ℕ, N ≤ Y →
+      ∑ n ∈ Ioc Y (2 * Y), (mangoldtConvolution n - (n : ℝ) * singularSeries n) ^ 2 ≤
+        A * (Y : ℝ) ^ (19 / 8 + ε)) :
+    ∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε) := by
+  obtain ⟨A,N,hmean⟩ := hMS
+  obtain ⟨N₁,hprime⟩ := exceptional_mangoldt_eventually (1 / 4) (by norm_num)
+  refine exceptionalCount_of_half_intervals (K := 64 * max A 0)
+    (show 0 < 3 / 8 + ε by linarith) (2 * (N + N₁ + 1)) ?_
+  intro X hX
+  have hXr : 0 < (X : ℝ) := by exact_mod_cast (by omega : 0 < X)
+  let S := exceptionSet X \ exceptionSet (X / 2)
+  -- When X is odd the omitted upper endpoint cannot be exceptional.
+  have hsub : S ⊆ Ioc (X / 2) (2 * (X / 2)) := by
+    intro n hn
+    obtain ⟨hmem, hout⟩ := mem_sdiff.mp hn
+    obtain ⟨hr, he⟩ := mem_filter.mp hmem
+    have hle : n ≤ X := Nat.le_of_lt_succ (mem_range.mp hr)
+    have hgt : X / 2 < n := by
+      by_contra! h
+      exact hout (mem_filter.mpr ⟨mem_range.mpr (Nat.lt_succ_of_le h),he⟩)
+    have hev : n % 2 = 0 := he.2.1
+    exact mem_Ioc.mpr ⟨hgt, by omega⟩
+  have hgap (n : ℕ) (hn : n ∈ S) :
+      (X : ℝ) / 8 ≤ |mangoldtConvolution n - (n : ℝ) * singularSeries n| := by
+    have he : exceptional n := (mem_filter.mp (mem_sdiff.mp hn).1).2
+    have hgt := (mem_Ioc.mp (hsub hn)).1
+    have hx2n : (X : ℝ) ≤ 2 * n := by exact_mod_cast (by omega : X ≤ 2 * n)
+    have h₁ := hprime n (by omega) he
+    have h₂ := mul_le_mul_of_nonneg_left
+      (singularSeries_lower (by omega : 0 < n) (Nat.even_iff.mpr he.2.1)) (Nat.cast_nonneg n)
+    rw [abs_sub_comm]
+    exact le_trans (by linarith only [hx2n, h₁, h₂]) (le_abs_self _)
+  have hpow : ((X / 2 : ℕ) : ℝ) ^ (19 / 8 + ε) ≤ (X : ℝ) ^ (19 / 8 + ε) :=
+    Real.rpow_le_rpow (Nat.cast_nonneg _) (by exact_mod_cast Nat.div_le_self X 2) (by linarith)
+  have htot : (S.card : ℝ) * ((X : ℝ) / 8) ^ 2 ≤ max A 0 * (X : ℝ) ^ (19 / 8 + ε) := by
+    calc
+      _ = ∑ _n ∈ S, ((X : ℝ) / 8) ^ 2 := by simp
+      _ ≤ ∑ n ∈ S, |mangoldtConvolution n - (n : ℝ) * singularSeries n| ^ 2 :=
+        sum_le_sum fun n hn => pow_le_pow_left₀ (by positivity) (hgap n hn) 2
+      _ = ∑ n ∈ S, (mangoldtConvolution n - (n : ℝ) * singularSeries n) ^ 2 :=
+        sum_congr rfl fun _ _ => sq_abs _
+      _ ≤ ∑ n ∈ Ioc (X / 2) (2 * (X / 2)),
+          (mangoldtConvolution n - (n : ℝ) * singularSeries n) ^ 2 :=
+        sum_le_sum_of_subset_of_nonneg hsub fun _ _ _ => sq_nonneg _
+      _ ≤ A * ((X / 2 : ℕ) : ℝ) ^ (19 / 8 + ε) := hmean (X / 2) (by omega)
+      _ ≤ _ := mul_le_mul (le_max_left _ _) hpow
+        (Real.rpow_nonneg (Nat.cast_nonneg _) _) (le_max_right _ _)
+  rw [show 19 / 8 + ε = 2 + (3 / 8 + ε) by ring, Real.rpow_add hXr, Real.rpow_two] at htot
+  change (S.card : ℝ) ≤ _
+  apply le_of_mul_le_mul_right _ (sq_pos_of_pos hXr)
+  calc
+    _ = 64 * ((S.card : ℝ) * ((X : ℝ) / 8) ^ 2) := by ring
+    _ ≤ 64 * (max A 0 * ((X : ℝ) ^ 2 * (X : ℝ) ^ (3 / 8 + ε))) :=
+      mul_le_mul_of_nonneg_left htot (by norm_num)
+    _ = _ := by ring
+
+#check singularSeries_hasSum
+#check singularSeries_lower
+#check exceptionalCount_of_meanSquare19_8
+#print axioms singularSeries_hasSum
+#print axioms singularSeries_lower
+#print axioms exceptionalCount_of_meanSquare19_8
+
+end Goldbach19
+
+-- EndpointPowers.lean
+
+/-!
+# Limiting exponents for the five-prime argument
+
+Every variable below is a real exponent to a common base. In particular z and t
+are the exponents of Z and W. The graph, lattice and analytic estimates are
+inputs at the level of exponents. No existence assertion for dyads is made.
+
+The principal results are `Params.strict_tests`, `Params.row_bound`,
+`Params.no_excess` and `Params.equality_iff`.
+-/
+
+noncomputable section
+namespace Goldbach19.EndpointPowers
+
+set_option maxHeartbeats 800000
+
+/-- The closed parameter region after selecting the incidence and label dyads. -/
+structure Params where
+  u : ℝ
+  w : ℝ
+  d : ℝ
+  σ : ℝ
+  e₀ : ℝ
+  π₀ : ℝ
+  ξ : ℝ
+  hu : 0 ≤ u
+  hw : 0 ≤ w
+  budget : u + w ≤ 1 / 20
+  dlo : -(4 * w) / 3 ≤ d
+  dhi : d ≤ 0
+  slo : 0 ≤ σ
+  shi : σ ≤ u
+  elo : 0 ≤ e₀
+  ehi : e₀ ≤ u - π₀
+  plo : 0 ≤ π₀
+  phi : π₀ ≤ σ
+  xlo : 0 ≤ ξ
+
+namespace Params
+
+variable (p : Params)
+
+def v : ℝ := (p.w + 1 / 5) / 2
+def ν : ℝ := 6 / 5 + p.w
+def g : ℝ := 4 / 5 - p.w
+def a : ℝ := 2 / 5 + p.d
+def b : ℝ := 2 - p.a
+def A : ℝ := p.b + 2 * p.a
+def n : ℝ := p.ν - 2 * p.σ - p.e₀
+def r₀ : ℝ := p.u - p.e₀
+def nStar : ℝ := p.ν - 2 * p.u + p.e₀
+def lam : ℝ := max 0 (2 * p.d + p.w - 2 * p.σ)
+def mStar : ℝ := p.nStar + 2 * p.π₀ + p.ξ
+def H : ℝ := 2 * p.r₀ + 2 * p.σ - 3 * p.π₀ - p.ξ + p.lam
+def zStar : ℝ := p.mStar + 2 * p.H
+def gap : ℝ := 1 / 20 - p.u - p.w
+def fourth : ℝ := p.ν - p.u - 2 + 4 * (3 / 2 - p.v)
+
+/-- Both normalizations of the fourth moment give the same excess. -/
+theorem fourth_eq : p.fourth = 24 / 5 - p.u - p.w ∧
+    p.fourth = 19 / 4 + p.gap ∧ p.fourth / 2 = 19 / 8 + p.gap / 2 := by
+  unfold fourth ν v gap
+  exact ⟨by ring, by ring, by ring⟩
+
+theorem scales :
+    p.ν = 1 + 2 * p.v ∧ p.g = 1 - 2 * p.v ∧
+    1 / 3 ≤ p.a ∧ p.a ≤ 2 / 5 ∧ 8 / 5 ≤ p.b ∧ 7 / 3 ≤ p.A := by
+  simp only [ν, g, v, A, b, a]
+  refine ⟨by ring, by ring, ?_, ?_, ?_, ?_⟩ <;>
+    linarith only [p.dlo, p.dhi, p.hu, p.budget]
+
+/-- The direct argument only needs r ≥ 1-u for the lower bound on the minimum. -/
+theorem sample_tests {r : ℝ} (hr : 1 - p.u ≤ r) (hr' : r ≤ 1) :
+    2 * p.a < r ∧ p.b < 2 * r ∧ 2 * (r - p.a) < p.b ∧
+    p.v < p.a / 2 ∧ 2 - r < 3 / 2 - p.v ∧
+    1 / 12 ≤ p.a - 2 * p.v - 2 * p.u ∧ p.ν - p.u ≤ p.b := by
+  simp only [ν, v, b, a]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+    linarith only [p.dlo, p.dhi, p.hu, p.hw, p.budget, hr, hr']
+
+theorem lam_bounds : 0 ≤ p.lam ∧ p.lam ≤ p.w := by
+  unfold lam
+  exact ⟨le_max_left _ _, max_le p.hw (by linarith only [p.dhi, p.slo])⟩
+
+/-- The two costs in the restricted Fejer sum and the positive-part loss. -/
+theorem fejer_tests :
+    p.lam = max 0 (p.ν - 2 * p.σ + p.a - p.b) ∧
+    p.n + p.a - p.b - p.π₀ ≤ p.lam ∧
+    p.σ < p.a - p.r₀ + p.π₀ ∧
+    p.σ < p.a - 2 * p.r₀ + 2 * p.π₀ + p.ξ - p.lam := by
+  have hf : p.ν - 2 * p.σ + p.a - p.b = 2 * p.d + p.w - 2 * p.σ := by
+    unfold ν b a
+    ring
+  have hl : 2 * p.d + p.w - 2 * p.σ ≤ p.lam := le_max_right _ _
+  refine ⟨congrArg (max (0 : ℝ)) hf.symm, ?_, ?_, ?_⟩
+  · unfold n
+    linarith only [hf, hl, p.elo, p.plo]
+  · unfold r₀
+    linarith only [p.scales.2.2.1, p.elo, p.plo, p.shi, p.budget, p.hw]
+  · unfold r₀
+    linarith only [p.scales.2.2.1, p.elo, p.plo, p.shi, p.budget, p.hw,
+      p.xlo, p.lam_bounds.2]
+
+/-- I, the walk count, the count paired on the second cell, the transposed
+edge count and its quotient by the total vertex bound, respectively. -/
+theorem transposition :
+    p.ν - p.u + p.a - p.σ = p.n + p.a + p.σ - p.r₀ ∧
+    2 * (p.ν - p.u + p.a - p.σ) - (p.ν - p.u) = p.n + 2 * p.a - p.r₀ ∧
+    2 * (p.n + 2 * p.a - p.r₀) - (p.a - p.π₀ + p.n) =
+      p.n + 3 * p.a - 2 * p.r₀ + p.π₀ ∧
+    2 * (p.n + 3 * p.a - 2 * p.r₀ + p.π₀) -
+      (p.n + 2 * p.a - p.π₀ - p.ξ + p.lam) =
+      p.n + 4 * p.a - 4 * p.r₀ + 3 * p.π₀ + p.ξ - p.lam ∧
+    (p.n + 4 * p.a - 4 * p.r₀ + 3 * p.π₀ + p.ξ - p.lam) -
+      (p.nStar + 2 * p.a) = 2 * p.a - p.H := by
+  simp only [H, nStar, n, r₀]
+  exact ⟨by ring, by ring, by ring, by ring, by ring⟩
+
+theorem H_bounds : p.H ≤ 4 * p.u + p.w ∧ 4 * p.u + p.w ≤ 1 / 5 - 3 * p.w := by
+  unfold H r₀
+  constructor
+  · linarith only [p.elo, p.plo, p.xlo, p.shi, p.lam_bounds.2]
+  · linarith only [p.budget]
+
+theorem zStar_eq :
+    p.zStar = p.ν + 2 * p.u + 4 * p.σ - 3 * p.e₀ - 4 * p.π₀ - p.ξ + 2 * p.lam := by
+  unfold zStar mStar nStar H r₀
+  ring
+
+theorem z_bounds :
+    p.zStar ≤ 6 / 5 + 6 * p.u + 3 * p.w ∧
+    p.zStar ≤ 3 / 2 - 3 * p.w ∧ p.zStar ≤ 3 / 2 := by
+  have h := p.zStar_eq
+  unfold ν at h
+  have h₁ : p.zStar ≤ 6 / 5 + 6 * p.u + 3 * p.w := by
+    linarith only [h, p.elo, p.plo, p.xlo, p.shi, p.lam_bounds.2]
+  exact ⟨h₁, by linarith only [h₁, p.budget], by linarith only [h₁, p.budget, p.hw]⟩
+
+/-- A positive Fejer loss cancels the term 4d in the comparison with 4a. -/
+theorem plane_gaps : p.zStar ≤ 4 * p.a - 1 / 12 ∧ p.zStar ≤ p.b - 1 / 10 := by
+  constructor
+  · have h := p.zStar_eq
+    unfold ν lam at h
+    unfold a
+    rcases le_total (2 * p.d + p.w - 2 * p.σ) 0 with h₀ | h₁
+    · rw [max_eq_left h₀] at h
+      linarith only [h, p.elo, p.plo, p.xlo, p.dlo, p.shi, p.budget, p.hu]
+    · rw [max_eq_right h₁] at h
+      linarith only [h, p.elo, p.plo, p.xlo, p.budget, p.hu]
+  · linarith only [p.z_bounds.2.2, p.scales.2.2.2.2.1]
+
+/-- The upper bound for z follows from the two path lower bounds and the
+capacity of the selected endpoint pairs. D₁ has exponent 4a-z. -/
+theorem rich_pairs {vertices edges paths z : ℝ}
+    (hV : vertices ≤ p.mStar) (hE : vertices + 2 * p.a - p.H ≤ edges)
+    (hP : edges + 2 * p.a - p.H ≤ paths)
+    (hD : paths ≤ 2 * vertices + (4 * p.a - z)) :
+    z ≤ p.zStar ∧ 1 / 12 ≤ 4 * p.a - z ∧
+    (6 * p.a - p.A) + 1 / 10 ≤ 4 * p.a - z := by
+  have hz : z ≤ p.zStar := by
+    unfold zStar
+    linarith only [hV, hE, hP, hD]
+  refine ⟨hz, by linarith only [hz, p.plane_gaps.1], ?_⟩
+  unfold A
+  linarith only [hz, p.plane_gaps.2]
+
+theorem shift_bounds :
+    p.zStar - p.a ≤ 4 / 5 + 6 * p.u + 13 * p.w / 3 ∧
+    p.zStar - p.a ≤ 11 / 10 ∧
+    p.zStar - 2 * p.a ≤ 2 / 5 + 6 * p.u + 17 * p.w / 3 ∧
+    p.zStar - 2 * p.a ≤ 7 / 10 := by
+  unfold a
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> linarith only [p.z_bounds.1, p.dlo, p.budget, p.hw]
+
+/-- Area and rank-one contributions to the unreduced denominator count. -/
+theorem denominator_bounds {r : ℝ} (hr : 1 - p.u ≤ r) :
+    2 * p.zStar - p.A ≤ 3 / 5 - 6 * p.w - p.d ∧
+    3 / 5 - 6 * p.w - p.d ≤ 3 / 5 ∧ p.zStar - r ≤ 11 / 20 ∧
+    max (2 * p.zStar - p.A) (p.zStar - r) ≤ 3 / 5 := by
+  have h₁ : 2 * p.zStar - p.A ≤ 3 / 5 - 6 * p.w - p.d := by
+    unfold A b a
+    linarith only [p.z_bounds.2.1]
+  have h₂ : 3 / 5 - 6 * p.w - p.d ≤ 3 / 5 := by
+    linarith only [p.hw, p.dlo]
+  have h₃ : p.zStar - r ≤ 11 / 20 := by
+    linarith only [hr, p.budget, p.hw, p.z_bounds.2.2]
+  exact ⟨h₁, h₂, h₃, max_le (h₁.trans h₂) (by linarith only [h₃])⟩
+
+/-- Both deletions have strict slack even on the closed budget. -/
+theorem deletion_bounds :
+    max 0 (2 * (6 / 5) - p.A) = -p.d ∧
+    2 * p.H + 3 / 5 - p.g - p.a ≤ -1 / 5 - 11 * p.w / 3 ∧
+    2 * p.H - p.d - p.g ≤ -2 / 5 - 11 * p.w / 3 := by
+  simp only [A, b, a, g]
+  refine ⟨?_, ?_, ?_⟩
+  · rw [max_eq_right (by linarith only [p.dhi])]
+    ring
+  · linarith only [p.H_bounds.1, p.H_bounds.2, p.dlo]
+  · linarith only [p.H_bounds.1, p.H_bounds.2, p.dlo]
+
+/-- At W ≥ R^(6/5), sharing a label on the same side is negligible. -/
+theorem label_gap {z t : ℝ} (ht : 6 / 5 ≤ t) (hz : z ≤ p.zStar) :
+    z - t - p.a ≤ -1 / 30 ∧
+    max 0 (4 * p.a - t - p.a) ≤ (4 * p.a - z) - 1 / 30 := by
+  have h : z - t - p.a ≤ -1 / 30 := by
+    linarith only [p.scales.2.2.1, p.z_bounds.2.2, ht, hz]
+  exact ⟨h, max_le (by linarith only [p.plane_gaps.1, hz]) (by linarith only [h])⟩
+
+/-! ## The last two row exponents, relative to E_G times the minimum degree -/
+
+def sharp : ℝ := p.H - p.g / 2 + 2 * p.zStar - 3 * p.a - p.b
+def rankOne (z t : ℝ) : ℝ := p.H - p.g / 2 + (z - t) / 2
+def rankTwo (z t : ℝ) : ℝ := p.rankOne z t + (2 * t - p.a - p.A)
+def row (z t : ℝ) : ℝ := max (p.rankOne z t) (p.rankTwo z t)
+
+theorem sharp_eq :
+    p.sharp = -4 / 5 + 6 * p.u + 10 * p.σ - 8 * p.e₀ - 11 * p.π₀ - 3 * p.ξ +
+      5 * p.lam + (5 / 2) * p.w - 2 * p.d := by
+  unfold sharp
+  rw [p.zStar_eq]
+  unfold H r₀ ν g b a
+  ring
+
+/-- Keep the losses separately to identify all the boundary parameters. -/
+theorem sharp_loss :
+    p.sharp ≤ -16 * p.gap - (35 / 6) * p.w - 10 * (p.u - p.σ) -
+      8 * p.e₀ - 11 * p.π₀ - 3 * p.ξ := by
+  unfold gap
+  linarith only [p.sharp_eq, p.dlo, p.lam_bounds.2]
+
+theorem sharp_bound :
+    p.sharp ≤ -4 / 5 + 16 * p.u + (61 / 6) * p.w ∧
+    p.sharp ≤ -16 * p.gap := by
+  have h := p.sharp_loss
+  unfold gap at h ⊢
+  constructor <;> linarith only [h, p.shi, p.elo, p.plo, p.xlo, p.hw]
+
+/-- All six comparisons used for the original strict-budget proof. Use r = 1-κ
+for an intrinsic minimum or the physical denominator exponent for the direct proof. -/
+theorem strict_tests {r : ℝ} (hr : 1 - p.u ≤ r) (hs : p.u + p.w < 1 / 20) :
+    p.H + p.σ < p.a ∧ p.zStar < min (4 * p.a) p.b ∧ 2 * p.H + p.a < p.g ∧
+    p.zStar - p.a < p.A / 2 ∧ p.zStar - 2 * p.a < r ∧
+    p.H + 2 * p.zStar - 3 * p.a - p.b < p.g / 2 := by
+  obtain ⟨_, _, ha, ha', _, hA⟩ := p.scales
+  refine ⟨?_, lt_min ?_ ?_, ?_, ?_, ?_, ?_⟩
+  · linarith only [ha, p.H_bounds.1, p.shi, hs, p.hw]
+  · linarith only [p.plane_gaps.1]
+  · linarith only [p.plane_gaps.2]
+  · unfold g
+    linarith only [p.H_bounds.1, ha', hs, p.hw]
+  · linarith only [p.shift_bounds.2.1, hA]
+  · linarith only [p.shift_bounds.2.2.2, hr, hs, p.hw]
+  · have h := p.sharp_bound.2
+    unfold sharp gap at h
+    linarith only [h, hs]
+
+/-- Logarithmic form of the bound after summing row edges. The first term is
+from sqrt(n_q), the second from L_*, the third from the reciprocal sqrt(D₁). -/
+theorem row_formula (z t : ℝ) :
+    (t - p.g) / 2 + (4 * p.a - t) - (4 * p.a - z) / 2 +
+      max 0 (2 * t - p.a - p.A) - (2 * p.a - p.H) = p.row z t := by
+  unfold row rankTwo
+  rcases le_total 0 (2 * t - p.a - p.A) with h | h
+  · have h' : p.rankOne z t ≤ p.rankOne z t + (2 * t - p.a - p.A) := by
+      linarith only [h]
+    rw [max_eq_right h, max_eq_right h']
+    unfold rankOne
+    ring
+  · have h' : p.rankOne z t + (2 * t - p.a - p.A) ≤ p.rankOne z t := by
+      linarith only [h]
+    rw [max_eq_left h, max_eq_left h']
+    unfold rankOne
+    ring
+
+theorem rankOne_bound {z t : ℝ} (ht : 6 / 5 ≤ t) (hz : z ≤ p.zStar) :
+    p.rankOne z t ≤ -1 / 20 := by
+  unfold rankOne g
+  linarith only [p.H_bounds.1, p.H_bounds.2, p.z_bounds.2.2, p.hw, ht, hz]
+
+theorem rankTwo_eq (z t : ℝ) :
+    p.rankTwo z t = p.sharp - 2 * (p.zStar - z) - (3 / 2) * (z - t) := by
+  unfold rankTwo rankOne sharp A
+  ring
+
+/-- Uniform quantitative saving. Only the rank-two term can be sharp. -/
+theorem row_bound {z t : ℝ} (ht : 6 / 5 ≤ t) (htz : t ≤ z) (hz : z ≤ p.zStar) :
+    p.row z t ≤ -min (1 / 20) (16 * p.gap) := by
+  apply max_le
+  · linarith only [p.rankOne_bound ht hz, min_le_left (1 / 20 : ℝ) (16 * p.gap)]
+  · linarith only [p.rankTwo_eq z t, p.sharp_bound.2, htz, hz,
+      min_le_right (1 / 20 : ℝ) (16 * p.gap)]
+
+theorem row_strict {z t : ℝ} (ht : 6 / 5 ≤ t) (htz : t ≤ z) (hz : z ≤ p.zStar)
+    (hs : p.u + p.w < 1 / 20) : p.row z t < 0 := by
+  have h : 0 < min (1 / 20) (16 * p.gap) := by
+    unfold gap
+    exact lt_min (by norm_num) (by linarith only [hs])
+  linarith only [p.row_bound ht htz hz, h]
+
+/-- A putative excess gives incompatible lower and upper exponents for
+the same collection of paths. The row upper bound retains the two ranks. -/
+theorem no_excess {vertices edges paths z t : ℝ}
+    (hV : vertices ≤ p.mStar) (hE : vertices + 2 * p.a - p.H ≤ edges)
+    (hP : edges + 2 * p.a - p.H ≤ paths)
+    (hD : paths ≤ 2 * vertices + (4 * p.a - z))
+    (ht : 6 / 5 ≤ t) (htz : t ≤ z)
+    (hR : paths ≤ edges + (t - p.g) / 2 + (4 * p.a - t) -
+      (4 * p.a - z) / 2 + max 0 (2 * t - p.a - p.A))
+    (hs : p.u + p.w < 1 / 20) : False := by
+  have hz := (p.rich_pairs hV hE hP hD).1
+  linarith only [p.row_formula z t, p.row_strict ht htz hz hs, hR, hP]
+
+theorem fourth_bound {z t : ℝ} (ht : 6 / 5 ≤ t) (htz : t ≤ z) (hz : z ≤ p.zStar)
+    (hR : 0 ≤ p.row z t) :
+    p.fourth ≤ 19 / 4 ∧ p.fourth / 2 ≤ 19 / 8 := by
+  have hs : 1 / 20 ≤ p.u + p.w :=
+    le_of_not_gt fun h => (not_lt_of_ge hR) (p.row_strict ht htz hz h)
+  constructor <;> linarith only [hs, p.fourth_eq.1]
+
+/-! ## Equality on the closed region -/
+
+/-- The only possible equality of the row exponents. -/
+def Boundary (z t : ℝ) : Prop :=
+  p.u = 1 / 20 ∧ p.σ = 1 / 20 ∧ p.w = 0 ∧ p.d = 0 ∧ p.e₀ = 0 ∧
+  p.π₀ = 0 ∧ p.ξ = 0 ∧ z = 3 / 2 ∧ t = 3 / 2
+
+theorem boundary_of_nonneg {z t : ℝ} (ht : 6 / 5 ≤ t) (htz : t ≤ z) (hz : z ≤ p.zStar)
+    (hR : 0 ≤ p.row z t) : p.Boundary z t := by
+  have h₂ : 0 ≤ p.rankTwo z t := by
+    by_contra h
+    apply (not_lt_of_ge hR)
+    exact max_lt (by linarith only [p.rankOne_bound ht hz]) (lt_of_not_ge h)
+  have h₀ : 0 ≤ p.gap := by
+    unfold gap
+    linarith only [p.budget]
+  have hsum : 16 * p.gap + (35 / 6) * p.w + 10 * (p.u - p.σ) + 8 * p.e₀ +
+      11 * p.π₀ + 3 * p.ξ + 2 * (p.zStar - z) + (3 / 2) * (z - t) ≤ 0 := by
+    linarith only [h₂, p.rankTwo_eq z t, p.sharp_loss]
+  have hvan : p.gap = 0 ∧ p.w = 0 ∧ p.u = p.σ ∧ p.e₀ = 0 ∧
+      p.π₀ = 0 ∧ p.ξ = 0 ∧ p.zStar = z ∧ z = t := by
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;>
+      linarith only [hsum, h₀, p.hw, p.shi, p.elo, p.plo, p.xlo, hz, htz]
+  obtain ⟨hgap, hw, hus, he, hp, hx, hzz, hzt⟩ := hvan
+  unfold gap at hgap
+  have hu : p.u = 1 / 20 := by linarith only [hgap, hw]
+  have hs : p.σ = 1 / 20 := by linarith only [hus, hu]
+  have hd : p.d = 0 := by linarith only [hw, p.dlo, p.dhi]
+  have hl : p.lam = 0 := by linarith only [hw, p.lam_bounds.1, p.lam_bounds.2]
+  have hz' := p.zStar_eq
+  unfold ν at hz'
+  have hZ : z = 3 / 2 := by linarith only [hz', hzz, hu, hw, hs, he, hp, hx, hl]
+  exact ⟨hu, hs, hw, hd, he, hp, hx, hZ, hzt.symm.trans hZ⟩
+
+theorem equality_iff {z t : ℝ} (ht : 6 / 5 ≤ t) (htz : t ≤ z) (hz : z ≤ p.zStar) :
+    p.row z t = 0 ↔ p.Boundary z t := by
+  constructor
+  · intro hR
+    exact p.boundary_of_nonneg ht htz hz (le_of_eq hR.symm)
+  · rintro ⟨hu, hs, hw, hd, he, hp, hx, hZ, hT⟩
+    have hl : p.lam = 0 := by linarith only [hw, p.lam_bounds.1, p.lam_bounds.2]
+    norm_num [row, rankTwo, rankOne, A, b, a, g, H, r₀, max_def, hl,
+      hu, hs, hw, hd, he, hp, hx, hZ, hT]
+
+theorem boundary_scales {z t : ℝ} (h : p.Boundary z t) :
+    p.v = 1 / 10 ∧ p.a = 2 / 5 ∧ p.H = 1 / 5 ∧ p.mStar = 11 / 10 ∧
+    p.zStar = 3 / 2 ∧ 4 * p.a - z = 1 / 10 ∧ t - p.g = 7 / 10 ∧
+    p.fourth = 19 / 4 := by
+  obtain ⟨hu, hs, hw, hd, he, hp, hx, hZ, hT⟩ := h
+  have hl : p.lam = 0 := by linarith only [hw, p.lam_bounds.1, p.lam_bounds.2]
+  norm_num [v, a, zStar, mStar, nStar, H, r₀, ν, g, fourth, hl,
+    hu, hs, hw, hd, he, hp, hx, hZ, hT]
+
+/-- Both σ ≤ u-2κ and σ ≤ u-(1-r) force the corresponding loss to vanish. -/
+theorem minimum_loss_zero {z t loss : ℝ} (h : p.Boundary z t) (h₀ : 0 ≤ loss)
+    (hs : p.σ ≤ p.u - loss) : loss = 0 := by
+  linarith only [h.1, h.2.1, h₀, hs]
+
+theorem graph_at_equality {z t vertices edges paths : ℝ} (h : p.Boundary z t)
+    (hV : vertices ≤ p.mStar) (hE : vertices + 2 * p.a - p.H ≤ edges)
+    (hP : edges + 2 * p.a - p.H ≤ paths)
+    (hD : paths ≤ 2 * vertices + (4 * p.a - z)) :
+    vertices = 11 / 10 ∧ edges = 17 / 10 ∧ paths = 23 / 10 := by
+  obtain ⟨_, ha, hH, hm, _, hD₁, _, _⟩ := p.boundary_scales h
+  refine ⟨?_, ?_, ?_⟩ <;> linarith only [ha, hH, hm, hD₁, hV, hE, hP, hD]
+
+end Params
+end Goldbach19.EndpointPowers
+end
+
+#print axioms Goldbach19.EndpointPowers.Params.strict_tests
+#print axioms Goldbach19.EndpointPowers.Params.no_excess
+#print axioms Goldbach19.EndpointPowers.Params.fourth_bound
+#print axioms Goldbach19.EndpointPowers.Params.equality_iff
+
+-- PathArithmetic.lean
+
+/-!
+# Integer arithmetic for two-edge paths in a rational row
+
+The variables `x`, `z`, `y` denote integer numerators with common denominator `q`.
+Write `s,t` and `l,f` for the two ordered label pairs, `j,k` for the signed
+rounding integers, and `U = s*l`, `V = t*f`. Primitivity means `IsCoprime U V`.
+Only the last counting lemma takes a size bound on the determinants as input.
+-/
+
+namespace PathArithmetic
+
+variable {q x y z z' s t l f s' t' l' f' j k j' k' U V U' V' J J' : ℤ}
+
+/-- Only cross-product inequalities are needed, even for the rotated paths. -/
+theorem primitive_of_primes {a b c d : ℕ}
+    (ha : a.Prime) (hb : b.Prime) (hc : c.Prime) (hd : d.Prime)
+    (hac : a ≠ c) (had : a ≠ d) (hbc : b ≠ c) (hbd : b ≠ d) :
+    IsCoprime ((a : ℤ) * b) ((c : ℤ) * d) := by
+  have ac := ((Nat.coprime_primes ha hc).mpr hac).isCoprime
+  have ad := ((Nat.coprime_primes ha hd).mpr had).isCoprime
+  have bc := ((Nat.coprime_primes hb hc).mpr hbc).isCoprime
+  have bd := ((Nat.coprime_primes hb hd).mpr hbd).isCoprime
+  exact (ac.mul_right ad).mul_left (bc.mul_right bd)
+
+/-- A common divisor of the first numerator and denominator of a primitive
+plane divides the opposite product. This also applies in reverse. -/
+theorem unreduced_dvd {d : ℤ}
+    (hprim : ∃ a b c : ℤ, a * q + b * x + c * y = 1)
+    (hdq : d ∣ q) (hdx : d ∣ x) (h : U * x - V * y = q * J) : d ∣ V := by
+  obtain ⟨a, b, c, habc⟩ := hprim
+  obtain ⟨m, hm⟩ := hdq
+  obtain ⟨n, hn⟩ := hdx
+  rw [hm, hn] at habc h
+  have hdy : IsCoprime d y := by
+    refine ⟨a * m + b * n, c, ?_⟩
+    linear_combination habc
+  apply hdy.dvd_of_dvd_mul_right
+  refine ⟨U * n - m * J, ?_⟩
+  linear_combination -h
+
+private theorem unit_product (huv : IsCoprime U V) (hy : IsCoprime y q)
+    (h : U * x - V * y = q * J) : IsCoprime U q := by
+  obtain ⟨a, b, hab⟩ := huv
+  obtain ⟨c, d, hcd⟩ := hy
+  refine ⟨a + b * c * x, b * (d * V - c * J), ?_⟩
+  linear_combination b * c * h + b * V * hcd + hab
+
+/-- Reduced endpoints and primitive products force all the labels to be units. -/
+theorem products_coprime (huv : IsCoprime U V) (hx : IsCoprime x q)
+    (hy : IsCoprime y q) (h : U * x - V * y = q * J) :
+    IsCoprime U q ∧ IsCoprime V q := by
+  have hr : V * y - U * x = q * (-J) := by linear_combination -h
+  exact ⟨unit_product huv hy h, unit_product huv.symm hx hr⟩
+
+/-- Integral proportionality to a primitive vector, with the sign retained. -/
+theorem primitive_line {A B : ℤ} (htl : IsCoprime t l) (h : l * A = t * B) :
+    ∃! m : ℤ, A = t * m ∧ B = l * m := by
+  obtain ⟨a, b, hab⟩ := htl
+  refine ⟨a * A + b * B, ⟨?_, ?_⟩, ?_⟩
+  · linear_combination b * h - A * hab
+  · linear_combination -a * h - B * hab
+  · rintro w ⟨hA, hB⟩
+    linear_combination -a * hA - b * hB - w * hab
+
+/-- A line through the origin contains at most one primitive point with
+positive first coordinate. This also handles reduced fractions in one row. -/
+theorem positive_primitive_unique (huv : IsCoprime U V) (huv' : IsCoprime U' V')
+    (hu : 0 < U) (hu' : 0 < U') (h : U * V' = U' * V) : U = U' ∧ V = V' := by
+  have hd : U ∣ U' := huv.dvd_of_dvd_mul_right ⟨V', h.symm⟩
+  have hd' : U' ∣ U := huv'.dvd_of_dvd_mul_right ⟨V, h⟩
+  have he := Int.dvd_antisymm hu.le hu'.le hd hd'
+  rw [← he] at h
+  exact ⟨he, mul_left_cancel₀ hu.ne' h.symm⟩
+
+/-- The endpoint equation determines the unique reduced middle numerator.
+Both signed edge equations hold exactly with the original denominator. -/
+theorem exact_middle (hp : IsCoprime (s * l) (t * f)) (hx : IsCoprime x q)
+    (hy : IsCoprime y q) (h : s * l * x - t * f * y = q * (l * j + t * k)) :
+    ∃! z : ℤ, s * x - t * z = q * j ∧ l * z - f * y = q * k ∧ IsCoprime z q := by
+  have hs := (products_coprime hp hx hy h).1.of_mul_left_left
+  have htl := hp.of_mul_left_right.of_mul_right_left.symm
+  have he : l * (s * x - q * j) = t * (f * y + q * k) := by linear_combination h
+  obtain ⟨w, ⟨hw, hw'⟩, huniq⟩ := primitive_line htl he
+  have htw : IsCoprime (t * w) q := by
+    rw [← hw]
+    exact IsCoprime.sub_mul_left_left_iff.mpr (hs.mul_left hx)
+  refine ⟨w, ⟨?_, ?_, htw.of_mul_left_right⟩, ?_⟩
+  · linear_combination hw
+  · linear_combination -hw'
+  · rintro v ⟨h₁, h₂, _⟩
+    exact huniq v ⟨by linear_combination h₁, by linear_combination -h₂⟩
+
+/-- Every path in the enlarged row satisfies the same composition formula. -/
+theorem compose (h₁ : s * x - t * z = q * j) (h₂ : l * z - f * y = q * k) :
+    s * l * x - t * f * y = q * (l * j + t * k) := by
+  linear_combination l * h₁ + t * h₂
+
+/-- For one fixed edge the two row vectors have determinant divisible by t. -/
+theorem edge_index {q' x' : ℤ} (hst : IsCoprime s t)
+    (h : s * x - t * z = q * j) (h' : s * x' - t * z' = q' * j) :
+    t ∣ q * x' - q' * x := by
+  apply hst.symm.dvd_of_dvd_mul_left
+  refine ⟨q * z' - q' * z, ?_⟩
+  linear_combination q * h' - q' * h
+
+/-- Every residue class of s*x - q*j modulo t occurs, so the restriction on
+row vectors has full index t for positive t. -/
+theorem edge_residues (hst : IsCoprime s t) (q j r : ℤ) :
+    ∃ x z : ℤ, s * x - q * j = r + t * z := by
+  obtain ⟨a, b, hab⟩ := hst
+  refine ⟨a * (r + q * j), -b * (r + q * j), ?_⟩
+  linear_combination (r + q * j) * hab
+
+/-- Divisibility of the determinant at fixed endpoints. -/
+theorem row_determinant (hx : IsCoprime x q)
+    (h : U * x - V * y = q * J) (h' : U' * x - V' * y = q * J') :
+    q ∣ U * V' - V * U' := by
+  apply hx.symm.dvd_of_dvd_mul_right
+  refine ⟨V' * J - V * J', ?_⟩
+  linear_combination V' * h - V * h'
+
+/-- Sharing a factor on the same product side gives the extra divisor p. -/
+theorem shared_determinant {p : ℤ} (huv : IsCoprime U V) (hx : IsCoprime x q)
+    (hy : IsCoprime y q) (h : U * x - V * y = q * J) (h' : U' * x - V' * y = q * J')
+    (hp : (p ∣ U ∧ p ∣ U') ∨ (p ∣ V ∧ p ∣ V')) :
+    q * p ∣ U * V' - V * U' := by
+  obtain ⟨hu, hv⟩ := products_coprime huv hx hy h
+  have hd := row_determinant hx h h'
+  rcases hp with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩
+  · exact (hu.of_isCoprime_of_dvd_left h₁).symm.mul_dvd hd
+      (dvd_sub (h₁.mul_right V') (h₂.mul_left V))
+  · exact (hv.of_isCoprime_of_dvd_left h₁).symm.mul_dvd hd
+      (dvd_sub (h₂.mul_left U) (h₁.mul_right U'))
+
+/-- Rotation via the original endpoints allows coincidences on opposite sides. -/
+theorem rotated_primitive
+    (hp : IsCoprime (s * l) (t * f)) (hp' : IsCoprime (s' * l') (t' * f'))
+    (hU : IsCoprime (s * l) (s' * l')) (hV : IsCoprime (t * f) (t' * f')) :
+    IsCoprime (t * s') (s * t') ∧ IsCoprime (l * f') (f * l') := by
+  have hst := hp.of_mul_left_left.of_mul_right_left
+  have hlf := hp.of_mul_left_right.of_mul_right_right
+  have hst' := hp'.of_mul_left_left.of_mul_right_left
+  have hlf' := hp'.of_mul_left_right.of_mul_right_right
+  have hss := hU.of_mul_left_left.of_mul_right_left
+  have htt := hV.of_mul_left_left.of_mul_right_left
+  have hll := hU.of_mul_left_right.of_mul_right_right
+  have hff := hV.of_mul_left_right.of_mul_right_right
+  exact ⟨(hst.symm.mul_right htt).mul_left (hss.symm.mul_right hst'),
+    (hlf.mul_right hll).mul_left (hff.symm.mul_right hlf'.symm)⟩
+
+/-- Rotation also preserves both exact endpoint relations for z and z'. -/
+theorem rotated_exact (h₁ : s * x - t * z = q * j) (h₂ : l * z - f * y = q * k)
+    (h₁' : s' * x - t' * z' = q * j') (h₂' : l' * z' - f' * y = q * k') :
+    t * s' * z - s * t' * z' = q * (s * j' - s' * j) ∧
+    l * f' * z - f * l' * z' = q * (f' * k - f * k') := by
+  constructor
+  · linear_combination s * h₁' - s' * h₁
+  · linear_combination f' * h₂ - f * h₂'
+
+/-- The integer points in each determinant fiber differ by multiples of (U,V). -/
+theorem determinant_fiber {a b c d : ℤ} (hp : IsCoprime U V)
+    (he : U * b - V * a = U * d - V * c) :
+    ∃! m : ℤ, a - c = U * m ∧ b - d = V * m := by
+  apply primitive_line hp
+  linear_combination -he
+
+private theorem narrow_strip {a c B : ℤ} (hB : 0 < B) (hU : B ≤ U)
+    (he : a / B = c / B) (hd : U ∣ a - c) : a = c := by
+  have ha := (Int.le_ediv_iff_mul_le hB).mp (le_refl (a / B))
+  have hc := (Int.le_ediv_iff_mul_le hB).mp he.le
+  have ha' := (Int.ediv_lt_iff_lt_mul hB).mp (show a / B < a / B + 1 by omega)
+  have hc' := (Int.ediv_lt_iff_lt_mul hB).mp (show c / B < a / B + 1 by omega)
+  rw [add_mul, one_mul] at ha' hc'
+  have : a - c = 0 := Int.eq_zero_of_dvd_of_natAbs_lt_natAbs hd (by omega)
+  omega
+
+/-- A finite dyadic bound for distinct product pairs. Take B equal to the
+square of the label scale, and d equal to q or q times the common prime.
+The height estimate for the determinant and the path multiplicity are separate. -/
+theorem card_products {B d : ℤ} {N : ℕ} (hB : 0 < B) (hU : B ≤ U)
+    (hp : IsCoprime U V) (hd : 0 < d) (S : Finset (ℤ × ℤ))
+    (hbox : ∀ w ∈ S, B ≤ w.1 ∧ w.1 < 4 * B)
+    (hdet : ∀ w ∈ S, d ∣ U * w.2 - V * w.1)
+    (hsize : ∀ w ∈ S, |U * w.2 - V * w.1| ≤ (N : ℤ) * d) :
+    S.card ≤ 3 * (2 * N + 1) := by
+  let F : ℤ × ℤ → ℤ × ℤ := fun w => (w.1 / B, (U * w.2 - V * w.1) / d)
+  let T := Finset.Ico (1 : ℤ) 4 ×ˢ Finset.Icc (-(N : ℤ)) (N : ℤ)
+  have hmaps : Set.MapsTo F (S : Set (ℤ × ℤ)) (T : Set (ℤ × ℤ)) := by
+    intro w hw
+    obtain ⟨hlo, hhi⟩ := hbox w hw
+    obtain ⟨hneg, hpos⟩ := abs_le.mp (hsize w hw)
+    apply Finset.mem_product.mpr
+    refine ⟨Finset.mem_Ico.mpr ⟨?_, ?_⟩, Finset.mem_Icc.mpr ⟨?_, ?_⟩⟩
+    · exact (Int.le_ediv_iff_mul_le hB).mpr (by simpa only [one_mul] using hlo)
+    · exact (Int.ediv_lt_iff_lt_mul hB).mpr hhi
+    · apply (Int.mul_le_mul_iff_of_pos_right hd).mp
+      change -(N : ℤ) * d ≤ (U * w.2 - V * w.1) / d * d
+      rw [neg_mul, Int.ediv_mul_cancel (hdet w hw)]
+      exact hneg
+    · apply (Int.mul_le_mul_iff_of_pos_right hd).mp
+      change (U * w.2 - V * w.1) / d * d ≤ (N : ℤ) * d
+      rw [Int.ediv_mul_cancel (hdet w hw)]
+      exact hpos
+  have hinj : Set.InjOn F (S : Set (ℤ × ℤ)) := by
+    intro w hw v hv he
+    have hdiv : w.1 / B = v.1 / B := congrArg Prod.fst he
+    have heq : U * w.2 - V * w.1 = U * v.2 - V * v.1 := by
+      have hh := congrArg (fun p : ℤ × ℤ => p.2 * d) he
+      change (U * w.2 - V * w.1) / d * d = (U * v.2 - V * v.1) / d * d at hh
+      rwa [Int.ediv_mul_cancel (hdet w hw), Int.ediv_mul_cancel (hdet v hv)] at hh
+    obtain ⟨m, ⟨hm, _⟩, _⟩ := determinant_fiber hp heq
+    have hfst := narrow_strip hB hU hdiv ⟨m, hm⟩
+    rw [hfst] at heq
+    apply Prod.ext hfst
+    apply mul_left_cancel₀ (lt_of_lt_of_le hB hU).ne'
+    linear_combination heq
+  refine (Finset.card_le_card_of_injOn F hmaps hinj).trans ?_
+  dsimp only [T]
+  rw [Finset.card_product, Int.card_Ico, Int.card_Icc]
+  apply Nat.mul_le_mul_left 3
+  omega
+
+#print axioms primitive_of_primes
+#print axioms unreduced_dvd
+#print axioms products_coprime
+#print axioms primitive_line
+#print axioms positive_primitive_unique
+#print axioms exact_middle
+#print axioms compose
+#print axioms edge_index
+#print axioms edge_residues
+#print axioms row_determinant
+#print axioms shared_determinant
+#print axioms rotated_primitive
+#print axioms rotated_exact
+#print axioms determinant_fiber
+#print axioms card_products
+
+end PathArithmetic
+
+-- GraphBounds.lean
+
+/-!
+# Counting selected two-step paths in a row with arbitrary degrees
+
+The row consists of labelled directed edges, with the reversed edge carrying the
+reversed labels. We only require both directions for the paths being counted.
+For prime labels, separating the two product sides is the primitive product
+condition. Labels on a single side are allowed to repeat.
+
+Fixing the first middle vertex in a rotation avoids a dyadic degree decomposition.
+If J(z) selected paths have middle z, then J(z) ≤ deg(z)^2 and D J(z) ≤ n L^2.
+Here D counts available partners per path and L bounds *all* primitive paths
+between two fixed endpoints in the row. A finite Cauchy inequality then gives
+D |P|^2 ≤ n L^2 E^2 with E the sum of the row degrees.
+-/
+
+namespace Goldbach19.GraphBounds
+
+open scoped Classical
+
+variable {V A : Type*}
+
+/-- A path x → z → y with ordered edge labels (s,t) and (l,f). -/
+structure Path (V A : Type*) where
+  x : V
+  z : V
+  y : V
+  s : A
+  t : A
+  l : A
+  f : A
+
+/-- At each vertex store the neighbour followed by the two ordered labels. -/
+abbrev Row (V A : Type*) := V → Finset (V × A × A)
+
+def InRow (out : Row V A) (p : Path V A) : Prop :=
+  (p.z, p.s, p.t) ∈ out p.x ∧ (p.x, p.t, p.s) ∈ out p.z ∧
+  (p.y, p.l, p.f) ∈ out p.z ∧ (p.z, p.f, p.l) ∈ out p.y
+
+/-- The two lists [s,l] and [t,f] have no common label. -/
+def Separated (p : Path V A) : Prop :=
+  p.s ≠ p.t ∧ p.l ≠ p.f ∧ p.s ≠ p.f ∧ p.l ≠ p.t
+
+/-- The four exclusions actually needed by the rotation. -/
+def Compatible (p q : Path V A) : Prop :=
+  p.s ≠ q.s ∧ p.t ≠ q.t ∧ p.l ≠ q.l ∧ p.f ≠ q.f
+
+/-- All separated paths between fixed endpoints of the enlarged row. -/
+noncomputable def between (out : Row V A) (x y : V) : Finset (Path V A) :=
+  let pairs := ((out x) ×ˢ (out y)).filter fun e => e.1.1 = e.2.1
+  let paths := pairs.image fun e =>
+    (⟨x, e.1.1, y, e.1.2.1, e.1.2.2, e.2.2.2, e.2.2.1⟩ : Path V A)
+  paths.filter fun p => InRow out p ∧ Separated p
+
+lemma mem_between {out : Row V A} {p : Path V A} (h : InRow out p) (k : Separated p) :
+    p ∈ between out p.x p.y := by
+  apply Finset.mem_filter.mpr
+  refine ⟨?_, h, k⟩
+  apply Finset.mem_image.mpr
+  refine ⟨((p.z, p.s, p.t), (p.z, p.f, p.l)), ?_, rfl⟩
+  exact Finset.mem_filter.mpr ⟨Finset.mem_product.mpr ⟨h.1, h.2.2.2⟩, rfl⟩
+
+noncomputable def sameEnds (P : Finset (Path V A)) (p : Path V A) : Finset (Path V A) :=
+  P.filter fun q => p.x = q.x ∧ p.y = q.y
+
+noncomputable def through (P : Finset (Path V A)) (z : V) : Finset (Path V A) :=
+  P.filter fun p => p.z = z
+
+def viaX (p q : Path V A) : Path V A :=
+  ⟨p.z, p.x, q.z, p.t, p.s, q.s, q.t⟩
+
+def viaY (p q : Path V A) : Path V A :=
+  ⟨p.z, p.y, q.z, p.l, p.f, q.f, q.l⟩
+
+/-- Rotation preserves the row and separates both new pairs of product sides. -/
+lemma rotate_mem {out : Row V A} {p q : Path V A}
+    (hp : InRow out p) (hq : InRow out q)
+    (sp : Separated p) (sq : Separated q)
+    (hx : p.x = q.x) (hy : p.y = q.y) (k : Compatible p q) :
+    viaX p q ∈ between out p.z q.z ∧ viaY p q ∈ between out p.z q.z := by
+  rcases hp with ⟨a, b, c, d⟩
+  rcases hq with ⟨a', b', c', d'⟩
+  rw [← hx] at a' b'
+  rw [← hy] at c' d'
+  constructor
+  · exact mem_between (p := viaX p q) ⟨b, a, a', b'⟩
+      ⟨sp.1.symm, sq.1, k.2.1, k.1.symm⟩
+  · exact mem_between (p := viaY p q) ⟨c, d, d', c'⟩
+      ⟨sp.2.1, sq.2.1.symm, k.2.2.1, k.2.2.2.symm⟩
+
+/-- The two outgoing edges at z determine the path with middle z. -/
+lemma through_le_degree_sq {P : Finset (Path V A)} {out : Row V A}
+    (hrow : ∀ p ∈ P, InRow out p) (z : V) :
+    (through P z).card ≤ (out z).card ^ 2 := by
+  let edges := fun p : Path V A => ((p.x, p.t, p.s), (p.y, p.l, p.f))
+  let read := fun e : (V × A × A) × (V × A × A) =>
+    (⟨e.1.1, z, e.2.1, e.1.2.2, e.1.2.1, e.2.2.1, e.2.2.2⟩ : Path V A)
+  have back : ∀ p ∈ through P z, read (edges p) = p := by
+    intro p hp
+    have hz : p.z = z := (Finset.mem_filter.mp hp).2
+    change (⟨p.x, z, p.y, p.s, p.t, p.l, p.f⟩ : Path V A) = p
+    rw [← hz]
+  rw [pow_two, ← Finset.card_product]
+  apply Finset.card_le_card_of_injOn edges
+  · intro p hp
+    obtain ⟨hp', hz⟩ := Finset.mem_filter.mp hp
+    rw [← hz]
+    exact Finset.mem_product.mpr ⟨(hrow p hp').2.1, (hrow p hp').2.2.1⟩
+  · intro p hp q hq he
+    exact (back p hp).symm.trans ((congrArg read he).trans (back q hq))
+
+private abbrev Original (V A : Type*) := Σ _ : Path V A, Path V A
+private abbrev Rotated (V A : Type*) := Σ _ : V, Path V A × Path V A
+
+private def encode (i : Original V A) : Rotated V A :=
+  ⟨i.2.z, viaX i.1 i.2, viaY i.1 i.2⟩
+
+private def decode (j : Rotated V A) : Original V A :=
+  let r := j.2.1
+  let u := j.2.2
+  ⟨⟨r.z, r.x, u.z, r.t, r.s, u.s, u.t⟩, ⟨r.z, r.y, u.z, r.l, r.f, u.f, u.l⟩⟩
+
+private lemma decode_encode (i : Original V A) (hx : i.1.x = i.2.x) (hy : i.1.y = i.2.y) :
+    decode (encode i) = i := by
+  rcases i with ⟨⟨x, z, y, s, t, l, f⟩, ⟨x', z', y', s', t', l', f'⟩⟩
+  change x = x' at hx
+  change y = y' at hy
+  subst x'
+  subst y'
+  rfl
+
+/-- Count ordered pairs by the second middle vertex. The first middle z is fixed.
+The two new paths can lie outside the selected set P. -/
+lemma through_rotation {P : Finset (Path V A)} {S : Finset V} {out : Row V A}
+    {D L : ℕ} (hm : ∀ p ∈ P, p.z ∈ S)
+    (hrow : ∀ p ∈ P, InRow out p) (hsep : ∀ p ∈ P, Separated p)
+    (hpartner : ∀ p ∈ P, D ≤ ((sameEnds P p).filter (Compatible p)).card)
+    (hcap : ∀ x ∈ S, ∀ y ∈ S, (between out x y).card ≤ L)
+    (z : V) (hz : z ∈ S) :
+    D * (through P z).card ≤ S.card * L ^ 2 := by
+  let I : Finset (Original V A) :=
+    (through P z).sigma fun p => (sameEnds P p).filter (Compatible p)
+  let J : Finset (Rotated V A) :=
+    S.sigma fun u => (between out z u) ×ˢ (between out z u)
+  have info : ∀ i ∈ I, i.1 ∈ P ∧ i.1.z = z ∧ i.2 ∈ P ∧
+      i.1.x = i.2.x ∧ i.1.y = i.2.y ∧ Compatible i.1 i.2 := by
+    intro i hi
+    obtain ⟨hp, hq⟩ := Finset.mem_sigma.mp hi
+    obtain ⟨hp', hmid⟩ := Finset.mem_filter.mp hp
+    obtain ⟨hq', hk⟩ := Finset.mem_filter.mp hq
+    obtain ⟨hq'', hx, hy⟩ := Finset.mem_filter.mp hq'
+    exact ⟨hp', hmid, hq'', hx, hy, hk⟩
+  have back : ∀ i ∈ I, decode (encode i) = i := by
+    intro i hi
+    obtain ⟨_, _, _, hx, hy, _⟩ := info i hi
+    exact decode_encode i hx hy
+  calc
+    D * (through P z).card = ∑ _p ∈ through P z, D := by simp [mul_comm]
+    _ ≤ I.card := by
+      unfold I
+      rw [Finset.card_sigma]
+      exact Finset.sum_le_sum fun p hp => hpartner p (Finset.mem_filter.mp hp).1
+    _ ≤ J.card := by
+      apply Finset.card_le_card_of_injOn encode
+      · intro i hi
+        obtain ⟨hp, hmid, hq, hx, hy, hk⟩ := info i hi
+        have hrot := rotate_mem (hrow _ hp) (hrow _ hq) (hsep _ hp) (hsep _ hq) hx hy hk
+        rw [hmid] at hrot
+        exact Finset.mem_sigma.mpr ⟨hm _ hq, Finset.mem_product.mpr hrot⟩
+      · intro i hi j hj he
+        exact (back i hi).symm.trans ((congrArg decode he).trans (back j hj))
+    _ ≤ ∑ _u ∈ S, L ^ 2 := by
+      unfold J
+      rw [Finset.card_sigma]
+      apply Finset.sum_le_sum
+      intro u hu
+      rw [Finset.card_product, pow_two]
+      exact Nat.mul_le_mul (hcap z hz u hu) (hcap z hz u hu)
+    _ = S.card * L ^ 2 := by simp
+
+/-- Combine the two local bounds without any regularity hypothesis or logarithmic loss. -/
+lemma sum_irregular (S : Finset V) (a d : V → ℕ) (D K : ℕ)
+    (hdeg : ∀ z ∈ S, a z ≤ d z ^ 2) (hrot : ∀ z ∈ S, D * a z ≤ K) :
+    D * (∑ z ∈ S, a z) ^ 2 ≤ K * (∑ z ∈ S, d z) ^ 2 := by
+  by_cases hD : D = 0
+  · simp [hD]
+  have local_sq : ∀ z ∈ S, (D * a z) ^ 2 ≤ D * d z * (K * d z) := by
+    intro z hz
+    calc
+      (D * a z) ^ 2 ≤ (D * d z ^ 2) * K := by
+        rw [pow_two (D * a z)]
+        exact Nat.mul_le_mul (Nat.mul_le_mul_left D (hdeg z hz)) (hrot z hz)
+      _ = D * d z * (K * d z) := by ring
+  refine Nat.le_of_mul_le_mul_left ?_ (Nat.pos_of_ne_zero hD)
+  calc
+    D * (D * (∑ z ∈ S, a z) ^ 2) = (∑ z ∈ S, D * a z) ^ 2 := by
+      rw [← Finset.mul_sum]
+      ring
+    _ ≤ (∑ z ∈ S, D * d z) * ∑ z ∈ S, K * d z :=
+      Finset.sum_sq_le_sum_mul_sum_of_sq_le_mul S
+        (fun _ _ => Nat.zero_le _) (fun _ _ => Nat.zero_le _) local_sq
+    _ = D * (K * (∑ z ∈ S, d z) ^ 2) := by
+      rw [← Finset.mul_sum, ← Finset.mul_sum]
+      ring
+
+/-- Finite irregular row bound. Each selected path has at least D+B paths with
+its endpoints, of which at most B violate one of the four label exclusions.
+The independent input L concerns the entire enlarged row. -/
+theorem row_bound (S : Finset V) (out : Row V A) (P : Finset (Path V A)) (D B L : ℕ)
+    (hm : ∀ p ∈ P, p.z ∈ S) (hrow : ∀ p ∈ P, InRow out p)
+    (hsep : ∀ p ∈ P, Separated p)
+    (hrich : ∀ p ∈ P, D + B ≤ (sameEnds P p).card)
+    (hbad : ∀ p ∈ P, ((sameEnds P p).filter fun q => ¬ Compatible p q).card ≤ B)
+    (hcap : ∀ x ∈ S, ∀ y ∈ S, (between out x y).card ≤ L) :
+    D * P.card ^ 2 ≤ S.card * L ^ 2 * (∑ z ∈ S, (out z).card) ^ 2 := by
+  have hpartner : ∀ p ∈ P, D ≤ ((sameEnds P p).filter (Compatible p)).card := by
+    intro p hp
+    have hsum := Finset.card_filter_add_card_filter_not (s := sameEnds P p) (Compatible p)
+    have hb := hbad p hp
+    have hr := hrich p hp
+    omega
+  have hcount : P.card = ∑ z ∈ S, (through P z).card :=
+    Finset.card_eq_sum_card_fiberwise (s := P) (t := S) (f := Path.z) (fun p hp => hm p hp)
+  rw [hcount]
+  exact sum_irregular S (fun z => (through P z).card) (fun z => (out z).card) D
+    (S.card * L ^ 2) (fun z _ => through_le_degree_sq hrow z)
+    (through_rotation hm hrow hsep hpartner hcap)
+
+end Goldbach19.GraphBounds
+
+
+/-! Checks relating the notation of the four modules to the stated inputs. -/
+namespace CombinedAudit
+open ArithmeticFunction GoldbachDensityTransfer Goldbach19
+
+theorem positive_phase {n : ℕ} (hn : 0 < n) :
+    HasSum (fun q : ℕ =>
+      (((moebius q : ℤ) : ℂ) ^ 2 / (q.totient : ℂ) ^ 2) *
+        ∑ a ∈ (Finset.range q).filter (fun a => a.Coprime q),
+          Complex.exp (2 * Real.pi * Complex.I * n * (a : ℂ) / q))
+      (singularSeries n : ℂ) := by
+  simpa only [ramanujanMass, GoldbachDensity.rationalPhase, Complex.star_def,
+    map_mul, map_div₀, map_pow, map_sum, map_intCast, map_natCast, map_neg,
+    map_ofNat, Complex.conj_ofReal, ← Complex.exp_conj, Complex.conj_I, neg_mul,
+    mul_neg, neg_neg, div_pow] using (singularSeries_hasSum hn).star
+
+theorem positive_summands (n : ℕ) :
+    (∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) =
+      mangoldtConvolution n := by
+  unfold mangoldtConvolution
+  apply Finset.sum_subset
+  · intro k hk
+    exact Finset.mem_range.mpr (by have := Finset.mem_Ico.mp hk; omega)
+  · intro k hk h
+    have hk' := Finset.mem_range.mp hk
+    have ne : ¬ (1 ≤ k ∧ k < n) := mt Finset.mem_Ico.mpr h
+    rcases show k = 0 ∨ k = n by omega with rfl | rfl <;> simp
+
+theorem paper_transfer {ε : ℝ} (hε : 0 < ε)
+    (hMS : ∃ A : ℝ, ∃ N : ℕ, ∀ Y : ℕ, N ≤ Y →
+      ∑ n ∈ Finset.Ioc Y (2 * Y),
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ A * (Y : ℝ) ^ (19 / 8 + ε)) :
+    ∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε) := by
+  apply exceptionalCount_of_meanSquare19_8 hε
+  simpa only [positive_summands, sq_abs] using hMS
+
+open Goldbach19.GraphBounds
+
+theorem primitive_for_row {V : Type*} (p : Path V ℕ) (hp : Separated p)
+    (hs : p.s.Prime) (ht : p.t.Prime) (hl : p.l.Prime) (hf : p.f.Prime) :
+    IsCoprime ((p.s : ℤ) * p.l) ((p.t : ℤ) * p.f) :=
+  PathArithmetic.primitive_of_primes hs hl ht hf hp.1 hp.2.2.1 hp.2.2.2 hp.2.1
+
+theorem boundary_exponents_exist :
+    ∃ p : Goldbach19.EndpointPowers.Params, p.fourth = 19 / 4 ∧
+      p.row (3 / 2) (3 / 2) = 0 ∧ p.zStar = 3 / 2 := by
+  let p : Goldbach19.EndpointPowers.Params :=
+    ⟨1/20, 0, 0, 1/20, 0, 0, 0, by norm_num, by norm_num, by norm_num, by norm_num,
+     by norm_num, by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+     by norm_num, by norm_num⟩
+  have h : p.Boundary (3/2) (3/2) := by
+    norm_num [Goldbach19.EndpointPowers.Params.Boundary, p]
+  obtain ⟨_, _, _, _, hz, _, _, hf⟩ := p.boundary_scales h
+  exact ⟨p, hf, (p.equality_iff (by norm_num) le_rfl hz.ge).mpr h, hz⟩
+
+#check positive_phase
+#print axioms positive_phase
+#check positive_summands
+#print axioms positive_summands
+#check paper_transfer
+#print axioms paper_transfer
+#check primitive_for_row
+#print axioms primitive_for_row
+#check boundary_exponents_exist
+#print axioms boundary_exponents_exist
+end CombinedAudit

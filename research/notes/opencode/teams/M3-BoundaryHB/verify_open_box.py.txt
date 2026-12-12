@@ -1,0 +1,420 @@
+"""Verify open-box (F)u(S)u(I)u(P)u(G)u(WP-TI), full 3D uncovered polytope U(delta_V),
+HB(k=2)/Type I2 bounds, cutoff equivalence, and CT-M+/Route-M D1-D4 accounting for M3-BoundaryHB (B3a)."""
+
+import cmath
+import itertools
+import math
+import time
+from fractions import Fraction
+
+
+def evaluate_point(v: float, ell: float, m: float, r: float, eta0: float = 0.0, dM: float = 0.125):
+    u = 1.5 - 2.0 * v
+    sigma = u - ell
+    x = u + m
+    h = sigma + m
+    k = 1.0 - r
+    dS = 0.25 + 8.0 * eta0
+    B = x + (2.0 - dS) * r + 4.0 * eta0 + max(0.0, r - 0.5 * x)
+
+    legal = (
+        (1.0 / 16.0 <= v < 1.0 / 12.0)
+        and (sigma > 1.0 - 2.0 * v - dM)
+        and (sigma <= u)
+        and (0.0 <= ell < 0.5 + dM)
+        and (0.0 <= m <= 0.5 + 2.0 * v)
+        and (x <= 2.0)
+        and (0.75 <= r <= 1.0)
+    )
+    legal_relaxed = (
+        (1.0 / 16.0 <= v < 0.25)
+        and (sigma > 1.0 - 2.0 * v - dM)
+        and (sigma <= u)
+        and (0.0 <= ell < 0.5 + dM)
+        and (0.0 <= m <= 0.5 + 2.0 * v)
+        and (x <= 2.0)
+        and (0.75 <= r <= 1.0)
+    )
+
+    F_lhs = x + max(x, 2.0 * r)
+    w = max(h, 1.0, x - r)
+    v_grh = max(0.75 * x, x - 0.5 * sigma)
+    S_lhs = r + 2.0 * min(w, v_grh)
+    I_lhs = 2.0 * max(x - ell, r) + min(k, ell)
+    I_rhs = B - r
+    E_xk = (0.75 * x - 7.0 / 8.0 + 11.0 * k / 8.0) if x <= 2.0 * (1.0 - k) else (0.5 * x - 3.0 / 8.0 + 7.0 * k / 8.0)
+    I_thresh = E_xk + 2.0 * eta0 * (1.0 - 2.0 * k)
+    P_lhs = 2.0 * w + min(x, 4.0 * eta0 + r + max(x - 1.0, r))
+    G_ex = max(x - 1.9, (3.0 * x - 4.75) - sigma)
+    WPTI_lhs = 4.0 * eta0 + (1.0 + r) + 2.0 * max(x - r, x - ell, ell, r)
+
+    return {
+        "legal": legal,
+        "legal_relaxed": legal_relaxed,
+        "u": u, "sigma": sigma, "x": x, "h": h, "k": k, "B": B,
+        "F_lhs": F_lhs, "F_ex": F_lhs - B,
+        "S_lhs": S_lhs, "S_ex": S_lhs - B,
+        "I_lhs": I_lhs, "I_rhs": I_rhs, "I_ex": I_lhs - I_rhs, "I_thresh": I_thresh,
+        "P_lhs": P_lhs, "P_ex": P_lhs - 4.75,
+        "G_ex": G_ex,
+        "WPTI_lhs": WPTI_lhs, "WPTI_ex": WPTI_lhs - 4.75,
+    }
+
+
+def eval_all_exact(dv: Fraction, ell: Fraction, m: Fraction, r: Fraction, eta0: Fraction = Fraction(0)):
+    u = Fraction(3, 2) - 2 * dv
+    sigma = u - ell
+    x = u + m
+    h = sigma + m
+    k = 1 - r
+    dS = Fraction(1, 4) + 8 * eta0
+    B = x + (2 - dS) * r + 4 * eta0 + max(Fraction(0), r - x / 2)
+    F_ex = x + max(x, 2 * r) - B
+    w = max(h, Fraction(1), x - r)
+    v_grh = max(Fraction(3, 4) * x, x - sigma / 2)
+    S_ex = r + 2 * min(w, v_grh) - B
+    I_ex = 2 * max(x - ell, r) + min(k, ell) - (B - r)
+    P_ex = 2 * w + min(x, 4 * eta0 + r + max(x - 1, r)) - Fraction(19, 4)
+    G_ex = max(x - Fraction(19, 10), (3 * x - Fraction(19, 4)) - sigma)
+    WPTI_ex = 4 * eta0 + (1 + r) + 2 * max(x - r, x - ell, ell, r) - Fraction(19, 4)
+    return {"F": F_ex, "S": S_ex, "I": I_ex, "P": P_ex, "G": G_ex, "WPTI": WPTI_ex}
+
+
+def solve_3x3(A, b):
+    M = [list(map(Fraction, row)) + [Fraction(rhs)] for row, rhs in zip(A, b)]
+    for col in range(3):
+        piv = next((r for r in range(col, 3) if M[r][col] != 0), None)
+        if piv is None:
+            return None
+        M[col], M[piv] = M[piv], M[col]
+        div = M[col][col]
+        for j in range(col, 4):
+            M[col][j] /= div
+        for r in range(3):
+            if r != col and M[r][col] != 0:
+                fac = M[r][col]
+                for j in range(col, 4):
+                    M[r][j] -= fac * M[col][j]
+    return (M[0][3], M[1][3], M[2][3])
+
+
+def analytic_vertices_U(dv: Fraction, eta0: Fraction = Fraction(0)):
+    """Exact vertices and outer face structure of U(dv) = closure((L) \\ (F u S u I u P u G u WP-TI)).
+    Also returns true vertices of U1(dv) = U(dv) cap {x >= 19/10} (when G_sigma is dropped via three-atom-physical:80-97)."""
+    u = Fraction(3, 2) - 2 * dv
+    m_max = Fraction(1, 2) + 2 * dv
+    m_G1 = Fraction(19, 10) - u        # = 2/5 + 2*dv
+    ell_G = Fraction(11, 20) - 2 * dv    # = 11/20 - 2*dv (where G1 and G2 intersect at x=19/10)
+
+    # Outer planes (outward normal points outside U)
+    outer_defs = [
+        ("ell=0",         (Fraction(1), Fraction(0), Fraction(0)), Fraction(0)),
+        ("m=1/2+2dv",     (Fraction(0), Fraction(-1), Fraction(0)), -m_max),
+        ("r=3/4",         (Fraction(0), Fraction(0), Fraction(1)), Fraction(3, 4)),
+        ("r=1",           (Fraction(0), Fraction(0), Fraction(-1)), Fraction(-1)),
+        ("G1:x=1.9",      (Fraction(0), Fraction(1), Fraction(0)), m_G1),
+        ("G2:sig=3x-4.75",(Fraction(1), Fraction(3), Fraction(0)), Fraction(19, 4) - 2 * u),
+        ("P1:3x-2ell=4.75",(Fraction(-2), Fraction(3), Fraction(0)), Fraction(19, 4) - 3 * u),
+        ("P2a:3x-2ell+r=5.75-4e",(Fraction(-2), Fraction(3), Fraction(1)), Fraction(23, 4) - 4 * eta0 - 3 * u),
+        ("P2b:2x-2ell+2r=4.75-4e",(Fraction(-2), Fraction(2), Fraction(2)), Fraction(19, 4) - 4 * eta0 - 2 * u),
+    ]
+
+    # Exact closed-form vertices at eta0=0 (and verified via exact 3D arrangement for general eta0)
+    # Build hyperplane arrangement for exact arrangement extrema + facet verification
+    L = [
+        ("ell>=0",     (Fraction(1), Fraction(0), Fraction(0)), Fraction(0)),
+        ("ell<=5/8",   (Fraction(-1), Fraction(0), Fraction(0)), Fraction(-5, 8)),
+        ("m>=0",       (Fraction(0), Fraction(1), Fraction(0)), Fraction(0)),
+        ("m<=1/2+2dv", (Fraction(0), Fraction(-1), Fraction(0)), -m_max),
+        ("r>=3/4",     (Fraction(0), Fraction(0), Fraction(1)), Fraction(3, 4)),
+        ("r<=1",       (Fraction(0), Fraction(0), Fraction(-1)), Fraction(-1)),
+    ]
+    P1 = ("P1", (Fraction(-2), Fraction(3), Fraction(0)), Fraction(19, 4) - 3 * u)
+    P2a = ("P2a", (Fraction(-2), Fraction(3), Fraction(1)), Fraction(23, 4) - 4 * eta0 - 3 * u)
+    P2b = ("P2b", (Fraction(-2), Fraction(2), Fraction(2)), Fraction(19, 4) - 4 * eta0 - 2 * u)
+    G1_ge = ("G1_ge", (Fraction(0), Fraction(1), Fraction(0)), m_G1)
+    G1_le = ("G1_le", (Fraction(0), Fraction(-1), Fraction(0)), -m_G1)
+    G2_ge = ("G2_ge", (Fraction(1), Fraction(3), Fraction(0)), Fraction(19, 4) - 2 * u)
+    ell_le_G = ("ell<=ell_G", (Fraction(-1), Fraction(0), Fraction(0)), -ell_G)
+    ell_ge_G = ("ell>=ell_G", (Fraction(1), Fraction(0), Fraction(0)), ell_G)
+    r_split_le = ("x<=1+r", (Fraction(0), Fraction(-1), Fraction(1)), u - 1)
+    r_split_ge = ("x>=1+r", (Fraction(0), Fraction(1), Fraction(-1)), 1 - u)
+    p12_le = ("x<=2r+4e", (Fraction(0), Fraction(-1), Fraction(2)), u - 4 * eta0)
+    p12_ge = ("x>=2r+4e", (Fraction(0), Fraction(1), Fraction(-2)), 4 * eta0 - u)
+    r_eta_le = ("r<=1-4e", (Fraction(0), Fraction(0), Fraction(-1)), -(1 - 4 * eta0))
+    r_eta_ge = ("r>=1-4e", (Fraction(0), Fraction(0), Fraction(1)), 1 - 4 * eta0)
+
+    cells_def = {}
+    for g_tag, g_extra in [("G1a", [G1_ge, ell_le_G]), ("G1b", [G1_ge, ell_ge_G]), ("G2", [G1_le, G2_ge])]:
+        for r_tag, r_extra in [
+            ("R1", [r_split_le, p12_le, P1]),
+            ("R2", [r_split_le, p12_ge, P2b]),
+            ("R3", [r_split_ge, r_eta_le, P2a]),
+            ("R4", [r_split_ge, r_eta_ge, P1]),
+        ]:
+            cells_def[f"{g_tag}_{r_tag}"] = L + g_extra + r_extra
+
+    def in_U(pt):
+        ell, m, r = pt
+        if not (0 <= ell <= Fraction(5, 8) and 0 <= m <= m_max and Fraction(3, 4) <= r <= 1):
+            return False
+        e = eval_all_exact(dv, ell, m, r, eta0)
+        return min(e.values()) >= 0
+
+    subfacets = {op[0]: [] for op in outer_defs}
+    eps = Fraction(1, 1000000)
+    cell_verts_all = set()
+    u1_verts_all = set()
+    for cname, planes in cells_def.items():
+        verts = []
+        for c in itertools.combinations(planes, 3):
+            pt = solve_3x3([p[1] for p in c], [p[2] for p in c])
+            if pt is not None and all(p[1][0]*pt[0] + p[1][1]*pt[1] + p[1][2]*pt[2] >= p[2] for p in planes):
+                if pt not in verts:
+                    verts.append(pt)
+        if len(verts) < 4:
+            continue
+        v0 = verts[0]
+        if not any((a[0]-v0[0])*((b[1]-v0[1])*(c[2]-v0[2])-(b[2]-v0[2])*(c[1]-v0[1]))
+                   +(a[1]-v0[1])*((b[2]-v0[2])*(c[0]-v0[0])-(b[0]-v0[0])*(c[2]-v0[2]))
+                   +(a[2]-v0[2])*((b[0]-v0[0])*(c[1]-v0[1])-(b[1]-v0[1])*(c[0]-v0[0])) != 0
+                   for a, b, c in itertools.combinations(verts[1:], 3)):
+            continue
+        cell_verts_all.update(verts)
+        if cname.startswith("G1"):
+            u1_verts_all.update(verts)
+        for op_name, op_n, op_rhs in outer_defs:
+            fverts = [v for v in verts if op_n[0]*v[0] + op_n[1]*v[1] + op_n[2]*v[2] == op_rhs]
+            if len(fverts) < 3:
+                continue
+            fv0 = fverts[0]
+            non_col = any(
+                ((a[1]-fv0[1])*(b[2]-fv0[2])-(a[2]-fv0[2])*(b[1]-fv0[1]),
+                 (a[2]-fv0[2])*(b[0]-fv0[0])-(a[0]-fv0[0])*(b[2]-fv0[2]),
+                 (a[0]-fv0[0])*(b[1]-fv0[1])-(a[1]-fv0[1])*(b[0]-fv0[0])) != (0, 0, 0)
+                for a, b in itertools.combinations(fverts[1:], 2)
+            )
+            if not non_col:
+                continue
+            cx = sum(v[0] for v in fverts) / len(fverts)
+            cy = sum(v[1] for v in fverts) / len(fverts)
+            cz = sum(v[2] for v in fverts) / len(fverts)
+            out_pt = (cx - eps*op_n[0], cy - eps*op_n[1], cz - eps*op_n[2])
+            if not in_U(out_pt):
+                subfacets[op_name].append(fverts)
+
+    # Extract true vertices of U directly from analytic formulas (and cross-check against cell_verts_all)
+    # Note: for eta0=0, U has 12 true vertices (11 at dv=1/16, 1/10); for 0<eta0<1/32, 14 true vertices.
+    # Let's determine true vertices by checking which points in cell_verts_all lie at >=3 non-coplanar outer facets
+    # OR lie on the intersection of 3 distinct active outer planes of U!
+    true_verts = []
+    for v in sorted(cell_verts_all):
+        # Active outer faces that v belongs to (strictly on the outer boundary of that plane)
+        active_faces = []
+        for op_name, op_n, op_rhs in outer_defs:
+            if not subfacets[op_name]:
+                continue
+            if op_n[0]*v[0] + op_n[1]*v[1] + op_n[2]*v[2] != op_rhs:
+                continue
+            # Check if v actually belongs to any subfacet of op_name!
+            if any(v in fv for fv in subfacets[op_name]):
+                # Special check for G1:x=1.9: only outer if ell <= ell_G (strictly, or at the reflex crease ell=ell_G)
+                if op_name == "G1:x=1.9" and v[0] > ell_G:
+                    continue
+                active_faces.append((op_name, op_n))
+        if len(active_faces) >= 3:
+            # Check that the normals of active_faces span R^3
+            normals = [n for _, n in active_faces]
+            span3 = any(
+                a[0]*(b[1]*c[2]-b[2]*c[1]) + a[1]*(b[2]*c[0]-b[0]*c[2]) + a[2]*(b[0]*c[1]-b[1]*c[0]) != 0
+                for a, b, c in itertools.combinations(normals, 3)
+            )
+            if span3:
+                true_verts.append((v, [nm for nm, _ in active_faces]))
+
+    # Extrema of all 6 excesses over ALL regime-split planes inside U(dv)
+    split_planes = [p[1] + (p[2],) for p in L + [P1, P2a, P2b, G1_ge, G2_ge, r_split_le, p12_le, r_eta_le]] + [
+        (Fraction(2), Fraction(1), Fraction(0), u),           # x = 2*sigma
+        (Fraction(3), Fraction(0), Fraction(0), u),           # ell = u/3 (w = v_grh)
+        (Fraction(-4), Fraction(1), Fraction(0), -u),         # x = 4*ell
+        (Fraction(1), Fraction(0), Fraction(1), Fraction(1)), # ell = k = 1 - r
+    ]
+    arr_pts = set(cell_verts_all)
+    for c in itertools.combinations(split_planes, 3):
+        pt = solve_3x3([p[:3] for p in c], [p[3] for p in c])
+        if pt is not None and in_U(pt):
+            arr_pts.add(pt)
+
+    extrema = {}
+    for k in ("F", "S", "I", "P", "G", "WPTI"):
+        vals = [(eval_all_exact(dv, *pt, eta0)[k], pt) for pt in arr_pts]
+        extrema[k] = (min(vals, key=lambda t: t[0]), max(vals, key=lambda t: t[0]))
+
+    # Exact global minimax max_U min(F, S, I, P, G, WPTI)
+    den = Fraction(7, 4) - 8 * eta0
+    M_minimax = (Fraction(1, 4) + 4 * eta0 + (2 - 4 * eta0) / den - Fraction(1, 2) + 4 * dv) / (3 + 1 / den)
+    r_mm = (2 - 4 * eta0 - M_minimax) / den
+    ell_mm = M_minimax + Fraction(1, 4) - 2 * dv
+    m_mm = m_max
+    if r_mm > 1 - 4 * eta0:
+        # Clamped regime r >= 1 - 4*eta0 where P1 = 5/4 - 2*ell is active
+        ell_mm = Fraction(1, 2) - Fraction(2, 3) * dv
+        M_minimax = Fraction(1, 4) + Fraction(4, 3) * dv
+        r_mm = (2 - 4 * eta0 - M_minimax) / den
+
+    return {
+        "u": u, "m_max": m_max, "m_G1": m_G1, "ell_G": ell_G,
+        "true_verts": true_verts,
+        "subfacets": {k: v for k, v in subfacets.items() if v},
+        "extrema": extrema,
+        "minimax": (M_minimax, (ell_mm, m_mm, r_mm), eval_all_exact(dv, ell_mm, m_mm, r_mm, eta0)),
+        "u1_verts_count": len(u1_verts_all),
+    }
+
+
+def check_inclusion_and_grid(dv: float, eta0: float = 0.0):
+    """Verify (F) u (S) u (I) u WP-TI(ell*=ell) subset (P) u (G) on (L) over a fine 3D grid."""
+    m_max = 0.5 + 2.0 * dv
+    extra_beyond_PG = {"F": 0, "S": 0, "I": 0, "WPTI": 0}
+    total = 0
+    for i in range(65):
+        ell = 0.625 * i / 64
+        for j in range(65):
+            m = m_max * j / 64
+            for l in range(26):
+                r = 0.75 + 0.25 * l / 25
+                total += 1
+                res = evaluate_point(dv, ell, m, r, eta0=eta0)
+                if res["P_ex"] >= -1e-9 and res["G_ex"] >= -1e-9:
+                    for key, field in [("F", "F_ex"), ("S", "S_ex"), ("I", "I_ex"), ("WPTI", "WPTI_ex")]:
+                        if res[field] < -1e-9:
+                            extra_beyond_PG[key] += 1
+    return total, extra_beyond_PG
+
+
+def check_type_i2_l1(q: int, N1: int, N2: int):
+    """Compute sum_{b=1}^{q-1} |F(b/q)| for F(theta) = sum_{n1~N1, n2~N2} e(n1*n2*theta)."""
+    s1 = 0.0
+    for b in range(1, q):
+        val = 0j
+        for n1 in range(N1, 2 * N1):
+            ang = (b * n1) % q
+            if ang == 0:
+                val += N2
+            else:
+                z = cmath.exp(2j * math.pi * ang / q)
+                val += (z ** N2) * (1 - z ** N2) / (1 - z)
+        s1 += abs(val)
+    P = N1 * N2
+    return s1 / (q * math.sqrt(P)), s1 / (q * min(N1, N2))
+
+
+def main():
+    t0 = time.time()
+    print("=== 1. Witness & Open-Box Closure (with fixed I_rhs = B - r) ===")
+    wR = evaluate_point(0.075, 0.05, 0.649, 0.76, eta0=0.005)
+    print(f"Witness (R) (.075,.05,.649,.76), eta0=.005: legal={wR['legal']}, "
+          f"x={wR['x']:.4f}, B={wR['B']:.4f}, F={wR['F_lhs']:.4f} (+{wR['F_ex']:.4f}), "
+          f"S={wR['S_lhs']:.4f} (+{wR['S_ex']:.4f}), I={wR['I_lhs']:.4f} (+{wR['I_ex']:.4f}, thr={wR['I_thresh']:.4f}), "
+          f"P={wR['P_lhs']:.4f} (+{wR['P_ex']:.4f}), G_ex={wR['G_ex']:.4f}, WPTI_ex={wR['WPTI_ex']:.4f}")
+
+    w1 = evaluate_point(0.075, 0.06, 0.640, 1.00, eta0=0.005)
+    print(f"Witness r=1 (.075,.06,.640,1.0), eta0=.005: legal={w1['legal']}, "
+          f"x={w1['x']:.4f}, B={w1['B']:.4f}, F_ex={w1['F_ex']:.4f}, S_ex={w1['S_ex']:.4f}, "
+          f"I_ex={w1['I_ex']:.4f}, P_ex={w1['P_ex']:.4f}, G_ex={w1['G_ex']:.4f}, WPTI_ex={w1['WPTI_ex']:.4f}")
+
+    for eta0 in (0.0, 0.005):
+        vs = [0.074 + i * 0.0002 for i in range(11)]
+        ells = [0.04 + i * 0.002 for i in range(11)]
+        ms = [0.640 + i * 0.0005 for i in range(11)]
+        rs = [0.75 + i * 0.005 for i in range(51)]
+        min_ex = {"F": 1e9, "S": 1e9, "I": 1e9, "P": 1e9, "G": 1e9, "WPTI": 1e9}
+        all_legal = True
+        for v, ell, m, r in itertools.product(vs, ells, ms, rs):
+            res = evaluate_point(v, ell, m, r, eta0=eta0)
+            all_legal = all_legal and res["legal"]
+            for key, field in [("F", "F_ex"), ("S", "S_ex"), ("I", "I_ex"), ("P", "P_ex"), ("G", "G_ex"), ("WPTI", "WPTI_ex")]:
+                min_ex[key] = min(min_ex[key], res[field])
+        print(f"Box closure eta0={eta0:.3f}: all_legal={all_legal}, "
+              f"min_ex(F,S,I,P,G,WPTI)=({min_ex['F']:.4f}, {min_ex['S']:.4f}, {min_ex['I']:.4f}, "
+              f"{min_ex['P']:.4f}, {min_ex['G']:.4f}, {min_ex['WPTI']:.4f})")
+
+    print("\n=== 2. Inclusion Check: (F)u(S)u(I)u(WP-TI(ell)) subset (P)u(G) on (L) ===")
+    for dv in (0.0625, 0.075, 0.125, 0.18, 0.24):
+        for eta0 in (0.0, 0.005):
+            tot, extra = check_inclusion_and_grid(dv, eta0)
+            print(f"  dv={dv:.4f}, eta0={eta0:.3f} ({tot} pts): extra outside (P)u(G) = {extra}")
+
+    print("\n=== 3. Exact 3D Uncovered Polytope U(dv) for dv=0.075 (eta0=0 and 0.005) ===")
+    for eta0_str, eta0 in [("0", Fraction(0)), ("0.005", Fraction(1, 200))]:
+        info = analytic_vertices_U(Fraction(3, 40), eta0)
+        print(f"dv=0.075 (3/40), eta0={eta0_str}: active outer faces={len(info['subfacets'])}, true_vertices={len(info['true_verts'])}")
+        for idx, (v, fl) in enumerate(info["true_verts"], 1):
+            print(f"  V{idx:2d} = ({float(v[0]):.5f}, {float(v[1]):.5f}, {float(v[2]):.5f}) "
+                  f"[{v[0]}, {v[1]}, {v[2]}] | faces={fl}")
+        for k in ("F", "S", "I", "P", "G", "WPTI"):
+            (mn, mnp), (mx, mxp) = info["extrema"][k]
+            print(f"  {k:4s} excess on U: min={float(mn):+.6f} ({mn}) at ({float(mnp[0]):.4f},{float(mnp[1]):.4f},{float(mnp[2]):.4f}) "
+                  f"| max={float(mx):+.6f} ({mx}) at ({float(mxp[0]):.4f},{float(mxp[1]):.4f},{float(mxp[2]):.4f})")
+        M, pt_mm, e_mm = info["minimax"]
+        print(f"  Minimax max_U min_ex = {float(M):.6f} ({M}) at ({float(pt_mm[0]):.5f}, {float(pt_mm[1]):.5f}, {float(pt_mm[2]):.5f})")
+
+    print("\n=== 4. General dv in [1/16, 1/4) Polytope Summary (eta0=0) ===")
+    for dv_str, dv in [("1/16", Fraction(1, 16)), ("0.075", Fraction(3, 40)), ("1/12", Fraction(1, 12)),
+                       ("1/10", Fraction(1, 10)), ("1/8", Fraction(1, 8)), ("3/16", Fraction(3, 16)), ("0.24", Fraction(6, 25))]:
+        info = analytic_vertices_U(dv, Fraction(0))
+        M, pt_mm, _ = info["minimax"]
+        f_min = info["extrema"]["F"][0][0]
+        s_max = info["extrema"]["S"][1][0]
+        g_max = info["extrema"]["G"][1][0]
+        print(f"  dv={dv_str:5s}: V={len(info['true_verts']):2d}, F_min={float(f_min):.5f} ({f_min}), "
+              f"S_max={float(s_max):.5f} ({s_max}), G_max={float(g_max):.5f} ({g_max}), "
+              f"minimax={float(M):.5f} ({M}) at ell={float(pt_mm[0]):.4f}, m={float(pt_mm[1]):.4f}, r={float(pt_mm[2]):.4f}")
+
+    print("\n=== 5. HB(k=2) Pieces & Type I2 General-c_t vs Ideal Type I2 ===")
+    for v in (0.0625, 0.075, 0.125, 0.24):
+        m_max = 0.5 + 2.0 * v
+        print(f"  HB(k=2) dv={v:.4f}: z>=sqrt(2M)=>log_Q(z)>=1/4+v={0.25+v:.4f}, 2*(1/4+v)={0.5+2*v:.4f}==m_max => n1=n2=0 legal")
+    for q, N1, N2 in [(1009, 15, 15), (2003, 22, 22), (4001, 30, 30)]:
+        rP, rN1 = check_type_i2_l1(q, N1, N2)
+        print(f"  Type I2 L1 lower bound test (q={q}, N1=N2={N1}, P={N1*N2}<q): "
+              f"sum|F|/(q*sqrt(P))={rP:.4f}, sum|F|/(q*N1)={rN1:.4f}")
+    # Open box ideal Type I2 thresholds:
+    print("  Open box (m in [.640,.645], ell in [.04,.06], x in [1.988,1.997], k in [0,.25]):")
+    print("    theta_k(x) = x - 11/8 + k/2 in [0.4880, 0.6220]; ideal Type I2 pays n1+n2 > theta_k(x) (e.g. m1=m2=0, n1=n2=m/2 >= .640)")
+    print("    Unpaid under ideal Type I2 & even I3: j=2 pieces with max(n1+n2, ell+max(n1,n2)) <= theta_k(x), including m1=m2=m/2, n1=n2=0 (smooth=ell <= .06)")
+
+    print("\n=== 6. CT-M+ (dv=1/16) vs Route M (dv in (1/12, 1/4)) Low-Shell & D1-D4 Accounting ===")
+    for label, dv, dM in [
+        ("CT-M+ (dv=1/16, dM=1/8)", 1/16, 1/8),
+        ("Route M (dv=.09, dM=1/8)", 0.09, 1/8),
+        ("Route M (dv=1/8, dM=1/8)", 1/8, 1/8),
+        ("Route M (dv=.18, dM=1/8)", 0.18, 1/8),
+        ("Route M (dv=.24, dM=1/8)", 0.24, 1/8),
+        ("Route M (dv=.10, dM=.20)", 0.10, 0.20),
+        ("Route M (dv=.12, dM=.24)", 0.12, 0.24),
+    ]:
+        k0 = 0.5 - 2 * dv
+        kmax = 2 * dM
+        Tmin = 1.0 - kmax
+        low_band = kmax > k0
+        d1_d2 = low_band and (0.5 + dM > Tmin)
+        d4 = low_band and (0.5 + 2 * dv > Tmin)
+        s_lo = Tmin / 2.0
+        s_hi = min(0.25 + dv, 0.5 + dM)
+        theta_kmax = (1.0 + 2 * dM - kmax) / 2.0
+        d3_res = low_band and (min(s_hi, theta_kmax) > s_lo)
+        print(f"  {label:28s}: k0={k0:.4f}, 2dM={kmax:.4f} | low_band={low_band}, D1/D2={d1_d2}, D4={d4}, D3_res={d3_res} "
+              f"(s in ({s_lo:.4f}, {min(s_hi, theta_kmax):.4f}])")
+
+    # Explicit D3 residual point inside U(dv) for dv=0.18, dM=1/8
+    d3_witness = evaluate_point(0.18, 0.425, 0.85, 0.75, eta0=0.0, dM=0.125)
+    print(f"  Boundary D3 witness inside U(0.18) at (dv=.18, ell=.425, m=.85, r=.75, n1=n2=.425): "
+          f"legal_relaxed={d3_witness['legal_relaxed']}, x={d3_witness['x']:.3f}, "
+          f"min_ex={min(d3_witness['F_ex'], d3_witness['S_ex'], d3_witness['I_ex'], d3_witness['P_ex'], d3_witness['G_ex'], d3_witness['WPTI_ex']):.4f}")
+
+    print(f"\nElapsed: {time.time() - t0:.3f}s")
+
+
+if __name__ == "__main__":
+    main()

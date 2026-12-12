@@ -1,0 +1,146 @@
+"""Finite algebra checks, not a substitute for the asymptotic bounds."""
+import math
+import cmath
+import random
+from collections import defaultdict
+from fractions import Fraction
+from itertools import product
+
+def mobius(top):
+    values = [1] * (top + 1)
+    primes = [True] * (top + 1)
+    for p in range(2, top + 1):
+        if not primes[p]:
+            continue
+        for i in range(p, top + 1, p):
+            primes[i] = False
+            values[i] *= -1
+        for i in range(p*p, top + 1, p*p):
+            values[i] = 0
+    return values
+
+def divisors(n):
+    return [d for d in range(1, n+1) if n % d == 0]
+
+def switched():
+    mu = mobius(400)
+    checked = 0
+    for d in range(7, 74):
+        if math.gcd(d,6)>1:
+            continue
+        units = [b for b in range(d) if math.gcd(b,d)==1]
+        for m in range(1, 45):
+            for h in range(-60, 61):
+                if h == 0:
+                    continue
+                direct = sum(cmath.exp(2j*math.pi*((b*m*h)%d)/d) for b in units)
+                forward = 0
+                backward = 0
+                for l in divisors(d):
+                    if mu[l] == 0:
+                        continue
+                    t = math.gcd(m, d//l)
+                    D = d//(l*t)
+                    if h%D==0:
+                        forward += d//l*mu[l]
+                    if abs(h)%D:
+                        continue
+                    z = h//D
+                    assert abs(z)*D == abs(h)
+                    backward += d//l*mu[l]*sum(mu[g] for g in divisors(6*(m//t))
+                                                   if h%(abs(z)*g)==0)
+                assert forward==backward and abs(direct-forward) < 1e-10
+                checked += 1
+    print("Ramanujan and complementary divisors", checked)
+
+def host_centers():
+    rng = random.Random(334)
+    total = n_alias = n_exact = 0
+    for R,H,U in [(40,2,64),(120,4,480),(186,7,810)]:
+        groups = defaultdict(dict)
+        for q in range(1+R//2,R+1):
+            a = rng.choice([a for a in range(1,q) if math.gcd(a,q)==1])
+            for r in range(1,U+1):
+                b = (2*r*a+q)//(2*q)
+                s = r*a-q*b
+                if abs(s)*R>2*H*q:
+                    continue
+                i = math.gcd(b,r)
+                d,c = r//i,b//i
+                u = d*a-q*c
+                assert math.gcd(c,d)==1 and u*i==s
+                if u==0:
+                    assert d==q and r%q==0
+                    n_exact+=1
+                    continue
+                assert i<=2*H and abs(u)*R*i<=2*H*q
+                assert (2*d*a+q)//(2*q)==c
+                groups[q][d]=(u,c)
+                total += 1
+                n_alias += int(math.gcd(s,r)!=math.gcd(r,q))
+        for q,data in groups.items():
+            for (d,(u,c)),(e,(v,b)) in product(data.items(),repeat=2):
+                if d!=e:
+                    assert u*e-v*d==q*(b*d-c*e)!=0
+    print("centers with nonzero residual, exact, gcd mismatch", total,n_exact,n_alias)
+
+def check_margin():
+    for k in (Fraction(1,5),Fraction(1,4)):
+        h=Fraction(1,8)
+        u=Fraction(7,5)
+        losses=Fraction(24,1024)
+        margins=[Fraction(1,2)-k-h-losses,Fraction(3,2)-u-losses,3*k/2-2*h-losses]
+        print("dense block margins",k,*margins)
+        assert min(margins)>Fraction(1,128)
+        assert Fraction(1,2)-k-losses<3*h
+
+def weight(x):
+    # Smooth majorant with support [1/2,3]. The displayed checks use a
+    # nonnegative weight, equal to 1 throughout the central plateau.
+    def bump(y):
+        return math.exp(-1/y) if y>0 else 0
+    def ramp(y):
+        return bump(y)/(bump(y)+bump(1-y))
+    return ramp(2*x-1)*ramp(3-x)
+
+def gram(R,B,A,idx):
+    mu=mobius(2*B)
+    tau=idx*2*math.pi/(math.log(4)+2)
+    beta=[mu[n]*cmath.exp(1j*tau*math.log(n/B)) for n in range(B,2*B)]
+    def transformed(q):
+        coeff=[0j]*q
+        for n,value in enumerate(beta,B):
+            coeff[n%q] += value
+        wave=[cmath.exp(2j*math.pi*i/q) for i in range(q)]
+        return [sum(wave[(m*r)%q]*v for r,v in enumerate(coeff)) for m in range(q)]
+    grid=[(m,weight(m/A)) for m in range(1,3*A) if weight(m/A)>0]
+    partial=[0.0]*6
+    for n in range(B,2*B):
+        partial[n%6]+=mu[n]**2
+    diag=sum(w*sum(v*cmath.exp(2j*math.pi*((m*s)%6)/6) for s,v in enumerate(partial))
+             for m,w in grid)
+    mass=avg=0
+    count=0
+    for d in range(1+R//4,(R+2)//3):
+        if math.gcd(d,6)>1:
+            continue
+        q,p=2*d,3*d
+        left,right=transformed(q),transformed(p)
+        for b in range(1,d):
+            if math.gcd(b,d)>1:
+                continue
+            a,c=(2*b+d)%q,(3*b+d)%p
+            assert math.gcd(a,q)==math.gcd(c,p)==1
+            value=sum(w*left[(m*a)%q]*right[(m*c)%p].conjugate() for m,w in grid)
+            avg += value/d
+            mass+=1/d
+            count+=1
+    print("dyad R,B,A, grid j, labels, Re(avg G)/(AB),Re(diag)/(AB)",
+          R,B,A,idx,count,round(avg.real/(mass*A*B),6),round(diag.real/(A*B),6))
+if __name__=='__main__':
+    switched()
+    host_centers()
+    check_margin()
+    for j in (0,1,13):
+        gram(512,32768,512,j)
+        gram(512,32768,32,j)

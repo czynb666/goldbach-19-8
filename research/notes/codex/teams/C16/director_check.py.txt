@@ -1,0 +1,158 @@
+"""C16 deterministic, small full pre-HB row and sign checks. Stdlib; finite diagnostics only."""
+import cmath
+import math
+from collections import Counter
+
+Q, q, D, M, L = 1024, 1009, 512, 4, 8  # C9/L5 first db-cell, not a carrier truncation
+Y, C0 = Q*Q, 2
+assert all(q % t for t in range(2, math.isqrt(q)+1)) and Q//2 < q < Q
+U_V = Q**(27/20)/4
+assert 2*D-1 <= U_V <= D*L and 8*D*M*L <= Y/2  # both original smooth weights identically one
+
+def factors(n):
+    fs = []
+    t = 2
+    while t*t <= n:
+        while n % t == 0:
+            fs.append(t)
+            n //= t
+        t += 1
+    return fs + ([n] if n != 1 else [])
+
+def mu(n):
+    f = factors(n)
+    return (-1)**len(f) if len(f) == len(set(f)) else 0
+
+def lam(n):
+    f = set(factors(n))
+    return math.log(next(iter(f))) if len(f) == 1 else 0.
+
+def rho(t):
+    # Even C-infinity step: 1 for |t|<=1; 0 for |t|>=17/16.
+    u = 16*(abs(t)-1)
+    if u <= 0: return 1.
+    if u >= 1: return 0.
+    h0, h1 = math.exp(-1/u), math.exp(-1/(1-u))
+    return h1/(h0+h1)
+
+sums = Counter()
+for d in range(D, 2*D):
+    for m in range(M, 2*M):
+        # N counts exactly those b in [L,2L) in the sharp first cell DL <= db < 2DL.
+        N = (2*D*L-1)//d - L + 1
+        assert 1 <= N <= L
+        w = mu(d)*lam(m)
+        if w: sums[d*m,N] += w
+assert lam(4) == math.log(2)  # genuine prime power included
+
+# The host witness is at the rational center and independent of beta. C0=2 gives only determinant ±1.
+Z = next(v-1 for v in range(1,q) if v**32 > Q**23)
+J = set(range(1,q)) - {k*pow(v,-1,q)%q for v in range(1,Z+1) for k in (-1,1)}
+assert 1 <= C0*q/Q < 2 and len(J) == q-1-2*Z
+roots = [cmath.exp((2j*math.pi/q)*r) for r in range(q)]
+
+def physical(p, den):
+    # theta=a/q+p/(q*den), exact integer reduction. Build f_L(x) * sum_{b in I_d} e(bx) directly.
+    B, cache = q*den, {}
+    F = [0j]*q
+    for (s,N),w in sums.items():
+        if not w: continue
+        for a in range(1,q):
+            t = s*(a*den+p)%B
+            key = t,N
+            if key not in cache:
+                x = min(t,B-t)/B
+                f = rho(L*x/2)-rho(L*x)
+                cache[key] = f*sum(cmath.exp((2j*math.pi/B)*(t*b%B)) for b in range(L,L+N)) if f else 0j
+            F[a] += w*cache[key]
+    mean = sum(F[1:])/(q-1)
+    S = [0j]+[z-mean for z in F[1:]]  # unit projection BEFORE J, then zero EXTENSION at artificial zero
+    assert abs(sum(S)) < 1e-10*max(map(abs,S))
+    return S
+
+def fourier(W):
+    return [sum(t*roots[(-a*r)%q] for a,t in enumerate(W) if t)/q for r in range(q)]
+
+def describe(W):
+    d = fourier(W); d0 = d[0].real
+    B = [abs(t)/d0 for t in d]
+    c = sum(v*v for v in B)
+    assert d0 > 0 and max(B) <= 1+1e-12
+    assert math.isclose(c*d0**2, sum(t*t for t in W)/q, rel_tol=1e-12)
+    # A phased bin difference (a0=17, j=3) and the true additive autocorrelation at one shift.
+    phase, j, a0 = roots[(-17*3)%q], 3, 17
+    lhs = sum(abs(d[(r+j)%q]-phase*d[r])**2 for r in range(q))
+    rhs = sum(t*t*abs(roots[(-j*a)%q]-phase)**2 for a,t in enumerate(W))/q
+    assert math.isclose(lhs,rhs,rel_tol=2e-12)
+    shift = 13
+    corr = sum(W[a]*W[(a+shift)%q] for a in range(q))/q
+    assert abs(corr-sum(abs(v)**2*roots[shift*r%q] for r,v in enumerate(d))) <= 5e-12*c*d0**2
+    # Signed exact Parseval for physical energy increments in the numerator direction.
+    A = sum((W[(a+shift)%q]-W[a])**2 for a in range(q))/q
+    assert math.isclose(A,sum(abs(v*(roots[shift*r%q]-1))**2 for r,v in enumerate(d)),rel_tol=1e-12)
+    # Eliminate the nonlinear zero-shift energy: H distinct additive translations give a nonnegative variance test.
+    H = 8
+    A = {a for a,t in enumerate(W) if t >= 2*d0}
+    outside_diag = sum(len(A.intersection({(a+h)%q for a in A})) for h in range(1,H))  # unweighted counts check below
+    off_weighted = 2*sum((H-h)*len(A.intersection({(a+h)%q for a in A})) for h in range(1,H))
+    assert H*H*len(A)**2 <= q*(H*len(A)+off_weighted) and off_weighted >= 2*outside_diag
+    return d0,c, max(B[1:]),sum(t>=q**(-1/8) for t in B[1:]),max(W)/sum(W)
+
+print(f'Q={Q} q={q} D={D} M={M} L={L}; all pre-HB d,m,b; Z={Z} C0={C0} J={len(J)}/{q-1}; drift unit Delta=1/(qQ)')
+print('drift measure D0 sum|D|^2/D0^2 max_nonzero_bin/D0 #nonzero_bins>=q^-1/8 max_energy_mass')
+for label,p,den in [('0',0,1),('Delta/2',1,2*Q)]:
+    S = physical(p,den); W = [abs(t)**2 for t in S]
+    if p==0: assert max(abs(S[q-a]-S[a].conjugate()) for a in range(1,q)) < 1e-10*max(map(abs,S))
+    for name,ww in [('full',W),('J_after_P',[v if a in J else 0. for a,v in enumerate(W)])]:
+        print(label,name,'%0.10g %.10g %.10g %d %.10g'%describe(ww))
+    print('J retained energy, quartic: %.10g %.10g'%(sum(W[a] for a in J)/sum(W),sum(W[a]**2 for a in J)/sum(v*v for v in W)))
+
+# Exact geometry of a centered hostile carrier array. Locate a genuine J pair using the legal prime row.
+a0 = min(J)
+assert q-a0 in J
+W = [float(a in (a0,q-a0)) for a in range(q)]
+model_stats = describe(W)
+print('two-unit model only; a0=%d; normalized ratio, bin counts:'%a0,model_stats[1:4])
+assert math.isclose(model_stats[1],q/2,rel_tol=1e-12)
+# A flat background plus two atoms: weighted middle bins can defeat the RMS test with NO near-full bin.
+alpha = 0.5*q**(-1/16)
+flat_spike = [(1-alpha)/(q-1)*(a!=0) + alpha*W[a]/2 for a in range(q)]
+mid = describe(flat_spike)
+assert abs(mid[1]-(q*alpha**2/2+q*(1-alpha**2)/(q-1))) < 1e-9
+assert mid[2] <= alpha + (1-alpha)/(q-1) + 1e-12
+print('flat-plus-two-spike model alpha=%.6g: concentration %.10g, max nonzero bin %.10g'%(alpha,mid[1],mid[2]))
+# Rescale ±i at ±a0 to match the actual final complete row's D0, without changing normalized bins.
+original_d0 = sum(abs(t)**2 for t in S)/q
+matched = [v*original_d0*q/2 for v in W]
+assert math.isclose(sum(matched)/q, original_d0, rel_tol=1e-14)
+# True carrier-autocorrelation sign control (a synthetic pair of centered numerator rows, not F_B).
+# Put ±[1,1] at ±y retained, ±[2,-2] at ±x removed. Off=|sum v|^4-sum_h|t_h|².
+def off(v,w):
+    return (v+w)**4-((v*v+w*w)**2+2*(v*w)**2)
+assert q-a0 in J and -2*96 + 2*10 == 2*off(2,-2)+2*off(1,1) < 2*off(1,1) == 20
+# Path spectral upper bound on each complete nonzero bin (no sharpness assertion on the projected physical row).
+q0 = 17
+xv = [math.sin(math.pi*u/q0) for u in range(q0)]
+# A rephasing used only in the abstract cap: x[0]=0 gives mean zero; the zero-extension constraint sum x=0
+# need not hold for the path eigenvector. Test the path Rayleigh quotient (the upper bound, not its attainment by S).
+ray = sum(xv[u]*xv[u-1] for u in range(1,q0))/sum(v*v for v in xv)
+assert abs(ray-math.cos(math.pi/q0)) < 2e-15
+# Nonnegative Fejer factor: mean of shifted autocorrelations over a short interval, including h=0.
+K = 9
+for r in (0,1,21,q-1):
+    fejer = sum((1-abs(h)/K)*roots[(h*r)%q] for h in range(-K+1,K))
+    assert abs(fejer-abs(sum(roots[(j*r)%q] for j in range(K)))**2/K) < 2e-13
+# Complete deterministic path/Bohr test with rational squared magnitudes (separate from the original row).
+for r in range(1,q0):
+    mags = [0]+[1+(5*a)%7 for a in range(1,q0)]
+    nu = [v/sum(mags) for v in mags]
+    ph = [cmath.exp(-2j*math.pi*(a*r%q0)/q0) for a in range(q0)]
+    z = sum(t*y for t,y in zip(nu,ph))
+    direction = z/abs(z)
+    error = sum(t*abs(y-direction)**2 for t,y in zip(nu,ph))
+    assert abs(error-2*(1-abs(z))) < 2e-14
+# Algebraic sign check on the actual J: signed 2 Re(h1 conj h2) can increase when restricted.
+x = min(set(range(1,q))-J)
+y = min(J)
+h1 = {x:1,y:1}; h2 = {x:-2,y:1}
+assert 2*sum(h1[a]*h2[a] for a in (x,y)) == -2 < 2*sum(h1[a]*h2[a] for a in (x,y) if a in J) == 2

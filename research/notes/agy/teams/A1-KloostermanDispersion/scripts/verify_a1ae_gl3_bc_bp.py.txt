@@ -1,0 +1,347 @@
+"""
+Exact Fraction Verification & Algebraic Identity Check for A1ae:
+  GL(3)/3D-Poisson Voronoi, Shparlinski-Zhang (2016), Bettin-Chandee (2018),
+  Blomer-Pascadi (2026), Pascadi (GAFA 2026 / arXiv:2611.34917),
+  KMS (2017), KSWX (2023), FKM (2014) on the codex z=0 off-diagonal bottleneck.
+
+Runtime target: < 5s.
+Mertens rule compliance: small-modulus checks verify ONLY exact algebraic identities
+(3D Poisson = GL(3) box Voronoi; single-modulus M_4(q) shifted-convolution and
+Jacobi-sum Parseval identities) to machine precision -- NEVER extrapolating
+asymptotic power savings from finite q!
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import time
+
+t0 = time.time()
+
+F = Fraction
+TARGET_I4 = F(19, 4)        # Q^{19/4} target for delta_M = 1/8
+GRH_I4 = F(5, 1)            # Q^5 GRH baseline
+TARGET_SUP = F(11, 8)       # ||F||_inf < Q^{11/8} => I_4^0 < Q^{19/4}
+GRH_SUP = F(3, 2)           # ||F||_inf << Q^{3/2} => I_4^0 << Q^5
+
+print("=" * 80)
+print("PART 1: EXACT FRACTION AUDIT AT M2 = (sigma=1, ell=1/2, m=1/2, k=0)")
+print("=" * 80)
+
+def fmt_row(name, sup_exp, i4_exp, note):
+    gap = i4_exp - TARGET_I4
+    vs_grh = i4_exp - GRH_I4
+    sup_s = f"{sup_exp} ({float(sup_exp):.4f})" if sup_exp is not None else "N/A (L4 direct)"
+    print(f"  {name:<46s} | sup={sup_s:<18s} | I4={str(i4_exp):>6s} ({float(i4_exp):.4f}) | gap19/4={str(gap):>7s} | vs5={str(vs_grh):>7s} | {note}")
+
+# 1. Five-fold self-dual wall at M2 (j = 0,1,2,3,4 Poisson/Voronoi transforms)
+# All exact on F_M2^irred = 1_{Q^{1/2}} * 1_{Q^{1/2}} * 1_{Q^{1/2}} * Lambda_{Q^{1/2}}
+m2_rows = []
+
+# GL(3) Voronoi / 3D Poisson channels
+# (a) Folded n* mod q + FKM/Kloosterman unitary op norm:
+#     prefactor B/q^{3/2} = 1, ||alpha||_2 = Q^{1/4}, ||c_q||_2 = (N_3^*)^{1/2} = Q^{3/4},
+#     op norm of M x q Kl_2 matrix = q^{1/2} = Q^{1/2} -> 1 * Q^{1/4} * Q^{3/4} * Q^{1/2} = Q^{3/2}
+sup_gl3_fold = F(0) + F(1, 4) + F(3, 4) + F(1, 2)
+assert sup_gl3_fold == F(3, 2)
+m2_rows.append(("GL(3) Voronoi folded + Kl_2 op norm", sup_gl3_fold, 2*sup_gl3_fold + 2, "Exact unitary row-norm floor"))
+
+# (b) Miller (2006) GL(3) Wilton pointwise B^{3/4} on B=Q^{3/2}, summed trivially over M=Q^{1/2}:
+sup_gl3_wilton = F(3, 4) * F(3, 2) + F(1, 2)
+assert sup_gl3_wilton == F(13, 8)
+m2_rows.append(("GL(3) Voronoi Miller(2006) Wilton x M", sup_gl3_wilton, 2*sup_gl3_wilton + 2, "B^{3/4}*M = Q^{13/8}"))
+
+# (c) 3D Poisson (= box GL(3) Voronoi) + 3-line Shparlinski-Zhang (all q, zero GRH):
+#     (B/q^2) * M_2^* * M * (q + M_1^* H) = Q^{-1/2} * Q^{1/2} * Q^{1/2} * Q = Q^{3/2}
+sup_3d_sz = (F(3, 2) - 2) + F(1, 2) + F(1, 2) + max(F(1), F(1, 2) + F(1, 2))
+assert sup_3d_sz == F(3, 2)
+m2_rows.append(("3D Poisson + 3-line SZ(2016) [all q, 0-GRH]", sup_3d_sz, 2*sup_3d_sz + 2, "Matches GRH unconditionally"))
+
+# (d) 3D Poisson + Blomer-Pascadi (2026) [all q, c^{47/32}] on (h, p) x frozen (m1, m2):
+#     (B/q^2) * M_1^* * M_2^* * q^{47/32} = Q^{-1/2} * Q * Q^{47/32} = Q^{63/32}
+sup_3d_bp = (F(3, 2) - 2) + F(1, 2) + F(1, 2) + F(47, 32)
+assert sup_3d_bp == F(63, 32)
+m2_rows.append(("3D Poisson + Blomer-Pascadi(2026) on (h,p)", sup_3d_bp, 2*sup_3d_bp + 2, "Freezing (m1,m2) loses Q^{1/2}"))
+
+# (e) 3D Poisson + Pascadi (GAFA 2026) [c=q1*q2, c^{17/12}] on (h, p) x frozen (m1, m2):
+#     trivial S(h,p) = q^{3/2}; saves q^{1/12} -> q^{17/12}; times Q^{1/2} = Q^{23/12}
+sup_3d_pgafa = F(1, 2) + (F(3, 2) - F(1, 12))
+assert sup_3d_pgafa == F(23, 12)
+m2_rows.append(("3D Poisson + Pascadi(GAFA 2026) [c=q1q2]", sup_3d_pgafa, 2*sup_3d_pgafa + 2, "Composite q1q2, loses Q^{1/2}"))
+
+# (f) 3D Poisson + KMS (2017) Thm 1.1 (Type II, saves 1/64) on (h, p) x frozen (m1, m2):
+sup_3d_kms1 = F(1, 2) + (F(3, 2) - F(1, 64))
+assert sup_3d_kms1 == F(127, 64)
+m2_rows.append(("3D Poisson + KMS(2017) Thm 1.1 [prime q]", sup_3d_kms1, 2*sup_3d_kms1 + 2, "Saves 1/64 on (h,p)"))
+
+# (g) 3D Poisson + KMS (2017) Thm 1.3 (Type I, saves 1/24) on (h, p) x frozen (m1, m2):
+sup_3d_kms3 = F(1, 2) + (F(3, 2) - F(1, 24))
+assert sup_3d_kms3 == F(47, 24)
+m2_rows.append(("3D Poisson + KMS(2017) Thm 1.3 [prime q]", sup_3d_kms3, 2*sup_3d_kms3 + 2, "Saves 1/24 on (h,p)"))
+
+# (h) 4D Poisson on 4-smooth cube + FKM(2014) Thm 1.17 vs exact mult. op norm:
+sup_4d_fkm = F(1, 2) + F(1, 2) + F(1) - F(1, 4)
+assert sup_4d_fkm == F(7, 4)
+m2_rows.append(("4D Poisson Kl_3 + FKM(2014) Thm 1.17", sup_4d_fkm, 2*sup_4d_fkm + 2, "FKM at M=N=q; exact op=3/2"))
+
+# (i) 2D Poisson on F_alpha (d = k0 * v, v ~ Q^alpha) + KSWX(2023) [prime q]:
+def kswx_sup(ell, alpha):
+    L0 = F(2) - ell - alpha
+    # prefactor (L'V/q) = Q^{1 - L0}; KSWX: I^{3/4} (K^{7/8} q^{1/8} + K^{1/2} q^{1/4}) at I=K=Q^{L0}
+    t1 = (F(1) - L0) + F(3, 4)*L0 + F(7, 8)*L0 + F(1, 8)
+    t2 = (F(1) - L0) + F(3, 4)*L0 + F(1, 2)*L0 + F(1, 4)
+    return max(t1, t2)
+
+for label, alpha in [
+    ("2D Poisson + KSWX(2023) [alpha=1, Type I]", F(1)),
+    ("2D Poisson + KSWX(2023) [alpha=5/8, WP-TI bdry]", F(5, 8)),
+    ("2D Poisson + KSWX(2023) [alpha=1/2, balanced]", F(1, 2)),
+]:
+    s = kswx_sup(F(1, 2), alpha)
+    m2_rows.append((label, s, 2*s + 2, f"L0={F(3,2)-alpha}"))
+
+# (j) Full (q, a) average + 1D Poisson in ell_1 -> Bettin-Chandee (2018) Thm 1:
+def bc2018_i4(ell, r3_l2_exp):
+    # A = Q^{3-ell}, M = Q^{2-ell}, N = Q
+    A = F(3) - ell
+    M = F(2) - ell
+    N = F(1)
+    assert A - (M + N) == 0  # Exact multiplier A/(MN) == 1!
+    AMN = A + M + N
+    t1 = F(7, 20)*AMN + F(1, 4)*max(M, N)
+    t2 = F(3, 8)*AMN + F(1, 8)*(A + max(M, N))
+    bc_factor = max(t1, t2)
+    # Prefactor L'/Q^2 = Q^{ell-2}; ||beta||_2=Q^{1/2}, ||alpha||_2=Q^{1-ell/2}, ||nu||_2=Q^{(1-ell)/2}*||R3||_2
+    pref_norms = (ell - 2) + F(1, 2) + (1 - ell/2) + (1 - ell)/2
+    assert pref_norms == 0
+    return bc_factor + r3_l2_exp
+
+bc_grh = bc2018_i4(F(1, 2), F(4))
+bc_opt = bc2018_i4(F(1, 2), F(3))
+floor_grh = F(3 - F(1, 2))/2 + F(4)  # A^{1/2} * ||R3||_2
+holder_grh = F(1) + F(4)             # Q * ||R3||_2
+assert bc_grh == F(51, 8)
+assert bc_opt == F(43, 8)
+assert floor_grh == F(21, 4)
+assert holder_grh == F(5)
+
+m2_rows.append(("Full (q,a) + BC(2018) Thm 1 [GRH ||R3||_2=Q^4]", None, bc_grh, "Multiplier A/(MN)=1 exact"))
+m2_rows.append(("Full (q,a) + BC(2018) Thm 1 [Opt ||R3||_2=Q^3]", None, bc_opt, "Even with L6=Q^6 fails!"))
+m2_rows.append(("Full (q,a) Universal Trilinear Floor [GRH]", None, floor_grh, "Worse than Holder Q||R3||_2 by Q^{1/4}"))
+m2_rows.append(("Full (q,a) 2-slot BC(2018) [imag. decoupled]", None, F(47, 8), "Coupled v1*s2=-v2*s1 (mod q)"))
+
+for row in m2_rows:
+    fmt_row(*row)
+
+print("\n" + "=" * 80)
+print("PART 2: EXACT k=0 MAIN SHELL SCAN (sigma in [1, 5/4], m in [3/8, 5/8], ell=2-sigma-m)")
+print("=" * 80)
+
+# Check balanced 3-smooth + Lambda_M kernel (V1=V2=L' or V1=V2=D^{1/2}, L'=Q^ell)
+# under 3D Poisson + 3-line Shparlinski-Zhang (all moduli q, zero GRH!)
+print("\n[2A] 3D Poisson + 3-line SZ(2016) on F_smooth = 1_{V1}*1_{V2}*1_{L'}*Lambda_M (V1=V2=D^{1/2}):")
+print("     Formula: sup |P_q F| << Q^{max(2 - max(sigma/2, ell), 1 + m) + eps},  I4 <= Q^{2*sup + 2 + eps}")
+beats_grh_cnt = 0
+closes_194_cnt = 0
+total_pts = 0
+best_pt = None
+for s_num in range(16, 21):     # sigma = 16/16 .. 20/16 = 1.00 .. 1.25
+    sigma = F(s_num, 16)
+    for m_num in range(6, 11):  # m = 6/16 .. 10/16 = 3/8 .. 5/8
+        m = F(m_num, 16)
+        ell = F(2) - sigma - m
+        if ell < 0 or ell > F(5, 8):
+            continue
+        total_pts += 1
+        max_sm = max(sigma / 2, ell)
+        sup_e = max(F(2) - max_sm, F(1) + m)
+        i4_e = 2 * sup_e + 2
+        if i4_e < GRH_I4:
+            beats_grh_cnt += 1
+        if i4_e <= TARGET_I4:
+            closes_194_cnt += 1
+        if best_pt is None or i4_e < best_pt[0]:
+            best_pt = (i4_e, sigma, ell, m, sup_e)
+
+print(f"  Grid points tested (step 1/16, 0 <= ell <= 5/8): {total_pts}")
+print(f"  Points strictly beating GRH Q^5 (unconditionally, all q): {beats_grh_cnt}/{total_pts}")
+print(f"  Points reaching <= Q^{{19/4}} (exact boundary): {closes_194_cnt}/{total_pts}")
+print(f"  Best grid point: (sigma={best_pt[1]}, ell={best_pt[2]}, m={best_pt[3]}) -> sup={best_pt[4]}, I4={best_pt[0]}")
+
+# Also check balanced cube V1=V2=L'=Q^{(2-m)/3} as a function of m in [0, 5/8]
+print("\n[2B] Balanced 3-smooth cube V1=V2=L'=Q^{(2-m)/3} + Lambda_{Q^m} under 3D Poisson + 3-line SZ:")
+for m in [F(0), F(1, 8), F(1, 4), F(3, 8), F(7, 16), F(1, 2), F(9, 16), F(5, 8)]:
+    v_cube = (F(2) - m) / 3
+    sup_e = max(F(2) - v_cube, F(1) + m)
+    i4_e = 2 * sup_e + 2
+    print(f"  m={str(m):>4s} | V_i={str(v_cube):>5s} ({float(v_cube):.4f}) | sup={str(sup_e):>5s} ({float(sup_e):.4f}) | I4={str(i4_e):>6s} ({float(i4_e):.4f}) | vs5={str(i4_e-5):>6s} | gap19/4={str(i4_e-TARGET_I4):>6s}")
+
+# Check exact Universal Trilinear Floor vs Trivial Holder for ell in [0, 5/8]
+print("\n[2C] Bettin-Chandee (2018) & Universal Trilinear Floor vs Trivial Holder across ell in [0, 5/8]:")
+for ell in [F(0), F(1, 8), F(1, 4), F(3, 8), F(1, 2), F(5, 8)]:
+    bc_e = bc2018_i4(ell, F(4))
+    fl_e = (F(3) - ell)/2 + F(4)
+    ho_e = F(1) + F(4)
+    assert fl_e > ho_e  # Strict obstruction for all ell < 1!
+    print(f"  ell={str(ell):>4s} | BC2018(GRH)={str(bc_e):>5s} ({float(bc_e):.4f}) | Floor(GRH)={str(fl_e):>5s} ({float(fl_e):.4f}) | Holder(GRH)={ho_e} | Floor-Holder={fl_e-ho_e}")
+
+# Check KSWX(2023) threshold on F_alpha (L0 = 2 - ell - alpha)
+print("\n[2D] KSWX(2023) on 2D-Poisson F_alpha (L0 = 2 - ell - alpha):")
+for L0 in [F(1, 3), F(2, 5), F(1, 2), F(3, 5), F(3, 4), F(7, 8), F(1)]:
+    sup_e = max(F(9, 8) + F(5, 8)*L0, F(5, 4) + F(1, 4)*L0)
+    i4_e = 2 * sup_e + 2
+    status = "CLOSES <19/4" if i4_e < TARGET_I4 else ("BEATS Q^5" if i4_e < GRH_I4 else "FAILS >=Q^5")
+    print(f"  L0={str(L0):>4s} ({float(L0):.4f}) | sup={str(sup_e):>6s} ({float(sup_e):.4f}) | I4={str(i4_e):>6s} ({float(i4_e):.4f}) | {status}")
+
+print("\n" + "=" * 80)
+print("PART 3: EXACT FINITE-MODULUS ALGEBRAIC IDENTITY VERIFICATION (MERTENS-COMPLIANT)")
+print("  Verifies exact identities (NOT asymptotic exponents!) to machine precision.")
+print("=" * 80)
+
+def e_q(x, q):
+    return cmath.exp(2j * math.pi * (x % q) / q)
+
+def verify_identities_for_prime(q):
+    # 1. Verify exact 3D discrete Fourier / Kloosterman identity for 3-factor convolution:
+    #    Let f1, f2, f3 be arbitrary functions on Z/qZ (representing smooth weights mod q),
+    #    and check for (a, q)=1:
+    #      sum_{x1,x2,x3 in U_q} f1(x1) f2(x2) f3(x3) e(a x1 x2 x3 / q)
+    #      = (1/q^3) sum_{m1,m2,m3 mod q} f1_hat(m1) f2_hat(m2) f3_hat(m3) * K3(a; m1, m2, m3; q)
+    #    where K3 = sum_{x1,x2,x3 in U_q} e((a x1 x2 x3 - m1 x1 - m2 x2 - m3 x3)/q)
+    #    and verify for (m1*m2*m3, q)=1 that:
+    #      sum_{x1,x2 in U_q} e((m1 x1 + m2 x2 + c * inv(x1 x2))/q) = q * Kl_3,
+    #    and for 2-variable Kloosterman sum:
+    #      sum_{x1,x2 in U_q, x1*x2 == v (q)} f1(x1) f2(x2)
+    #      = (1/q^2) sum_{m1,m2 mod q} f1_hat(m1) f2_hat(m2) S(-m1, -m2*v; q)  (up to inv conventions).
+    invs = {x: pow(x, q - 2, q) for x in range(1, q)}
+    # Smooth bump weights on [1, floor(sqrt(q))]
+    H = max(2, int(math.isqrt(q)))
+    w1 = [math.sin(math.pi * x / (H + 1)) if 1 <= x <= H else 0.0 for x in range(q)]
+    w2 = [math.sin(math.pi * x / (H + 1))**2 if 1 <= x <= H else 0.0 for x in range(q)]
+    w3 = [math.cos(math.pi * (x - (H + 1)/2) / (H + 1)) if 1 <= x <= H else 0.0 for x in range(q)]
+
+    # Discrete Fourier transform: f_hat(m) = sum_{x mod q} f(x) e(-m x / q)
+    def dft(f):
+        return [sum(f[x] * e_q(-m * x, q) for x in range(q)) for m in range(q)]
+
+    w1h, w2h, w3h = dft(w1), dft(w2), dft(w3)
+
+    # Check 2D Poisson -> Kloosterman identity for b(v) = sum_{x1*x2 == v (q)} w1(x1) w2(x2)
+    max_err_2d = 0.0
+    # Precompute S(u, v; q) = sum_{x in U_q} e((u x + v inv(x))/q)
+    # Since S(u, v; q) = S(u*v, 1; q) for (u,q)=1, compute S_one[r] = S(r, 1; q)
+    S_one = [sum(e_q(r * x + invs[x], q) for x in range(1, q)) for r in range(q)]
+    def S_kl(u, v):
+        u %= q; v %= q
+        if u == 0 and v == 0:
+            return q - 1
+        if u == 0 or v == 0:
+            return -1.0
+        return S_one[(u * v) % q]
+
+    for v in [1, 2, q // 2, q - 1]:
+        lhs = sum(w1[x1] * w2[(v * invs[x1]) % q] for x1 in range(1, q))
+        rhs = (1.0 / (q * q)) * sum(
+            w1h[m1] * w2h[m2] * S_kl(m1, (m2 * v) % q)
+            for m1 in range(q) for m2 in range(q)
+        )
+        max_err_2d = max(max_err_2d, abs(lhs - rhs))
+
+    # Check 3-line Shparlinski-Zhang identity (exact equality before triangle inequality):
+    # sum_{m1 in I, m2 in J} S(m1, c*m2; q) == sum_{x in U_q} (sum_{m1 in I} e(m1 x/q)) (sum_{m2 in J} e(c m2 inv(x)/q))
+    c_test = (q // 3) or 1
+    lhs_sz = sum(S_kl(m1, (c_test * m2) % q) for m1 in range(1, H + 1) for m2 in range(1, H + 1))
+    rhs_sz = sum(
+        sum(e_q(m1 * x, q) for m1 in range(1, H + 1)) *
+        sum(e_q(c_test * m2 * invs[x], q) for m2 in range(1, H + 1))
+        for x in range(1, q)
+    )
+    err_sz = abs(lhs_sz - rhs_sz)
+
+    # Check exact M_4(q) shifted-convolution and Jacobi-sum Parseval identities!
+    # Take arbitrary centered residue-class array A_q(r) for r in U_q (sum_{r in U_q} A_q(r) = 0)
+    raw = [sum(w1[x1] * w2[x2] * w3[(r * invs[(x1 * x2) % q]) % q]
+               for x1 in range(1, H + 1) for x2 in range(1, H + 1))
+           for r in range(q)]
+    mean_u = sum(raw[r] for r in range(1, q)) / (q - 1)
+    A_q = [0.0] + [raw[r] - mean_u for r in range(1, q)]
+    assert abs(sum(A_q[1:])) < 1e-12
+
+    # LHS: M_4(q) = sum_{a in U_q} |sum_{r in U_q} A_q(r) e(a r / q)|^4
+    M4_direct = sum(
+        abs(sum(A_q[r] * e_q(a * r, q) for r in range(1, q))) ** 4
+        for a in range(1, q)
+    )
+
+    # RHS 1: q * sum_{h mod q} |sum_{r in U_q} A_q(r) conj(A_q(r+h))|^2
+    def shift_corr(h):
+        return sum(A_q[r] * A_q[(r + h) % q].conjugate() for r in range(1, q) if (r + h) % q != 0)
+    M4_shift = q * sum(abs(shift_corr(h)) ** 2 for h in range(q))
+    M4_shift_diag = q * abs(shift_corr(0)) ** 2
+    M4_shift_off = M4_shift - M4_shift_diag
+    err_shift = abs(M4_direct - M4_shift) / max(1.0, M4_direct)
+
+    # RHS 2: Jacobi-sum multiplicative character expansion!
+    # Find primitive root g mod q
+    g = next(cand for cand in range(2, q) if len({pow(cand, k, q) for k in range(q - 1)}) == q - 1)
+    dlog = {}
+    val = 1
+    for k in range(q - 1):
+        dlog[val] = k
+        val = (val * g) % q
+    # Character chi_j(r) = exp(2*pi*i * j * dlog[r] / (q-1))
+    def chi(j, r):
+        return cmath.exp(2j * math.pi * ((j * dlog[r]) % (q - 1)) / (q - 1))
+
+    P_chi = [
+        sum(A_q[r] * chi(j, r) for r in range(1, q))
+        for j in range(q - 1)
+    ]
+    # Gauss sums tau(chi_j) = sum_{r in U_q} chi_j(r) e(r/q)
+    tau = [
+        sum(chi(j, r) * e_q(r, q) for r in range(1, q))
+        for j in range(q - 1)
+    ]
+    # Exact character identity for M_4(q):
+    # (1/(q-1)^3) sum_{j1,j2,j3,j4 != 0, j1+j2 == j3+j4 (q-1)} tau(-j1) tau(-j2) conj(tau(-j3) tau(-j4)) P(j1) P(j2) conj(P(j3) P(j4))
+    # Note: sum_{r in U_q} A_q(r) e(a r / q) = (1/(q-1)) sum_{j != 0} tau(-j) chi_j(a) P(j)
+    # Wait: check sign! e(a r / q) = (1/(q-1)) sum_j tau(-j) chi_j(a r) => sum_r A_q(r) e(a r/q) = (1/(q-1)) sum_{j!=0} tau(-j) chi_j(a) P(j).
+    M4_char = 0.0j
+    for s in range(q - 1):
+        # sum_{j1+j2 == s (q-1), j1,j2 != 0} tau(-j1) tau(-j2) P(j1) P(j2)
+        inner = sum(
+            tau[(-j1) % (q - 1)] * tau[(-(s - j1)) % (q - 1)] * P_chi[j1] * P_chi[(s - j1) % (q - 1)]
+            for j1 in range(1, q - 1) if (s - j1) % (q - 1) != 0
+        )
+        M4_char += abs(inner) ** 2
+    M4_char = (M4_char.real) / ((q - 1) ** 3)
+    err_char = abs(M4_direct - M4_char) / max(1.0, M4_direct)
+
+    # Also check Jacobi-sum formula for h != 0 off-diagonal:
+    # M4_shift_off = q * (1/(q-1)^3) sum_{psi != 0} |sum_{j != 0, -psi} P(j) conj(P(j+psi)) J(-j, j+psi)|^2
+    #              + q * (1/(q-1)^3) |sum_{j != 0} |P(j)|^2 * (-chi_j(-1))|^2  (psi = 0 term!)
+    # where J(a, b) = sum_{u != 0, q-1} chi_a(u) chi_b(u+1)
+    jac_total = 0.0
+    for psi in range(q - 1):
+        inner = 0.0j
+        for j in range(1, q - 1):
+            j2 = (j + psi) % (q - 1)
+            if j2 == 0:
+                continue
+            J_val = sum(chi((-j) % (q - 1), u) * chi(j2, u + 1) for u in range(1, q - 1))
+            inner += P_chi[j] * P_chi[j2].conjugate() * J_val
+        jac_total += abs(inner) ** 2
+    M4_jac_off = q * jac_total / ((q - 1) ** 3)
+    err_jac = abs(M4_shift_off - M4_jac_off) / max(1.0, M4_shift_off)
+
+    print(f"  q={q:2d} (H={H}): err_2D_Kloost={max_err_2d:.2e} | err_SZ={err_sz:.2e} | err_shift={err_shift:.2e} | err_char={err_char:.2e} | err_Jacobi={err_jac:.2e} | diag/tot={M4_shift_diag/M4_direct:.3f}")
+    assert max_err_2d < 1e-11
+    assert err_sz < 1e-11
+    assert err_shift < 1e-11
+    assert err_char < 1e-11
+    assert err_jac < 1e-11
+
+for q in [17, 29, 43]:
+    verify_identities_for_prime(q)
+
+print(f"\nALL EXACT FRACTION ASSERTIONS & ALGEBRAIC IDENTITIES PASSED in {time.time() - t0:.2f}s!")

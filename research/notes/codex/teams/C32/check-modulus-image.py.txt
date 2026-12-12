@@ -1,0 +1,147 @@
+"""Composite moduli, Mellin scaling and simultaneous determinant tables."""
+from fractions import Fraction as F
+from math import gcd, log, sqrt, pi
+from random import Random
+from collections import Counter
+from cmath import exp
+from itertools import product
+rng=Random(32293)
+ct=Counter()
+
+def prime_powers(M):
+    P={}
+    for p in range(2,2*M):
+        if all(p%d for d in range(2,int(sqrt(p))+1)):
+            n=p
+            while n<2*M:
+                if n>=M:P[n]=log(p)
+                n*=p
+    return P
+
+def mellin():
+    err=0.
+    for B,q in [(6,24),(7,40),(8,44),(8,60),(10,72),(10,96),(13,144)]:
+        a=[x for x in range(q) if gcd(x,q)==1]
+        beta=[0.,.2,.43,1.05,B**2/q]
+        X=[]
+        for _ in range(4):
+            h={x:complex(rng.random(),rng.random()) for x in a}
+            mean=sum(h.values())/len(a)
+            X.append({x:v-mean for x,v in h.items()})
+        P=prime_powers(B)
+        for t in [0,.01,1.1,4.,21.,53.]:
+            for tau in [-7.,.5,12.]:
+                def chi(x):
+                    return 1 if x%4==1 else -1
+                s=.5-1j*t
+                I=lambda u,v: (v**s-(u**s if u else 0))/s
+                true=sum(chi(x)*sum(y[x]*I(a0,b0) for y,a0,b0 in zip(X,beta,beta[1:])) for x in a)
+                col=[]
+                for c in a:
+                    val=0j
+                    for n,v in P.items():
+                        if gcd(n,q)!=1:continue
+                        x=c*pow(n,-1,q)%q
+                        val+=v*n**(1j*tau-1)*sum(y[x]*I(a0*n/B,b0*n/B) for y,a0,b0 in zip(X,beta,beta[1:]))
+                    col.append(val)
+                factor=B**(1j*t)/sqrt(B)*sum(chi(n)*v*n**(-.5+1j*(tau-t)) for n,v in P.items() if gcd(n,q)==1)
+                rec=sum(x*chi(c) for c,x in zip(a,col))
+                err=max(err,abs(rec-factor*true),abs(sum(col)))
+                ct['mellin']+=1
+    assert err<1e-11
+    print("Mellin complex error",err)
+
+def lists(B):
+    Q=B*B
+    w=F(2,B**3)
+    events={}
+    for q in range(Q//2+1,Q+1):
+        for c in range(q+1):
+            if gcd(c,q)!=1:continue
+            t=F(c,q)
+            events.setdefault(t-w,[[],[]])[0].append((q,c))
+            events.setdefault(t+w,[[],[]])[1].append((q,c))
+    active=set()
+    for y,(start,stop) in sorted(events.items()):
+        active.update(start)
+        if 0<=y<=1:yield sorted(active)
+        active.difference_update(stop)
+        if 0<=y<=1:yield sorted(active)
+
+def edges(L,H):
+    e=[]
+    for i,(q,c) in enumerate(L):
+        seen=set()
+        for j,(r,d) in enumerate(L):
+            if i==j:continue
+            k=c*r-d*q
+            assert k not in seen and 1<=abs(k)<=H
+            assert r%q==k*pow(c,-1,q)%q
+            seen.add(k)
+            e.append((i,j,k))
+    ct["edges"]+=len(e)
+    return e
+
+def sample():
+    top=0.
+    for B in [7,9,11]:
+        H=4*B
+        vals=[x for x in range(-H,H+1) if x]
+        L=5
+        S=Counter(rng.choices(vals,k=L))
+        all_lists=set(tuple(z) for z in lists(B))
+        for row in all_lists:
+            if not row: continue
+            e=edges(row,H)
+            ct["lists"]+=1
+            z=[complex(rng.random()-.5,rng.random()-.5) for i in row]
+            norm=sum(abs(v)**2 for v in z)
+            coeff=Counter()
+            for i,j,k in e:
+                coeff[k]+=z[i]*z[j].conjugate()
+            assert all(abs(v)<=norm+1e-11 for v in coeff.values())
+            A=abs(sum(z))**2-norm
+            assert abs(sum(coeff.values())-A)<1e-9
+            recovered=(2*H/L)*sum(m*coeff[d] for d,m in S.items())
+            ct["sparse_pairs"]+=sum(S[k] for i,j,k in e)
+            top=max(top,abs(A-recovered)/(B*norm/sqrt(L)))
+    print("sampled scalar normalized maximum",top)
+    assert top<100
+
+def moments():
+    # Exact scalar sampling errors over all two-draw tables.
+    H=20
+    vals=[x for x in range(-H,H+1) if x]
+    for row in [z for z in lists(5) if len(z)>=3][:19]:
+        E=edges(row,H)
+        c=Counter()
+        z=[complex(rng.random(),rng.random()) for i in row]
+        norm=sum(abs(x)**2 for x in z)
+        for i,j,k in E:c[k]+=z[i]*z[j].conjugate()
+        A=sum(c.values())
+        res=[H*(c[k]+c[t])-A for k,t in product(vals,repeat=2)]
+        ct["two_draw"]+=len(res)
+        assert abs(sum(res))/len(res)<1e-10
+        second=sum(abs(v)**2 for v in res)/len(res)
+        assert abs(second-(2*H*sum(abs(v)**2 for v in c.values())-abs(A)**2)/2)<1e-8
+        assert second<=2*H**2*norm**2+1e-7
+
+def powers():
+    for i in range(1025):
+        g=F(173,256)+F(25*i,768*1024)
+        v=3*g-1
+        e=5*g-F(865,256)
+        for t in [-e/4,0,e/4]:
+            D=F(3,16)+F(4,1024)+v/2-2*t
+            eps=2*t-e/2
+            assert -D/2<=eps
+            assert 1+eps>=F(643,768)
+            assert -2*eps<=F(125,384)
+            if t<=0:assert 1+4*t-v<=eps
+            ct["powers"]+=1
+
+mellin()
+sample()
+moments()
+powers()
+print(dict(ct))

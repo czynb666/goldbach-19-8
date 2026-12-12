@@ -1,0 +1,474 @@
+import Mathlib
+
+/-!
+# `(SHARP-LF)` + 18-Coloring + Theorem 2.3 LP / Payoff Specification (`A6q`)
+
+Standalone, zero-`sorry`, pure-Mathlib Lean 4 specification (namespace `AgySharpLF18ColP31X0`),
+matching `CenteredP31X0.lean` conventions and formalizing the exact finite-sum, combinatorial,
+and rational LP core of the double-certified breakthrough `A6q`
+(`shared/breakthroughs/A6q-sharp-lf-18col-p31x0-verified.md`):
+
+1. **§1 `SHARP-LF` Case (ii') Exact Arithmetic & Telescoping Constant `111` / `888`**:
+   - `sharp_lf_r_prime_and_g_bounds`: `1 / (r₁ * r') ≤ 8 λ / (D N)` with `r₁, q' < 2 R`
+     forces `r' > D N / (16 R λ)` and `g = q' / r' < 32 R² λ / (D N)`.
+   - `sum_inv_sq_Icc_le_79_div_48`: elementary zero-`π` inductive telescoping proof that
+     `∑ g ∈ Icc 1 G, 1 / (g : ℝ) ^ 2 ≤ 79 / 48` for every `G : ℕ` (exact equality at `G = 4`
+     minus `1 / (G + 1/2)`!).
+   - `sharp_lf_case_ii_prime_sum_le_111`: for `G ≤ 32 * C`,
+     `∑ g ∈ Icc 1 G, (1 + 48 * C / (g : ℝ) ^ 2) ≤ 111 * C` (exact `32 + 48 * (79/48) = 111`!).
+   - `sharp_lf_dyadic_const_888`: geometric dyadic summation `∑ j ∈ range J, (1/2)^j ≤ 2`
+     yielding exact constant `4 * 111 * 2 = 888`.
+2. **§2 `18-Coloring` Conflict-Graph Degree `≤ 16` & Greedy `17`-Coloring (`≤ 18`)**:
+   - `drifted_conflict_center_bound`: `|θ_q - θ_{q'}| < 1/(8 R²)` and `|β_q| ≤ 1/(R Q)`
+     with `R ≤ Q` imply `|a_q - a_{q'}| < 17/(8 R²)`.
+   - `separated_open_interval_card_le_17`: any strictly `δ`-separated finite set in an open
+     interval of length `17 δ` has cardinality `≤ 17` (bin-packing via `Nat.floor`).
+   - `conflict_degree_le_16`: erasing the center vertex gives max conflict degree `≤ 16`.
+   - `greedy_coloring_of_max_deg_le` & `coloring_17_and_18_of_deg_le_16`: every finite
+     conflict graph of max degree `≤ 16` admits a proper `Fin 17`-coloring (hence `Fin 18`).
+3. **§3 Exact Rational LP & Payoff Boundaries for Theorem 2.3 (`r***` & Classic `T⋆`)**:
+   - Exact simplex bounds `(C1)`, `(C2)`, `(C3-SHARP)` (zero `η₀` loss!), and `SUPER-P31X`
+     Branch 1 / Branch 2.
+   - `super_p31x_clears_unit_shell`: `(23 - 10 x) / 3 ≥ 101 / 100 > 1` across the `M3` box.
+   - `open_box_r_triple_star_bounds` & corner certificates:
+     `r***(v, ℓ, m) = 25/4 - 2x - σ - 4η₀ - ξ ∈ [.9440, .9860]` (`≥ .9240` at `η₀ = .005`),
+     worst `§S-fix` corner `r=1` saving `.2065` & net gap `.0405`.
+   - `classic_tstar_min_formula` & `classic_tstar_hits_quarter_at_one_eighth`:
+     `min(1/4 + v, 1/2 - 2v, 2v, 1/4, 1/3) = min(2v, 1/4, 1/2 - 2v)`, attaining `1/4` at `v = 1/8`.
+
+NOTE: Drafted without invoking local `lake`/`lean`/`leck`; ready for
+`A8-LeanFormalBridge` compilation check.
+-/
+
+open Finset
+
+namespace AgySharpLF18ColP31X0
+
+noncomputable section
+
+/-! ============================================================================
+    SECTION 1: `SHARP-LF` Case (ii') Exact Arithmetic & Constant `111` / `888`
+    ============================================================================ -/
+
+section SharpLFArithmetic
+
+/-- **Case (ii') Farey Denominator & GCD Bound (`A6q` Lemma 2.1)**:
+if `1 / (r₁ * r') ≤ 8 * λ / (D * N)` with `0 < r₁ < 2 * R` and `0 < q' < 2 * R`,
+then `r' > D * N / (16 * R * λ)` and `g := q' / r' < 32 * R² * λ / (D * N)`. -/
+theorem sharp_lf_r_prime_and_g_bounds
+    {R D N lam r₁ r' q' : ℝ}
+    (hR : 0 < R) (hD : 0 < D) (hN : 0 < N) (hlam : 0 < lam)
+    (hr₁_pos : 0 < r₁) (hr₁_lt : r₁ < 2 * R)
+    (hr'_pos : 0 < r') (hq'_lt : q' < 2 * R)
+    (hfarey : 1 / (r₁ * r') ≤ 8 * lam / (D * N)) :
+    D * N / (16 * R * lam) < r' ∧ q' / r' < 32 * R ^ 2 * lam / (D * N) := by
+  have hDN : 0 < D * N := mul_pos hD hN
+  have h16 : 0 < 16 * R * lam := by positivity
+  have hstep1 : D * N ≤ 8 * lam * r₁ * r' := by
+    have hmul : 1 * (D * N) ≤ (8 * lam) * (r₁ * r') :=
+      (div_le_div_iff₀ (mul_pos hr₁_pos hr'_pos) hDN).mp hfarey
+    linarith
+  have hstep2 : 8 * lam * r₁ * r' < 16 * R * lam * r' := by
+    have hlt : 8 * lam * r₁ < 8 * lam * (2 * R) :=
+      mul_lt_mul_of_pos_left hr₁_lt (by positivity)
+    have hlt2 := mul_lt_mul_of_pos_right hlt hr'_pos
+    linarith
+  have hr'_gt : D * N / (16 * R * lam) < r' := by
+    rw [div_lt_iff₀ h16]
+    linarith
+  have hg_lt : q' / r' < 32 * R ^ 2 * lam / (D * N) := by
+    rw [div_lt_iff₀ hr'_pos]
+    have hmul : 2 * R * (D * N) < (32 * R ^ 2 * lam) * r' := by
+      have h1 : D * N < 16 * R * lam * r' := by linarith
+      have h2 := mul_lt_mul_of_pos_left h1 (show (0 : ℝ) < 2 * R by positivity)
+      linarith
+    have h3 : q' < 32 * R ^ 2 * lam / (D * N) * r' := by
+      have h4 : 2 * R < 32 * R ^ 2 * lam / (D * N) * r' := by
+        rw [div_mul_eq_mul_div, lt_div_iff₀ hDN]
+        linarith
+      linarith
+    exact h3
+  exact ⟨hr'_gt, hg_lt⟩
+
+/-- Elementary telescoping inequality for `n ≥ 0` (`G = n + 4`):
+`∑ g ∈ Icc 1 (n + 4), 1 / g² ≤ 79 / 48 - 1 / ((n + 4) + 1/2)`.
+Exact equality holds at `n = 0` (`1 + 1/4 + 1/9 + 1/16 = 205/144 = 79/48 - 2/9`)! -/
+theorem sum_inv_sq_Icc_add_four_le (n : ℕ) :
+    ∑ g ∈ Finset.Icc 1 (n + 4), (1 : ℝ) / (g : ℝ) ^ 2 ≤
+      (79 / 48 : ℝ) - 1 / ((n : ℝ) + 4 + 1 / 2) := by
+  induction n with
+  | zero =>
+    have hIcc : Finset.Icc 1 4 = ({1, 2, 3, 4} : Finset ℕ) := by decide
+    simp only [Nat.zero_add, Nat.cast_zero, zero_add]
+    rw [hIcc]
+    simp only [Finset.sum_insert, Finset.sum_singleton, Finset.mem_insert, Finset.mem_singleton,
+      OfNat.one_ne_ofNat, OfNat.ofNat_ne_ofNat, or_self, not_false_eq_true]
+    norm_num
+  | succ k ih =>
+    have hsucc : k + 1 + 4 = (k + 4) + 1 := by omega
+    rw [hsucc, Finset.sum_Icc_succ_top (by omega : 1 ≤ (k + 4) + 1)]
+    have hcast_term : (((k + 4) + 1 : ℕ) : ℝ) = (k : ℝ) + 5 := by push_cast; ring
+    have hcast_rhs : ((k + 1 : ℕ) : ℝ) + 4 + 1 / 2 = (k : ℝ) + 5 + 1 / 2 := by push_cast; ring
+    have hstep :
+        (1 : ℝ) / ((k : ℝ) + 5) ^ 2 ≤
+          1 / ((k : ℝ) + 4 + 1 / 2) - 1 / ((k : ℝ) + 5 + 1 / 2) := by
+      set x : ℝ := (k : ℝ) + 5
+      have hx : (5 : ℝ) ≤ x := by positivity
+      have hlo : (k : ℝ) + 4 + 1 / 2 = x - 1 / 2 := by ring
+      have hhi : (k : ℝ) + 5 + 1 / 2 = x + 1 / 2 := by ring
+      rw [hlo, hhi]
+      have hpos2 : 0 < x - 1 / 2 := by linarith
+      have hpos3 : 0 < x + 1 / 2 := by linarith
+      have hdiff :
+          1 / (x - 1 / 2) - 1 / (x + 1 / 2) = 1 / (x ^ 2 - 1 / 4) := by
+        field_simp [hpos2.ne', hpos3.ne']
+        ring
+      rw [hdiff]
+      exact one_div_le_one_div_of_le (by nlinarith) (by linarith)
+    rw [hcast_term, hcast_rhs]
+    linarith
+
+/-- **Zero-`π` Sharp Partial Basel Bound**:
+for EVERY `G : ℕ`, `∑ g ∈ Icc 1 G, 1 / (g : ℝ) ^ 2 ≤ 79 / 48`. -/
+theorem sum_inv_sq_Icc_le_79_div_48 (G : ℕ) :
+    ∑ g ∈ Finset.Icc 1 G, (1 : ℝ) / (g : ℝ) ^ 2 ≤ 79 / 48 := by
+  match G with
+  | 0 =>
+    simp
+    norm_num
+  | 1 =>
+    have h1 : Finset.Icc 1 1 = ({1} : Finset ℕ) := by decide
+    rw [h1]; simp; norm_num
+  | 2 =>
+    have h2 : Finset.Icc 1 2 = ({1, 2} : Finset ℕ) := by decide
+    rw [h2]; simp; norm_num
+  | 3 =>
+    have h3 : Finset.Icc 1 3 = ({1, 2, 3} : Finset ℕ) := by decide
+    rw [h3]; simp; norm_num
+  | n + 4 =>
+    have htail : (0 : ℝ) ≤ 1 / ((n : ℝ) + 4 + 1 / 2) := by positivity
+    linarith [sum_inv_sq_Icc_add_four_le n]
+
+/-- **Exact `SHARP-LF` Case (ii') Partner-Count Sum (`32 + 48 * (79 / 48) = 111`)**:
+setting `C := R² * λ / (D * N) ≥ 0`, for any integer cutoff `G ≤ 32 * C`:
+`∑ g ∈ Icc 1 G, (1 + 48 * C / g²) ≤ 111 * C`. -/
+theorem sharp_lf_case_ii_prime_sum_le_111
+    {C : ℝ} (hC : 0 ≤ C) {G : ℕ} (hG : (G : ℝ) ≤ 32 * C) :
+    ∑ g ∈ Finset.Icc 1 G, (1 + 48 * C / (g : ℝ) ^ 2) ≤ 111 * C := by
+  rw [Finset.sum_add_distrib]
+  have h1 : (∑ _g ∈ Finset.Icc 1 G, (1 : ℝ)) = (G : ℝ) := by
+    rw [Finset.sum_const, Nat.card_Icc, nsmul_eq_mul, mul_one]
+    have hGeq : G + 1 - 1 = G := by omega
+    rw [hGeq]
+  have h2 :
+      (∑ g ∈ Finset.Icc 1 G, 48 * C / (g : ℝ) ^ 2) =
+        (48 * C) * ∑ g ∈ Finset.Icc 1 G, (1 : ℝ) / (g : ℝ) ^ 2 := by
+    rw [Finset.mul_sum]
+    refine Finset.sum_congr rfl fun g _ => ?_
+    ring
+  rw [h1, h2]
+  have hbasel := sum_inv_sq_Icc_le_79_div_48 G
+  have hmul : (48 * C) * ∑ g ∈ Finset.Icc 1 G, (1 : ℝ) / (g : ℝ) ^ 2 ≤ (48 * C) * (79 / 48) :=
+    mul_le_mul_of_nonneg_left hbasel (by positivity)
+  linarith
+
+/-- Exact finite geometric sum `∑ j ∈ range J, (1 / 2)^j = 2 - 2 * (1 / 2)^J`. -/
+theorem sum_range_half_pow (J : ℕ) :
+    ∑ j ∈ Finset.range J, (1 / 2 : ℝ) ^ j = 2 - 2 * (1 / 2 : ℝ) ^ J := by
+  induction J with
+  | zero => simp
+  | succ k ih =>
+    rw [Finset.sum_range_succ, ih]
+    ring
+
+/-- **Exact `SHARP-LF` Dyadic Constant `888 = 4 * 111 * 2` (`A6q` Lemma 2.1 Eq. (2.1))**:
+weighting `111 * C / 2^j` by `2N · (2M' / N) = 4 M'` and summing over `J` dyadic levels
+gives `≤ 888 * M' * C`. -/
+theorem sharp_lf_dyadic_const_888 {M' C : ℝ} (hM' : 0 ≤ M') (hC : 0 ≤ C) (J : ℕ) :
+    ∑ j ∈ Finset.range J, (4 * M') * (111 * (C * (1 / 2 : ℝ) ^ j)) ≤ 888 * M' * C := by
+  have hfac :
+      (∑ j ∈ Finset.range J, (4 * M') * (111 * (C * (1 / 2 : ℝ) ^ j))) =
+        (444 * M' * C) * ∑ j ∈ Finset.range J, (1 / 2 : ℝ) ^ j := by
+    rw [Finset.mul_sum]
+    refine Finset.sum_congr rfl fun j _ => ?_
+    ring
+  rw [hfac, sum_range_half_pow]
+  have hpow_nn : (0 : ℝ) ≤ (1 / 2 : ℝ) ^ J := by positivity
+  have hsum_le : 2 - 2 * (1 / 2 : ℝ) ^ J ≤ 2 := by linarith
+  have hcoeff_nn : 0 ≤ 444 * M' * C := by positivity
+  nlinarith
+
+end SharpLFArithmetic
+
+/-! ============================================================================
+    SECTION 2: `18-Coloring` Conflict-Graph Degree `≤ 16` & Greedy Coloring
+    ============================================================================ -/
+
+section EighteenColoring
+
+/-- **Drifted Center Proximity (`A6q` Lemma 2.2 proof)**:
+if two lifted points satisfy `|θ₁ - θ₂| < 1 / (8 R²)` with drifts `|θᵢ - aᵢ| ≤ 1 / (R Q)`
+and `0 < R ≤ Q`, then their rational centers satisfy `|a₁ - a₂| < 17 / (8 R²)`. -/
+theorem drifted_conflict_center_bound
+    {R Q θ₁ θ₂ a₁ a₂ : ℝ} (hR : 0 < R) (hRQ : R ≤ Q)
+    (hβ₁ : |θ₁ - a₁| ≤ 1 / (R * Q)) (hβ₂ : |θ₂ - a₂| ≤ 1 / (R * Q))
+    (hθ : |θ₁ - θ₂| < 1 / (8 * R ^ 2)) :
+    |a₁ - a₂| < 17 / (8 * R ^ 2) := by
+  have hQ : 0 < Q := lt_of_lt_of_le hR hRQ
+  have hRQ_le : 1 / (R * Q) ≤ 1 / R ^ 2 := by
+    have h1 : R ^ 2 ≤ R * Q := by nlinarith
+    exact one_div_le_one_div_of_le (sq_pos_of_pos hR) h1
+  have htri : |a₁ - a₂| ≤ |a₁ - θ₁| + |θ₁ - θ₂| + |θ₂ - a₂| := by
+    calc
+      |a₁ - a₂| = |(a₁ - θ₁) + ((θ₁ - θ₂) + (θ₂ - a₂))| := by ring_nf
+      _ ≤ |a₁ - θ₁| + |(θ₁ - θ₂) + (θ₂ - a₂)| := abs_add_le _ _
+      _ ≤ |a₁ - θ₁| + (|θ₁ - θ₂| + |θ₂ - a₂|) := by linarith [abs_add_le (θ₁ - θ₂) (θ₂ - a₂)]
+      _ = |a₁ - θ₁| + |θ₁ - θ₂| + |θ₂ - a₂| := by ring
+  have hsym : |a₁ - θ₁| = |θ₁ - a₁| := abs_sub_comm a₁ θ₁
+  rw [hsym] at htri
+  have h17 : (17 : ℝ) / (8 * R ^ 2) = 1 / (8 * R ^ 2) + 2 * (1 / R ^ 2) := by
+    field_simp [hR.ne']
+    ring
+  linarith
+
+/-- **Bin-Packing Separation Lemma (`|S| ≤ 17`)**:
+inside an open interval `(c - (17/2) δ, c + (17/2) δ)` of length `17 δ`, any finite set
+of points pairwise separated by strictly more than `δ` has cardinality at most `17`.
+(Take `δ = 1 / (4 R²)`: `(17/2) δ = 17 / (8 R²)`!) -/
+theorem separated_open_interval_card_le_17
+    {ι : Type*} [DecidableEq ι] (S : Finset ι) (a : ι → ℝ) (c δ : ℝ) (hδ : 0 < δ)
+    (harc : ∀ i ∈ S, |a i - c| < (17 / 2 : ℝ) * δ)
+    (hsep : ∀ i ∈ S, ∀ j ∈ S, i ≠ j → δ < |a i - a j|) :
+    S.card ≤ 17 := by
+  let left : ℝ := c - (17 / 2 : ℝ) * δ
+  let bin : ι → ℕ := fun i => ⌊(a i - left) / δ⌋₊
+  have hmaps : Set.MapsTo bin (S : Set ι) (Finset.range 17 : Set ℕ) := by
+    intro i hi
+    obtain ⟨hlo, hhi⟩ := abs_lt.mp (harc i hi)
+    have hnonneg : 0 ≤ (a i - left) / δ := by
+      apply div_nonneg _ hδ.le
+      dsimp only [left]; linarith
+    have hlt17 : (a i - left) / δ < (17 : ℕ) := by
+      rw [div_lt_iff₀ hδ]
+      dsimp only [left]
+      push_cast
+      linarith
+    simp only [Finset.mem_coe, Finset.mem_range]
+    exact (Nat.floor_lt hnonneg).mpr hlt17
+  have hinj : (S : Set ι).InjOn bin := by
+    intro i hi j hj hbin
+    by_contra hne
+    have hi_nn : 0 ≤ (a i - left) / δ := by
+      apply div_nonneg _ hδ.le
+      have := (abs_lt.mp (harc i hi)).1
+      dsimp only [left]; linarith
+    have hj_nn : 0 ≤ (a j - left) / δ := by
+      apply div_nonneg _ hδ.le
+      have := (abs_lt.mp (harc j hj)).1
+      dsimp only [left]; linarith
+    have hki_lo : (bin i : ℝ) ≤ (a i - left) / δ := Nat.floor_le hi_nn
+    have hki_hi : (a i - left) / δ < (bin i : ℝ) + 1 := Nat.lt_floor_add_one _
+    have hkj_lo : (bin j : ℝ) ≤ (a j - left) / δ := Nat.floor_le hj_nn
+    have hkj_hi : (a j - left) / δ < (bin j : ℝ) + 1 := Nat.lt_floor_add_one _
+    have hbi_eq : (bin i : ℝ) = (bin j : ℝ) := congrArg (Nat.cast : ℕ → ℝ) hbin
+    have hdiff_lt : |(a i - left) / δ - (a j - left) / δ| < 1 := by
+      rw [abs_lt]
+      constructor <;> linarith
+    have hrew : (a i - left) / δ - (a j - left) / δ = (a i - a j) / δ := by ring
+    rw [hrew, abs_div, abs_of_pos hδ, div_lt_one hδ] at hdiff_lt
+    linarith [hsep i hi j hj hne]
+  calc
+    S.card ≤ (Finset.range 17).card := Finset.card_le_card_of_injOn bin hmaps hinj
+    _ = 17 := Finset.card_range 17
+
+/-- **Exact Conflict-Graph Degree Bound (`≤ 16`)**:
+removing the center vertex `i₀ ∈ S` itself yields at most `16` conflicting neighbors! -/
+theorem conflict_degree_le_16
+    {ι : Type*} [DecidableEq ι] (S : Finset ι) (i₀ : ι) (hi₀ : i₀ ∈ S)
+    (a : ι → ℝ) (R : ℝ) (hR : 0 < R)
+    (harc : ∀ i ∈ S, |a i - a i₀| < 17 / (8 * R ^ 2))
+    (hsep : ∀ i ∈ S, ∀ j ∈ S, i ≠ j → 1 / (4 * R ^ 2) < |a i - a j|) :
+    (S.erase i₀).card ≤ 16 := by
+  have hδ : 0 < 1 / (4 * R ^ 2) := by positivity
+  have harc' : ∀ i ∈ S, |a i - a i₀| < (17 / 2 : ℝ) * (1 / (4 * R ^ 2)) := by
+    intro i hi
+    have hrew : (17 / 2 : ℝ) * (1 / (4 * R ^ 2)) = 17 / (8 * R ^ 2) := by ring
+    rw [hrew]
+    exact harc i hi
+  have hcard : S.card ≤ 17 := separated_open_interval_card_le_17 S a (a i₀) (1 / (4 * R ^ 2)) hδ harc' hsep
+  have herase : (S.erase i₀).card = S.card - 1 := Finset.card_erase_of_mem hi₀
+  omega
+
+/-- **Greedy `(d + 1)`-Coloring of Any Finite Graph with Max Degree `≤ d`**:
+completely elementary `Finset.induction_on` proof requiring zero graph-library boilerplate. -/
+theorem greedy_coloring_of_max_deg_le
+    {α : Type*} [DecidableEq α] (adj : α → α → Prop) [DecidableRel adj]
+    (hsym : ∀ u v, adj u v → adj v u) (hirr : ∀ u, ¬ adj u u)
+    (d : ℕ) (S : Finset α)
+    (hdeg : ∀ u ∈ S, (S.filter (fun v => adj u v)).card ≤ d) :
+    ∃ c : α → Fin (d + 1), ∀ u ∈ S, ∀ v ∈ S, adj u v → c u ≠ c v := by
+  classical
+  induction S using Finset.induction_on with
+  | empty =>
+    exact ⟨fun _ => ⟨0, Nat.succ_pos d⟩, fun _ hu => by simp at hu⟩
+  | @insert a s ha ih =>
+    have hdeg_s : ∀ u ∈ s, (s.filter (fun v => adj u v)).card ≤ d := by
+      intro u hu
+      have hsub : s.filter (fun v => adj u v) ⊆ (insert a s).filter (fun v => adj u v) := by
+        intro v hv
+        simp only [Finset.mem_filter, Finset.mem_insert] at hv ⊢
+        exact ⟨Or.inr hv.1, hv.2⟩
+      exact (Finset.card_le_card hsub).trans (hdeg u (Finset.mem_insert_of_mem hu))
+    obtain ⟨c, hc⟩ := ih hdeg_s
+    let forbidden : Finset (Fin (d + 1)) := (s.filter (fun v => adj a v)).image c
+    have hforb_le : forbidden.card ≤ d := by
+      have hsub : s.filter (fun v => adj a v) ⊆ (insert a s).filter (fun v => adj a v) := by
+        intro v hv
+        simp only [Finset.mem_filter, Finset.mem_insert] at hv ⊢
+        exact ⟨Or.inr hv.1, hv.2⟩
+      calc
+        forbidden.card ≤ (s.filter (fun v => adj a v)).card := Finset.card_image_le
+        _ ≤ ((insert a s).filter (fun v => adj a v)).card := Finset.card_le_card hsub
+        _ ≤ d := hdeg a (Finset.mem_insert_self a s)
+    have hlt : forbidden.card < (Finset.univ : Finset (Fin (d + 1))).card := by
+      rw [Finset.card_univ, Fintype.card_fin]
+      omega
+    obtain ⟨col, _, hcol_not⟩ := Finset.exists_mem_notMem_of_card_lt_card hlt
+    refine ⟨Function.update c a col, ?_⟩
+    intro u hu v hv hadj
+    rcases Finset.mem_insert.mp hu with rfl | hu_s <;>
+    rcases Finset.mem_insert.mp hv with rfl | hv_s
+    · exact absurd hadj (hirr u)
+    · have hv_ne : v ≠ u := fun h => ha (h ▸ hv_s)
+      rw [Function.update_self, Function.update_of_ne hv_ne]
+      intro heq
+      apply hcol_not
+      exact Finset.mem_image.mpr ⟨v, Finset.mem_filter.mpr ⟨hv_s, hadj⟩, heq.symm⟩
+    · have hu_ne : u ≠ v := fun h => ha (h ▸ hu_s)
+      rw [Function.update_of_ne hu_ne, Function.update_self]
+      intro heq
+      apply hcol_not
+      exact Finset.mem_image.mpr ⟨u, Finset.mem_filter.mpr ⟨hu_s, hsym u v hadj⟩, heq⟩
+    · have hu_ne : u ≠ a := fun h => ha (h ▸ hu_s)
+      have hv_ne : v ≠ a := fun h => ha (h ▸ hv_s)
+      rw [Function.update_of_ne hu_ne, Function.update_of_ne hv_ne]
+      exact hc u hu_s v hv_s hadj
+
+/-- **Corollary (`17`-Colorable `⇒ 18`-Colorable)**:
+any finite conflict graph with max degree `≤ 16` admits a proper `Fin 17`-coloring and
+a proper `Fin 18`-coloring (`A6q` Lemma 2.2(2)). -/
+theorem coloring_17_and_18_of_deg_le_16
+    {α : Type*} [DecidableEq α] (adj : α → α → Prop) [DecidableRel adj]
+    (hsym : ∀ u v, adj u v → adj v u) (hirr : ∀ u, ¬ adj u u)
+    (S : Finset α) (hdeg : ∀ u ∈ S, (S.filter (fun v => adj u v)).card ≤ 16) :
+    (∃ c : α → Fin 17, ∀ u ∈ S, ∀ v ∈ S, adj u v → c u ≠ c v) ∧
+    (∃ c : α → Fin 18, ∀ u ∈ S, ∀ v ∈ S, adj u v → c u ≠ c v) := by
+  obtain ⟨c17, hc17⟩ := greedy_coloring_of_max_deg_le adj hsym hirr 16 S hdeg
+  refine ⟨⟨c17, hc17⟩, ⟨fun x => Fin.castLE (by decide : 17 ≤ 18) (c17 x), ?_⟩⟩
+  intro u hu v hv hadj heq
+  exact hc17 u hu v hv hadj (Fin.ext (congrArg Fin.val heq))
+
+end EighteenColoring
+
+/-! ============================================================================
+    SECTION 3: Exact Rational LP Inequalities for Theorem 2.3 (`r***` & `T⋆`)
+    ============================================================================ -/
+
+section Theorem23LPAndBounds
+
+/-- Exact `A4f` / `A6q` simplex inequalities (`u_p = u + 4 η₀ ≥ 0`, `v₂ ≥ 0`, `w ≥ 0`,
+`u_p + v₂ + w ≤ η + 4 η₀`):
+- `(C1)`: `u + 2 v₂ + w ≤ 2 η + 4 η₀`
+- `(C2)`: `u + w ≤ η` (ZERO `η₀` loss!)
+- `(C3-SHARP)`: `2 u + v₂ + 2 w ≤ 2 η` (ZERO `η₀` loss!) -/
+theorem simplex_c1_c2_c3_sharp_bounds
+    {u v₂ w η η₀ : ℝ}
+    (hup : 0 ≤ u + 4 * η₀) (hv₂ : 0 ≤ v₂) (hw : 0 ≤ w)
+    (hsum : (u + 4 * η₀) + v₂ + w ≤ η + 4 * η₀) :
+    u + 2 * v₂ + w ≤ 2 * η + 4 * η₀ ∧
+    u + w ≤ η ∧
+    2 * u + v₂ + 2 * w ≤ 2 * η := by
+  refine ⟨?_, ?_, ?_⟩ <;> linarith
+
+/-- Exact `SUPER-P31X` simplex bounds (Branch 1: `≤ 4 η`; Branch 2: `≤ 3 η`, ZERO `VRFW L1` `η₀` loss!):
+for `0 ≤ β ≤ u + w` on the simplex. -/
+theorem simplex_super_p31x_bounds
+    {u v₂ w β η η₀ : ℝ}
+    (hv₂ : 0 ≤ v₂) (hsum : (u + 4 * η₀) + v₂ + w ≤ η + 4 * η₀)
+    (hβ : β ≤ u + w) :
+    (u + w) + 2 * β + η ≤ 4 * η ∧ (u + w) + β + η ≤ 3 * η := by
+  constructor <;> linarith
+
+/-- **`SUPER-P31X-1` Already Clears 100% of `r ∈ [3/4, 1]` on the `M3` Open Box**:
+for every `x ≤ 1997 / 1000`, `(23 - 10 x) / 3 ≥ 101 / 100 > 1`. -/
+theorem super_p31x_clears_unit_shell {x : ℝ} (hx : x ≤ 1997 / 1000) :
+    (1 : ℝ) < 101 / 100 ∧ (101 / 100 : ℝ) ≤ (23 - 10 * x) / 3 := by
+  constructor <;> linarith
+
+/-- Exact `M3` Open-Box pure-GRH payoff boundary `r***(v, ℓ, m)` (`A6q` Theorem 2.3 Eq. (2.5)). -/
+def rTripleStar (v ℓ m η₀ ξ : ℝ) : ℝ :=
+  (25 / 4 : ℝ) - 2 * ((3 / 2 : ℝ) - 2 * v + m) - ((3 / 2 : ℝ) - 2 * v - ℓ) - 4 * η₀ - ξ
+
+/-- Exact small-`β` (`λ = 1`) boundary `r_sb***(v, ℓ, m)` (`A6q` Theorem 2.3). -/
+def rSbTripleStar (v ℓ m η₀ ξ : ℝ) : ℝ :=
+  ((19 / 2 : ℝ) - ((3 / 2 : ℝ) - 2 * v + m) - 2 * ((3 / 2 : ℝ) - 2 * v - ℓ)) / 5
+    - (8 / 5 : ℝ) * η₀ - (2 / 5 : ℝ) * ξ
+
+/-- Exact main-shell `r = 1` pure-GRH saving `η_new(1, 1; 0) = (1 + μ' - σ) / 2`. -/
+def eta1TripleStar (v ℓ m : ℝ) : ℝ :=
+  (1 + (ℓ + m) - ((3 / 2 : ℝ) - 2 * v - ℓ)) / 2
+
+/-- **All-Box & All-8-Corners Certificate for `r***`, `r_sb***`, and `η(1)` (`A6q` Thm 2.3)**:
+1. `r***(v, ℓ, m; 0, 0) ∈ [.9440, .9860]` across the entire closed box `[.074,.076] × [.04,.06] × [.640,.645]`;
+2. Even at `frontier` `η₀ = .005`, `r*** ≥ .9240` uniformly;
+3. `r_sb*** ∈ [.9758, .9872]` and `η(1) ∈ [.1840, .2085]`. -/
+theorem open_box_r_triple_star_bounds
+    {v ℓ m : ℝ}
+    (hv1 : 74 / 1000 ≤ v) (hv2 : v ≤ 76 / 1000)
+    (hℓ1 : 4 / 100 ≤ ℓ) (hℓ2 : ℓ ≤ 6 / 100)
+    (hm1 : 640 / 1000 ≤ m) (hm2 : m ≤ 645 / 1000) :
+    (944 / 1000 : ℝ) ≤ rTripleStar v ℓ m 0 0 ∧ rTripleStar v ℓ m 0 0 ≤ 986 / 1000 ∧
+    (924 / 1000 : ℝ) ≤ rTripleStar v ℓ m (1 / 200) 0 ∧
+    (9758 / 10000 : ℝ) ≤ rSbTripleStar v ℓ m 0 0 ∧ rSbTripleStar v ℓ m 0 0 ≤ 9872 / 10000 ∧
+    (1840 / 10000 : ℝ) ≤ eta1TripleStar v ℓ m ∧ eta1TripleStar v ℓ m ≤ 2085 / 10000 := by
+  unfold rTripleStar rSbTripleStar eta1TripleStar
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> linarith
+
+/-- Exact rational values at the 3 key `M3` Open-Box corners:
+worst overall `(.074, .04, .645) → .9440`, best `(.076, .06, .640) → .9860`,
+and worst `§S-fix` `(.074, .06, .645) → .9640`, `η(1) = .2065`, net `r=1` gap `.0405`. -/
+theorem open_box_key_corners :
+    rTripleStar (74 / 1000) (4 / 100) (645 / 1000) 0 0 = 944 / 1000 ∧
+    rTripleStar (76 / 1000) (6 / 100) (640 / 1000) 0 0 = 986 / 1000 ∧
+    rTripleStar (74 / 1000) (6 / 100) (645 / 1000) 0 0 = 964 / 1000 ∧
+    eta1TripleStar (74 / 1000) (6 / 100) (645 / 1000) = 2065 / 10000 ∧
+    (((3 / 2 : ℝ) - 2 * (74 / 1000) + 645 / 1000) - 7 / 4)
+      - eta1TripleStar (74 / 1000) (6 / 100) (645 / 1000) = 405 / 10000 := by
+  unfold rTripleStar eta1TripleStar
+  norm_num
+
+/-- **Classic `T⋆` `I₄` Exact Formula (`A6q` Theorem 2.3(2) Eq. (2.6))**:
+for all `v ∈ (0, 1/4)`, the 5 constraints `(C1)`, `(C2)`, `(C3-SHARP)`, `SUPER-P31X` B1 & B2
+simplify identically to `min(2v, 1/4, 1/2 - 2v)`. -/
+theorem classic_tstar_min_formula {v : ℝ} (hv0 : 0 < v) (hv1 : v < 1 / 4) :
+    min ((1 / 4 : ℝ) + v) (min (1 / 2 - 2 * v) (min (2 * v) (min (1 / 4) (1 / 3)))) =
+      min (2 * v) (min (1 / 4) (1 / 2 - 2 * v)) := by
+  have h1 : min (1 / 4 : ℝ) (1 / 3) = 1 / 4 := min_eq_left (by norm_num)
+  rw [h1]
+  have h2 : min (2 * v) (1 / 4 : ℝ) ≤ 1 / 4 + v := le_trans (min_le_right _ _) (by linarith)
+  have h3 : min (1 / 2 - 2 * v) (min (2 * v) (1 / 4 : ℝ)) ≤ 1 / 4 + v :=
+    le_trans (min_le_right _ _) h2
+  rw [min_eq_right h3]
+  -- Reassociate `min (1/2 - 2v) (min (2v) (1/4)) = min (2v) (min (1/4) (1/2 - 2v))`
+  rw [min_comm (1 / 2 - 2 * v), min_assoc]
+
+/-- **Exact `S1'` Ceiling Touch at `v = 1/8`**:
+at `v = 1/8`, `min(2v, 1/4, 1/2 - 2v) = 1/4`. -/
+theorem classic_tstar_hits_quarter_at_one_eighth :
+    min (2 * (1 / 8 : ℝ)) (min (1 / 4) (1 / 2 - 2 * (1 / 8))) = 1 / 4 := by
+  norm_num
+
+end Theorem23LPAndBounds
+
+end
+end AgySharpLF18ColP31X0

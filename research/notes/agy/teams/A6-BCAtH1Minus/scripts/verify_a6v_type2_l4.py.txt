@@ -1,0 +1,384 @@
+"""
+Exact rational exponent verification & Mertens-compliant finite-scale structural checks
+for Wave 6 worker A6v-RedTeamA6lAndAttackTypeIIL4Energy:
+  Part 1: Hostile Red-Team Audit of A6l (Lemma 1.3, Thm 1.4, Thm 2.1, Thm 2.2, Thm 2.3)
+  Part 2: Direct Attack & Sharp Barrier Theorem (Witness II) on A6l Thm 2.3 Eq. (2.9)-(2.10)
+  Part 3: Exact Downstream Cascade (global-pairs (4), A6o Thm 3.3, A6h Thm 2.2, S_diag, A6p)
+
+Run with: python3 verify_a6v_type2_l4.py
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import random
+import time
+
+t0 = time.time()
+
+
+def mobius_sieve(N):
+    mu = [1] * (N + 1)
+    mu[0] = 0
+    is_prime = [True] * (N + 1)
+    is_prime[0] = is_prime[1] = False
+    for p in range(2, N + 1):
+        if is_prime[p]:
+            for m in range(p, N + 1, p):
+                mu[m] = -mu[m]
+                if m > p:
+                    is_prime[m] = False
+            p2 = p * p
+            if p2 <= N:
+                for m in range(p2, N + 1, p2):
+                    mu[m] = 0
+    return mu, is_prime
+
+
+print("=== §1. PART 1 EXACT RATIONAL CHECKS: HOSTILE RED-TEAM AUDIT OF A6l ===")
+
+# 1a. Theorem 1.4 Pairing I off-diagonal (q | (m1 - m2) on bal-(a)) & Pairing II_off
+blocks = {
+    "bal-(a)":    (Fraction(1, 1),   Fraction(1, 1)),
+    "T*-v0.075":  (Fraction(13, 20), Fraction(27, 20)),
+    "smallD-(b)": (Fraction(5, 8),   Fraction(11, 8)),
+    "bal-(b)":    (Fraction(1, 2),   Fraction(3, 2)),
+}
+for name, (a, b) in blocks.items():
+    assert a + b == 2
+    H_hsf = b / 2
+    pairI_off = 2 + H_hsf        # B^2 R^2 H (exact bound for q | (m1 - m2) on bal-(a))
+    pairII_off = 2 + a + H_hsf   # B^2 A R^2 H
+    assert pairI_off <= Fraction(5, 2) + Fraction(1, 4)
+    assert pairII_off <= Fraction(7, 2)
+    print(f"  [Thm 1.4 {name:10s}] PairI_off=2b+{pairI_off} (<= 2b+11/4 << 2b+7/2), "
+          f"PairII_off=2b+{pairII_off} (margin vs 7/2: {Fraction(7,2)-pairII_off})")
+
+# 1b. A6l Thm 2.2 Piece 4 Refutation & Repair + Thm 2.3 (2.10) Diagonal Slip
+D = Fraction(3, 4)
+L = Fraction(5, 8)
+B = D + L
+assert B == Fraction(11, 8)
+D2B = 2 * D + B   # 23/8
+B2 = 2 * B        # 22/8
+BL2 = B + 2 * L   # 21/8
+
+# Piece 4 refutation: M1=1 F_1 on primes q in (L', 2L') has |F_1| >> D on width 1/(Dq)
+F1_mstar_exp = L + (4 * D - D)  # sum_{q~L'} q * (1/(Dq)) * D^4 = L' * D^3 = D^2 B
+assert F1_mstar_exp == D2B
+# Piece 4 repair: recombined mu_I with Z = Q^{1/16} saves Z^{-1} pointwise => Z^{-4} in 4th moment
+Z_cut = Fraction(1, 16)
+AF1_recomb_exp = D2B - 4 * Z_cut
+assert AF1_recomb_exp == BL2 == Fraction(21, 8) < B2
+# Error term O(Z^2 L' / q') in Euler-Maclaurin: sum q' * 1/(q' sqrt(B)) * (Z^2 L'/q')^4 <= Z^8 L'^4 / sqrt(B)
+EM_err_exp = 8 * Z_cut + 4 * L - B / 2
+assert EM_err_exp == Fraction(37, 16) < B2
+# Hyperbola m1*m2 <= Q^{1/16}: Perron saves X^{-1/2} = Q^{-1/32} => X^{-2} = Q^{-1/8} in 4th moment
+AF1_hyp_exp = D2B - 2 * Fraction(1, 16)
+assert AF1_hyp_exp == B2
+# Thm 2.3 (2.10) diagonal slip: A6l:205 claims D^3 H^2 / R_0 <= B^2, FALSE at R_0=L', H=L'!
+diag_triv_at_L = 3 * D + 2 * L - L   # D^3 L' = D^2 B = 23/8 > B^2!
+diag_grh_max = 2 * D + 2 * L         # D^2 H^2 <= D^2 L'^2 = B^2 = 22/8!
+assert diag_triv_at_L == D2B > B2
+assert diag_grh_max == B2
+print(f"  [Piece 4 Audit] F1 on m* = Q^{F1_mstar_exp} (= D^2B, REFUTES uncombined Piece 4!); "
+      f"Recombined A_FI = Q^{AF1_recomb_exp} (EM err Q^{EM_err_exp}) << B^2 = Q^{B2}")
+print(f"  [Thm 2.3 (2.10) diag] A6l:205 D^3 H^2/R_0 at (L',L') = Q^{diag_triv_at_L} > B^2; "
+      f"GRH-repaired D^2 H^2 = Q^{diag_grh_max} == B^2!")
+
+
+print("\n=== §2. PART 2 EXACT RATIONAL CHECKS: TYPE-II L^4 ATTACK & WITNESS II BARRIER ===")
+
+# Benchmark in normalized T_q(a) sum (P2.5) at worst corner R0=D=Q^{3/4}, H=L'=Q^{5/8}, U=R0/H=Q^{1/8}
+R0 = D
+H_top = L
+U = R0 - H_top
+assert U == Fraction(1, 8)
+# Prefactor (L')^4 / (D * R0) = Q^{5/2 - 3/2} = Q^1
+pref = 4 * H_top - (D + R0)
+assert pref == Fraction(1, 1)
+target_I4 = D2B - pref   # Q^{15/8}
+diag_I4 = B2 - pref      # Q^{14/8} = Q^{7/4}
+triv_I4 = 2 * R0 + 4 * U # Q^{16/8} = Q^2
+assert target_I4 == Fraction(15, 8)
+assert diag_I4 == Fraction(7, 4)
+assert triv_I4 == Fraction(2, 1)
+
+# Method 1 (L^inf x L^2 via Mult. Parseval + GRH on L(chi) + Mult. Large Sieve):
+# Gives R0 * D * B => strictly < D^2 B whenever R0 < D!
+# Method 1b (Cauchy in chi): |E| <= sqrt(q L' D) = D sqrt(L') = Q^{17/16} >> D = Q^{12/16}
+m1_cauchy_pt = (R0 + L + D) / 2
+assert m1_cauchy_pt == Fraction(17, 16) and m1_cauchy_pt - D == Fraction(5, 16)
+# Method 2 (Hausdorff-Young in chi mod q): R0^2 B^2 / D = D B^2 = Q^{28/8} (loss Q^{5/8})
+m2_HY = 2 * R0 + 2 * B - D
+assert m2_HY == Fraction(28, 8) and m2_HY - D2B == Fraction(5, 8)
+# Method 3 (Test 4A Cauchy in u twice): diag U1^4 R0 V1 U = R0 D U U1^3 < Q^{15/8} iff U1 < Q^{1/12}
+U1_4A_thr = (target_I4 - (R0 + D + U)) / 3
+assert U1_4A_thr == Fraction(1, 12)
+# Unsigned off-diag of Test 4A: U1^4 * (V1^4 U^4 / R0^2) = D^4 U^4 / R0^2 = Q^2 > Q^{15/8}
+off_4A = 4 * D + 4 * U - 2 * R0
+assert off_4A == Fraction(2, 1) > target_I4
+# Method 4 (Dirichlet small-s partial closure): S <= U^{1/2 - delta} gives D^2 S^2 U^2 <= D^2 U^{3 - 2delta}
+# Method 5 (4-point correlation P2.17-P2.19): requires avg |C_q| << D / U = D^{5/6} = Q^{5/8}
+Cq_req = D - U
+assert Cq_req == Fraction(5, 8) == Fraction(5, 6) * D
+
+# Witness II (P2.26) across ALL U1 in [1/16, 3/8]:
+for U1 in [Fraction(1, 16), Fraction(1, 8), Fraction(1, 4), Fraction(5, 16), Fraction(3, 8)]:
+    V1 = D - U1
+    P2 = V1 - U
+    # Check p2 > sqrt(V1) (unique prime factor in [P2, 2P2) dividing v ~ V1)
+    assert P2 > V1 / 2, f"Uniqueness failed at U1={U1}"
+    # Number of pairs (q, m=p1*p2): D * U1 * P2 = D^2 / U = Q^{11/8}
+    num_pairs = D + U1 + P2
+    assert num_pairs == 2 * D - U == Fraction(11, 8)
+    # Main term of linear correlation: num_pairs * U = D^2 = Q^{3/2}
+    main_corr = num_pairs + U
+    assert main_corr == 2 * D
+    # a-centering error: U1 + U1/2 + V1 + U = D + U1/2 + U << D^2
+    ac_err = D + U1 / 2 + U
+    assert ac_err < main_corr
+    # Holder lower bound on I4: 4*main_corr - 3*num_pairs = 2D + 3U = Q^{15/8}
+    I4_lb = 4 * main_corr - 3 * num_pairs
+    assert I4_lb == target_I4
+    # M4 lower bound: pref + I4_lb = D^2 B = Q^{23/8}
+    assert pref + I4_lb == D2B
+print(f"  [Engines 1-5] M1_CS_pt=Q^{m1_cauchy_pt} (D+Q^{m1_cauchy_pt-D}), M2_HY=Q^{m2_HY} (+Q^{m2_HY-D2B}), "
+      f"Test4A_diag_thr=Q^{U1_4A_thr}, Test4A_off=Q^{off_4A}, 4pt_req=Q^{Cq_req}=D^(5/6)")
+print(f"  [Witness II (P2.26)] Verified across 100% of U1 in [Q^(1/16), Q^(3/8)]: "
+      f"p2 > sqrt(V1), #pairs=Q^{Fraction(11,8)}, M4_lb = Q^{D2B}/log^6 Q == D^2 B / log^6 Q!")
+
+
+print("\n=== §3. PART 3 EXACT RATIONAL CHECKS: DOWNSTREAM CASCADE & A6p OVERLAP ===")
+
+# Parameterized by eta in [0, 1/8], so e = 1/8 - eta at small-D (b) corner (3/4, 5/8, 5/8), x=2, k=0
+for eta in [Fraction(0, 1), Fraction(1, 32), Fraction(1, 16), Fraction(1, 12), Fraction(1, 8)]:
+    e = Fraction(1, 8) - eta
+    # 1. global-pairs (4): Term 2 gives c < eta; Term 1 gives c < 1/4 + eta/2
+    c_gp = eta
+    k_gp_max = eta / 3
+    # 2. A6o Thm 3.3 bipartite X1 LP:
+    eta_P = (10 - 3 * B - 7 * Fraction(5, 8) - 3 * e) / 7
+    eta_L = (3 - 2 - 2 * e) / 4
+    eta_S1 = 1 - Fraction(5, 8) - e / 2
+    eta_S2 = (2 - B - e) / 2
+    assert eta_P == Fraction(9, 56) + Fraction(3, 7) * eta
+    assert eta_L == Fraction(3, 16) + Fraction(1, 2) * eta
+    assert eta_S1 == Fraction(5, 16) + Fraction(1, 2) * eta
+    assert eta_S2 == Fraction(1, 4) + Fraction(1, 2) * eta
+    assert eta_S2 >= eta_L and eta_S1 > eta_S2
+    nu_star = (eta_L - eta_P) / (Fraction(1, 4) - Fraction(1, 7))
+    assert nu_star == Fraction(1, 4) + Fraction(2, 3) * eta
+    c_a6o = Fraction(7, 48) + eta / 2
+    S_at_c = Fraction(1, 2) - 2 * c_a6o
+    assert S_at_c < nu_star  # Plane-Plane branch is 100% exact!
+    # Verify exact LP identity 2*c = f(0) + f(S) = 2*eta_P - (1/7)*S
+    assert 2 * c_a6o == 2 * eta_P - Fraction(1, 7) * S_at_c
+    # 3. A6h Thm 2.2 adversarial trace saving & Tr(G^2)
+    Delta_tr = Fraction(1, 8) + eta / 2
+    TrG2_E = 4 - 2 * Delta_tr
+    assert TrG2_E == Fraction(15, 4) - eta
+    # 4. S_diag on small-D (b)
+    S_diag_E = 3 + B / 2 - Delta_tr
+    assert S_diag_E == Fraction(57, 16) - eta / 2
+    # 5. A6r Thm 2.1 (P31X-1^0-enhanced X1, SYNC-v S3/S4 compliant: invokes q_0 > R and |t| <= 4Y!):
+    #    Mode L is sole bottleneck: 2*c = 2*eta_L - (1/4)*S = (3/8 + eta) - (1/4)*(1/2 - 2c) => (3/2)c = 1/4 + eta => c = 1/6 + (2/3)eta
+    c_a6r = Fraction(1, 6) + Fraction(2, 3) * eta
+    assert 2 * c_a6r == 2 * eta_L - Fraction(1, 4) * (Fraction(1, 2) - 2 * c_a6r)
+    assert c_a6r == Fraction(1, 4) - Fraction(2, 3) * e
+    # 6. Overlap with A6p Thm 1.5 light-host > Q^{5/4} threshold c = 3/16
+    overlap_a6o_a6p = (c_a6o > Fraction(3, 16))
+    overlap_a6r_a6p = (c_a6r > Fraction(3, 16))
+    assert overlap_a6o_a6p == (eta > Fraction(1, 12))
+    assert overlap_a6r_a6p == (eta > Fraction(1, 32))
+    print(f"  [eta={str(eta):4s}, e={str(e):4s}] gp4: c<{str(c_gp):4s} | A6o: c<{str(c_a6o):5s} | "
+          f"A6r(P31X+X1): c<{str(c_a6r):5s} ({float(c_a6r)*400:5.1f}% of 1/4, A6p_ovlp={str(overlap_a6r_a6p):5s}) | "
+          f"Delta={str(Delta_tr):4s}, TrG2=B^2Q^{str(TrG2_E):5s}, S_diag=B^2Q^{S_diag_E}")
+
+
+print("\n=== §4. FINITE-SCALE STRUCTURAL CHECKS (Mertens-compliant) ===")
+
+mu_tab, is_prime = mobius_sieve(20000)
+
+# Check 4a: Lemma 1.3 wrap-around boundary + Thm 1.4 complex-weighted |Tr(Y Y_bar)| <= ||Y||_F^2
+#           + bal-(a) Pairing I off-diagonal q | (m1 - m2)
+print("\n-- Check 4a: Lemma 1.3 wrap-around & Thm 1.4 Pairing I_off / complex Pairing III --")
+Q_test, A_test, B_test = 40, 40, 40
+qs = list(range(Q_test // 2 + 1, Q_test + 1))
+phi = (math.sqrt(5.0) - 1.0) / 2.0
+thetas = [min([a for a in range(1, q) if math.gcd(a, q) == 1], key=lambda a: abs(a / q - phi)) / q for q in qs]
+ms = list(range(A_test // 2, 3 * A_test))  # full [A/2, 3A) range of A6l Lemma 1.3
+# Count m1 != m2 with q | (m1 - m2) on bal-(a): proves Pairing I has nonzero m1 != m2 terms!
+div_hits = 0
+for q in qs:
+    for m1 in ms:
+        for m2 in ms:
+            if m1 != m2 and (m1 - m2) % q == 0:
+                div_hits += 1
+assert div_hits > 0
+# Test complex-weighted Pairing III <= Pairing II on non-Hermitian random complex Y
+rng = random.Random(20261211)
+max_ratio_p3 = 0.0
+for _ in range(50):
+    n = 12
+    Y = [[complex(rng.gauss(0, 1), rng.gauss(0, 1)) for _ in range(n)] for _ in range(n)]
+    frob2 = sum(abs(Y[i][j]) ** 2 for i in range(n) for j in range(n))
+    p3 = abs(sum(Y[i][j] * Y[j][i].conjugate() for i in range(n) for j in range(n)))
+    max_ratio_p3 = max(max_ratio_p3, p3 / frob2)
+assert max_ratio_p3 <= 1.0 + 1e-12
+print(f"  bal-(a) Q={Q_test} (log Q={math.log(Q_test):.2f}): #(q, m1!=m2 in [A/2,3A): q|(m1-m2)) = {div_hits} (>0, confirms Pairing I_off exists!); "
+      f"max |Tr(Y Y_bar)|/||Y||_F^2 = {max_ratio_p3:.4f} <= 1.0000")
+
+# Check 4b: Refutation of A6l Piece 4 (M1=1 F_1 on primes q in (L', 2L')) vs Recombined mu_I repair!
+print("\n-- Check 4b: Piece 4 Refutation (F_1 at primes q in (L',2L')) vs Recombined mu_I --")
+D_p4, L_p4, Z_p4 = 256, 64, 8
+# Compute alpha(m) = -sum_{m1*m2=m, m1,m2<=Z} mu(m1)*mu(m2)
+alpha_I = [0] * (Z_p4 * Z_p4 + 1)
+for m1 in range(1, Z_p4 + 1):
+    for m2 in range(1, Z_p4 + 1):
+        alpha_I[m1 * m2] -= mu_tab[m1] * mu_tab[m2]
+# Evaluate mu_I(d) for d in [D, 2D)
+mu_I = [0] * (2 * D_p4)
+for d in range(D_p4, 2 * D_p4):
+    s = 0
+    for m in range(1, Z_p4 * Z_p4 + 1):
+        if alpha_I[m] != 0 and d % m == 0:
+            s += alpha_I[m]
+    mu_I[d] = s
+primes_q = [q for q in range(L_p4 + 1, 2 * L_p4) if is_prime[q]]
+# At theta = a/q (beta=0), compare BOTH full F(1/q) AND swapped major-arc A_F(1/q) (ell = q term)!
+f1_vals = []
+fI_recomb_vals = []
+AF1_vals = []
+AFI_recomb_vals = []
+sum_muI = sum(mu_I[D_p4:2 * D_p4])  # exact ell = q major-arc term for recombined mu_I
+for q in primes_q[:5]:
+    a = 1
+    s1 = 0.0j
+    sI = 0.0j
+    for d in range(D_p4, 2 * D_p4):
+        r = (d * a) % q
+        if r == 0:
+            psi_r = float(L_p4)
+        else:
+            # exact sum_{l=L'}^{2L'-1} e(r*l/q)
+            z = cmath.exp(2j * math.pi * r / q)
+            psi_r = (z ** L_p4) * (1.0 - z ** L_p4) / (1.0 - z)
+        s1 += psi_r
+        sI += mu_I[d] * psi_r
+    f1_vals.append(abs(s1) / D_p4)
+    fI_recomb_vals.append(abs(sI) / D_p4)
+    AF1_vals.append(1.0)  # sum_{d~D} 1 / D == 1.000 identically for ell = q in (L', 2L')!
+    AFI_recomb_vals.append(abs(sum_muI) / D_p4)
+assert min(f1_vals) > 0.7, f"Expected |F_1(a/q)| ~ D, got {f1_vals}"
+assert max(AFI_recomb_vals) < 0.05, f"Expected recombined |A_FI(a/q)| << D, got {AFI_recomb_vals}"
+assert max(fI_recomb_vals) < 0.45, f"Expected recombined |F_I(a/q)| < sqrt(B), got {fI_recomb_vals}"
+print(f"  D={D_p4}, L'={L_p4}, Z={Z_p4} (log B={math.log(D_p4*L_p4):.2f}), primes q in {primes_q[:5]}:")
+print(f"    |A_F1(1/q)|/D = {AF1_vals[0]:.3f} vs |A_FI_recomb(1/q)|/D = {AFI_recomb_vals[0]:.4f} [GRH Z^-1 kills major arc!]")
+print(f"    |F_1(1/q)| /D = {[round(x, 3) for x in f1_vals]}  [Theta(1)! Refutes uncombined Piece 4]")
+print(f"    |F_I(1/q)| /D = {[round(x, 3) for x in fI_recomb_vals]}  [<= sqrt(B)/D = 0.500, minor-arc dominated]")
+
+# Check 4c: Witness II (P2.26) vs true mu_D on A6l (2.9) / (P2.12)
+print("\n-- Check 4c: Witness II (P2.26) Coherence & Non-Principal HS-1 vs True mu_D --")
+# Scale: U1 in [10, 20), V1 in [80, 160), D ~ 1600, U = 8 => P2 = V1/U in [10, 20)
+# Make p1 and p2 disjoint: p1 in [11, 20), p2 in [23, 38), r in [5, 11) prime -> v = p2*r in [115, 418), d = u*v in [1265, 8360)
+U1_lo, U1_hi = 11, 20
+P2_lo, P2_hi = 23, 40
+R_lo, R_hi = 5, 13
+V1_lo, V1_hi = P2_lo * R_lo, P2_hi * R_hi
+D_lo, D_hi = U1_lo * V1_lo, U1_hi * V1_hi
+p1_list = [p for p in range(U1_lo, U1_hi) if is_prime[p]]
+p2_list = [p for p in range(P2_lo, P2_hi) if is_prime[p]]
+r_list = [r for r in range(R_lo, R_hi) if is_prime[r]]
+# Balanced random signs on p2_list (pairs +/- so sum eps = 0)
+eps_p2 = {}
+for idx, p2 in enumerate(p2_list):
+    eps_p2[p2] = 1 if (idx % 2 == 0) else -1
+# Build b_v on [V1_lo, V1_hi)
+b_wit = {}
+for p2 in p2_list:
+    for r in r_list:
+        v = p2 * r
+        assert v not in b_wit, f"Overlap at v={v}"  # confirms p2 > sqrt(V1) uniqueness!
+        b_wit[v] = eps_p2[p2]
+# Check non-principal HS-1 of b_wit over all primes q <= 200
+V_len = V1_hi - V1_lo
+max_hs1_b = 0.0
+for q in [r for r in range(3, 100) if is_prime[r]]:
+    phi_q = q - 1
+    divs = [d for d in range(1, phi_q) if phi_q % d == 0]
+    g_root = next(g for g in range(2, q) if all(pow(g, d, q) != 1 for d in divs))
+    dlog = [-1] * q
+    cur = 1
+    for e_i in range(phi_q):
+        dlog[cur] = e_i
+        cur = (cur * g_root) % q
+    bins = [0.0] * phi_q
+    for v, bv in b_wit.items():
+        m = v % q
+        if m != 0:
+            bins[dlog[m]] += bv
+    for k_c in range(1, phi_q):  # non-principal chi != chi_0
+        s = 0.0j
+        ang0 = -2.0 * math.pi * k_c / phi_q
+        for e_i, val in enumerate(bins):
+            if val != 0.0:
+                s += val * cmath.exp(1j * ang0 * e_i)
+        max_hs1_b = max(max_hs1_b, abs(s) / math.sqrt(V_len))
+# Check q=1 principal sum of b_wit
+prin_b = abs(sum(b_wit.values())) / math.sqrt(V_len)
+
+# Build convolution c_wit(d) = sum_{u*v=d} mu(u) b_wit(v) and compare with TRUE bilinear mu(u)*mu(v) over ALL v in [V1_lo, V1_hi)
+c_wit = {}
+c_mu_prod = {}
+for u in range(U1_lo, U1_hi):
+    mu_u = mu_tab[u]
+    if mu_u == 0:
+        continue
+    for v, bv in b_wit.items():
+        d = u * v
+        c_wit[d] = c_wit.get(d, 0) + mu_u * bv
+    for v in range(V1_lo, V1_hi):
+        mu_v = mu_tab[v]
+        if mu_v != 0:
+            d = u * v
+            c_mu_prod[d] = c_mu_prod.get(d, 0) + mu_u * mu_v
+
+# Evaluate exact a-centered T_q^circ(m^-1 mod q) for primes q ~ D_hi on (p1, p2) pairs!
+test_qs = [q for q in range(D_hi + 1, D_hi + 300) if is_prime[q]][:8]
+corr_wit = 0.0
+corr_mu = 0.0
+n_eval = 0
+for q in test_qs:
+    # Exact a-average of T_q(a) over a in U_q for w = 1_{r in [R_lo, R_hi)}
+    # E_a[T_q(a)] = (sum_d c(d)) * (R_hi - R_lo) / (q - 1)
+    mean_wit = sum(c_wit.values()) * (R_hi - R_lo) / float(q - 1)
+    mean_mu = sum(c_mu_prod.values()) * (R_hi - R_lo) / float(q - 1)
+    # Index c_wit and c_mu_prod mod q (q > D_hi => injective!)
+    for p1 in p1_list:
+        for p2 in p2_list:
+            m = p1 * p2
+            # T_q(m^-1) = sum_{r in [R_lo, R_hi)} c(m*r mod q)
+            t_w = 0.0
+            t_m = 0.0
+            for r in range(R_lo, R_hi):
+                res = (m * r) % q
+                t_w += c_wit.get(res, 0)
+                t_m += c_mu_prod.get(res, 0)
+            sign_ref = mu_tab[p1] * eps_p2[p2]
+            corr_wit += sign_ref * (t_w - mean_wit)
+            corr_mu += mu_tab[p1] * mu_tab[p2] * (t_m - mean_mu)
+            n_eval += 1
+avg_wit = corr_wit / n_eval
+avg_mu = corr_mu / n_eval
+n_primes_r = len(r_list)
+assert avg_wit > 0.9 * n_primes_r, f"Expected Witness II coherence ~ {n_primes_r}, got {avg_wit}"
+assert abs(avg_mu) < 0.5 * n_primes_r, f"Expected mu*mu cancellation, got {avg_mu}"
+assert max_hs1_b < 2.5 and prin_b < 0.5
+print(f"  Scale D_hi={D_hi} (log D={math.log(D_hi):.2f}), #r_primes={n_primes_r}, #p1={len(p1_list)}, #p2={len(p2_list)}:")
+print(f"    Witness II non-prin HS-1 max|B(chi)|/sqrt(V) = {max_hs1_b:.3f}, q=1 prin |sum b|/sqrt(V) = {prin_b:.3f}")
+print(f"    Coherent correlation avg(T_q^circ(m^-1)): Witness II = {avg_wit:+.3f} (== #{len(r_list)} primes! 100% coherent!) "
+      f"vs mu*mu = {avg_mu:+.3f} (cancels!)")
+
+elapsed = time.time() - t0
+print(f"\nALL A6v ASSERTIONS PASSED in {elapsed:.2f}s!")

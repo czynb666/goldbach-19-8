@@ -1,0 +1,93 @@
+"""Arithmetic, quadrature, variation and exponent checks for large-divisor.md."""
+from fractions import Fraction as F
+from math import gcd, log, pi, tau
+from cmath import exp
+from random import Random
+from pathlib import Path
+import runpy
+p=runpy.run_path(str(Path(__file__).with_name("check-principal.py")))
+ram,mu,units,diff=(p[x] for x in ("ram","mu","units","diff"))
+rng=Random(32228)
+
+def coefficients(j,P,I,q):
+    ds={r: 0 for r in I}
+    for b in range(1,j+1):
+        if j%b==0 and b>P:
+            for r in I:
+                if r%b==0: ds[r]+=b*mu(j//b)
+    return {r:F(ds[r],len(units(j))) for r in I},F(
+        -sum(mu(j//b) for b in range(1,j+1) if j%b==0 and b>P),len(units(j)))
+
+def coefftest():
+    allcases=moved=neg=empty=0
+    for j in range(2,96):
+        for P in [0,3,7,13]:
+            I=range(5,14)
+            d,c=coefficients(j,P,I,j)
+            assert c==F(sum(mu(j//b) for b in range(1,j+1) if j%b==0 and b<=P),len(units(j)))
+            if c and j>P and all(x==0 for x in d.values()):empty+=1
+            for r in I:
+                old=F(ram(j,r),len(units(j)))
+                remove=F(sum(b*mu(j//b) for b in range(1,P+1) if r%b==0 and j%b==0),len(units(j)))
+                assert d[r]==old-remove
+                moved+=old!=d[r]
+                neg+=d[r]<0
+                allcases+=1
+    print("weights",allcases,moved,neg,empty)
+    assert empty and neg and moved
+
+def tensor():
+    # r integral with step 1/4. Use the identical grid for both expansions.
+    I=list(range(5,14))+[5+(i+.5)/4 for i in range(36)]
+    def ev(r,y,j,t):
+        if not(4.7<=r<=13.4 and .78<=r/y<=1.75): return 0
+        return sum(exp(1j*(.16*log(r)+t*log(x)+tau*r*x*(.013+1/(53*j))))
+                 for x in [12+(i+.5)/3 for i in range(36)]
+                 if 100<=r*x<212)/3
+    def row(j,P):
+        d,c=coefficients(j,P,range(5,14),j)
+        return {r:float(d[r]) if type(r)==int else float(c)/4 for r in I}
+    def paired(F,j,P):
+        s=0j
+        for b in range(P+1,j+1):
+            if j%b: continue
+            s+=mu(j//b)*(b*sum(F[r] for r in range(5,14) if r%b==0)-
+                          sum(F[r] for r in I if type(r)!=int)/4)
+        return s/len(units(j))
+    n=nz=0
+    err=0
+    for _ in range(44):
+        j,k=rng.randrange(5,37),rng.randrange(5,37)
+        P=rng.choice([1,4,5,7])
+        u=rng.choice([.71,3.12,31.1])
+        y=rng.uniform(7.4,9.7)
+        A={r:ev(r,y,j,u) for r in I}; B={r:ev(r,y,k,-u*.7) for r in I}
+        M={(r,l):A[r]*B[l]*int(12<=r+l<=23 and abs(r*l-63)<44 and r<=11.5)
+                   for r in I for l in I}
+        R,S=row(j,P),row(k,P)
+        a=sum(M[r,l]*R[r]*S[l] for r in I for l in I)
+        b=paired({r:paired({l:M[r,l] for l in I},k,P) for r in I},j,P)
+        c=paired({l:paired({r:M[r,l] for r in I},j,P) for l in I},k,P)
+        err=max(err,diff(a,b),diff(a,c))
+        n+=1; nz+=abs(a)>1e-9
+    assert nz and err<1e-10
+    print("joint sharp rows",n,nz,err)
+
+def exponents():
+    vals=[F(-1)]*5
+    n=0
+    for i in range(1025):
+        gamma=F(173,256)+F(3*i,1024*256)
+        E=5*gamma-F(865,256)
+        for C,D,L in [(0,0,0),(0,0,-E/2),(0,E/5,0),(E/3,E/3,0)]:
+            Z=E+2*L+2*C-5*D
+            X=gamma+L-D
+            q=[F(5,8)-X+Z,F(5,8)-X,X-F(5,8),F(13,16)-F(5,8),1+X-F(1,16)-F(10,8)]
+            assert q[0]==F(13,8)-1-X+Z
+            assert q[0]<=-F(1,256) and q[-1]<=F(3,8)
+            vals=list(map(max,vals,q))
+            n+=1
+    print("powers",n,*vals)
+coefftest()
+tensor()
+exponents()

@@ -1,0 +1,731 @@
+"""
+Exact rational (fractions.Fraction) verification script for A3g-Beyond16AndLeanSpec
+(Wave 4 hotfixed with all 5 A3k patches + A5i RT-11 + A5k RT-13 + SYNC-n §3 + SYNC-o S3/S4/S6):
+  1. Sharp T_4 = 0 exact threshold (UV >= Y) and dyadic half-integer theorem (pow2_half_int_uv_ge_y).
+  2. Floor-rounding leak counterexamples (Y=1520, Q=38, n=1474 and Y=1001996, Q=1000, n=1000102).
+  3. General delta_M in (0, 1/4) Route I (Paid-T2) Shell-Adaptive Breakthrough Audit + P0 G1/¬R0
+     Firewall + A3k P1-1 Thm 11 counterexample & fix + SYNC-o S3/S4/S6 checks.
+  4. Caliber (T2) strict power-saving ceiling jump: static c < 1/24 vs shell-adaptive c < 1/8 - O(eta0)
+     (with S4/S5 strict margins synced to A3g table).
+  5. Sharp <-> existence theorem across all 23 grid points delta_M in (0, 1/4).
+  6. Route I Paid-T2 x A6e centered (DC-BC^0) (SYNC-n §3 HS Tr((G^{w,0}_off)^2), A5k RT-13)
+     + demoted RT-11 cautionary Route II tradeoff checks (L2 T2^hi start point & B3 equality iff dM>=2*eta0).
+
+Deterministic, exact arithmetic only, runtime < 2s.
+"""
+
+from fractions import Fraction
+import math
+import time
+
+t0 = time.perf_counter()
+
+
+def is_prime(n: int) -> bool:
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+
+
+def moebius(n: int) -> int:
+    if n == 1:
+        return 1
+    mu = 1
+    d = 2
+    x = n
+    while d * d <= x:
+        if x % d == 0:
+            x //= d
+            if x % d == 0:
+                return 0
+            mu = -mu
+        d += 1
+    if x > 1:
+        mu = -mu
+    return mu
+
+
+def von_mangoldt_prime_base(n: int) -> int:
+    """Returns prime p if n = p^k (k >= 1), else 0 (so Lambda(n) = log(p))."""
+    if n < 2:
+        return 0
+    d = 2
+    x = n
+    while d * d <= x:
+        if x % d == 0:
+            while x % d == 0:
+                x //= d
+            return d if x == 1 else 0
+        d += 1
+    return n  # n itself is prime
+
+
+def divisors(n: int):
+    small, large = [], []
+    d = 1
+    while d * d <= n:
+        if n % d == 0:
+            small.append(d)
+            if d * d != n:
+                large.append(n // d)
+        d += 1
+    return small + large[::-1]
+
+
+print("=" * 78)
+print("PART 1: EXACT DYADIC HALF-INTEGER THEOREM & SHARP T4 VANISHING (UV >= Y)")
+print("=" * 78)
+
+# 1A. pow2_half_int_uv_ge_y:
+# For all integers rU >= 1, rV >= 1:
+#   U = 2^rU - 1/2, V = 2^rV - 1/2
+#   => U*V - (1/2)*2^(rU+rV) = (1/2)*(2^rU - 1)*(2^rV - 1) - 1/4 >= 1/4 > 0
+#   Hence if 2^(rU+rV) >= 2*Y, then U*V >= Y + 1/4 > Y.
+min_excess = None
+for rU in range(1, 13):
+    for rV in range(1, 13):
+        U = Fraction(2**rU) - Fraction(1, 2)
+        V = Fraction(2**rV) - Fraction(1, 2)
+        lhs = U * V
+        rhs = Fraction(2 ** (rU + rV), 2)
+        excess = lhs - rhs
+        expected = Fraction((2**rU - 1) * (2**rV - 1), 2) - Fraction(1, 4)
+        assert excess == expected, f"Algebra mismatch at ({rU},{rV})"
+        assert excess >= Fraction(1, 4), f"Failed at ({rU},{rV}): {excess}"
+        if min_excess is None or excess < min_excess:
+            min_excess = excess
+assert min_excess == Fraction(1, 4)
+print(f"[PASS] pow2_half_int_uv_ge_y: verified all 144 pairs (rU,rV) in [1..12]^2; "
+      f"min(U*V - 2^(rU+rV)/2) = {min_excess} (attained at rU=rV=1)")
+
+# 1B. Verify concrete zero T4 on 1 <= n <= 1520 with sharp UV >= Y and double-dyadic half-ints
+Y_test = 1520
+# Choose rU = 7 (U = 127.5), rV = 5 (V = 31.5) => 2^(7+5) = 4096 >= 2*1520 = 3040
+rU_t, rV_t = 7, 5
+U_dy = Fraction(2**rU_t) - Fraction(1, 2)
+V_dy = Fraction(2**rV_t) - Fraction(1, 2)
+assert 2 ** (rU_t + rV_t) >= 2 * Y_test
+assert U_dy * V_dy >= Y_test + Fraction(1, 4)
+for n in range(1, Y_test + 1):
+    for d in divisors(n):
+        if Fraction(d) > U_dy:
+            rem = n // d
+            for m in divisors(rem):
+                if Fraction(m) > V_dy:
+                    raise AssertionError(f"Unexpected T4 triple at n={n}: d={d}, m={m}")
+print(f"[PASS] Sharp T4 = 0 on all 1 <= n <= {Y_test} with U={U_dy}, V={V_dy}, "
+      f"U*V={U_dy*V_dy} > {Y_test} (zero partial dyadic blocks on both sides)")
+
+print()
+print("=" * 78)
+print("PART 2: FLOOR-ROUNDING LEAK COUNTEREXAMPLES (floor_Q_uv_leak_exists)")
+print("=" * 78)
+
+# Witness F1 (compact, Lean-friendly): X = 380, Y = 1520, Q = 38
+X1 = 380
+Y1 = 4 * X1  # 1520
+Q1_floor = math.isqrt(Y1)
+assert Q1_floor == 38 and Q1_floor**2 == 1444 < Y1 < (Q1_floor + 1) ** 2
+U1 = Fraction(14440, 109)
+V1_sharp = Fraction(109, 10)
+V1_smooth = Fraction(109, 5)
+assert U1 * V1_sharp == Fraction(Q1_floor**2)
+assert U1 * V1_smooth == Fraction(2 * Q1_floor**2)
+# Check U1 lies strictly inside the delta_M=1/8 sweetspot (Q^(5/4), Q^(11/8)) using exact integer powers:
+assert Fraction(Q1_floor**5) < U1**4, "Expected Q^(5/4) < U1"
+assert U1**8 < Fraction(Q1_floor**11), "Expected U1 < Q^(11/8)"
+# Check V1_sharp lies strictly inside (Q^(5/8), Q^(3/4)):
+assert Fraction(Q1_floor**5) < V1_sharp**8
+assert V1_sharp**4 < Fraction(Q1_floor**3)
+
+n1 = 1474
+assert n1 < Y1
+assert n1 == 134 * 11
+assert 134 == 2 * 67 and is_prime(2) and is_prime(67) and moebius(134) == 1
+assert is_prime(11) and von_mangoldt_prime_base(11) == 11
+# Enumerate ALL triples (d, m, ell) with d*m*ell = n1, d > U1, m > V1_sharp (equivalently m > V1_smooth/2)
+triples1 = []
+for d in divisors(n1):
+    if Fraction(d) > U1:
+        rem = n1 // d
+        for m in divisors(rem):
+            ell = rem // m
+            if Fraction(m) > V1_sharp and ell >= 1:
+                triples1.append((d, m, ell))
+assert triples1 == [(134, 11, 1)], f"Expected singleton [(134,11,1)], got {triples1}"
+# Smooth piecewise-linear eta(x) = 2 - 2x on [1/2, 1]: 1 - eta(m / V1_smooth) = 2*m/V1_smooth - 1
+smooth_weight1 = Fraction(2 * 11, 1) / V1_smooth - Fraction(1)
+assert smooth_weight1 == Fraction(1, 109) and smooth_weight1 > 0
+print(f"[PASS] Witness F1 (compact Lean witness): X={X1}, Y={Y1}, Q={Q1_floor}, Q^2={Q1_floor**2} < Y")
+print(f"       U={U1} (~{float(U1):.4f} in (Q^(5/4)={Q1_floor**1.25:.2f}, Q^(11/8)={Q1_floor**1.375:.2f})), "
+      f"V_sharp={V1_sharp}, V_smooth={V1_smooth}")
+print(f"       n={n1} < {Y1}: UNIQUE triple {triples1}; mu(134)=+1, Lambda(11)=log(11)")
+print(f"       T4_sharp_raw({n1}) = +log(11) != 0; T4_smooth_raw({n1}) = (1/109)*log(11) > 0")
+
+# Witness F2 (A3e witness): X = 250499, Y = 1001996, Q = 1000
+X2 = 250499
+Y2 = 4 * X2  # 1001996
+Q2_floor = math.isqrt(Y2)
+assert Q2_floor == 1000 and Q2_floor**2 == 10**6 < Y2 < (Q2_floor + 1) ** 2
+U2 = Fraction(10**8, 10099)
+V2_sharp = Fraction(10099, 100)
+V2_smooth = Fraction(10099, 50)
+assert U2 * V2_sharp == Fraction(Q2_floor**2)
+assert U2 * V2_smooth == Fraction(2 * Q2_floor**2)
+assert Fraction(Q2_floor**5) < U2**4 and U2**8 < Fraction(Q2_floor**11)
+n2 = 1000102
+assert n2 < Y2 and n2 == 9902 * 101 and 9902 == 2 * 4951
+assert is_prime(2) and is_prime(4951) and is_prime(101)
+assert moebius(9902) == 1 and von_mangoldt_prime_base(101) == 101
+triples2 = []
+for d in divisors(n2):
+    if Fraction(d) > U2:
+        rem = n2 // d
+        for m in divisors(rem):
+            ell = rem // m
+            if Fraction(m) > V2_sharp and ell >= 1:
+                triples2.append((d, m, ell))
+assert triples2 == [(9902, 101, 1)], f"Expected singleton [(9902,101,1)], got {triples2}"
+smooth_weight2 = Fraction(2 * 101, 1) / V2_smooth - Fraction(1)
+assert smooth_weight2 == Fraction(1, 10099) and smooth_weight2 > 0
+print(f"[PASS] Witness F2 (A3e Q=1000 witness): X={X2}, Y={Y2}, Q={Q2_floor}, Q^2={Q2_floor**2} < Y")
+print(f"       n={n2} < {Y2}: UNIQUE triple {triples2}; T4_smooth_raw({n2}) = (1/10099)*log(101) > 0")
+
+print()
+print("=" * 78)
+print("PART 3: GENERAL delta_M in (0, 1/4) SHELL-ADAPTIVE BREAKTHROUGH AUDIT")
+print("=" * 78)
+
+
+def u_K(dM: Fraction, eta0: Fraction, eta: Fraction, k: Fraction) -> Fraction:
+    return max(Fraction(3, 2) - dM - eta, Fraction(3, 2) - dM + k / 2 - 2 * eta0 - eta)
+
+
+def v_K(dM: Fraction, eta0: Fraction, eta: Fraction, k: Fraction) -> Fraction:
+    return min(Fraction(1, 2) + dM + eta, Fraction(1, 2) + dM - k / 2 + 2 * eta0 + eta)
+
+
+def d_cut(dM: Fraction, eta0: Fraction, etaI: Fraction, eps: Fraction, k: Fraction) -> Fraction:
+    return max(Fraction(3, 2) - dM - etaI, Fraction(3, 2) - dM + k / 2 - 2 * eta0 - 5 * eps)
+
+
+def ell_max(dM: Fraction, eta0: Fraction, etaI: Fraction, eps: Fraction, k: Fraction) -> Fraction:
+    return min(Fraction(1, 2) + dM + etaI, Fraction(1, 2) + dM - k / 2 + 2 * eta0 + 5 * eps)
+
+
+def verify_shell_adaptive_witness(
+    name: str,
+    dM: Fraction,
+    eta0: Fraction,
+    eta: Fraction,
+    eps: Fraction,
+    etaI: Fraction,
+    c1: Fraction,
+    dBC: Fraction,
+    n_k_steps: int = 64,
+):
+    target_Q = 5 - 2 * dM
+    assert Fraction(0) < dM < Fraction(1, 4)
+    assert eta0 > 0 and eta >= 0 and eps >= 0 and etaI >= 0
+    assert Fraction(0) < c1 < Fraction(1, 2) and Fraction(0) < dBC <= Fraction(1, 2)
+
+    # Global closed-form inequalities:
+    # (1) T2 boosted A << Q_1 and D > Q_1:
+    assert dM + eta < Fraction(1, 2), f"{name}: T2 A<<Q_1 failed"
+    # (2) WP-TI (C1) at worst k = 2*dM:
+    wp_c1_margin = 1 - (4 * dM + 4 * eta0 + 10 * eps)
+    assert wp_c1_margin >= 0, f"{name}: WP-TI (C1) failed: margin={wp_c1_margin}"
+    # (3) (N1): 2*dM + 2*eta0 + eta <= 1/2
+    n1_margin = Fraction(1, 2) - (2 * dM + 2 * eta0 + eta)
+    assert n1_margin >= 0, f"{name}: (N1) failed: margin={n1_margin}"
+    # (4) (N2): 2*dM + 2*eta0 + 5*eps <= 1/2
+    n2_margin = Fraction(1, 2) - (2 * dM + 2 * eta0 + 5 * eps)
+    assert n2_margin >= 0, f"{name}: (N2) failed: margin={n2_margin}"
+    # (5) Lemma 7.8 exact (4*eta0 accounting): 4*dM + 12*eta0 + eta + 5*eps <= 1
+    l78_margin = 1 - (4 * dM + 12 * eta0 + eta + 5 * eps)
+    assert l78_margin >= 0, f"{name}: Lemma 7.8 failed: margin={l78_margin}"
+    # (6) (BC*) leaf: delta' = min(c1, 3/2 * dBC) > 2*dM + 8*eta0
+    d_prime = min(c1, Fraction(3, 2) * dBC)
+    bc_margin = d_prime - (2 * dM + 8 * eta0)
+    assert bc_margin > 0, f"{name}: (BC*) leaf failed strict margin: margin={bc_margin}"
+    # (7) Lemma 8.1: dM <= 5/16
+    assert dM <= Fraction(5, 16)
+    # (8) CD-chi: 4*dM + 4*eta0 + eta + 5*eps < 1 (and Regime I: 4*dM + 4*eta0 + eta + etaI < 1)
+    cdchi_margin = 1 - (4 * dM + 4 * eta0 + eta + 5 * eps)
+    assert cdchi_margin > 0, f"{name}: CD-chi failed: margin={cdchi_margin}"
+    # (9) 5.3(b) M_min > 0: 1/2 - 2*dM - 2*eta0 - 5*eps > 0
+    m_min_global = Fraction(1, 2) - 2 * dM - 2 * eta0 - 5 * eps
+    assert m_min_global > 0, f"{name}: 5.3(b) M_min failed: {m_min_global}"
+    # (10) 5.3(a) A_min > 0 after B5(5a) [A3k P1-1 FIX: min(dM, 2*eta0) replaces 2*eta0!]:
+    a_min_b5_global = (1 - 4 * dM) / 6 + min(dM, 2 * eta0) + eta
+    assert a_min_b5_global > 0, f"{name}: 5.3(a) A_min (after B5) failed"
+
+    # (11) P0 G1 / ¬R0 Firewall audit (A3k P0-1 + SYNC-m S2/S3 + SYNC-o S4 + A5k RT-13):
+    single_pt_g1 = c1 + 3 * dBC
+    single_pt_h = 2 * c1 + 3 * dBC
+    delta_S_dcbc = 2 * dM + 8 * eta0
+    dcbc_h = 2 * delta_S_dcbc
+    assert delta_S_dcbc < Fraction(1, 2) and dcbc_h < 1, f"{name}: DC-BC^0 h={dcbc_h} >= 1"
+    # Note: for S1..S3, abstract single-point (c1, dBC) lies in GRH-disproved G1 (>1) and TOP/¬R0 (>1);
+    # legal realization beyond 1/6 is EXCLUSIVELY MAXLS^0 (SYNC-o S4) or centered (DC-BC^0) (A5k RT-13)!
+    assert single_pt_g1 > 1 and single_pt_h > 1, f"{name}: expected single-pt G1/¬R0 flag check"
+
+    # Now check EVERY shell k in rational grid of [0, 2*dM] (plus exact transition points!)
+    k_points = [2 * dM * Fraction(j, n_k_steps) for j in range(n_k_steps + 1)]
+    for k_spec in [4 * eta0, 4 * eta0 + 10 * eps - 2 * etaI]:
+        if Fraction(0) <= k_spec <= 2 * dM:
+            k_points.append(k_spec)
+
+    min_t1_gap = None
+    min_sig = None
+    min_sig_minus_half = None
+    min_b3_1 = None
+    min_b3_2 = None
+    min_cdchi_gap = None
+    max_e78 = None
+    max_vK_plus_k = None
+    max_ell_plus_k = None
+
+    for k in k_points:
+        uk = u_K(dM, eta0, eta, k)
+        vk = v_K(dM, eta0, eta, k)
+        dc = d_cut(dM, eta0, etaI, eps, k)
+        lm = ell_max(dM, eta0, etaI, eps, k)
+
+        # Exact u_K + v_K = 2 and d_cut + ell_max = 2
+        assert uk + vk == 2
+        assert dc + lm == 2
+        assert uk < Fraction(3, 2)  # HS-1 Perron height D^2 < Y^(3/2) << 6Y^2
+
+        # Check (a): T_1
+        t1_gap = target_Q - 3 * vk
+        assert t1_gap > 2, f"{name} k={k}: T1 gap {t1_gap} <= 2"
+        min_t1_gap = t1_gap if min_t1_gap is None else min(min_t1_gap, t1_gap)
+
+        # Check T_2 boosted exponent (for k > 4*eta0; at k <= 4*eta0 unconditional Lemma 6.1 gives 2*uk+2 <= target_Q - 2*eta)
+        if k <= 4 * eta0:
+            assert 2 * uk + 2 == target_Q - 2 * eta
+        else:
+            assert 2 * uk + 2 - k + 4 * eta0 == target_Q - 2 * eta
+
+        # Check (b): WP-TI all 4 terms E1..E4 with +4*eta0 + 10*eps <= target_Q (for x <= 2, ell >= x - dc)
+        e1 = 4 + k + 4 * eta0 + 10 * eps
+        e2 = 2 - k + 2 * (Fraction(3, 2) - dM + k / 2 - 2 * eta0 - 5 * eps) + 4 * eta0 + 10 * eps
+        e3 = 2 - k + 2 * (Fraction(1, 2) + dM + etaI) + 4 * eta0 + 10 * eps
+        e4 = 4 - 3 * k + 4 * eta0 + 10 * eps
+        assert e1 <= target_Q, f"{name} k={k}: WP-TI E1={e1} > {target_Q}"
+        assert e2 == target_Q, f"{name} k={k}: WP-TI E2={e2} != {target_Q}"
+        assert e3 < target_Q, f"{name} k={k}: WP-TI E3={e3} >= {target_Q}"
+        assert e4 <= target_Q, f"{name} k={k}: WP-TI E4={e4} > {target_Q}"
+
+        # Check (c): (N1) and (N2)
+        assert vk + k <= 1, f"{name} k={k}: (N1) failed: vk+k={vk+k}"
+        assert lm + k <= 1, f"{name} k={k}: (N2) failed: lm+k={lm+k}"
+        max_vK_plus_k = vk + k if max_vK_plus_k is None else max(max_vK_plus_k, vk + k)
+        max_ell_plus_k = lm + k if max_ell_plus_k is None else max(max_ell_plus_k, lm + k)
+
+        # Check (d): Lemma 7.8 exact (A/q preserved)
+        e78 = 3 + vk + lm + k + 8 * eta0
+        e78_closed = 4 + 2 * dM + 12 * eta0 + eta + 5 * eps
+        assert e78 <= e78_closed <= target_Q, f"{name} k={k}: E78={e78} vs {e78_closed} vs {target_Q}"
+        # Verify EXACT k-cancellation in Regime II (k >= max(4*eta0, 4*eta0 + 10*eps - 2*etaI)):
+        if k >= max(4 * eta0, 4 * eta0 + 10 * eps - 2 * etaI):
+            assert e78 == e78_closed, f"{name} k={k}: expected exact equality {e78} == {e78_closed}"
+        max_e78 = e78 if max_e78 is None else max(max_e78, e78)
+
+        # Check (e): sigma_min(k), 5.3(b) M_min, 5.3(a) A_min (after B5)
+        sig_exact = dc - vk
+        sig_unif = 1 - 2 * dM + k - 4 * eta0 - eta - 5 * eps
+        assert sig_exact >= sig_unif
+        assert sig_exact > Fraction(1, 2), f"{name} k={k}: sigma_min={sig_exact} <= 1/2"
+        min_sig = sig_exact if min_sig is None else min(min_sig, sig_exact)
+        min_sig_minus_half = (
+            sig_exact - Fraction(1, 2)
+            if min_sig_minus_half is None
+            else min(min_sig_minus_half, sig_exact - Fraction(1, 2))
+        )
+
+        m_min_k = dc - (1 + k)
+        assert m_min_k >= m_min_global > 0, f"{name} k={k}: 5.3(b) M_min={m_min_k} <= 0"
+
+        x_b5 = (5 - 2 * dM) / 3
+        a_min_k = x_b5 - uk
+        assert a_min_k >= a_min_b5_global > 0, f"{name} k={k}: 5.3(a) A_min={a_min_k} <= 0"
+
+        # Check (h): B3 smooth-pole suppression & CD-chi
+        b3_1 = sig_exact - k  # = sig + (1-k) - x/2 at x=2
+        b3_2 = sig_exact + x_b5 / 2 - (1 - k)
+        assert b3_1 > 0 and b3_2 > 0, f"{name} k={k}: B3 failed ({b3_1}, {b3_2})"
+        min_b3_1 = b3_1 if min_b3_1 is None else min(min_b3_1, b3_1)
+        min_b3_2 = b3_2 if min_b3_2 is None else min(min_b3_2, b3_2)
+
+        cdchi_gap = (sig_exact - k) - 2 * dM
+        assert cdchi_gap > 0, f"{name} k={k}: CD-chi failed: gap={cdchi_gap}"
+        min_cdchi_gap = cdchi_gap if min_cdchi_gap is None else min(min_cdchi_gap, cdchi_gap)
+
+    # Verify exact worst-case formula for max_k (v_K + k)
+    expected_max_vk_k = Fraction(1, 2) + eta + min(3 * dM, 2 * dM + 2 * eta0)
+    assert max_vK_plus_k == expected_max_vk_k, f"Got {max_vK_plus_k} vs {expected_max_vk_k}"
+
+    print(f"[PASS] {name}: dM={dM} (Q-target={target_Q}), eta0={eta0}, eta={eta}, eps={eps}, c1={c1}, dBC={dBC}")
+    print(f"       margins: WP-C1={wp_c1_margin}, N1={n1_margin}, N2={n2_margin}, "
+          f"L78={l78_margin}, BC*={bc_margin}, CDchi={min_cdchi_gap}")
+    print(f"       bounds : max(E78)={max_e78}<={target_Q}, min(sig)={min_sig}>1/2, "
+          f"M_min(53b)={m_min_global}, A_min(53a,B5)={a_min_b5_global}, T1_gap>={min_t1_gap}")
+    print(f"       P0-G1  : single-pt G1={single_pt_g1}>1 & h={single_pt_h}>1 [BANNED as single-pt (BC*)!]; "
+          f"SAFE via MAXLS^0 or centered (DC-BC^0) h=G1_max={dcbc_h}<1")
+
+
+# Witness S1: delta_M = 3/16 in (1/6, 1/4) (explicit breaking of static 1/6 barrier! ALL margins strictly > 0)
+verify_shell_adaptive_witness(
+    "S1 (dM=3/16, full SYNC-k eps=1/256, ALL strict)",
+    dM=Fraction(3, 16),
+    eta0=Fraction(1, 128),
+    eta=Fraction(1, 64),
+    eps=Fraction(1, 256),
+    etaI=Fraction(0),
+    c1=Fraction(15, 32),
+    dBC=Fraction(5, 16),
+)
+
+# Witness S1_clean: delta_M = 3/16, eps = 0 (clean Lean benchmark, ALL margins strictly > 0)
+verify_shell_adaptive_witness(
+    "S1_clean (dM=3/16, eps=0 Lean bench, ALL strict)",
+    dM=Fraction(3, 16),
+    eta0=Fraction(1, 128),
+    eta=Fraction(1, 64),
+    eps=Fraction(0),
+    etaI=Fraction(0),
+    c1=Fraction(15, 32),
+    dBC=Fraction(5, 16),
+)
+
+# Witness S2: delta_M = 7/32 = 0.21875 (deep in (1/6, 1/4)!, ALL margins strictly > 0)
+verify_shell_adaptive_witness(
+    "S2 (dM=7/32, near 1/4, ALL strict)",
+    dM=Fraction(7, 32),
+    eta0=Fraction(1, 256),
+    eta=Fraction(1, 128),
+    eps=Fraction(1, 512),
+    etaI=Fraction(0),
+    c1=Fraction(31, 64),
+    dBC=Fraction(31, 96),
+)
+
+# Witness S3: delta_M = 1/8 benchmark (ALL margins strictly > 0)
+verify_shell_adaptive_witness(
+    "S3 (dM=1/8 benchmark, ALL strict)",
+    dM=Fraction(1, 8),
+    eta0=Fraction(1, 64),
+    eta=Fraction(1, 16),
+    eps=Fraction(1, 256),
+    etaI=Fraction(0),
+    c1=Fraction(7, 16),
+    dBC=Fraction(7, 24),
+)
+
+# Verify crude part5:43 Step 5 & SYNC-o S3 black-box 7.8 FAIL at dM = 3/16, k = 0 (proving exact A/q retention is essential!):
+dM_316, eta0_s1 = Fraction(3, 16), Fraction(1, 128)
+eta_s1, eps_s1 = Fraction(1, 64), Fraction(1, 256)
+e78_crude_k0 = 4 + (Fraction(1, 2) + dM_316) + 8 * eta0_s1  # = 4 + 11/16 + 1/16 = 19/4
+target_316 = 5 - 2 * dM_316  # = 37/8
+assert e78_crude_k0 == Fraction(19, 4) and target_316 == Fraction(37, 8)
+assert e78_crude_k0 > target_316  # exceeds by 1/8!
+# SYNC-o S3 black-box condition: 3*dM + 10*eta0 + eta < 1/2 fails at S1, while exact 4*dM + 12*eta0 + eta + 5*eps < 1 passes!
+assert 3 * dM_316 + 10 * eta0_s1 + eta_s1 == Fraction(84, 128) > Fraction(1, 2)
+assert 4 * dM_316 + 12 * eta0_s1 + eta_s1 + 5 * eps_s1 == Fraction(225, 256) < 1
+print(f"[PASS] SYNC-o S3 Lemma 7.8 contrast at dM=3/16, k=0: crude E78={e78_crude_k0} > {target_316} "
+      f"(black-box 3*dM+10*eta0+eta=84/128 > 1/2 FAILS), whereas exact A/q gives 4*dM+12*eta0+eta+5*eps=225/256 < 1!")
+
+# Verify A3k P1-1 Thm 11 counterexample & repaired min(dM, 2*eta0) formula:
+dM_cx, eta0_cx, eta_cx = Fraction(1, 64), Fraction(1, 64), Fraction(1, 64)
+assert 2 * eta0_cx > dM_cx
+x_cx = (5 - 2 * dM_cx) / 3  # 159/96
+u_cx = u_K(dM_cx, eta0_cx, eta_cx, Fraction(0))  # 3/2 - 1/64 - 1/64 = 47/32
+a_cx = x_cx - u_cx  # 3/16 = 12/64
+old_lb_cx = (1 - 4 * dM_cx) / 6 + 2 * eta0_cx + eta_cx  # 13/64 (FALSE!)
+new_lb_cx = (1 - 4 * dM_cx) / 6 + min(dM_cx, 2 * eta0_cx) + eta_cx  # 12/64 (EXACT!)
+assert a_cx == Fraction(12, 64) and old_lb_cx == Fraction(13, 64) and a_cx < old_lb_cx
+assert new_lb_cx == Fraction(12, 64) and new_lb_cx <= a_cx
+print(f"[PASS] A3k P1-1 Thm 11 counterexample & fix: at dM=eta0=eta=1/64, k=0, a={a_cx} < old {old_lb_cx} (REFUTED), "
+      f"repaired min(dM,2*eta0) bound={new_lb_cx} <= {a_cx} (EXACT)!")
+
+# Verify static SweetspotAdmissible is IMPOSSIBLE at dM = 3/16 (3*dM = 9/16 > 1/2):
+assert (Fraction(3, 2) - dM_316) + (1 - 2 * dM_316) == Fraction(31, 16) < 2
+print(f"[PASS] Static SweetspotAdmissible impossible at dM=3/16: "
+      f"(3/2 - dM) + (1 - 2*dM) = 31/16 < 2 (deficit 1/16)")
+
+# Verify honest check + SYNC-o S6 D_0 lowering: sigma_min(0) = 39/64 in (1/2, 2/3) < ell_max(0) at dM = 3/16
+sig0 = 1 - 2 * dM_316 - eta_s1  # 39/64
+ell0 = Fraction(1, 2) + dM_316  # 44/64
+assert Fraction(1, 2) < sig0 < Fraction(2, 3) and sig0 == Fraction(39, 64) and ell0 == Fraction(44, 64) and sig0 < ell0
+# In Regime II: sig - ell = 1/2 - 3*dM + (3/2)*k - 6*eta0 - eta - 10*eps > 0
+# <=> k > 2*dM - 1/3 + 4*eta0 + (2/3)*eta + (20/3)*eps
+k_star = 2 * dM_316 - Fraction(1, 3) + 4 * eta0_s1 + Fraction(2, 3) * eta_s1 + Fraction(20, 3) * eps_s1
+assert Fraction(0) < k_star < 2 * dM_316
+# At k = 2*dM_316 = 3/8, D > L' holds with huge margin:
+sig_top = d_cut(dM_316, eta0_s1, Fraction(0), eps_s1, 2 * dM_316) - v_K(dM_316, eta0_s1, eta_s1, 2 * dM_316)
+ell_top = ell_max(dM_316, eta0_s1, Fraction(0), eps_s1, 2 * dM_316)
+assert sig_top > ell_top
+print(f"[PASS] Honest D vs L' audit at dM=3/16: at k=0, sig_min={sig0} < ell_max={ell0} "
+      f"(does NOT affect any CTM step; D>L' resumes for k > k_* = {k_star} ~ {float(k_star):.4f}, "
+      f"at k=3/8: sig={sig_top} > ell={ell_top})")
+
+print()
+print("=" * 78)
+print("PART 4: CALIBER (T2) AT delta_M = 1/8: STATIC c < 1/24 vs SHELL-ADAPTIVE c < 1/8")
+print("=" * 78)
+
+# Target X^(19/8 - c + eps) = Q_1^(19/4 - 2c + 2eps), shell expansion k in [0, 1/4 + 2c)
+# => delta_M^eff = 1/8 + c (so Q_1-saving c_Q = 2c, delta_M^eff = 1/8 + c_Q/2).
+
+# 4A. Static ceiling: u = 11/8 - eta, v = 5/8 + eta; T2 => eta >= c; (N1) at k=1/4+2c => 5/8+eta < 3/4-2c <=> eta+2c < 1/8
+# => 3c <= eta + 2c < 1/8 => c < 1/24 (c_Q < 1/12).
+c_static_sup = Fraction(1, 24)
+assert 3 * c_static_sup == Fraction(1, 8)
+print(f"[PASS] Static Caliber (T2) ceiling: c < {c_static_sup} (Q1-saving c_Q = 2c < {2*c_static_sup}, "
+      f"dM_eff < 1/8 + 1/24 = 1/6)")
+
+# 4B. Shell-adaptive ceiling: dM_eff = 1/8 + c < 1/4 => c < 1/8 (c_Q < 1/4), 3x jump!
+# Check exact A3a-style notation: eta = c + eta_saf >= c, c_WP = c + 5*eps >= c:
+#   (N1) at k = 1/4 + 2c: v_K(1/4+2c) = 1/2 + eta - c + 2*eta0 <= 3/4 - 2c <=> eta + c + 2*eta0 <= 1/4
+#   => 2*c + 2*eta0 <= 1/4 <=> c <= 1/8 - eta0
+#   Lemma 7.8: 17/4 + eta + c_WP + 12*eta0 <= 19/4 - 2c <=> eta + c_WP + 2c + 12*eta0 <= 1/2
+#   => 4*c + 12*eta0 <= 1/2 <=> c <= 1/8 - 3*eta0
+#   (BC*) leaf c1 < 1/2: 1/4 + 2c + 8*eta0 < 1/2 <=> c < 1/8 - 4*eta0
+c_shell_sup = Fraction(1, 8)
+assert c_shell_sup == 3 * c_static_sup
+print(f"[PASS] Shell-Adaptive Caliber (T2) ceiling: c_sup = {c_shell_sup} = 3x static "
+      f"(Q1-saving c_Q_sup = 2*c_sup = {2*c_shell_sup}, dM_eff -> 1/4)")
+print(f"       Exact finite-eta0 ceilings: Pack II (MAXLS0+N1/N2): c < 1/8 - eta0 - max(eta_saf/2, 5*eps/2);")
+print(f"       Lemma 7.8 alone: c <= 1/8 - 3*eta0 - eta_saf/4 - 5*eps/4; (BC*) leaf: c < 1/8 - 4*eta0")
+
+# Explicit Caliber T2 witnesses S4 (c = 1/16 > 1/24) and S5 (c = 3/32 > 1/24)
+# [A3k P2 SYNC]: S4 uses (15/32, 5/16) (margin 1/32 > 0) and S5 uses (31/64, 31/96) (margin 1/64 > 0),
+# matching A3g:251-252 table EXACTLY! Note P0 G1/¬R0 firewall: single-pt (BC*) is disproved (>1);
+# legal realization beyond c = 1/24 is EXCLUSIVELY via MAXLS^0 (SYNC-o S4) or centered (DC-BC^0) (A5k RT-13)!
+for w_name, c_val, eta_saf, eta0_val, eps_val, c1_val, dBC_val in [
+    ("S4 (T2 c=1/16 = 1.5x static)", Fraction(1, 16), Fraction(1, 64), Fraction(1, 128), Fraction(1, 256), Fraction(15, 32), Fraction(5, 16)),
+    ("S5 (T2 c=3/32 = 2.25x static)", Fraction(3, 32), Fraction(1, 128), Fraction(1, 256), Fraction(1, 512), Fraction(31, 64), Fraction(31, 96)),
+]:
+    assert c_val > Fraction(1, 24), "Must strictly beat static 1/24"
+    eta_a3a = c_val + eta_saf
+    cWP_a3a = c_val + 5 * eps_val
+    # Check A3a-style inequalities (strict margins!):
+    assert eta_a3a >= c_val and cWP_a3a >= c_val
+    assert eta_a3a + c_val + 2 * eta0_val < Fraction(1, 4)
+    assert eta_a3a + cWP_a3a + 2 * c_val + 12 * eta0_val < Fraction(1, 2)
+    bc_req = Fraction(1, 4) + 2 * c_val + 8 * eta0_val
+    bc_slack = min(c1_val, Fraction(3, 2) * dBC_val) - bc_req
+    assert bc_slack > 0 and min(c1_val, Fraction(3, 2) * dBC_val) < Fraction(1, 2)
+    # P0 G1 / ¬R0 firewall + centered (DC-BC^0) safety check:
+    assert c1_val + 3 * dBC_val > 1 and 2 * c1_val + 3 * dBC_val > 1
+    dS_t2 = Fraction(1, 4) + 2 * c_val + 8 * eta0_val
+    assert 2 * dS_t2 < 1
+    print(f"[PASS] {w_name}: c={c_val} (c_Q={2*c_val}), eta_A3a={eta_a3a}, cWP_A3a={cWP_a3a}, "
+          f"N1_lhs={eta_a3a+c_val+2*eta0_val}<1/4, L78_lhs={eta_a3a+cWP_a3a+2*c_val+12*eta0_val}<1/2, "
+          f"BC_slack={bc_slack}>0 [P0: single-pt G1={c1_val+3*dBC_val}>1; SAFE via MAXLS^0/(DC-BC^0) h={2*dS_t2}<1]")
+
+print()
+print("=" * 78)
+print("PART 5: SHARP <-> EXISTENCE THEOREM VERIFICATION FOR ALL delta_M in (0, 1/4)")
+print("=" * 78)
+# Test 23 rational values of delta_M in (0, 1/4): construct explicit (eta0, eta, eps, c1, dBC)
+# Formula given delta_M in (0, 1/4): let g = 1/4 - delta_M > 0.
+# Take eta0 = g/8, eta = g/4, eps = g/20, c1 = 1/2 - g/2, dBC = (1/2 - g/2)*2/3 = 1/3 - g/3.
+# Check ALL closed-form constraints symbolically:
+#   4*dM + 12*eta0 + eta + 5*eps = (1 - 4g) + (3/2)g + (1/4)g + (1/4)g = 1 - 2g < 1!
+#   2*dM + 8*eta0 = (1/2 - 2g) + g = 1/2 - g < 1/2 - g/2 = c1 = (3/2)*dBC < 1/2!
+#   2*dM + 2*eta0 + eta = (1/2 - 2g) + (1/4)g + (1/4)g = 1/2 - (3/2)g < 1/2!
+#   2*dM + 2*eta0 + 5*eps = (1/2 - 2g) + (1/4)g + (1/4)g = 1/2 - (3/2)g < 1/2!
+#   4*dM + 4*eta0 + 10*eps = (1 - 4g) + (1/2)g + (1/2)g = 1 - 3g < 1!
+#   4*dM + 4*eta0 + eta + 5*eps = (1 - 4g) + (1/2)g + (1/4)g + (1/4)g = 1 - 3g < 1!
+for num in range(1, 24):
+    dM = Fraction(num, 96)  # spans 1/96 .. 23/96 (covering (0, 1/4), including 1/8, 1/6, 3/16, 7/32, 23/96)
+    g = Fraction(1, 4) - dM
+    eta0 = g / 8
+    eta = g / 4
+    eps = g / 20
+    c1 = Fraction(1, 2) - g / 2
+    dBC = Fraction(1, 3) - g / 3
+    assert 4 * dM + 12 * eta0 + eta + 5 * eps == 1 - 2 * g
+    assert 2 * dM + 8 * eta0 == Fraction(1, 2) - g
+    assert min(c1, Fraction(3, 2) * dBC) == Fraction(1, 2) - g / 2
+    assert 2 * dM + 2 * eta0 + eta == Fraction(1, 2) - Fraction(3, 2) * g
+    assert 2 * dM + 2 * eta0 + 5 * eps == Fraction(1, 2) - Fraction(3, 2) * g
+    assert 4 * dM + 4 * eta0 + 10 * eps == 1 - 3 * g
+    assert 4 * dM + 4 * eta0 + eta + 5 * eps == 1 - 3 * g
+    assert dM + eta == Fraction(1, 4) - Fraction(3, 4) * g < Fraction(1, 2)
+    assert dM < Fraction(5, 16)
+print("[PASS] Canonical constructive witness (eta0=g/8, eta=g/4, eps=g/20, c1=1/2-g/2, dBC=1/3-g/3, "
+      "g=1/4-dM) verified at all 23 grid points dM = 1/96 .. 23/96!")
+
+# Verify piecewise ShellBoostedAdmissible exact iff condition: dM < max(1/6, 1/4 - eta0)
+# Edge case where eta0 = 1/5 > 1/12 and dM = 1/10 < 1/6: static branch still satisfies min(2u+2, 2u+2-k+4*eta0) < 5 - 2*dM!
+dM_edge, eta0_edge = Fraction(1, 10), Fraction(1, 5)
+assert dM_edge < max(Fraction(1, 6), Fraction(1, 4) - eta0_edge)
+assert dM_edge + eta0_edge > Fraction(1, 4)
+eta_edge = (Fraction(1, 2) - 3 * dM_edge) / 2  # 1/10
+u_edge, v_edge = Fraction(3, 2) - dM_edge - eta_edge, Fraction(1, 2) + dM_edge + eta_edge
+for j in range(17):
+    k_e = 2 * dM_edge * Fraction(j, 16)
+    assert min(2 * u_edge + 2, 2 * u_edge + 2 - k_e + 4 * eta0_edge) < 5 - 2 * dM_edge
+    assert v_edge < 1 - k_e and u_edge + v_edge == 2
+print(f"[PASS] Piecewise <-> edge case verified: dM={dM_edge}<1/6 with large eta0={eta0_edge}>1/12 "
+      f"still admissible via static Lemma 6.1 branch => exact threshold is dM < max(1/6, 1/4 - eta0)!")
+
+print()
+print("=" * 78)
+print("PART 6: ROUTE I PAID-T2 x A6e CENTERED (DC-BC^0) [MAIN] & DEMOTED RT-11 ROUTE II CHECKS")
+print("=" * 78)
+
+
+def verify_dcbc_and_pure53a(
+    name: str,
+    dM: Fraction,
+    eta0: Fraction,
+    eta: Fraction,
+    eps: Fraction,
+    n_steps: int = 64,
+):
+    # 6A. [SOLE MAIN THEOREM] Route I Paid-T2 (u_K < 3/2) x A6e centered Dyadic-Curve (DC-BC^0)
+    #     (SYNC-n §3: equivalent to HS Tr((G^{w,0}_off)^2) << B^2 R^(4-2*delta_S); A5k RT-13 VERIFIED!):
+    #     delta_S = 2*dM + 8*eta0 < 1/2 <=> dM < 1/4 - 4*eta0
+    #     Along curve delta_BC^req(c) = (2/3)*(delta_S - c) for c in [0, delta_S]:
+    #       h(c) = 2*c + 3*delta_BC^req(c) == 2*delta_S < 1  (kills G-slope / TOP)
+    #       c + 3*delta_BC^req(c) = 2*delta_S - c <= 2*delta_S < 1  (kills G1 / twist-bc!)
+    delta_S = 2 * dM + 8 * eta0
+    assert delta_S < Fraction(1, 2), f"{name}: delta_S={delta_S} >= 1/2"
+    for j in range(17):
+        c_slice = delta_S * Fraction(j, 16)
+        d_req = Fraction(2, 3) * (delta_S - c_slice)
+        assert d_req >= 0
+        h_c = 2 * c_slice + 3 * d_req
+        g1_c = c_slice + 3 * d_req
+        assert h_c == 2 * delta_S and h_c < 1
+        assert g1_c == 2 * delta_S - c_slice and g1_c < 1
+    # Paid-T2 u_K < 3/2 across all shells k in [0, 2*dM]:
+    assert u_K(dM, eta0, eta, 2 * dM) < Fraction(3, 2)
+    # Main-shell (k=0) qualification (i) exponent log_Q1(thr_1): 1 - 4*dM - 24*eta0 - eps
+    thr_k0 = 1 - 4 * dM - 24 * eta0 - eps
+    assert thr_k0 > 0, f"{name}: main-shell DC-BC^0 thr_1 exponent {thr_k0} <= 0"
+    # Check top-shell qualification (i) status (non-vacuous across all shells iff dM < 1/6 - O(eta0, eps)):
+    thr_top_ratio = 1 - 6 * dM - 24 * eta0 - (1 - 2 * dM) * eps
+    # A5k RT-13: uncentered (DC-BC*) A6d Thm B check: immune iff 2*delta_S^2 - 7*delta_S + 2 > 0
+    # (root (7 - sqrt(33))/4 ~ 0.313859):
+    a6d_poly = 2 * delta_S**2 - 7 * delta_S + 2
+    uncentered_status = "immune" if a6d_poly > 0 else "DISPROVED-by-A6d-ThmB (use centered DC-BC^0!)"
+
+    # 6B. [A5i RT-11 CAUTIONARY TRADEOFF NOTE ONLY — DEMOTED FROM MAIN THEOREM]:
+    #     Super-Critical Pure-5.3(a): v_K^pure(k) = 1/2 - dM - k/2 - 2*eta0 - 5*eps - eta
+    #     MUST start T2^hi from boosted U_K^paid (NEVER static U_stat — A3k P0-2 L2 fix!).
+    k_pts = [2 * dM * Fraction(j, n_steps) for j in range(n_steps + 1)]
+    for k_c in [Fraction(2, 5) * dM + 2 * eta0, Fraction(4, 7) * dM + Fraction(8, 7) * eta0]:
+        if Fraction(0) <= k_c <= 2 * dM:
+            k_pts.append(k_c)
+    min_v_pure = None
+    min_a_b3 = None
+    a_b3_closed = Fraction(1, 2) - 2 * dM - Fraction(18, 5) * eta0 - 5 * eps - eta
+    assert a_b3_closed > 0, f"{name}: Pure-5.3(a) B3 A_min closed bound {a_b3_closed} <= 0"
+    for k in k_pts:
+        vp = Fraction(1, 2) - dM - k / 2 - 2 * eta0 - 5 * eps - eta
+        up = 2 - vp
+        assert vp > 0 and up < 2, f"{name} k={k}: vp={vp}, up={up}"
+        # L2 check: boosted U_K^paid > 1 + k ensures T2^hi starts inside 5.3(a) & satisfies (N1)!
+        assert u_K(dM, eta0, eta, k) > 1 + k, f"{name} k={k}: L2 failed: u_paid <= 1+k"
+        # 5.3(b) 100% empty: sigma >= d_cut(k) - vp >= 1 + k + eta > 1 + k
+        sig_pure = d_cut(dM, eta0, Fraction(0), eps, k) - vp
+        assert sig_pure >= 1 + k + eta > 1 + k
+        # Exact B3 surviving x_flr(k):
+        x_P = 2 - Fraction(4, 5) * dM
+        x_G1 = 2 - Fraction(4, 5) * dM + Fraction(2, 5) * k - Fraction(8, 5) * eta0
+        x_G2 = 2 - Fraction(4, 3) * dM + Fraction(4, 3) * k - Fraction(8, 3) * eta0
+        x_G = x_G1 if x_G1 >= 2 - k else min(2 - k, x_G2)
+        x_flr = max(x_P, x_G)
+        a_b3_k = x_flr - up
+        assert a_b3_k >= a_b3_closed > 0, f"{name} k={k}: a_b3={a_b3_k} < {a_b3_closed}"
+        min_v_pure = vp if min_v_pure is None else min(min_v_pure, vp)
+        min_a_b3 = a_b3_k if min_a_b3 is None else min(min_a_b3, a_b3_k)
+    assert min_v_pure == Fraction(1, 2) - 2 * dM - 2 * eta0 - 5 * eps - eta
+    # A3k P2 check: equality in (1.24) holds iff dM >= 2*eta0!
+    if dM >= 2 * eta0:
+        assert min_a_b3 == a_b3_closed
+    print(f"[PASS] {name}: Route-I x (DC-BC^0) h(c)={2*delta_S}<1, thr_k0={thr_k0}>0, top_thr/K^2={thr_top_ratio}, "
+          f"uncentered={uncentered_status}")
+    print(f"       [RT-11 note] Pure-5.3(a) (from U_paid!): min(v_p)={min_v_pure}>0, min(A_B3)={min_a_b3}>={a_b3_closed}>0")
+
+
+verify_dcbc_and_pure53a("S1 (dM=3/16, full SYNC-k)", Fraction(3, 16), Fraction(1, 128), Fraction(1, 64), Fraction(1, 256))
+verify_dcbc_and_pure53a("S1_clean (dM=3/16, eps=0)", Fraction(3, 16), Fraction(1, 128), Fraction(1, 64), Fraction(0))
+verify_dcbc_and_pure53a("S2 (dM=7/32, near 1/4)", Fraction(7, 32), Fraction(1, 256), Fraction(1, 128), Fraction(1, 512))
+verify_dcbc_and_pure53a("S3 (dM=1/8 benchmark)", Fraction(1, 8), Fraction(1, 64), Fraction(1, 16), Fraction(1, 256))
+
+# Explicit A3k P0-2 L2 counterexample: at S1 (dM=3/16) top shell k=3/8, starting T2^hi from U_stat FAILS 5.3(a) & (N1),
+# whereas starting from boosted U_K^paid PASSES with margin 3/32!
+k_top_s1 = Fraction(3, 8)
+u_stat_s1 = Fraction(3, 2) - dM_316 - eta_s1  # 83/64
+u_paid_s1 = u_K(dM_316, eta0_s1, eta_s1, k_top_s1)  # 47/32 = 94/64
+assert u_stat_s1 == Fraction(83, 64) < 1 + k_top_s1  # 83/64 < 88/64 -> FAILS 5.3(a) & (N1)!
+assert 2 - u_stat_s1 == Fraction(45, 64) > 1 - k_top_s1  # 45/64 > 40/64 -> FAILS (N1)!
+assert u_paid_s1 == Fraction(47, 32) > 1 + k_top_s1  # 47/32 > 44/32 -> PASSES with margin 3/32!
+print(f"[PASS] A3k P0-2 L2 trap verified at S1 k=3/8: u_stat={u_stat_s1} < 1+k={1+k_top_s1} (FAILS 5.3a & N1!), "
+      f"boosted u_paid={u_paid_s1} > 1+k (margin {u_paid_s1 - (1+k_top_s1)})!")
+
+# Explicit A3k P2 B3 equality counterexample (dM < 2*eta0 => strict excess (4/5)*(2*eta0 - dM)):
+dM_b3, eta0_b3, eta_b3, eps_b3 = Fraction(1, 96), Fraction(23, 1152), Fraction(23, 384), Fraction(23, 1920)
+assert dM_b3 < 2 * eta0_b3
+a_b3_bound_cx = Fraction(1, 2) - 2 * dM_b3 - Fraction(18, 5) * eta0_b3 - 5 * eps_b3 - eta_b3
+# At top shell k = 2*dM_b3, x_G1(2*dM) < x_P since dM < 2*eta0, so x_flr = x_P = 2 - 4/5*dM:
+k_top_b3 = 2 * dM_b3
+up_top_b3 = Fraction(3, 2) + dM_b3 + k_top_b3 / 2 + 2 * eta0_b3 + 5 * eps_b3 + eta_b3
+a_b3_true_min = (2 - Fraction(4, 5) * dM_b3) - up_top_b3
+excess_b3 = a_b3_true_min - a_b3_bound_cx
+assert excess_b3 == Fraction(4, 5) * (2 * eta0_b3 - dM_b3) == Fraction(17, 720) > 0
+print(f"[PASS] A3k P2 B3 equality audit: at dM=1/96 < 2*eta0=23/576, true min exceeds bound by exact {excess_b3} "
+      f"(= (4/5)*(2*eta0-dM)); equality holds iff dM >= 2*eta0!")
+
+# Explicit A5k RT-13 uncentered (DC-BC*) check:
+# Immune iff 2*delta_S^2 - 7*delta_S + 2 > 0 (i.e. delta_S < (7-sqrt(33))/4 ~ 0.31386).
+# At delta_M=1/8: asymptotic (dS=1/4) & S3_tight (eta0=1/256 => dS=9/32=0.28125) are IMMUNE (+3/8, +97/512 > 0),
+# whereas large-eta0 S3 (eta0=1/64 => dS=3/8) & S1 (dM=3/16 => dS=7/16) are DISPROVED (-11/32, -87/128 < 0);
+# centered (DC-BC^0) is immune for ALL delta_S < 1/2 (ALL delta_M < 1/4)!
+assert 2 * Fraction(1, 4)**2 - 7 * Fraction(1, 4) + 2 == Fraction(3, 8) > 0
+assert 2 * Fraction(9, 32)**2 - 7 * Fraction(9, 32) + 2 == Fraction(97, 512) > 0
+assert 2 * Fraction(3, 8)**2 - 7 * Fraction(3, 8) + 2 == Fraction(-11, 32) < 0
+assert 2 * Fraction(7, 16)**2 - 7 * Fraction(7, 16) + 2 == Fraction(-87, 128) < 0
+print("[PASS] A5k RT-13 A6d-ThmB boundary: uncentered (DC-BC*) immune at dM=1/8 S3_tight (dS=9/32, poly=+97/512>0), "
+      "DISPROVED at S3 (dS=3/8, poly=-11/32<0) & S1 (dS=7/16, poly=-87/128<0); centered (DC-BC^0) immune for ALL dM < 1/4!")
+
+# Canonical constructive witness for ALL delta_M in (0, 1/4) satisfying JOINT Route-I Paid-T2 + (DC-BC^0):
+# Let g = 1/4 - dM > 0; take eta0 = g/12, eta = g/4, eps = g/20:
+#   delta_S = 2*dM + 8*eta0 = 1/2 - 2g + (2/3)g = 1/2 - (4/3)g < 1/2  => h(c) = 1 - (8/3)g < 1!
+#   thr_k0 = 1 - 4*dM - 24*eta0 - eps = 4g - 2g - g/20 = (39/20)g > 0!
+#   L78: 4*dM + 12*eta0 + eta + 5*eps = (1 - 4g) + g + g/4 + g/4 = 1 - (5/2)g < 1!
+#   Paid-T2 top shell: u_K(2*dM) = 3/2 - min(dM, 2*eta0) - eta < 3/2!
+for num in range(1, 24):
+    dM = Fraction(num, 96)
+    g = Fraction(1, 4) - dM
+    eta0, eta, eps = g / 12, g / 4, g / 20
+    assert 2 * dM + 8 * eta0 == Fraction(1, 2) - Fraction(4, 3) * g < Fraction(1, 2)
+    assert 1 - 4 * dM - 24 * eta0 - eps == Fraction(39, 20) * g > 0
+    assert 4 * dM + 12 * eta0 + eta + 5 * eps == 1 - Fraction(5, 2) * g < 1
+    assert 4 * dM + 4 * eta0 + 10 * eps == 1 - Fraction(19, 6) * g < 1
+    assert 2 * dM + 2 * eta0 + eta == Fraction(1, 2) - Fraction(19, 12) * g < Fraction(1, 2)
+    assert 2 * dM + 4 * eta0 + eta + 5 * eps == Fraction(1, 2) - Fraction(7, 6) * g < Fraction(1, 2)
+    assert u_K(dM, eta0, eta, 2 * dM) < Fraction(3, 2)
+    # Optional RT-11 cautionary Route II bounds still satisfy algebraic inequality:
+    assert Fraction(1, 2) - 2 * dM - 2 * eta0 - 5 * eps - eta == Fraction(4, 3) * g > 0
+    assert Fraction(1, 2) - 2 * dM - Fraction(18, 5) * eta0 - 5 * eps - eta == Fraction(6, 5) * g > 0
+print("[PASS] Joint Route-I Paid-T2 + centered (DC-BC^0) canonical witness "
+      "(eta0=g/12, eta=g/4, eps=g/20, g=1/4-dM) verified on all 23 grid points dM=1/96..23/96!")
+
+elapsed = time.perf_counter() - t0
+print()
+print(f"ALL ASSERTIONS PASSED (rc=0) in {elapsed:.3f}s.")

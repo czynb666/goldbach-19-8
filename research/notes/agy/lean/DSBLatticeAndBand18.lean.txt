@@ -1,0 +1,1322 @@
+import Mathlib
+
+/-!
+# DSB Lattice, Band-Range Necessity (`SYNC-n X1–X4`) & Deterministic Rank-1 Character Model `L_γ^χ` (`AgyDSBLatticeBand18`)
+
+Pure-Mathlib formalization of the doubly verified (`VRDSB` + `A5o`) `sync-An §1` results
+and `A5o`'s deterministic rank-1 character barrier `L_γ^χ`:
+
+- **Part 1 (`X1` Theorem A★)**: Finite-set Cauchy–Schwarz pigeonhole collision lower bound,
+  Certificate A cell count (`K ≤ D Q^e / H^2`), prime-modulus line-partner uniqueness (`≤ 2` partners
+  in `[Q, 2Q)`), line-partner optimization (`η ≥ (1 - 2e)/4`), plane-partner optimization
+  (`min(Aλ², B/λ) ≤ A^{1/3} B^{2/3}`) with exact `P`-cancellation into `(P H)^7` (`η ≥ (4t - 3e)/7`),
+  exact benchmarks (`v = 3/40, e = 0 ⇒ 1/5 > 7/36`, `4t/7 ≥ 1/4 ↔ v ≤ 1/32`, open-box `156/875 < 0.238`
+  and `303/1750 < 0.247`, optimal band modulus `Q^{21/20} < Q^{6/5}`), and `4n` non-binding dominance.
+- **Part 2 (`X2` Theorem B & `X3` Realization Lemma R)**: Mass-only (`K ≤ D/H`) plane/line lower
+  bounds (`η ≥ min((t - 3θ)/4, 2v - θ)`), full-orbit `θ = 0` (`7/80` at `v = 3/40`), fractional-orbit
+  obstruction threshold `θ ≥ min(t/3, 2v)`, and `X3` realization energy/band-sparsity bridge.
+- **Part 3 (`X4` Lattice Model `L_γ` & `A5o` Deterministic Rank-1 Character Model `L_γ^χ`)**:
+  Constructive quantifier necessity theorem (`e > t - η ⇒ R_exp ≥ 1 + η`), falsity of the
+  unquantified claim at Theorem A★ (`e = 0`), quantitative ceilings on `A7b` Cor 2.2a (`R = 4Q`),
+  `A7b` Thm 2.5 (`γ* = (1 - 4v)/12`), and `A2d` `(DELOC-q)` (`r ≤ Q^{5/4 - 20η₀ - 2η}`); prime
+  coprimality & Bézout-Farey phase drift `≤ 2 Q^{-γ} / D`; and genuine finite-dimensional complex
+  matrix formalization of `rankOneGram` proving exact `‖opCLM G‖ = Re(Tr G) = √(Re(Tr G²)) = c ‖u‖₂²`,
+  exact off-diagonal HS retention `≥ (1/2) Re(Tr G²)`, and rank-1 collapse at `B R^{2-γ}` / `B² R^{4-2γ}`.
+- **Part 4 (`SYNC-m:8` Scope Boundary & Non-Vacuity Witnesses)**: Explicit separation between
+  machine-checked algebraic/combinatorial/spectral/number-theoretic theorems and paper-side analytic
+  inputs (GRH band lemma, Farey cell counts, `VRDSB` smoothed Fourier decay `|ŵ_D(x)| ≪ D(1+D|x|)^{-4}`),
+  concrete non-vacuity witnesses (`Fin 4` complex rank-1 Gram, `N₀ = 1009` prime, `Q = 100`), and
+  master summary theorem.
+-/
+
+open Complex Finset
+open scoped Matrix
+
+namespace AgyDSBLatticeBand18
+
+noncomputable section
+
+/-! ## Part 1. `X1` Theorem A★ — Pigeonhole Collisions, Line/Plane Optimization & Benchmarks -/
+
+section TheoremAStarEngine
+
+/-- Finite-set Cauchy–Schwarz for nonnegative weights: `(∑_{c ∈ C} n_c)^2 ≤ |C| · ∑_{c ∈ C} n_c^2`. -/
+theorem sq_sum_le_card_mul_sum_sq {ι : Type*} (C : Finset ι) (f : ι → ℝ) :
+    (∑ c ∈ C, f c) ^ 2 ≤ (C.card : ℝ) * ∑ c ∈ C, f c ^ 2 := by
+  have h1 : ∑ c ∈ C, f c = ∑ c ∈ C, (1 : ℝ) * f c :=
+    Finset.sum_congr rfl fun _ _ => (one_mul _).symm
+  have hcs := Finset.sum_mul_sq_le_sq_mul_sq C (fun _ => (1 : ℝ)) f
+  have hones : ∑ _c ∈ C, (1 : ℝ) ^ 2 = (C.card : ℝ) := by
+    rw [Finset.sum_const, nsmul_eq_mul, one_pow, mul_one]
+  rw [← h1, hones] at hcs
+  exact hcs
+
+/-- **Pigeonhole Collision Lower Bound (`X1` Theorem A★ / `A5o:35`)**:
+    for any nonempty finite cell set `C` (`K = |C|`) and counts `n_c` with total `N_S = ∑_{c ∈ C} n_c`,
+    whenever `2 K ≤ N_S` we have `T' = ∑_{c ∈ C} n_c^2 - N_S ≥ N_S^2 / (2 K)`. -/
+theorem pigeonhole_collision_lower_bound {ι : Type*} (C : Finset ι) (nc : ι → ℝ)
+    (hC : 0 < C.card) (hN : 2 * (C.card : ℝ) ≤ ∑ c ∈ C, nc c) :
+    (∑ c ∈ C, nc c) ^ 2 / (2 * (C.card : ℝ)) ≤ (∑ c ∈ C, nc c ^ 2) - ∑ c ∈ C, nc c := by
+  set K : ℝ := (C.card : ℝ)
+  set N : ℝ := ∑ c ∈ C, nc c
+  have hK : 0 < K := Nat.cast_pos.mpr hC
+  have hcs : N ^ 2 ≤ K * ∑ c ∈ C, nc c ^ 2 := sq_sum_le_card_mul_sum_sq C nc
+  have hdiv : N ^ 2 / K ≤ ∑ c ∈ C, nc c ^ 2 := (div_le_iff₀ hK).mpr (by linarith)
+  have hstep : N ^ 2 / (2 * K) ≤ N ^ 2 / K - N := by
+    rw [le_sub_iff_add_le]
+    have hEq : N ^ 2 / (2 * K) + N = N * (N + 2 * K) / (2 * K) := by
+      field_simp [hK.ne']
+    have hEq2 : N ^ 2 / K = N * (2 * N) / (2 * K) := by
+      field_simp [hK.ne']
+    rw [hEq, hEq2]
+    refine div_le_div_of_nonneg_right ?_ (by positivity)
+    have hN0 : 0 ≤ N := by linarith
+    nlinarith
+  exact hstep.trans (sub_le_sub_right hdiv N)
+
+/-- Discrete fiber-count collision lower bound for any map `f : S → C`:
+    off-diagonal collision pairs `∑_{c ∈ C} n_c (n_c - 1)` satisfy `≥ |S|^2 / (2 |C|)`
+    whenever `2 |C| ≤ |S|`. -/
+theorem finset_fiber_collision_lower_bound {α ι : Type*} [DecidableEq ι]
+    (S : Finset α) (C : Finset ι) (f : α → ι)
+    (hf : ∀ s ∈ S, f s ∈ C) (hC : 0 < C.card) (hcard : 2 * C.card ≤ S.card) :
+    ((S.card : ℝ) ^ 2) / (2 * (C.card : ℝ)) ≤
+      ∑ c ∈ C, (((S.filter fun s => f s = c).card : ℝ) *
+        (((S.filter fun s => f s = c).card : ℝ) - 1)) := by
+  let nc : ι → ℝ := fun c => ((S.filter fun s => f s = c).card : ℝ)
+  have hsum_nat : ∑ c ∈ C, (S.filter fun s => f s = c).card = S.card := by
+    rw [← Finset.card_eq_sum_card_fiberwise hf]
+  have hsum : ∑ c ∈ C, nc c = (S.card : ℝ) := by
+    dsimp only [nc]; rw [← Nat.cast_sum, hsum_nat]
+  have hN : 2 * (C.card : ℝ) ≤ ∑ c ∈ C, nc c := by
+    rw [hsum]; exact_mod_cast hcard
+  have hcol := pigeonhole_collision_lower_bound C nc hC hN
+  rw [hsum] at hcol
+  have hrew : (∑ c ∈ C, nc c ^ 2) - (S.card : ℝ) = ∑ c ∈ C, nc c * (nc c - 1) := by
+    rw [← hsum, ← Finset.sum_sub_distrib]
+    exact Finset.sum_congr rfl fun _ _ => by ring
+  rwa [hrew] at hcol
+
+/-- **Certificate A Cell Count Bound (`X1` / `A5o:35`)**:
+    mass `H K ≤ D` and fourth-moment energy `D H^2 K ≤ E ≤ D^2 Q_e` give `K ≤ D/H` and `K ≤ D Q_e / H^2`. -/
+theorem certificate_A_cell_bound {D H K E Qe : ℝ}
+    (hD : 0 < D) (hH : 0 < H) (hmass : H * K ≤ D)
+    (hE_lo : D * H ^ 2 * K ≤ E) (hE_hi : E ≤ D ^ 2 * Qe) :
+    K ≤ D / H ∧ K ≤ D * Qe / H ^ 2 := by
+  constructor
+  · exact (le_div_iff₀ hH).mpr (by linarith)
+  · rw [le_div_iff₀ (sq_pos_of_pos hH)]
+    have h1 : D * (K * H ^ 2) ≤ D * (D * Qe) := by linarith
+    exact le_of_mul_le_mul_left h1 hD
+
+/-- **Prime-Modulus Line-Partner Uniqueness (`X1` Lemma L / `A5o:36`)**:
+    for a prime `q`, integers `m₀, a_q, r₀` with `q ∤ m₀`, `q ∤ a_q`, any two solutions
+    `q₁', q₂'` to `m₀ * a_q * q' ≡ r₀ [ZMOD q]` satisfy `q ∣ (q₂' - q₁')`.
+    In particular:
+    (i) if `|r₀| < q` and `q' ≠ q` is prime, then `r₀ ≠ 0`;
+    (ii) inside `[Q, 2Q)` with `Q / 2 < q`, any two solutions differ by either `0` or `q`,
+    so at most 2 distinct primes `q' ∈ [Q, 2Q)` match `(m₀, r₀)`. -/
+theorem line_partner_prime_uniqueness {q : ℕ} (hq : q.Prime)
+    {m₀ a_q r₀ : ℤ} (hm : ¬ ((q : ℤ) ∣ m₀)) (ha : ¬ ((q : ℤ) ∣ a_q)) :
+    (∀ q' : ℕ, q'.Prime → q' ≠ q → m₀ * a_q * (q' : ℤ) ≡ r₀ [ZMOD (q : ℤ)] →
+      ¬ (r₀ ≡ 0 [ZMOD (q : ℤ)]) ∧ r₀ ≠ 0) ∧
+    (∀ q₁' q₂' : ℕ, m₀ * a_q * (q₁' : ℤ) ≡ r₀ [ZMOD (q : ℤ)] →
+      m₀ * a_q * (q₂' : ℤ) ≡ r₀ [ZMOD (q : ℤ)] →
+      (q : ℤ) ∣ ((q₂' : ℤ) - (q₁' : ℤ))) ∧
+    (∀ Q q₁' q₂' : ℕ, Q < 2 * q → Q ≤ q₁' → q₁' < 2 * Q → Q ≤ q₂' → q₂' < 2 * Q →
+      q₁' ≤ q₂' →
+      m₀ * a_q * (q₁' : ℤ) ≡ r₀ [ZMOD (q : ℤ)] →
+      m₀ * a_q * (q₂' : ℤ) ≡ r₀ [ZMOD (q : ℤ)] →
+      q₂' = q₁' ∨ q₂' = q₁' + q) := by
+  have hqp : Prime (q : ℤ) := Nat.prime_iff_prime_int.mp hq
+  have hdvd_diff : ∀ q₁' q₂' : ℕ,
+      m₀ * a_q * (q₁' : ℤ) ≡ r₀ [ZMOD (q : ℤ)] →
+      m₀ * a_q * (q₂' : ℤ) ≡ r₀ [ZMOD (q : ℤ)] →
+      (q : ℤ) ∣ ((q₂' : ℤ) - (q₁' : ℤ)) := by
+    intro q₁' q₂' h1 h2
+    have h12 : m₀ * a_q * (q₁' : ℤ) ≡ m₀ * a_q * (q₂' : ℤ) [ZMOD (q : ℤ)] := h1.trans h2.symm
+    have hd : (q : ℤ) ∣ (m₀ * a_q) * ((q₂' : ℤ) - (q₁' : ℤ)) := by
+      have h0 := Int.modEq_iff_dvd.mp h12
+      have hrew : m₀ * a_q * (q₂' : ℤ) - m₀ * a_q * (q₁' : ℤ) =
+          (m₀ * a_q) * ((q₂' : ℤ) - (q₁' : ℤ)) := by ring
+      rwa [hrew] at h0
+    rcases hqp.dvd_or_dvd hd with hma | hsub
+    · rcases hqp.dvd_or_dvd hma with hm' | ha'
+      · exact False.elim (hm hm')
+      · exact False.elim (ha ha')
+    · exact hsub
+  refine ⟨?_, hdvd_diff, ?_⟩
+  · intro q' hq' hne hmod
+    have hnotmod : ¬ (r₀ ≡ 0 [ZMOD (q : ℤ)]) := by
+      intro h0mod
+      have h0 : m₀ * a_q * (q' : ℤ) ≡ 0 [ZMOD (q : ℤ)] := hmod.trans h0mod
+      have hd : (q : ℤ) ∣ m₀ * a_q * (q' : ℤ) := by
+        have h1 := Int.modEq_iff_dvd.mp h0
+        rw [zero_sub, dvd_neg] at h1; exact h1
+      rcases hqp.dvd_or_dvd hd with hma | hqq'
+      · rcases hqp.dvd_or_dvd hma with hm' | ha'
+        · exact hm hm'
+        · exact ha ha'
+      · have hd_nat : q ∣ q' := Int.ofNat_dvd.mp hqq'
+        rcases hq'.eq_one_or_self_of_dvd q hd_nat with h1 | heq
+        · exact hq.ne_one h1
+        · exact hne heq.symm
+    exact ⟨hnotmod, fun hr0_eq => hnotmod (by rw [hr0_eq])⟩
+  · intro Q q₁' q₂' hQq h1lo h1hi h2lo h2hi hle h1 h2
+    have hd := hdvd_diff q₁' q₂' h1 h2
+    have hd_nat : q ∣ (q₂' - q₁') := by
+      have hcast : ((q₂' - q₁' : ℕ) : ℤ) = (q₂' : ℤ) - (q₁' : ℤ) := Int.ofNat_sub hle
+      rw [← hcast] at hd
+      exact Int.ofNat_dvd.mp hd
+    rcases hd_nat with ⟨k, hk⟩
+    have hk_lt : k < 2 := by
+      by_contra hge
+      have hge2 : 2 ≤ k := by omega
+      have hmul : 2 * q ≤ q * k := by nlinarith
+      omega
+    have hk_cases : k = 0 ∨ k = 1 := by omega
+    rcases hk_cases with rfl | rfl <;> omega
+
+/-- **Line-Partner Optimization Lemma (`X1` Lemma L / `A5o:36`)**:
+    `min (C * (M / N)^2) n * N ≤ √C * M * √n` for all `C ≥ 0, M ≥ 0, N > 0, n ≥ 0`. -/
+theorem line_partner_min_bound {C M N n : ℝ}
+    (hC : 0 ≤ C) (hM : 0 ≤ M) (hN : 0 < N) (hn : 0 ≤ n) :
+    min (C * (M / N) ^ 2) n * N ≤ Real.sqrt C * M * Real.sqrt n := by
+  have hmin0 : 0 ≤ min (C * (M / N) ^ 2) n := le_min (by positivity) hn
+  have hsq : (min (C * (M / N) ^ 2) n * N) ^ 2 ≤ (Real.sqrt C * M * Real.sqrt n) ^ 2 := by
+    have h1 : min (C * (M / N) ^ 2) n ^ 2 ≤ C * (M / N) ^ 2 * n := by
+      rw [sq]
+      exact mul_le_mul (min_le_left _ _) (min_le_right _ _) hmin0 (by positivity)
+    have h2 : (min (C * (M / N) ^ 2) n * N) ^ 2 ≤ C * M ^ 2 * n := by
+      calc (min (C * (M / N) ^ 2) n * N) ^ 2
+          = min (C * (M / N) ^ 2) n ^ 2 * N ^ 2 := mul_pow _ _ 2
+        _ ≤ (C * (M / N) ^ 2 * n) * N ^ 2 := mul_le_mul_of_nonneg_right h1 (sq_nonneg N)
+        _ = C * M ^ 2 * n := by field_simp [hN.ne']
+    have h3 : (Real.sqrt C * M * Real.sqrt n) ^ 2 = C * M ^ 2 * n := by
+      rw [mul_pow, mul_pow, Real.sq_sqrt hC, Real.sq_sqrt hn]
+    linarith
+  have hle := Real.le_sqrt_of_sq_le hsq
+  rwa [Real.sqrt_sq (by positivity : 0 ≤ Real.sqrt C * M * Real.sqrt n)] at hle
+
+/-- **Plane-Partner Optimization Lemma (`X1` Lemma P / `A5o:37`)**:
+    `min (A * λ^2) (B / λ) ≤ A^(1/3) * B^(2/3)` for all `A ≥ 0, B ≥ 0, λ > 0`. -/
+theorem plane_partner_min_bound {A B lam : ℝ}
+    (hA : 0 ≤ A) (hB : 0 ≤ B) (hlam : 0 < lam) :
+    min (A * lam ^ 2) (B / lam) ≤ A ^ (1 / 3 : ℝ) * B ^ (2 / 3 : ℝ) := by
+  set x : ℝ := min (A * lam ^ 2) (B / lam)
+  have hx0 : 0 ≤ x := le_min (by positivity) (by positivity)
+  have hx3 : x ^ 3 ≤ A * B ^ 2 := by
+    have h1 : x ≤ A * lam ^ 2 := min_le_left _ _
+    have h2 : x ≤ B / lam := min_le_right _ _
+    have hsq : x ^ 2 ≤ (B / lam) ^ 2 := pow_le_pow_left₀ hx0 h2 2
+    calc x ^ 3 = x * x ^ 2 := by ring
+      _ ≤ (A * lam ^ 2) * (B / lam) ^ 2 := mul_le_mul h1 hsq (sq_nonneg x) (by positivity)
+      _ = A * B ^ 2 := by field_simp [hlam.ne']
+  have hrpow := Real.rpow_le_rpow (pow_nonneg hx0 3) hx3 (by norm_num : (0 : ℝ) ≤ 1 / 3)
+  have hlhs : (x ^ 3) ^ (1 / 3 : ℝ) = x := by
+    rw [← Real.rpow_natCast x 3, ← Real.rpow_mul hx0]
+    norm_num
+  have hrhs : (A * B ^ 2) ^ (1 / 3 : ℝ) = A ^ (1 / 3 : ℝ) * B ^ (2 / 3 : ℝ) := by
+    rw [Real.mul_rpow hA (sq_nonneg B), ← Real.rpow_natCast B 2, ← Real.rpow_mul hB]
+    norm_num
+  rwa [hlhs, hrhs] at hrpow
+
+/-- **Exact `P`-Cancellation Identity in `X1` Lemma P (`A5o:37`)**:
+    from the collision lower bound `n P^2 H^2 / (2 D Qe) ≤ C_p * (M^3 / (H P))^(1/3) * (n M^2 / Q)^(2/3)`,
+    cubing eliminates `P` identically into `(P * H)^7`:
+    `n * (P * H)^7 ≤ 8 * C_p^3 * D^3 * Qe^3 * M^7 / Q^2`. -/
+theorem plane_partner_P_cancellation_pow7 {D M Q Qe n P H Cp : ℝ}
+    (hD : 0 < D) (hM : 0 < M) (hQ : 0 < Q) (hQe : 0 < Qe)
+    (hn : 0 < n) (hP : 0 < P) (hH : 0 < H) (hCp : 0 ≤ Cp)
+    (hbound : n * P ^ 2 * H ^ 2 / (2 * D * Qe) ≤
+      Cp * (M ^ 3 / (H * P)) ^ (1 / 3 : ℝ) * (n * M ^ 2 / Q) ^ (2 / 3 : ℝ)) :
+    n * (P * H) ^ 7 ≤ 8 * Cp ^ 3 * D ^ 3 * Qe ^ 3 * M ^ 7 / Q ^ 2 := by
+  have hA0 : 0 ≤ M ^ 3 / (H * P) := by positivity
+  have hB0 : 0 ≤ n * M ^ 2 / Q := by positivity
+  have hcub := pow_le_pow_left₀ (by positivity) hbound 3
+  have hrhs_cub :
+      (Cp * (M ^ 3 / (H * P)) ^ (1 / 3 : ℝ) * (n * M ^ 2 / Q) ^ (2 / 3 : ℝ)) ^ 3 =
+        Cp ^ 3 * (M ^ 3 / (H * P)) * (n * M ^ 2 / Q) ^ 2 := by
+    rw [mul_pow, mul_pow,
+      ← Real.rpow_natCast ((M ^ 3 / (H * P)) ^ (1 / 3 : ℝ)) 3, ← Real.rpow_mul hA0,
+      ← Real.rpow_natCast ((n * M ^ 2 / Q) ^ (2 / 3 : ℝ)) 3, ← Real.rpow_mul hB0]
+    norm_num
+  rw [hrhs_cub] at hcub
+  have hmul := mul_le_mul_of_nonneg_right hcub
+    (by positivity : 0 ≤ 8 * D ^ 3 * Qe ^ 3 * H * P / n ^ 2)
+  have hlhs_eq :
+      (n * P ^ 2 * H ^ 2 / (2 * D * Qe)) ^ 3 * (8 * D ^ 3 * Qe ^ 3 * H * P / n ^ 2) =
+        n * (P * H) ^ 7 := by
+    field_simp [hD.ne', hQe.ne', hn.ne']; ring
+  have hrhs_eq :
+      Cp ^ 3 * (M ^ 3 / (H * P)) * (n * M ^ 2 / Q) ^ 2 * (8 * D ^ 3 * Qe ^ 3 * H * P / n ^ 2) =
+        8 * Cp ^ 3 * D ^ 3 * Qe ^ 3 * M ^ 7 / Q ^ 2 := by
+    field_simp [hH.ne', hP.ne', hQ.ne', hn.ne']
+  rwa [hlhs_eq, hrhs_eq] at hmul
+
+/-- **Exact Plane-Partner Exponent Deduction (`X1` Theorem A★ / `A5o:37`)**:
+    substituting `n * P * H ≥ Q^(2 - η)`, `D = Q^(1 + t)`, `M = Q^(1 - t)`, `Qe = Q^e`, `n ≤ Q`
+    into `n * (P * H)^7 ≤ C * D^3 * Qe^3 * M^7 / Q^2` gives `Q^(4t - 3e - 7η) ≤ C`,
+    hence `η ≥ (4t - 3e) / 7` (for `C = 1`, exact; for general `C > 0`, `Q^(4t - 3e - 7η) ≤ C`). -/
+theorem plane_partner_eta_rpow_bound {Q t e η n P H C : ℝ}
+    (hQ : 1 < Q) (hn : 0 < n) (hnQ : n ≤ Q) (_hP : 0 < P) (_hH : 0 < H)
+    (hNPH : Q ^ (2 - η) ≤ n * P * H)
+    (hpow7 : n * (P * H) ^ 7 ≤ C * (Q ^ (1 + t)) ^ 3 * (Q ^ e) ^ 3 * (Q ^ (1 - t)) ^ 7 / Q ^ 2) :
+    Q ^ (4 * t - 3 * e - 7 * η) ≤ C := by
+  have hQ0 : 0 < Q := by linarith
+  have hPH_lo : Q ^ (2 - η) / n ≤ P * H := (div_le_iff₀ hn).mpr (by linarith)
+  have hLHS : Q ^ (8 - 7 * η) ≤ n * (P * H) ^ 7 := by
+    have h7 := pow_le_pow_left₀ (by positivity) hPH_lo 7
+    have hn6 : n ^ 6 ≤ Q ^ 6 := pow_le_pow_left₀ hn.le hnQ 6
+    have hstep1 : Q ^ (14 - 7 * η) / n ^ 6 ≤ n * (P * H) ^ 7 := by
+      have hnum : (Q ^ (2 - η) / n) ^ 7 * n = Q ^ (14 - 7 * η) / n ^ 6 := by
+        rw [div_pow, ← Real.rpow_natCast (Q ^ (2 - η)) 7, ← Real.rpow_mul hQ0.le]
+        have hexp : (2 - η) * (7 : ℕ) = 14 - 7 * η := by push_cast; ring
+        rw [hexp]; field_simp [hn.ne']
+      calc Q ^ (14 - 7 * η) / n ^ 6 = (Q ^ (2 - η) / n) ^ 7 * n := hnum.symm
+        _ ≤ (P * H) ^ 7 * n := mul_le_mul_of_nonneg_right h7 hn.le
+        _ = n * (P * H) ^ 7 := mul_comm _ _
+    have hstep2 : Q ^ (8 - 7 * η) ≤ Q ^ (14 - 7 * η) / n ^ 6 := by
+      rw [le_div_iff₀ (pow_pos hn 6)]
+      calc Q ^ (8 - 7 * η) * n ^ 6 ≤ Q ^ (8 - 7 * η) * Q ^ 6 :=
+            mul_le_mul_of_nonneg_left hn6 (Real.rpow_nonneg hQ0.le _)
+        _ = Q ^ (14 - 7 * η) := by
+            rw [← Real.rpow_natCast Q 6, ← Real.rpow_add hQ0]; congr 1; push_cast; ring
+    exact hstep2.trans hstep1
+  have hRHS : C * (Q ^ (1 + t)) ^ 3 * (Q ^ e) ^ 3 * (Q ^ (1 - t)) ^ 7 / Q ^ 2 =
+      C * Q ^ (8 - 4 * t + 3 * e) := by
+    rw [← Real.rpow_natCast (Q ^ (1 + t)) 3, ← Real.rpow_mul hQ0.le,
+      ← Real.rpow_natCast (Q ^ e) 3, ← Real.rpow_mul hQ0.le,
+      ← Real.rpow_natCast (Q ^ (1 - t)) 7, ← Real.rpow_mul hQ0.le,
+      ← Real.rpow_natCast Q 2, mul_assoc C, mul_assoc C, mul_div_assoc,
+      ← Real.rpow_add hQ0, ← Real.rpow_add hQ0, ← Real.rpow_sub hQ0]
+    congr 2; push_cast; ring
+  rw [hRHS] at hpow7
+  have hcomb : Q ^ (8 - 7 * η) ≤ C * Q ^ (8 - 4 * t + 3 * e) := hLHS.trans hpow7
+  have hdiv := (div_le_iff₀ (Real.rpow_pos_of_pos hQ0 (8 - 4 * t + 3 * e))).mpr hcomb
+  rw [← Real.rpow_sub hQ0] at hdiv
+  have hexp : 8 - 7 * η - (8 - 4 * t + 3 * e) = 4 * t - 3 * e - 7 * η := by ring
+  rwa [hexp] at hdiv
+
+/-- **Exact Line-Partner Exponent Deduction (`X1` Lemma L / `A5o:36`)**:
+    from `n * P^2 * H^2 / (2 * D * Qe) ≤ C_l * M * √n` with `D * M = Q^2`, `Qe = Q^e`,
+    `n * P * H ≥ Q^(2 - η)`, `n ≤ Q`, we get `Q^(1 - 2e - 4η) ≤ (2 * C_l)^2`,
+    so `η ≥ (1 - 2e) / 4`. -/
+theorem line_partner_eta_rpow_bound {Q D M e η n P H Cl : ℝ}
+    (hQ : 1 < Q) (hD : 0 < D) (_hM : 0 < M) (hDM : D * M = Q ^ 2)
+    (hn : 0 < n) (hnQ : n ≤ Q) (_hP : 0 < P) (_hH : 0 < H) (hCl : 0 ≤ Cl)
+    (hNPH : Q ^ (2 - η) ≤ n * P * H)
+    (hbound : n * P ^ 2 * H ^ 2 / (2 * D * Q ^ e) ≤ Cl * M * Real.sqrt n) :
+    Q ^ (1 - 2 * e - 4 * η) ≤ (2 * Cl) ^ 2 := by
+  have hQ0 : 0 < Q := by linarith
+  have hstep : Real.sqrt n * (P * H) ^ 2 ≤ 2 * Cl * Q ^ (2 + e) := by
+    have hmul := (div_le_iff₀ (by positivity : 0 < 2 * D * Q ^ e)).mp hbound
+    have hsq_n : Real.sqrt n * Real.sqrt n = n := Real.mul_self_sqrt hn.le
+    have hLHS : n * P ^ 2 * H ^ 2 = Real.sqrt n * (Real.sqrt n * (P * H) ^ 2) := by
+      calc n * P ^ 2 * H ^ 2 = (Real.sqrt n * Real.sqrt n) * (P * H) ^ 2 := by rw [hsq_n]; ring
+        _ = Real.sqrt n * (Real.sqrt n * (P * H) ^ 2) := by ring
+    have hRHS : Cl * M * Real.sqrt n * (2 * D * Q ^ e) =
+        Real.sqrt n * (2 * Cl * Q ^ (2 + e)) := by
+      rw [Real.rpow_add hQ0, Real.rpow_two, ← hDM]; ring
+    rw [hLHS, hRHS] at hmul
+    exact le_of_mul_le_mul_left hmul (Real.sqrt_pos.mpr hn)
+  have hsq_step := pow_le_pow_left₀ (by positivity) hstep 2
+  have hLHS2 : Q ^ (5 - 4 * η) ≤ (Real.sqrt n * (P * H) ^ 2) ^ 2 := by
+    have hPH_lo : Q ^ (2 - η) / n ≤ P * H := (div_le_iff₀ hn).mpr (by linarith)
+    have h4 := pow_le_pow_left₀ (by positivity) hPH_lo 4
+    have hn3 : n ^ 3 ≤ Q ^ 3 := pow_le_pow_left₀ hn.le hnQ 3
+    have hsq_simp : (Real.sqrt n * (P * H) ^ 2) ^ 2 = n * (P * H) ^ 4 := by
+      rw [mul_pow, Real.sq_sqrt hn.le]; ring
+    rw [hsq_simp]
+    have hmid : Q ^ (8 - 4 * η) / n ^ 3 ≤ n * (P * H) ^ 4 := by
+      have hnum : (Q ^ (2 - η) / n) ^ 4 * n = Q ^ (8 - 4 * η) / n ^ 3 := by
+        rw [div_pow, ← Real.rpow_natCast (Q ^ (2 - η)) 4, ← Real.rpow_mul hQ0.le]
+        have hexp : (2 - η) * (4 : ℕ) = 8 - 4 * η := by push_cast; ring
+        rw [hexp]; field_simp [hn.ne']
+      calc Q ^ (8 - 4 * η) / n ^ 3 = (Q ^ (2 - η) / n) ^ 4 * n := hnum.symm
+        _ ≤ (P * H) ^ 4 * n := mul_le_mul_of_nonneg_right h4 hn.le
+        _ = n * (P * H) ^ 4 := mul_comm _ _
+    have hlow : Q ^ (5 - 4 * η) ≤ Q ^ (8 - 4 * η) / n ^ 3 := by
+      rw [le_div_iff₀ (pow_pos hn 3)]
+      calc Q ^ (5 - 4 * η) * n ^ 3 ≤ Q ^ (5 - 4 * η) * Q ^ 3 :=
+            mul_le_mul_of_nonneg_left hn3 (Real.rpow_nonneg hQ0.le _)
+        _ = Q ^ (8 - 4 * η) := by
+            rw [← Real.rpow_natCast Q 3, ← Real.rpow_add hQ0]; congr 1; push_cast; ring
+    exact hlow.trans hmid
+  have hRHS2 : (2 * Cl * Q ^ (2 + e)) ^ 2 = (2 * Cl) ^ 2 * Q ^ (4 + 2 * e) := by
+    rw [mul_pow, ← Real.rpow_natCast (Q ^ (2 + e)) 2, ← Real.rpow_mul hQ0.le]
+    congr 2; push_cast; ring
+  rw [hRHS2] at hsq_step
+  have hcomb := hLHS2.trans hsq_step
+  have hdiv := (div_le_iff₀ (Real.rpow_pos_of_pos hQ0 (4 + 2 * e))).mpr hcomb
+  rw [← Real.rpow_sub hQ0] at hdiv
+  have hexp : 5 - 4 * η - (4 + 2 * e) = 1 - 2 * e - 4 * η := by ring
+  rwa [hexp] at hdiv
+
+/-- **End-to-End `X1` Theorem A★ Plane-Partner Chain (`A5o:35,37`)**:
+    unites `pigeonhole_collision_lower_bound`, Certificate A (`K ≤ D Q^e / H^2`),
+    `plane_partner_min_bound`, exact `P`-cancellation into `(P H)^7`, and `plane_partner_eta_rpow_bound`
+    to yield `Q^(4t - 3e - 7η) ≤ 8 * Cp^3`. -/
+theorem thmAStar_end_to_end_plane_bound {ι : Type*} (C : Finset ι) (nc : ι → ℝ)
+    {Q t e η n P H E lam Cp : ℝ}
+    (hC : 0 < C.card) (hQ : 1 < Q) (hn : 0 < n) (hnQ : n ≤ Q)
+    (hP : 0 < P) (hH : 0 < H) (hlam : 0 < lam) (hCp : 0 ≤ Cp)
+    (hNS : ∑ c ∈ C, nc c = n * P)
+    (h2K : 2 * (C.card : ℝ) ≤ n * P)
+    (hE_lo : Q ^ (1 + t) * H ^ 2 * (C.card : ℝ) ≤ E)
+    (hE_hi : E ≤ (Q ^ (1 + t)) ^ 2 * Q ^ e)
+    (hNPH : Q ^ (2 - η) ≤ n * P * H)
+    (hplane : ((∑ c ∈ C, nc c ^ 2) - ∑ c ∈ C, nc c) / n ≤
+      Cp * min (((Q ^ (1 - t)) ^ 3 / (H * P)) * lam ^ 2) ((n * (Q ^ (1 - t)) ^ 2 / Q) / lam)) :
+    Q ^ (4 * t - 3 * e - 7 * η) ≤ 8 * Cp ^ 3 := by
+  have hQ0 : 0 < Q := by linarith
+  set D : ℝ := Q ^ (1 + t)
+  set M : ℝ := Q ^ (1 - t)
+  set Qe : ℝ := Q ^ e
+  set K : ℝ := (C.card : ℝ)
+  have hD : 0 < D := Real.rpow_pos_of_pos hQ0 _
+  have hM : 0 < M := Real.rpow_pos_of_pos hQ0 _
+  have hQe : 0 < Qe := Real.rpow_pos_of_pos hQ0 _
+  have hK : 0 < K := Nat.cast_pos.mpr hC
+  have hK_hi : K ≤ D * Qe / H ^ 2 := by
+    rw [le_div_iff₀ (sq_pos_of_pos hH)]
+    have h1 : D * (K * H ^ 2) ≤ D * (D * Qe) := by linarith
+    exact le_of_mul_le_mul_left h1 hD
+  have hcol := pigeonhole_collision_lower_bound C nc hC (by rwa [hNS])
+  rw [hNS] at hcol
+  have hcol_div : n * P ^ 2 * H ^ 2 / (2 * D * Qe) ≤
+      ((∑ c ∈ C, nc c ^ 2) - ∑ c ∈ C, nc c) / n := by
+    have h1 : n * P ^ 2 * H ^ 2 / (2 * D * Qe) ≤ (n * P) ^ 2 / (2 * K) / n := by
+      have hLHS : n * P ^ 2 * H ^ 2 / (2 * D * Qe) = (n * P ^ 2) / (2 * (D * Qe / H ^ 2)) := by
+        field_simp [hD.ne', hQe.ne', hH.ne']
+      have hRHS : (n * P) ^ 2 / (2 * K) / n = (n * P ^ 2) / (2 * K) := by
+        field_simp [hn.ne', hK.ne']
+      rw [hLHS, hRHS]
+      exact div_le_div_of_nonneg_left (by positivity) (by positivity) (by linarith)
+    have h2 : (n * P) ^ 2 / (2 * K) / n ≤ ((∑ c ∈ C, nc c ^ 2) - ∑ c ∈ C, nc c) / n := by
+      rw [hNS]
+      exact div_le_div_of_nonneg_right hcol hn.le
+    exact h1.trans h2
+  have hmin := plane_partner_min_bound (A := M ^ 3 / (H * P)) (B := n * M ^ 2 / Q) (lam := lam)
+    (by positivity) (by positivity) hlam
+  have hbound : n * P ^ 2 * H ^ 2 / (2 * D * Qe) ≤
+      Cp * (M ^ 3 / (H * P)) ^ (1 / 3 : ℝ) * (n * M ^ 2 / Q) ^ (2 / 3 : ℝ) := by
+    calc n * P ^ 2 * H ^ 2 / (2 * D * Qe)
+        ≤ Cp * min (M ^ 3 / (H * P) * lam ^ 2) (n * M ^ 2 / Q / lam) := hcol_div.trans hplane
+      _ ≤ Cp * ((M ^ 3 / (H * P)) ^ (1 / 3 : ℝ) * (n * M ^ 2 / Q) ^ (2 / 3 : ℝ)) :=
+          mul_le_mul_of_nonneg_left hmin hCp
+      _ = Cp * (M ^ 3 / (H * P)) ^ (1 / 3 : ℝ) * (n * M ^ 2 / Q) ^ (2 / 3 : ℝ) := by ring
+  have hpow7 := plane_partner_P_cancellation_pow7 hD hM hQ0 hQe hn hP hH hCp hbound
+  exact plane_partner_eta_rpow_bound hQ hn hnQ hP hH hNPH hpow7
+
+/-- **End-to-End `X1` Theorem A★ Line-Partner Chain (`A5o:35-36`)**:
+    unites `pigeonhole_collision_lower_bound`, Certificate A, `line_partner_min_bound`, and
+    `line_partner_eta_rpow_bound` to yield `Q^(1 - 2e - 4η) ≤ 4 * C0`. -/
+theorem thmAStar_end_to_end_line_bound {ι : Type*} (C : Finset ι) (nc : ι → ℝ)
+    {Q t e η n P H E N C0 : ℝ}
+    (hC : 0 < C.card) (hQ : 1 < Q) (hn : 0 < n) (hnQ : n ≤ Q)
+    (hP : 0 < P) (hH : 0 < H) (hN : 0 < N) (hC0 : 0 ≤ C0)
+    (hNS : ∑ c ∈ C, nc c = n * P)
+    (h2K : 2 * (C.card : ℝ) ≤ n * P)
+    (hE_lo : Q ^ (1 + t) * H ^ 2 * (C.card : ℝ) ≤ E)
+    (hE_hi : E ≤ (Q ^ (1 + t)) ^ 2 * Q ^ e)
+    (hNPH : Q ^ (2 - η) ≤ n * P * H)
+    (hline : ((∑ c ∈ C, nc c ^ 2) - ∑ c ∈ C, nc c) / n ≤
+      min (C0 * (Q ^ (1 - t) / N) ^ 2) n * N) :
+    Q ^ (1 - 2 * e - 4 * η) ≤ 4 * C0 := by
+  have hQ0 : 0 < Q := by linarith
+  set D : ℝ := Q ^ (1 + t)
+  set M : ℝ := Q ^ (1 - t)
+  set Qe : ℝ := Q ^ e
+  set K : ℝ := (C.card : ℝ)
+  have hD : 0 < D := Real.rpow_pos_of_pos hQ0 _
+  have hM : 0 < M := Real.rpow_pos_of_pos hQ0 _
+  have hQe : 0 < Qe := Real.rpow_pos_of_pos hQ0 _
+  have hK : 0 < K := Nat.cast_pos.mpr hC
+  have hDM : D * M = Q ^ 2 := by
+    dsimp only [D, M]
+    rw [← Real.rpow_add hQ0, show (1 + t) + (1 - t) = (2 : ℝ) by ring, Real.rpow_two]
+  have hK_hi : K ≤ D * Qe / H ^ 2 := by
+    rw [le_div_iff₀ (sq_pos_of_pos hH)]
+    have h1 : D * (K * H ^ 2) ≤ D * (D * Qe) := by linarith
+    exact le_of_mul_le_mul_left h1 hD
+  have hcol := pigeonhole_collision_lower_bound C nc hC (by rwa [hNS])
+  rw [hNS] at hcol
+  have hcol_div : n * P ^ 2 * H ^ 2 / (2 * D * Qe) ≤
+      ((∑ c ∈ C, nc c ^ 2) - ∑ c ∈ C, nc c) / n := by
+    have h1 : n * P ^ 2 * H ^ 2 / (2 * D * Qe) ≤ (n * P) ^ 2 / (2 * K) / n := by
+      have hLHS : n * P ^ 2 * H ^ 2 / (2 * D * Qe) = (n * P ^ 2) / (2 * (D * Qe / H ^ 2)) := by
+        field_simp [hD.ne', hQe.ne', hH.ne']
+      have hRHS : (n * P) ^ 2 / (2 * K) / n = (n * P ^ 2) / (2 * K) := by
+        field_simp [hn.ne', hK.ne']
+      rw [hLHS, hRHS]
+      exact div_le_div_of_nonneg_left (by positivity) (by positivity) (by linarith)
+    have h2 : (n * P) ^ 2 / (2 * K) / n ≤ ((∑ c ∈ C, nc c ^ 2) - ∑ c ∈ C, nc c) / n := by
+      rw [hNS]
+      exact div_le_div_of_nonneg_right hcol hn.le
+    exact h1.trans h2
+  have hmin := line_partner_min_bound hC0 hM.le hN hn.le
+  have hbound : n * P ^ 2 * H ^ 2 / (2 * D * Q ^ e) ≤ Real.sqrt C0 * M * Real.sqrt n :=
+    (hcol_div.trans hline).trans hmin
+  have hres := line_partner_eta_rpow_bound hQ hD hM hDM hn hnQ hP hH (Real.sqrt_nonneg C0) hNPH hbound
+  have hsq : (2 * Real.sqrt C0) ^ 2 = 4 * C0 := by rw [mul_pow, Real.sq_sqrt hC0]; norm_num
+  rwa [hsq] at hres
+
+/-- Standard DSB exponent `t(v) = 1/2 - 2v` (`D = Q^{1+t}, M = Q^{1-t}`). -/
+def dsbT (v : ℝ) : ℝ := 1 / 2 - 2 * v
+
+/-- `X1` Theorem A★ line-partner exponent `(1 - 2e) / 4`. -/
+def thmAStarLineExp (e : ℝ) : ℝ := (1 - 2 * e) / 4
+
+/-- `X1` Theorem A★ plane-partner exponent `(4t - 3e) / 7`. -/
+def thmAStarPlaneExp (t e : ℝ) : ℝ := (4 * t - 3 * e) / 7
+
+/-- `X1` Theorem A★ combined exponent `min ((4t - 3e) / 7) ((1 - 2e) / 4)`. -/
+def thmAStarExp (v e : ℝ) : ℝ :=
+  min (thmAStarPlaneExp (dsbT v) e) (thmAStarLineExp e)
+
+/-- Optimal band modulus exponent actually invoked by Theorem A★: `1 + (t - η) / 3`. -/
+def thmAStarOptBandModExp (t η : ℝ) : ℝ := 1 + (t - η) / 3
+
+/-- Open-box effective parameter `T_open(v', x) = 1 + (3/2 - 2v') - x = 5/2 - 2v' - x` (`A5o:38`). -/
+def openBoxT (v' x : ℝ) : ℝ := 5 / 2 - 2 * v' - x
+
+/-- `VRDSB:116` refined open-box exponent `(4 * T_open + (2 - x)) / 7` (`A5o:38`). -/
+def vrdsbRefinedOpenBoxExp (v' x : ℝ) : ℝ := (4 * openBoxT v' x + (2 - x)) / 7
+
+/-- `A7b` Theorem 2.5 exponent `γ*(v) = (1 - 4v) / 12` (`A5o:61`). -/
+def gammaStarA7b (v : ℝ) : ℝ := (1 - 4 * v) / 12
+
+/-- Small-term `4n` dominance (`A5o:38`): `(1 - 2e)/4 ≤ (1 - t - e)/2` iff `t ≤ 1/2` (always true for `v ≥ 0`). -/
+theorem small_term_4n_non_binding (t e : ℝ) :
+    (thmAStarLineExp e ≤ (1 - t - e) / 2 ↔ t ≤ 1 / 2) ∧
+    (∀ v : ℝ, 0 ≤ v → thmAStarLineExp e ≤ (1 - dsbT v - e) / 2) := by
+  unfold thmAStarLineExp dsbT
+  exact ⟨⟨fun h => by linarith, fun h => by linarith⟩, fun _ hv => by linarith⟩
+
+/-- Exact crossover between plane-partner and line-partner branches in Theorem A★:
+    plane binds iff `16 t + 2 e ≤ 7`; at `e = 0`, `4t/7 ≥ 1/4 ↔ v ≤ 1/32`, and across the
+    entire `BC*` window `v ∈ (1/16, 1/12)`, `thmAStarExp v 0 = (2 - 8v)/7 < 3/14 < 1/4`. -/
+theorem thmAStar_plane_line_crossover_and_quarter_iff (v e : ℝ) :
+    (thmAStarPlaneExp (dsbT v) e ≤ thmAStarLineExp e ↔ 1 / 32 + e / 16 ≤ v) ∧
+    (1 / 4 ≤ thmAStarPlaneExp (dsbT v) 0 ↔ v ≤ 1 / 32) ∧
+    (1 / 16 < v → v < 1 / 12 →
+      thmAStarExp v 0 = (2 - 8 * v) / 7 ∧ thmAStarExp v 0 < 3 / 14 ∧ thmAStarExp v 0 < 1 / 4) := by
+  unfold thmAStarExp thmAStarPlaneExp thmAStarLineExp dsbT
+  refine ⟨⟨fun h => by linarith, fun h => by linarith⟩,
+    ⟨fun h => by linarith, fun h => by linarith⟩, ?_⟩
+  intro hvlo hvhi
+  rw [min_eq_left (by linarith)]
+  exact ⟨by ring, by linarith, by linarith⟩
+
+/-- **Exact Numerical & Open-Box Benchmarks for `X1` Theorem A★ (`SYNC-n:6-8`, `A5o:38-39`)**:
+    1. `v = 3/40 (= 0.075), e = 0`: `t = 7/20`, `thmAStarExp = 1/5 (= 0.2000) > 7/36` (beats `A''` by `1/180`);
+    2. Optimal band modulus at `(3/40, 0, 1/5)`: `21/20 (= 1.05) < 6/5 (= 1.20)`;
+    3. Open-box `(v', x) = (1/10, 1988/1000)`: `4T/7 = 156/875 ∈ (0.1782, 0.1783) < 0.238`;
+    4. Open-box `(v', x) = (1/10, 1997/1000)`: `4T/7 = 303/1750 ∈ (0.1731, 0.1732) < 0.247`;
+    5. `A7b` Thm 2.5 at `v = 3/40`: `γ* = 7/120`, max band modulus `1 + γ* = 127/120 < 5/4`. -/
+theorem thmAStar_benchmarks_exact :
+    dsbT (3 / 40) = 7 / 20 ∧
+    thmAStarExp (3 / 40) 0 = 1 / 5 ∧
+    (7 / 36 : ℝ) < thmAStarExp (3 / 40) 0 ∧
+    thmAStarExp (3 / 40) 0 - 7 / 36 = 1 / 180 ∧
+    thmAStarOptBandModExp (7 / 20) (1 / 5) = 21 / 20 ∧
+    thmAStarOptBandModExp (7 / 20) (1 / 5) < 6 / 5 ∧
+    thmAStarPlaneExp (openBoxT (1 / 10) (1988 / 1000)) 0 = 156 / 875 ∧
+    (1782 / 10000 : ℝ) < 156 / 875 ∧ (156 / 875 : ℝ) < 1783 / 10000 ∧ (156 / 875 : ℝ) < 238 / 1000 ∧
+    thmAStarPlaneExp (openBoxT (1 / 10) (1997 / 1000)) 0 = 303 / 1750 ∧
+    (1731 / 10000 : ℝ) < 303 / 1750 ∧ (303 / 1750 : ℝ) < 1732 / 10000 ∧ (303 / 1750 : ℝ) < 247 / 1000 ∧
+    gammaStarA7b (3 / 40) = 7 / 120 ∧ 1 + gammaStarA7b (3 / 40) = 127 / 120 ∧ (127 / 120 : ℝ) < 5 / 4 := by
+  unfold thmAStarExp thmAStarPlaneExp thmAStarLineExp thmAStarOptBandModExp openBoxT dsbT gammaStarA7b
+  rw [min_eq_left (by norm_num)]
+  norm_num
+
+/-- `VRDSB:116` refined open-box benchmarks (`A5o:38`): `9/50 = 0.1800 < 0.238` and
+    `243/1400 ∈ (0.1735, 0.1736) < 0.247`, confirming no change to `SYNC-l S9` `E_7/E_8` thresholds. -/
+theorem vrdsb_refined_openbox_still_below_grh_deficit :
+    vrdsbRefinedOpenBoxExp (1 / 10) (1988 / 1000) = 9 / 50 ∧
+    (9 / 50 : ℝ) < 238 / 1000 ∧
+    vrdsbRefinedOpenBoxExp (1 / 10) (1997 / 1000) = 243 / 1400 ∧
+    (1735 / 10000 : ℝ) < 243 / 1400 ∧ (243 / 1400 : ℝ) < 1736 / 10000 ∧
+    (243 / 1400 : ℝ) < 247 / 1000 := by
+  unfold vrdsbRefinedOpenBoxExp openBoxT
+  norm_num
+
+end TheoremAStarEngine
+
+/-! ## Part 2. `X2` Theorem B (Mass-Only Bound) & `X3` Realization Lemma R Bridge -/
+
+section TheoremBAndLemmaR
+
+/-- **Mass-Only Plane-Partner Bound (`X2` Theorem B / `A5o:42`)**:
+    dropping energy certificate A and using only `K ≤ D / H` yields
+    `n * P^7 * H^4 = (P / n)^3 * (n * P * H)^4 ≤ 8 * Cp^3 * D^3 * M^7 / Q^2`.
+    Under `P / n ≥ Q^(-t - θ)` and `n * P * H ≥ Q^(2 - η)`, this gives `Q^(t - 3θ - 4η) ≤ 8 * Cp^3`. -/
+theorem thmB_plane_mass_only_rpow {Q t θ η n P H Cp : ℝ}
+    (hQ : 1 < Q) (hn : 0 < n) (hP : 0 < P) (hH : 0 < H) (hCp : 0 ≤ Cp)
+    (hPn : Q ^ (-t - θ) ≤ P / n)
+    (hNPH : Q ^ (2 - η) ≤ n * P * H)
+    (hbound : n * P ^ 2 * H / (2 * Q ^ (1 + t)) ≤
+      Cp * ((Q ^ (1 - t)) ^ 3 / (H * P)) ^ (1 / 3 : ℝ) * (n * (Q ^ (1 - t)) ^ 2 / Q) ^ (2 / 3 : ℝ)) :
+    Q ^ (t - 3 * θ - 4 * η) ≤ 8 * Cp ^ 3 := by
+  have hQ0 : 0 < Q := by linarith
+  set D : ℝ := Q ^ (1 + t)
+  set M : ℝ := Q ^ (1 - t)
+  have hD : 0 < D := Real.rpow_pos_of_pos hQ0 _
+  have hM : 0 < M := Real.rpow_pos_of_pos hQ0 _
+  have hcub := pow_le_pow_left₀ (by positivity) hbound 3
+  have hrhs_cub :
+      (Cp * (M ^ 3 / (H * P)) ^ (1 / 3 : ℝ) * (n * M ^ 2 / Q) ^ (2 / 3 : ℝ)) ^ 3 =
+        Cp ^ 3 * (M ^ 3 / (H * P)) * (n * M ^ 2 / Q) ^ 2 := by
+    rw [mul_pow, mul_pow,
+      ← Real.rpow_natCast ((M ^ 3 / (H * P)) ^ (1 / 3 : ℝ)) 3, ← Real.rpow_mul (by positivity),
+      ← Real.rpow_natCast ((n * M ^ 2 / Q) ^ (2 / 3 : ℝ)) 3, ← Real.rpow_mul (by positivity)]
+    norm_num
+  rw [hrhs_cub] at hcub
+  have hmul := mul_le_mul_of_nonneg_right hcub (by positivity : 0 ≤ 8 * D ^ 3 * H * P / n ^ 2)
+  have hLHS_eq : (n * P ^ 2 * H / (2 * D)) ^ 3 * (8 * D ^ 3 * H * P / n ^ 2) =
+      (P / n) ^ 3 * (n * P * H) ^ 4 := by
+    field_simp [hD.ne', hn.ne']; ring
+  have hRHS_eq : Cp ^ 3 * (M ^ 3 / (H * P)) * (n * M ^ 2 / Q) ^ 2 * (8 * D ^ 3 * H * P / n ^ 2) =
+      8 * Cp ^ 3 * (D ^ 3 * M ^ 7 / Q ^ 2) := by
+    field_simp [hH.ne', hP.ne', hQ0.ne', hn.ne']
+  rw [hLHS_eq, hRHS_eq] at hmul
+  have hLHS_lo : Q ^ (8 - 3 * t - 3 * θ - 4 * η) ≤ (P / n) ^ 3 * (n * P * H) ^ 4 := by
+    have h1 := pow_le_pow_left₀ (Real.rpow_nonneg hQ0.le _) hPn 3
+    have h2 := pow_le_pow_left₀ (Real.rpow_nonneg hQ0.le _) hNPH 4
+    have hprod := mul_le_mul h1 h2 (pow_nonneg (Real.rpow_nonneg hQ0.le _) 4) (by positivity)
+    have hrew : (Q ^ (-t - θ)) ^ 3 * (Q ^ (2 - η)) ^ 4 = Q ^ (8 - 3 * t - 3 * θ - 4 * η) := by
+      rw [← Real.rpow_natCast (Q ^ (-t - θ)) 3, ← Real.rpow_mul hQ0.le,
+        ← Real.rpow_natCast (Q ^ (2 - η)) 4, ← Real.rpow_mul hQ0.le, ← Real.rpow_add hQ0]
+      congr 1; push_cast; ring
+    rwa [hrew] at hprod
+  have hRHS_simp : D ^ 3 * M ^ 7 / Q ^ 2 = Q ^ (8 - 4 * t) := by
+    dsimp only [D, M]
+    rw [← Real.rpow_natCast (Q ^ (1 + t)) 3, ← Real.rpow_mul hQ0.le,
+      ← Real.rpow_natCast (Q ^ (1 - t)) 7, ← Real.rpow_mul hQ0.le,
+      ← Real.rpow_natCast Q 2, ← Real.rpow_add hQ0, ← Real.rpow_sub hQ0]
+    congr 1; push_cast; ring
+  rw [hRHS_simp] at hmul
+  have hcomb := hLHS_lo.trans hmul
+  have hdiv := (div_le_iff₀ (Real.rpow_pos_of_pos hQ0 (8 - 4 * t))).mpr hcomb
+  rw [← Real.rpow_sub hQ0] at hdiv
+  have hexp : 8 - 3 * t - 3 * θ - 4 * η - (8 - 4 * t) = t - 3 * θ - 4 * η := by ring
+  rwa [hexp] at hdiv
+
+/-- **Mass-Only Line-Partner Bound (`X2` Theorem B / `A5o:42`)**:
+    from `n * P^2 * H / (2 * D) ≤ Cl * M * √n` with `D * M = Q^2`, `n * P * H ≥ Q^(2 - η)`,
+    `n ≤ Q`, and `P ≥ Q^(1/2 + 2v - θ)`, we get `Q^(2v - θ - η) ≤ 2 * Cl`. -/
+theorem thmB_line_mass_only_rpow {Q D M v θ η n P H Cl : ℝ}
+    (hQ : 1 < Q) (hD : 0 < D) (_hM : 0 < M) (hDM : D * M = Q ^ 2)
+    (hn : 0 < n) (hnQ : n ≤ Q) (hP : 0 < P) (_hH : 0 < H) (hCl : 0 ≤ Cl)
+    (hP_lo : Q ^ (1 / 2 + 2 * v - θ) ≤ P)
+    (hNPH : Q ^ (2 - η) ≤ n * P * H)
+    (hbound : n * P ^ 2 * H / (2 * D) ≤ Cl * M * Real.sqrt n) :
+    Q ^ (2 * v - θ - η) ≤ 2 * Cl := by
+  have hQ0 : 0 < Q := by linarith
+  have h1 : P * (n * P * H) ≤ 2 * Cl * Q ^ 2 * Real.sqrt n := by
+    have hmul := (div_le_iff₀ (by positivity : 0 < 2 * D)).mp hbound
+    have hL : n * P ^ 2 * H = P * (n * P * H) := by ring
+    have hR : Cl * M * Real.sqrt n * (2 * D) = 2 * Cl * Q ^ 2 * Real.sqrt n := by
+      rw [← hDM]; ring
+    linarith
+  have hLHS : Q ^ (5 / 2 + 2 * v - θ - η) ≤ P * (n * P * H) := by
+    have hprod := mul_le_mul hP_lo hNPH (Real.rpow_nonneg hQ0.le _) hP.le
+    have hrew : Q ^ (1 / 2 + 2 * v - θ) * Q ^ (2 - η) = Q ^ (5 / 2 + 2 * v - θ - η) := by
+      rw [← Real.rpow_add hQ0]; congr 1; ring
+    rwa [hrew] at hprod
+  have hRHS : 2 * Cl * Q ^ 2 * Real.sqrt n ≤ 2 * Cl * Q ^ (5 / 2 : ℝ) := by
+    have hsq : Real.sqrt n ≤ Q ^ (1 / 2 : ℝ) := by
+      rw [← Real.sqrt_eq_rpow]
+      exact Real.sqrt_le_sqrt hnQ
+    calc 2 * Cl * Q ^ 2 * Real.sqrt n ≤ 2 * Cl * Q ^ 2 * Q ^ (1 / 2 : ℝ) :=
+          mul_le_mul_of_nonneg_left hsq (by positivity)
+      _ = 2 * Cl * Q ^ (5 / 2 : ℝ) := by
+          rw [mul_assoc, ← Real.rpow_natCast Q 2, ← Real.rpow_add hQ0]
+          congr 2; norm_num
+  have hcomb := hLHS.trans (h1.trans hRHS)
+  have hdiv := (div_le_iff₀ (Real.rpow_pos_of_pos hQ0 (5 / 2 : ℝ))).mpr hcomb
+  rw [← Real.rpow_sub hQ0] at hdiv
+  have hexp : 5 / 2 + 2 * v - θ - η - 5 / 2 = 2 * v - θ - η := by ring
+  rwa [hexp] at hdiv
+
+/-- `X2` Theorem B mass-only exponent `min ((t(v) - 3θ) / 4) (2v - θ)`. -/
+def thmBExp (v θ : ℝ) : ℝ :=
+  min ((dsbT v - 3 * θ) / 4) (2 * v - θ)
+
+/-- **Exact Fractional-Orbit Obstruction & Full-Orbit Benchmark (`X2` Theorem B / `SYNC-n:9-11`)**:
+    1. `thmBExp v θ > 0 ↔ θ < min (t(v)/3) (2v)` (fractional-orbit obstruction at `θ ≥ min(t/3, 2v)`);
+    2. Full-orbit `θ = 0, v = 3/40 (= 0.075)` gives `thmBExp (3/40) 0 = 7/80 (= 0.0875)`;
+    3. Obstruction threshold at `v = 3/40` is `θ = 7/60` (`thmBExp (3/40) (7/60) = 0`). -/
+theorem thmB_full_orbit_and_obstruction (v θ : ℝ) :
+    (0 < thmBExp v θ ↔ θ < min (dsbT v / 3) (2 * v)) ∧
+    (thmBExp v θ ≤ 0 ↔ min (dsbT v / 3) (2 * v) ≤ θ) ∧
+    thmBExp (3 / 40) 0 = 7 / 80 ∧
+    min (dsbT (3 / 40) / 3) (2 * (3 / 40 : ℝ)) = 7 / 60 ∧
+    thmBExp (3 / 40) (7 / 60) = 0 := by
+  unfold thmBExp dsbT
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · rw [lt_min_iff, lt_min_iff]
+    exact ⟨fun ⟨h1, h2⟩ => ⟨by linarith, by linarith⟩, fun ⟨h1, h2⟩ => ⟨by linarith, by linarith⟩⟩
+  · rw [min_le_iff, min_le_iff]
+    exact ⟨fun h => h.elim (fun h1 => Or.inl (by linarith)) (fun h2 => Or.inr (by linarith)),
+      fun h => h.elim (fun h1 => Or.inl (by linarith)) (fun h2 => Or.inr (by linarith))⟩
+  · rw [min_eq_left (by norm_num)]; norm_num
+  · rw [min_eq_left (by norm_num)]; norm_num
+  · rw [min_eq_left (by norm_num)]; norm_num
+
+/-- **`X3` Realization Lemma R Scaling Bridge (`SYNC-n:12-14`, `VRDSB:83-88`)**:
+    1. For `K` separated spikes of height `H > 0` with `H * K ≤ D`, the realization energy
+       `E_R = D * H^2 * K + (H * K)^2` satisfies `D * H^2 * K ≤ E_R ≤ 2 * D * H^2 * K` (for `1 ≤ H`).
+    2. Band-sparsity `K_band ≤ C * (Δ * D + r) * D_eps / H` is equivalent to the weighted band
+       integral bound `K_band * (D * H) ≤ C * (Δ + r / D) * D^2 * D_eps`.
+    3. `HS-F` condition `D^2 / N₀ ≤ D^(3/2)` holds automatically for `D = Q^(1+t), N₀ ≥ Q^(1+γ)`
+       whenever `t ≤ 1` and `0 ≤ γ` (in particular for all `v ≥ 0, γ ≥ 0`). -/
+theorem x3_realization_energy_and_band_bridge {D H K Kband Δ r Deps C : ℝ}
+    (hD : 0 < D) (hH : 0 < H) (hK : 0 ≤ K) (hmass : H * K ≤ D) :
+    (D * H ^ 2 * K ≤ D * H ^ 2 * K + (H * K) ^ 2) ∧
+    (1 ≤ H → D * H ^ 2 * K + (H * K) ^ 2 ≤ 2 * D * H ^ 2 * K) ∧
+    (Kband ≤ C * (Δ * D + r) * Deps / H ↔
+      Kband * (D * H) ≤ C * (Δ + r / D) * D ^ 2 * Deps) := by
+  refine ⟨by linarith [sq_nonneg (H * K)], ?_, ?_⟩
+  · intro hH1
+    have h1 : (H * K) ^ 2 ≤ D * (H * K) := by
+      rw [sq]
+      exact mul_le_mul_of_nonneg_right hmass (mul_nonneg hH.le hK)
+    have h2 : D * (H * K) ≤ D * H ^ 2 * K := by
+      have : H * K ≤ H ^ 2 * K := by nlinarith
+      nlinarith
+    linarith
+  · rw [le_div_iff₀ hH]
+    have hrew : C * (Δ + r / D) * D ^ 2 * Deps = D * (C * (Δ * D + r) * Deps) := by
+      field_simp [hD.ne']
+    rw [hrew]
+    constructor
+    · intro h
+      have hmul := mul_le_mul_of_nonneg_left h hD.le
+      linarith
+    · intro h
+      have hmul : D * (Kband * H) ≤ D * (C * (Δ * D + r) * Deps) := by linarith
+      exact le_of_mul_le_mul_left hmul hD
+
+/-- `HS-F` single-spike ceiling `D^2 / N₀ ≤ D^(3/2)` for `L_γ` / `L_γ^χ` whenever `t ≤ 1, 0 ≤ γ`. -/
+theorem lattice_model_hsf_automatic {Q t γ N₀ : ℝ}
+    (hQ : 1 ≤ Q) (ht : t ≤ 1) (hγ : 0 ≤ γ) (hN₀ : Q ^ (1 + γ) ≤ N₀) :
+    (Q ^ (1 + t)) ^ 2 / N₀ ≤ (Q ^ (1 + t)) ^ (3 / 2 : ℝ) := by
+  have hQ0 : 0 < Q := by linarith
+  have h1 : (Q ^ (1 + t)) ^ 2 / N₀ ≤ (Q ^ (1 + t)) ^ 2 / Q ^ (1 + γ) :=
+    div_le_div_of_nonneg_left (sq_nonneg _) (Real.rpow_pos_of_pos hQ0 _) hN₀
+  have h2 : (Q ^ (1 + t)) ^ 2 / Q ^ (1 + γ) = Q ^ (1 + 2 * t - γ) := by
+    rw [← Real.rpow_natCast (Q ^ (1 + t)) 2, ← Real.rpow_mul hQ0.le, ← Real.rpow_sub hQ0]
+    congr 1; push_cast; ring
+  have h3 : (Q ^ (1 + t)) ^ (3 / 2 : ℝ) = Q ^ (3 / 2 * (1 + t)) := by
+    rw [← Real.rpow_mul hQ0.le]; congr 1; ring
+  rw [h2] at h1
+  rw [h3]
+  exact h1.trans (Real.rpow_le_rpow_of_exponent_le hQ (by linarith))
+
+end TheoremBAndLemmaR
+
+/-! ## Part 3. `X4` Lattice Model `L_γ` Quantifier Iron Law & `A5o` Deterministic Rank-1 Model `L_γ^χ` -/
+
+section LatticeModelAndRankOneGram
+
+/-- `X4` lattice model `L_γ` energy excess exponent `e(L_γ) = t - γ` (`E ≍ D^2 Q^{t-γ}`). -/
+def lGammaEnergyExp (t γ : ℝ) : ℝ := t - γ
+
+/-- `X4` lattice model `L_γ` band-lemma validity threshold `1 + γ` (valid for all `r < N₀ ~ Q^{1+γ}`). -/
+def lGammaMaxSafeBandExp (γ : ℝ) : ℝ := 1 + γ
+
+/-- **`X4` Constructive Quantifier Counterexample Theorem (`SYNC-n:15-17`, `A5o:49`)**:
+    whenever `0 < η ≤ t`, `e > t - η` (crucial quantifier!), and `R_exp < 1 + η`,
+    there exists an explicit `γ ∈ (0, t]` whose lattice model `L_γ` satisfies:
+    (1) energy budget `lGammaEnergyExp t γ ≤ e`,
+    (2) full band-lemma validity strictly beyond `R_exp` (`R_exp < lGammaMaxSafeBandExp γ`),
+    (3) failure of `T★(η)` (`γ < η`). -/
+theorem x4_quantifier_counterexample_exists {t η e R_exp : ℝ}
+    (hη_pos : 0 < η) (hη_le : η ≤ t) (he : t - η < e) (hR : R_exp < 1 + η) :
+    ∃ γ : ℝ, 0 < γ ∧ γ ≤ t ∧
+      lGammaEnergyExp t γ ≤ e ∧
+      R_exp < lGammaMaxSafeBandExp γ ∧
+      γ < η := by
+  let lo : ℝ := max (max 0 (t - e)) (R_exp - 1)
+  have hlo_lt : lo < η :=
+    max_lt (max_lt hη_pos (by linarith)) (by linarith)
+  have hlo_ge0 : 0 ≤ lo := le_trans (le_max_left 0 (t - e)) (le_max_left _ _)
+  have hlo_ge_te : t - e ≤ lo := le_trans (le_max_right 0 (t - e)) (le_max_left _ _)
+  have hlo_ge_R : R_exp - 1 ≤ lo := le_max_right _ _
+  refine ⟨(lo + η) / 2, by linarith, by linarith, ?_, ?_, by linarith⟩
+  · unfold lGammaEnergyExp; linarith
+  · unfold lGammaMaxSafeBandExp; linarith
+
+/-- **`X4` Band-Range Necessity Iron Law (Contrapositive Form, `SYNC-n:17`)**:
+    any black-box argument using only `|b| ≤ 1`, `HS-F`, `E ≤ D^2 Q^e` with `e > t - η`,
+    and band lemma on `r ≤ Q^{R_exp}` that proves `T★(η)` (`0 < η ≤ t`) MUST satisfy `1 + η ≤ R_exp`
+    (for `η = 1/4`: `R_exp ≥ 5/4`). -/
+theorem x4_band_range_necessity {t η e R_exp : ℝ}
+    (hη_pos : 0 < η) (hη_le : η ≤ t) (he : t - η < e)
+    (hblackbox : ∀ γ : ℝ, 0 < γ → γ ≤ t →
+      lGammaEnergyExp t γ ≤ e → R_exp < lGammaMaxSafeBandExp γ → η ≤ γ) :
+    1 + η ≤ R_exp := by
+  by_contra hlt
+  push_neg at hlt
+  obtain ⟨γ, hγ0, hγt, hE, hB, hfail⟩ := x4_quantifier_counterexample_exists hη_pos hη_le he hlt
+  have hok := hblackbox γ hγ0 hγt hE hB
+  linarith
+
+/-- **Essentiality of the `X4` Quantifier `e > t - η` (`SYNC-n:17`, `A5o:39,49`)**:
+    when `e ≤ t - η` (e.g., `e = 0, v = 3/40, t = 7/20, η = 1/5`), Theorem A★ uses only
+    `R_exp = 21/20 = 1.05 < 6/5 = 1 + η`, and NO `γ ∈ (0, t]` satisfies both `t - γ ≤ 0` and `γ < 1/5`! -/
+theorem x4_quantifier_essential_at_thmAStar :
+    let t : ℝ := dsbT (3 / 40)
+    let η : ℝ := thmAStarExp (3 / 40) 0
+    let R_AStar : ℝ := thmAStarOptBandModExp t η
+    0 < t - η ∧ R_AStar < 1 + η ∧
+    ¬ ∃ γ : ℝ, 0 < γ ∧ γ ≤ t ∧ lGammaEnergyExp t γ ≤ 0 ∧ γ < η := by
+  dsimp only
+  have ht : dsbT (3 / 40) = 7 / 20 := thmAStar_benchmarks_exact.1
+  have hη : thmAStarExp (3 / 40) 0 = 1 / 5 := thmAStar_benchmarks_exact.2.1
+  rw [ht, hη]
+  refine ⟨by norm_num, by unfold thmAStarOptBandModExp; norm_num, ?_⟩
+  rintro ⟨γ, _, _, hE, hlt⟩
+  unfold lGammaEnergyExp at hE
+  linarith
+
+/-- **Direct Quantitative Hit of `X4` / `L_γ^χ` on `A7b` Cor 2.2a, `A7b` Thm 2.5 & `A2d` `(DELOC-q)` (`A5o:58-61,77`)**:
+    1. `A7b` Cor 2.2a (`R_exp = 1`) cannot prove ANY `η > 0` under `e > t - η`;
+    2. `A7b` Thm 2.5 (`R_exp = 1 + γ*(v)`, `γ*(3/40) = 7/120`) is strictly capped at `η ≤ 7/120` under `e > t - η`;
+    3. `A2d` `(DELOC-q)` cutoff `R_deloc = 5/4 - 20η₀ - 2η_buf` is penetrated by `L_γ^χ` at
+       `γ = 1/4 - 10η₀` (for `0 < η₀ < 1/40`, `0 ≤ η_buf`): `R_deloc < 1 + γ` yet `γ < 1/4 + 8η₀ = δ_S`! -/
+theorem x4_hits_A7b_and_A2d_deloc :
+    (∀ t η e : ℝ, 0 < η → η ≤ t → t - η < e →
+      ∃ γ : ℝ, 0 < γ ∧ γ ≤ t ∧ lGammaEnergyExp t γ ≤ e ∧ (1 : ℝ) < lGammaMaxSafeBandExp γ ∧ γ < η) ∧
+    (∀ η e : ℝ, 7 / 120 < η → η ≤ 7 / 20 → 7 / 20 - η < e →
+      ∃ γ : ℝ, 0 < γ ∧ γ ≤ 7 / 20 ∧ lGammaEnergyExp (7 / 20) γ ≤ e ∧
+        1 + gammaStarA7b (3 / 40) < lGammaMaxSafeBandExp γ ∧ γ < η) ∧
+    (∀ η₀ η_buf : ℝ, 0 < η₀ → η₀ < 1 / 40 → 0 ≤ η_buf →
+      let γ : ℝ := 1 / 4 - 10 * η₀
+      0 < γ ∧ γ < 1 / 4 + 8 * η₀ ∧
+      5 / 4 - 20 * η₀ - 2 * η_buf < lGammaMaxSafeBandExp γ) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro t η e hη ht he
+    exact x4_quantifier_counterexample_exists hη ht he (by linarith)
+  · intro η e hη ht he
+    have hg : 1 + gammaStarA7b (3 / 40) = 127 / 120 := by unfold gammaStarA7b; norm_num
+    rw [hg]
+    exact x4_quantifier_counterexample_exists (by linarith) ht he (by linarith)
+  · intro η₀ η_buf hη0 hηhi hbuf
+    dsimp only
+    unfold lGammaMaxSafeBandExp
+    exact ⟨by linarith, by linarith, by linarith⟩
+
+/-- **Prime-Modulus Coprimality for `L_γ` / `L_γ^χ` (`A5o:70`)**:
+    for any prime `N₀` and any modulus `1 ≤ r < N₀`, we have `Nat.Coprime r N₀`,
+    guaranteeing that for a primitive non-principal character `χ mod N₀` and any `ψ mod r`,
+    `χ · ψ` stays non-principal and GRH `HS-1` / band lemma hold for all `1 ≤ r < N₀`. -/
+theorem prime_coprime_of_pos_lt {N₀ r : ℕ} (hN₀ : N₀.Prime) (hr0 : 0 < r) (hr : r < N₀) :
+    Nat.Coprime r N₀ := by
+  refine (hN₀.coprime_iff_not_dvd.mpr ?_).symm
+  intro hdvd
+  have hle : N₀ ≤ r := Nat.le_of_dvd hr0 hdvd
+  omega
+
+/-- **Bézout–Farey Lattice Alignment & Phase Drift Bound for `L_γ` / `L_γ^χ` (`A5o:48,69-71`)**:
+    for any coprime `q, N₀ ≥ 1` (in particular any `1 ≤ q < N₀` with `N₀` prime), there exist
+    integers `a_q, k_q` satisfying:
+    1. `a_q * N₀ - k_q * q = 1` (hence `a_q * N₀ ≡ 1 [ZMOD q]` and `gcd(k_q, N₀) = 1`),
+    2. exact Farey alignment `a_q / q - k_q / N₀ = 1 / (q * N₀)`,
+    3. for every `1 ≤ m ≤ M` with `q > Q / 2`, `N₀ ≥ Q^(1 + γ)`, `D * M = Q^2`, the phase drift
+       is `|m * (a_q / q - k_q / N₀)| ≤ 2 * Q^(-γ) / D`. -/
+theorem lattice_bezout_alignment_and_drift {q N₀ : ℕ} (hq : 0 < q) (hN₀ : 0 < N₀)
+    (hcop : Nat.Coprime q N₀) :
+    ∃ a_q k_q : ℤ,
+      a_q * (N₀ : ℤ) - k_q * (q : ℤ) = 1 ∧
+      a_q * (N₀ : ℤ) ≡ 1 [ZMOD (q : ℤ)] ∧
+      Int.gcd k_q (N₀ : ℤ) = 1 ∧
+      (a_q : ℝ) / (q : ℝ) - (k_q : ℝ) / (N₀ : ℝ) = 1 / ((q : ℝ) * (N₀ : ℝ)) ∧
+      (∀ Q D M γ m : ℝ, 0 < Q → 0 < D → 0 < M → D * M = Q ^ 2 →
+        Q / 2 < (q : ℝ) → Q ^ (1 + γ) ≤ (N₀ : ℝ) → 0 ≤ m → m ≤ M →
+        |m * ((a_q : ℝ) / (q : ℝ) - (k_q : ℝ) / (N₀ : ℝ))| ≤ 2 * Q ^ (-γ) / D) := by
+  set a_q : ℤ := Nat.gcdB q N₀
+  set k_q : ℤ := -Nat.gcdA q N₀
+  have hbez : a_q * (N₀ : ℤ) - k_q * (q : ℤ) = 1 := by
+    have h := Nat.gcd_eq_gcd_ab q N₀
+    rw [hcop.gcd_eq_one] at h
+    dsimp only [a_q, k_q]
+    push_cast at h
+    linarith
+  have hmod : a_q * (N₀ : ℤ) ≡ 1 [ZMOD (q : ℤ)] :=
+    Int.modEq_iff_dvd.mpr ⟨-k_q, by linarith⟩
+  have hgcd : Int.gcd k_q (N₀ : ℤ) = 1 := by
+    have hd1 : ((Int.gcd k_q (N₀ : ℤ) : ℕ) : ℤ) ∣ 1 := by
+      have hdk : ((Int.gcd k_q (N₀ : ℤ) : ℕ) : ℤ) ∣ k_q := Int.gcd_dvd_left k_q (N₀ : ℤ)
+      have hdN : ((Int.gcd k_q (N₀ : ℤ) : ℕ) : ℤ) ∣ (N₀ : ℤ) := Int.gcd_dvd_right k_q (N₀ : ℤ)
+      have hcomb := dvd_sub (dvd_mul_of_dvd_right hdN a_q) (dvd_mul_of_dvd_left hdk (q : ℤ))
+      rwa [hbez] at hcomb
+    have hnat : Int.gcd k_q (N₀ : ℤ) ∣ 1 := Int.ofNat_dvd.mp hd1
+    exact Nat.dvd_one.mp hnat
+  have hqR : (0 : ℝ) < (q : ℝ) := Nat.cast_pos.mpr hq
+  have hN0R : (0 : ℝ) < (N₀ : ℝ) := Nat.cast_pos.mpr hN₀
+  have hreal : (a_q : ℝ) / (q : ℝ) - (k_q : ℝ) / (N₀ : ℝ) = 1 / ((q : ℝ) * (N₀ : ℝ)) := by
+    have hbezR : (a_q : ℝ) * (N₀ : ℝ) - (k_q : ℝ) * (q : ℝ) = 1 := by exact_mod_cast hbez
+    field_simp [hqR.ne', hN0R.ne']
+    linarith
+  refine ⟨a_q, k_q, hbez, hmod, hgcd, hreal, ?_⟩
+  intro Q D M γ m hQ hD hM hDM hq_lo hN_lo hm0 hmM
+  rw [hreal, abs_of_nonneg (by positivity)]
+  have hden : (Q / 2) * Q ^ (1 + γ) ≤ (q : ℝ) * (N₀ : ℝ) :=
+    mul_le_mul hq_lo.le hN_lo (Real.rpow_nonneg hQ.le _) hqR.le
+  calc m * (1 / ((q : ℝ) * (N₀ : ℝ))) = m / ((q : ℝ) * (N₀ : ℝ)) := by ring
+    _ ≤ M / ((Q / 2) * Q ^ (1 + γ)) :=
+        div_le_div₀ hM.le hmM (by positivity) hden
+    _ = 2 * Q ^ (-γ) / D := by
+        have hM_eq : M = Q ^ 2 / D := eq_div_of_mul_eq hD.ne' (by linarith)
+        rw [hM_eq, Real.rpow_add hQ, Real.rpow_one, Real.rpow_neg hQ.le]
+        have hQp : Q ^ γ ≠ 0 := (Real.rpow_pos_of_pos hQ γ).ne'
+        field_simp [hQ.ne', hD.ne', hQp]
+
+/-! ### Finite-Dimensional Complex Rank-1 Gram Model `L_γ^χ` (`A5o` Theorem 1.1) -/
+
+/-- Continuous linear map on `EuclideanSpace ℂ n` induced by a finite complex matrix. -/
+def opCLM {n : Type*} [Fintype n] [DecidableEq n]
+    (A : Matrix n n ℂ) : EuclideanSpace ℂ n →L[ℂ] EuclideanSpace ℂ n :=
+  (Matrix.toEuclideanLin A).toContinuousLinearMap
+
+theorem opCLM_apply_coord {n : Type*} [Fintype n] [DecidableEq n]
+    (A : Matrix n n ℂ) (x : EuclideanSpace ℂ n) (i : n) :
+    opCLM A x i = (A *ᵥ WithLp.ofLp x) i := rfl
+
+/-- **Finite-Dimensional Rank-1 Gram Matrix (`A5o` `L_γ^χ` Theorem 1.1)**:
+    `G_{i, j} = c · conj(u_i) · u_j` (modeling `G^{w,0}_{qq'} = (C_w A B^2 / N₀) · conj(χ(k_q)) · χ(k_{q'})`). -/
+def rankOneGram {n : Type*} (c : ℝ) (u : n → ℂ) : Matrix n n ℂ :=
+  fun i j => (c : ℂ) * star (u i) * u j
+
+/-- `rankOneGram c u` is Hermitian for every real scalar `c` and complex vector `u`. -/
+theorem rankOneGram_isHermitian {n : Type*} (c : ℝ) (u : n → ℂ) :
+    (rankOneGram c u).IsHermitian := by
+  ext i j
+  rw [Matrix.conjTranspose_apply]
+  unfold rankOneGram
+  simp only [star_mul, Complex.star_def, Complex.conj_ofReal, Complex.conj_conj]
+  ring
+
+/-- Exact rank-1 idempotence scaling: `G ^ 2 = (c · ‖u‖₂²) • G`. -/
+theorem rankOneGram_sq {n : Type*} [Fintype n] [DecidableEq n] (c : ℝ) (u : n → ℂ) :
+    (rankOneGram c u) ^ 2 = ((c * ∑ k : n, ‖u k‖ ^ 2 : ℝ) : ℂ) • rankOneGram c u := by
+  ext i j
+  rw [sq, Matrix.mul_apply, Matrix.smul_apply, smul_eq_mul]
+  unfold rankOneGram
+  have hsum : ∑ k : n, ((c : ℂ) * star (u i) * u k) * ((c : ℂ) * star (u k) * u j) =
+      ((c : ℂ) * ∑ k : n, ((‖u k‖ ^ 2 : ℝ) : ℂ)) * ((c : ℂ) * star (u i) * u j) := by
+    rw [Finset.mul_sum, Finset.sum_mul]
+    refine Finset.sum_congr rfl fun k _ => ?_
+    have hnorm : u k * star (u k) = ((‖u k‖ ^ 2 : ℝ) : ℂ) := by
+      rw [Complex.star_def, Complex.mul_conj', ← Complex.ofReal_pow]
+    calc ((c : ℂ) * star (u i) * u k) * ((c : ℂ) * star (u k) * u j)
+        = (c : ℂ) * (u k * star (u k)) * ((c : ℂ) * star (u i) * u j) := by ring
+      _ = (c : ℂ) * ((‖u k‖ ^ 2 : ℝ) : ℂ) * ((c : ℂ) * star (u i) * u j) := by rw [hnorm]
+  rw [hsum, Complex.ofReal_mul, Complex.ofReal_sum]
+
+/-- Exact complex & real trace of `rankOneGram c u`: `Tr(G) = c · ∑_k ‖u_k‖^2`. -/
+theorem rankOneGram_trace {n : Type*} [Fintype n] (c : ℝ) (u : n → ℂ) :
+    Matrix.trace (rankOneGram c u) = ((c * ∑ k : n, ‖u k‖ ^ 2 : ℝ) : ℂ) ∧
+    (Matrix.trace (rankOneGram c u)).re = c * ∑ k : n, ‖u k‖ ^ 2 := by
+  have hc : Matrix.trace (rankOneGram c u) = ((c * ∑ k : n, ‖u k‖ ^ 2 : ℝ) : ℂ) := by
+    rw [Matrix.trace, Complex.ofReal_mul, Complex.ofReal_sum, Finset.mul_sum]
+    refine Finset.sum_congr rfl fun k _ => ?_
+    rw [Matrix.diag_apply]; unfold rankOneGram
+    have hnorm : star (u k) * u k = ((‖u k‖ ^ 2 : ℝ) : ℂ) := by
+      rw [Complex.star_def, Complex.conj_mul', ← Complex.ofReal_pow]
+    rw [mul_assoc, hnorm]
+  exact ⟨hc, by rw [hc, Complex.ofReal_re]⟩
+
+/-- Exact second trace moment & Frobenius squared of `rankOneGram c u`:
+    `Tr(G^2) = (c · ‖u‖₂²)^2` and `∑_{i, j} ‖G_{ij}‖^2 = (c · ‖u‖₂²)^2` (for `0 ≤ c`). -/
+theorem rankOneGram_trace_sq_and_frobenius {n : Type*} [Fintype n] [DecidableEq n]
+    {c : ℝ} (hc : 0 ≤ c) (u : n → ℂ) :
+    Matrix.trace ((rankOneGram c u) ^ 2) = (((c * ∑ k : n, ‖u k‖ ^ 2) ^ 2 : ℝ) : ℂ) ∧
+    (Matrix.trace ((rankOneGram c u) ^ 2)).re = (c * ∑ k : n, ‖u k‖ ^ 2) ^ 2 ∧
+    ∑ i : n, ∑ j : n, ‖rankOneGram c u i j‖ ^ 2 = (c * ∑ k : n, ‖u k‖ ^ 2) ^ 2 := by
+  have htr2 : Matrix.trace ((rankOneGram c u) ^ 2) = (((c * ∑ k : n, ‖u k‖ ^ 2) ^ 2 : ℝ) : ℂ) := by
+    rw [rankOneGram_sq, Matrix.trace_smul, smul_eq_mul, (rankOneGram_trace c u).1,
+      ← Complex.ofReal_mul, ← sq]
+  have hfrob : ∑ i : n, ∑ j : n, ‖rankOneGram c u i j‖ ^ 2 = (c * ∑ k : n, ‖u k‖ ^ 2) ^ 2 := by
+    have h1 : ∀ i j : n, ‖rankOneGram c u i j‖ ^ 2 = c ^ 2 * ‖u i‖ ^ 2 * ‖u j‖ ^ 2 := fun i j => by
+      unfold rankOneGram
+      rw [norm_mul, norm_mul, Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg hc, norm_star]
+      ring
+    calc ∑ i : n, ∑ j : n, ‖rankOneGram c u i j‖ ^ 2
+        = ∑ i : n, ∑ j : n, (c ^ 2 * ‖u i‖ ^ 2) * ‖u j‖ ^ 2 :=
+          Finset.sum_congr rfl fun i _ => Finset.sum_congr rfl fun j _ => h1 i j
+      _ = ∑ i : n, (c ^ 2 * ‖u i‖ ^ 2) * ∑ j : n, ‖u j‖ ^ 2 :=
+          Finset.sum_congr rfl fun _ _ => (Finset.mul_sum _ _ _).symm
+      _ = (∑ i : n, c ^ 2 * ‖u i‖ ^ 2) * ∑ j : n, ‖u j‖ ^ 2 := (Finset.sum_mul _ _ _).symm
+      _ = (c ^ 2 * ∑ i : n, ‖u i‖ ^ 2) * ∑ j : n, ‖u j‖ ^ 2 := by rw [← Finset.mul_sum]
+      _ = (c * ∑ k : n, ‖u k‖ ^ 2) ^ 2 := by ring
+  exact ⟨htr2, by rw [htr2, Complex.ofReal_re], hfrob⟩
+
+/-- **Exact Operator Norm Identity for `rankOneGram` (`A5o` Theorem 1.1)**:
+    for any `c ≥ 0` and any finite complex vector `u : n → ℂ`,
+    `‖opCLM (rankOneGram c u)‖ = c * ∑ k, ‖u k‖^2` (saturating `‖G‖_op = ‖G‖_F = Tr(G)`!). -/
+theorem rankOneGram_opNorm_eq {n : Type*} [Fintype n] [DecidableEq n]
+    {c : ℝ} (hc : 0 ≤ c) (u : n → ℂ) :
+    ‖opCLM (rankOneGram c u)‖ = c * ∑ k : n, ‖u k‖ ^ 2 := by
+  set S : ℝ := ∑ k : n, ‖u k‖ ^ 2
+  have hS0 : 0 ≤ S := Finset.sum_nonneg fun _ _ => sq_nonneg _
+  refine le_antisymm ?_ ?_
+  · refine ContinuousLinearMap.opNorm_le_bound _ (mul_nonneg hc hS0) fun v => ?_
+    have hcoord : ∀ i : n, opCLM (rankOneGram c u) v i =
+        (c : ℂ) * star (u i) * ∑ j : n, u j * v j := fun i => by
+      rw [opCLM_apply_coord, Matrix.mulVec, dotProduct, Finset.mul_sum]
+      refine Finset.sum_congr rfl fun j _ => ?_
+      unfold rankOneGram; ring
+    have hdot_sq : ‖∑ j : n, u j * v j‖ ^ 2 ≤ S * ‖v‖ ^ 2 := by
+      have htri : ‖∑ j : n, u j * v j‖ ≤ ∑ j : n, ‖u j‖ * ‖v j‖ :=
+        (norm_sum_le _ _).trans_eq (Finset.sum_congr rfl fun j _ => norm_mul _ _)
+      have hsq1 := pow_le_pow_left₀ (norm_nonneg _) htri 2
+      have hcs := Finset.sum_mul_sq_le_sq_mul_sq Finset.univ (fun j => ‖u j‖) (fun j => ‖v j‖)
+      rw [EuclideanSpace.norm_sq_eq]
+      exact hsq1.trans hcs
+    have hnorm_sq : ‖opCLM (rankOneGram c u) v‖ ^ 2 ≤ (c * S * ‖v‖) ^ 2 := by
+      rw [EuclideanSpace.norm_sq_eq]
+      calc ∑ i : n, ‖opCLM (rankOneGram c u) v i‖ ^ 2
+          = ∑ i : n, (c ^ 2 * ‖∑ j : n, u j * v j‖ ^ 2) * ‖u i‖ ^ 2 :=
+            Finset.sum_congr rfl fun i _ => by
+              rw [hcoord i, norm_mul, norm_mul, Complex.norm_real, Real.norm_eq_abs,
+                abs_of_nonneg hc, norm_star]
+              ring
+        _ = (c ^ 2 * ‖∑ j : n, u j * v j‖ ^ 2) * S := (Finset.mul_sum _ _ _).symm
+        _ ≤ (c ^ 2 * (S * ‖v‖ ^ 2)) * S :=
+            mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_left hdot_sq (sq_nonneg c)) hS0
+        _ = (c * S * ‖v‖) ^ 2 := by ring
+    have hle := Real.le_sqrt_of_sq_le hnorm_sq
+    rwa [Real.sqrt_sq (by positivity : 0 ≤ c * S * ‖v‖)] at hle
+  · rcases eq_or_lt_of_le hS0 with hS_eq | hS_pos
+    · rw [← hS_eq, mul_zero]; exact norm_nonneg _
+    · let w : EuclideanSpace ℂ n := WithLp.toLp 2 fun j : n => star (u j)
+      have hw_sq : ‖w‖ ^ 2 = S := by
+        rw [EuclideanSpace.norm_sq_eq]
+        exact Finset.sum_congr rfl fun j _ => by change ‖star (u j)‖ ^ 2 = ‖u j‖ ^ 2; rw [norm_star]
+      have hw_pos : 0 < ‖w‖ := by
+        have : 0 < ‖w‖ ^ 2 := by rw [hw_sq]; exact hS_pos
+        nlinarith [norm_nonneg w]
+      have heig : opCLM (rankOneGram c u) w = ((c * S : ℝ) : ℂ) • w := by
+        ext i
+        rw [opCLM_apply_coord, Matrix.mulVec, dotProduct, PiLp.smul_apply, smul_eq_mul]
+        change (∑ j : n, (c : ℂ) * star (u i) * u j * star (u j)) = ((c * S : ℝ) : ℂ) * star (u i)
+        have hsum : (∑ j : n, (c : ℂ) * star (u i) * u j * star (u j)) =
+            (c : ℂ) * star (u i) * ∑ j : n, ((‖u j‖ ^ 2 : ℝ) : ℂ) := by
+          rw [Finset.mul_sum]
+          refine Finset.sum_congr rfl fun j _ => ?_
+          have hnorm : u j * star (u j) = ((‖u j‖ ^ 2 : ℝ) : ℂ) := by
+            rw [Complex.star_def, Complex.mul_conj', ← Complex.ofReal_pow]
+          rw [mul_assoc ((c : ℂ) * star (u i)), hnorm]
+        rw [hsum, Complex.ofReal_mul, ← Complex.ofReal_sum]
+        dsimp only [S]; ring
+      have hnorm_w : ‖opCLM (rankOneGram c u) w‖ = (c * S) * ‖w‖ := by
+        rw [heig, norm_smul, Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg (mul_nonneg hc hS0)]
+      have hle := ContinuousLinearMap.le_opNorm (opCLM (rankOneGram c u)) w
+      rw [hnorm_w] at hle
+      exact le_of_mul_le_mul_right hle hw_pos
+
+/-- **Off-Diagonal Hilbert–Schmidt Retention for `rankOneGram` (`A6e` `(DC-BC⁰)` vs `L_γ^χ`)**:
+    stripping the diagonal yields `∑_{i ≠ j} ‖G_{ij}‖^2 = c^2 * ((∑ ‖u_k‖^2)^2 - ∑ ‖u_k‖^4)`. -/
+theorem rankOneGram_offDiag_frobenius_sq {n : Type*} [Fintype n] [DecidableEq n]
+    {c : ℝ} (hc : 0 ≤ c) (u : n → ℂ) :
+    ∑ i : n, ∑ j ∈ Finset.univ.erase i, ‖rankOneGram c u i j‖ ^ 2 =
+      c ^ 2 * ((∑ k : n, ‖u k‖ ^ 2) ^ 2 - ∑ k : n, ‖u k‖ ^ 4) := by
+  have hdiag : ∀ i : n, ‖rankOneGram c u i i‖ ^ 2 = c ^ 2 * ‖u i‖ ^ 4 := fun i => by
+    unfold rankOneGram
+    rw [norm_mul, norm_mul, Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg hc, norm_star]
+    ring
+  have hsplit : ∑ i : n, ∑ j : n, ‖rankOneGram c u i j‖ ^ 2 =
+      (∑ i : n, ‖rankOneGram c u i i‖ ^ 2) +
+        ∑ i : n, ∑ j ∈ Finset.univ.erase i, ‖rankOneGram c u i j‖ ^ 2 := by
+    rw [← Finset.sum_add_distrib]
+    exact Finset.sum_congr rfl fun i _ => (Finset.add_sum_erase _ _ (Finset.mem_univ i)).symm
+  have hfrob := (rankOneGram_trace_sq_and_frobenius hc u).2.2
+  have hdiag_sum : ∑ i : n, ‖rankOneGram c u i i‖ ^ 2 = c ^ 2 * ∑ k : n, ‖u k‖ ^ 4 := by
+    rw [Finset.mul_sum]; exact Finset.sum_congr rfl fun i _ => hdiag i
+  linarith
+
+/-- **`A5o` Theorem 1.1 Exact Unit-Character Rank-1 Collapse (`L_γ^χ` Barrier Theorem)**:
+    on `R_card = Fintype.card n` moduli with unit-modulus character values `∀ k, ‖χval k‖ = 1`
+    and scale `c = Cw * A * B^2 / N₀` (`Cw, A, B, N₀ > 0`), the Gram matrix `G = rankOneGram c χval`
+    satisfies:
+    1. `‖opCLM G‖ = (Tr G).re = Cw * (A * B / N₀) * B * R_card`,
+    2. `(Tr (G^2)).re = ‖opCLM G‖^2 = (Cw * (A * B / N₀) * B * R_card)^2`,
+    3. Under `A * B = R_card^2` and `N₀ = R_card^(1 + γ)` (`R_card ≥ 2`):
+       `‖opCLM G‖ = Cw * B * R_card^(2 - γ)`,
+       `(Tr (G^2)).re = Cw^2 * B^2 * R_card^(4 - 2γ)`,
+       and off-diagonal HS retains `∑_{i ≠ j} ‖G_{ij}‖^2 ≥ (1/2) * Cw^2 * B^2 * R_card^(4 - 2γ)`! -/
+theorem char_model_L_gamma_chi_collapse {n : Type*} [Fintype n] [DecidableEq n]
+    {Cw A B N₀ γ : ℝ} (hCw : 0 < Cw) (hA : 0 < A) (hB : 0 < B) (hN₀ : 0 < N₀)
+    (χval : n → ℂ) (hunit : ∀ k : n, ‖χval k‖ = 1) :
+    let scale : ℝ := Cw * A * B ^ 2 / N₀
+    let G : Matrix n n ℂ := rankOneGram scale χval
+    let R : ℝ := (Fintype.card n : ℝ)
+    G.IsHermitian ∧
+    ‖opCLM G‖ = Cw * (A * B / N₀) * B * R ∧
+    (Matrix.trace G).re = ‖opCLM G‖ ∧
+    (Matrix.trace (G ^ 2)).re = ‖opCLM G‖ ^ 2 ∧
+    (2 ≤ Fintype.card n → A * B = R ^ 2 → N₀ = R ^ (1 + γ) →
+      ‖opCLM G‖ = Cw * B * R ^ (2 - γ) ∧
+      (Matrix.trace (G ^ 2)).re = Cw ^ 2 * B ^ 2 * R ^ (4 - 2 * γ) ∧
+      (1 / 2 : ℝ) * (Cw ^ 2 * B ^ 2 * R ^ (4 - 2 * γ)) ≤
+        ∑ i : n, ∑ j ∈ Finset.univ.erase i, ‖G i j‖ ^ 2) := by
+  dsimp only
+  set scale : ℝ := Cw * A * B ^ 2 / N₀
+  have hsc : 0 ≤ scale := by positivity
+  have hsum2 : ∑ k : n, ‖χval k‖ ^ 2 = (Fintype.card n : ℝ) := by
+    have : ∑ k : n, ‖χval k‖ ^ 2 = ∑ _k : n, (1 : ℝ) :=
+      Finset.sum_congr rfl fun k _ => by rw [hunit k, one_pow]
+    rw [this, Finset.sum_const, Finset.card_univ, nsmul_eq_mul, mul_one]
+  have hsum4 : ∑ k : n, ‖χval k‖ ^ 4 = (Fintype.card n : ℝ) := by
+    have : ∑ k : n, ‖χval k‖ ^ 4 = ∑ _k : n, (1 : ℝ) :=
+      Finset.sum_congr rfl fun k _ => by rw [hunit k, one_pow]
+    rw [this, Finset.sum_const, Finset.card_univ, nsmul_eq_mul, mul_one]
+  have hop := rankOneGram_opNorm_eq hsc χval
+  have htr := (rankOneGram_trace scale χval).2
+  have htr2 := (rankOneGram_trace_sq_and_frobenius hsc χval).2.1
+  rw [hsum2] at hop htr htr2
+  have hop_eq : ‖opCLM (rankOneGram scale χval)‖ = Cw * (A * B / N₀) * B * (Fintype.card n : ℝ) := by
+    rw [hop]; dsimp only [scale]; ring
+  refine ⟨rankOneGram_isHermitian scale χval, hop_eq, by linarith, by rw [htr2, hop], ?_⟩
+  intro hcard hAB hN_eq
+  set R : ℝ := (Fintype.card n : ℝ)
+  have hR2 : (2 : ℝ) ≤ R := by dsimp only [R]; exact_mod_cast hcard
+  have hR0 : 0 < R := by linarith
+  have hop_rpow : ‖opCLM (rankOneGram scale χval)‖ = Cw * B * R ^ (2 - γ) := by
+    rw [hop_eq, hAB, hN_eq]
+    have hdiv : R ^ 2 / R ^ (1 + γ) * R = R ^ (2 - γ) := by
+      have hR3 : R ^ 2 * R = R ^ (3 : ℝ) := by
+        have h3 : R ^ (3 : ℝ) = R ^ (3 : ℕ) := by simpa only [Nat.cast_ofNat] using Real.rpow_natCast R 3
+        rw [h3]; ring
+      calc R ^ 2 / R ^ (1 + γ) * R = (R ^ 2 * R) / R ^ (1 + γ) := by ring
+        _ = R ^ (3 : ℝ) / R ^ (1 + γ) := by rw [hR3]
+        _ = R ^ (2 - γ) := by rw [← Real.rpow_sub hR0]; congr 1; ring
+    calc Cw * (R ^ 2 / R ^ (1 + γ)) * B * R = Cw * B * (R ^ 2 / R ^ (1 + γ) * R) := by ring
+      _ = Cw * B * R ^ (2 - γ) := by rw [hdiv]
+  have htr2_rpow : (Matrix.trace ((rankOneGram scale χval) ^ 2)).re =
+      Cw ^ 2 * B ^ 2 * R ^ (4 - 2 * γ) := by
+    rw [htr2, ← hop, hop_rpow, mul_pow, mul_pow,
+      ← Real.rpow_natCast (R ^ (2 - γ)) 2, ← Real.rpow_mul hR0.le]
+    congr 2; push_cast; ring
+  have hoff := rankOneGram_offDiag_frobenius_sq hsc χval
+  rw [hsum2, hsum4] at hoff
+  have hoff_ge : (1 / 2 : ℝ) * (Cw ^ 2 * B ^ 2 * R ^ (4 - 2 * γ)) ≤
+      ∑ i : n, ∑ j ∈ Finset.univ.erase i, ‖rankOneGram scale χval i j‖ ^ 2 := by
+    rw [hoff, ← htr2_rpow, htr2]
+    have h1 : (1 / 2 : ℝ) * R ^ 2 ≤ R ^ 2 - R := by nlinarith
+    have h2 : (1 / 2 : ℝ) * (scale * R) ^ 2 = scale ^ 2 * ((1 / 2 : ℝ) * R ^ 2) := by ring
+    rw [h2]
+    exact mul_le_mul_of_nonneg_left h1 (sq_nonneg scale)
+  exact ⟨hop_rpow, htr2_rpow, hoff_ge⟩
+
+/-- **General Hermitian Hilbert–Schmidt Dominance (`SYNC-n:37`, `A5o:99`)**:
+    for ANY finite Hermitian matrix `G`, `‖opCLM G‖^2 ≤ Re(Tr(G^2))`, proving `(DC-BC⁰)`
+    (Hilbert–Schmidt trace bound) is strictly stronger than `OPN_max`/`MAXLS⁰`, with equality
+    attained by `L_γ^χ` (`rankOneGram`). -/
+theorem hermitian_opNorm_sq_le_re_trace_sq {n : Type*} [Fintype n] [DecidableEq n]
+    {G : Matrix n n ℂ} (hG : G.IsHermitian) :
+    ‖opCLM G‖ ^ 2 ≤ (Matrix.trace (G ^ 2)).re := by
+  have htr : (Matrix.trace (G ^ 2)).re = ∑ i : n, ∑ j : n, ‖G i j‖ ^ 2 := by
+    have hc : Matrix.trace (G ^ 2) = ∑ i : n, ∑ j : n, ((‖G i j‖ ^ 2 : ℝ) : ℂ) := by
+      rw [sq, Matrix.trace]
+      refine Finset.sum_congr rfl fun i _ => ?_
+      rw [Matrix.diag_apply, Matrix.mul_apply]
+      refine Finset.sum_congr rfl fun j _ => ?_
+      rw [← hG.apply j i, Complex.star_def, Complex.mul_conj', ← Complex.ofReal_pow]
+    rw [hc, Complex.re_sum]
+    exact Finset.sum_congr rfl fun _ _ => by
+      rw [Complex.re_sum]; exact Finset.sum_congr rfl fun _ _ => Complex.ofReal_re _
+  rw [htr]
+  set F : ℝ := ∑ i : n, ∑ j : n, ‖G i j‖ ^ 2
+  have hF0 : 0 ≤ F := Finset.sum_nonneg fun _ _ => Finset.sum_nonneg fun _ _ => sq_nonneg _
+  have hop : ‖opCLM G‖ ≤ Real.sqrt F := by
+    refine ContinuousLinearMap.opNorm_le_bound _ (Real.sqrt_nonneg _) fun v => ?_
+    have hsq : ‖opCLM G v‖ ^ 2 ≤ (Real.sqrt F * ‖v‖) ^ 2 := by
+      rw [mul_pow, Real.sq_sqrt hF0, EuclideanSpace.norm_sq_eq, EuclideanSpace.norm_sq_eq]
+      dsimp only [F]; rw [Finset.sum_mul]
+      refine Finset.sum_le_sum fun i _ => ?_
+      have hcoord : ‖opCLM G v i‖ ≤ ∑ j : n, ‖G i j‖ * ‖v j‖ := by
+        rw [opCLM_apply_coord, Matrix.mulVec, dotProduct]
+        exact (norm_sum_le _ _).trans_eq (Finset.sum_congr rfl fun _ _ => norm_mul _ _)
+      exact (pow_le_pow_left₀ (norm_nonneg _) hcoord 2).trans
+        (Finset.sum_mul_sq_le_sq_mul_sq _ _ _)
+    have hle := Real.le_sqrt_of_sq_le hsq
+    rwa [Real.sqrt_sq (mul_nonneg (Real.sqrt_nonneg _) (norm_nonneg v))] at hle
+  calc ‖opCLM G‖ ^ 2 ≤ (Real.sqrt F) ^ 2 := pow_le_pow_left₀ (norm_nonneg _) hop 2
+    _ = F := Real.sq_sqrt hF0
+
+/-- **`A5o` Theorem 1.1 Dual Barrier for `OPN_max(δ_S)` & `A6e` `Tr((G^{w,0})^2)` + Rank-Floor Gaps (`A5o:76,101`)**:
+    1. Any black-box argument with `e > t - δ_S` proving `OPN_max(δ_S)` or `Tr((G^{w,0})^2) ≪ B^2 R^{4-2δ_S}`
+       using only `r ≤ Q^{R_exp}` MUST satisfy `1 + δ_S ≤ R_exp` (at `δ_S = 1/4`: `5/4 ≤ R_exp`);
+    2. At `δ_S = 1/4`, the target HS ceiling `B^2 R^{7/2}` sits above the rank lower bound `A B^2 R^2`
+       by `R^{1/2}` at `A = R` and by `R` at balanced `(b)` `A = R^{1/2}`. -/
+theorem lGammaChi_opnMax_dcbc0_barrier_and_rank_floor {B R : ℝ} (hB : 0 < B) (hR : 0 < R) :
+    (∀ t δS e R_exp : ℝ, 0 < δS → δS ≤ t → t - δS < e →
+      (∀ γ : ℝ, 0 < γ → γ ≤ t →
+        lGammaEnergyExp t γ ≤ e → R_exp < lGammaMaxSafeBandExp γ → δS ≤ γ) →
+      1 + δS ≤ R_exp) ∧
+    (∀ t e R_exp : ℝ, (1 / 4 : ℝ) ≤ t → t - 1 / 4 < e →
+      (∀ γ : ℝ, 0 < γ → γ ≤ t →
+        lGammaEnergyExp t γ ≤ e → R_exp < lGammaMaxSafeBandExp γ → 1 / 4 ≤ γ) →
+      5 / 4 ≤ R_exp) ∧
+    (B ^ 2 * R ^ (7 / 2 : ℝ)) / (R * B ^ 2 * R ^ 2) = R ^ (1 / 2 : ℝ) ∧
+    (B ^ 2 * R ^ (7 / 2 : ℝ)) / (R ^ (1 / 2 : ℝ) * B ^ 2 * R ^ 2) = R := by
+  refine ⟨fun t δS e R_exp hδ ht he hbb => x4_band_range_necessity hδ ht he hbb,
+    fun t e R_exp ht he hbb => by
+      have h := x4_band_range_necessity (by norm_num : (0 : ℝ) < 1 / 4) ht he hbb
+      linarith, ?_, ?_⟩
+  · have hB2 : B ^ 2 ≠ 0 := (sq_pos_of_pos hB).ne'
+    have hden : R * B ^ 2 * R ^ 2 = B ^ 2 * R ^ (3 : ℝ) := by
+      have hR3 : R ^ (3 : ℝ) = R ^ (3 : ℕ) := by simpa only [Nat.cast_ofNat] using Real.rpow_natCast R 3
+      rw [hR3]; ring
+    rw [hden, mul_div_mul_left _ _ hB2, ← Real.rpow_sub hR]
+    congr 1; norm_num
+  · have hB2 : B ^ 2 ≠ 0 := (sq_pos_of_pos hB).ne'
+    have hden : R ^ (1 / 2 : ℝ) * B ^ 2 * R ^ 2 = B ^ 2 * R ^ (5 / 2 : ℝ) := by
+      have hR2 : R ^ 2 = R ^ (2 : ℝ) := (Real.rpow_two R).symm
+      have hsum : R ^ (1 / 2 : ℝ) * R ^ (2 : ℝ) = R ^ (5 / 2 : ℝ) := by
+        rw [← Real.rpow_add hR]; congr 1; norm_num
+      calc R ^ (1 / 2 : ℝ) * B ^ 2 * R ^ 2
+          = B ^ 2 * (R ^ (1 / 2 : ℝ) * R ^ (2 : ℝ)) := by rw [hR2]; ring
+        _ = B ^ 2 * R ^ (5 / 2 : ℝ) := by rw [hsum]
+    rw [hden, mul_div_mul_left _ _ hB2, ← Real.rpow_sub hR]
+    have h1 : (7 / 2 : ℝ) - 5 / 2 = 1 := by norm_num
+    rw [h1, Real.rpow_one]
+
+end LatticeModelAndRankOneGram
+
+/-! ## Part 4. Concrete Non-Vacuity Witnesses (`SYNC-m:8`) & Master Summary Theorem -/
+
+section NonVacuityAndSummary
+
+/-- Concrete Non-Vacuity Witness 1: `Fin 4` complex rank-1 character Gram matrix
+    with unit character vector `χ = ![1, I, -1, -I]` and `c = 3` satisfies exact
+    `‖opCLM G‖ = Re(Tr G) = 12`, `Re(Tr G^2) = 144`, and off-diagonal HS `= 108 ≥ 72`. -/
+theorem witness_fin4_rankOneGram_nonvacuous :
+    let u : Fin 4 → ℂ := ![1, Complex.I, -1, -Complex.I]
+    let G : Matrix (Fin 4) (Fin 4) ℂ := rankOneGram 3 u
+    (∀ k : Fin 4, ‖u k‖ = 1) ∧
+    G.IsHermitian ∧
+    ‖opCLM G‖ = 12 ∧
+    (Matrix.trace G).re = 12 ∧
+    (Matrix.trace (G ^ 2)).re = 144 ∧
+    ∑ i : Fin 4, ∑ j ∈ Finset.univ.erase i, ‖G i j‖ ^ 2 = 108 := by
+  dsimp only
+  let u : Fin 4 → ℂ := ![1, Complex.I, -1, -Complex.I]
+  have hunit : ∀ k : Fin 4, ‖u k‖ = 1 := by
+    intro k
+    fin_cases k <;> simp [u]
+  have hsum2 : ∑ k : Fin 4, ‖u k‖ ^ 2 = 4 := by
+    have : ∑ k : Fin 4, ‖u k‖ ^ 2 = ∑ _k : Fin 4, (1 : ℝ) :=
+      Finset.sum_congr rfl fun k _ => by rw [hunit k, one_pow]
+    rw [this, Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]; norm_num
+  have hsum4 : ∑ k : Fin 4, ‖u k‖ ^ 4 = 4 := by
+    have : ∑ k : Fin 4, ‖u k‖ ^ 4 = ∑ _k : Fin 4, (1 : ℝ) :=
+      Finset.sum_congr rfl fun k _ => by rw [hunit k, one_pow]
+    rw [this, Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]; norm_num
+  have hop := rankOneGram_opNorm_eq (by norm_num : (0 : ℝ) ≤ 3) u
+  have htr := (rankOneGram_trace 3 u).2
+  have htr2 := (rankOneGram_trace_sq_and_frobenius (by norm_num : (0 : ℝ) ≤ 3) u).2.1
+  have hoff := rankOneGram_offDiag_frobenius_sq (by norm_num : (0 : ℝ) ≤ 3) u
+  rw [hsum2] at hop htr htr2 hoff
+  rw [hsum4] at hoff
+  refine ⟨hunit, rankOneGram_isHermitian 3 u, by linarith, by linarith, by linarith, by linarith⟩
+
+/-- Concrete Non-Vacuity Witness 2: prime `N₀ = 1009` with `q = 97 < 1009` satisfies
+    `Nat.Coprime 97 1009` and yields explicit Bézout integers `a_q, k_q` with `a_q * 1009 - k_q * 97 = 1`
+    and `gcd(k_q, 1009) = 1`. -/
+theorem witness_prime_1009_bezout_nonvacuous :
+    Nat.Prime 1009 ∧ Nat.Coprime 97 1009 ∧
+    ∃ a_q k_q : ℤ,
+      a_q * 1009 - k_q * 97 = 1 ∧
+      Int.gcd k_q 1009 = 1 ∧
+      (a_q : ℝ) / 97 - (k_q : ℝ) / 1009 = 1 / (97 * 1009 : ℝ) := by
+  have hp : Nat.Prime 1009 := by norm_num
+  have hcop : Nat.Coprime 97 1009 := prime_coprime_of_pos_lt hp (by norm_num) (by norm_num)
+  obtain ⟨a_q, k_q, hbez, _, hgcd, hreal, _⟩ :=
+    lattice_bezout_alignment_and_drift (by norm_num : 0 < 97) (by norm_num : 0 < 1009) hcop
+  exact ⟨hp, hcop, a_q, k_q, hbez, hgcd, by push_cast at hreal; exact hreal⟩
+
+/-- Concrete Non-Vacuity Witness 3: explicit `Fin 6 → Fin 2` fiber collision witness (`9 ≤ 12`)
+    and explicit prime line-partner witness (`q = 7, m₀ = 2, a_q = 3, r₀ = 3, q' = 11`). -/
+theorem witness_pigeonhole_and_line_partner_nonvacuous :
+    let f : Fin 6 → Fin 2 := fun i => ⟨i.1 % 2, Nat.mod_lt _ (by norm_num)⟩
+    ((6 : ℝ) ^ 2 / (2 * 2) ≤
+      ∑ c : Fin 2, ((((Finset.univ : Finset (Fin 6)).filter fun s => f s = c).card : ℝ) *
+        ((((Finset.univ : Finset (Fin 6)).filter fun s => f s = c).card : ℝ) - 1))) ∧
+    (¬ ((3 : ℤ) ≡ 0 [ZMOD (7 : ℤ)]) ∧ (3 : ℤ) ≠ 0) ∧
+    ((18 : ℕ) = 11 ∨ (18 : ℕ) = 11 + 7) := by
+  dsimp only
+  let f : Fin 6 → Fin 2 := fun i => ⟨i.1 % 2, Nat.mod_lt _ (by norm_num)⟩
+  have hfib := finset_fiber_collision_lower_bound (Finset.univ : Finset (Fin 6))
+    (Finset.univ : Finset (Fin 2)) f (fun _ _ => Finset.mem_univ _) (by decide) (by decide)
+  have hlp := line_partner_prime_uniqueness (q := 7) (by norm_num)
+    (m₀ := 2) (a_q := 3) (r₀ := 3) (by decide) (by decide)
+  have h1 := hlp.1 11 (by norm_num) (by decide) (by decide)
+  have h3 := hlp.2.2 10 11 18 (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    (by norm_num) (by decide) (by decide)
+  rw [Finset.card_univ, Finset.card_univ, Fintype.card_fin, Fintype.card_fin] at hfib
+  push_cast at hfib
+  exact ⟨hfib, h1, h3⟩
+
+/-- **Master Summary Theorem (`AgyDSBLatticeBand18`)**:
+    unites `X1` Theorem A★ (`1/5 > 7/36`, `v ≤ 1/32` quarter threshold, open-box `156/875` & `303/1750`,
+    `VRDSB:116` `9/50` & `243/1400`), `X2` Theorem B (`7/80` full-orbit, `7/60` fractional-orbit obstruction),
+    `X4` quantifier band-range iron law (including `e > t - η` essentiality, `A7b` Thm 2.5 ceiling `7/120`,
+    and `A2d` `(DELOC-q)` penetration at `γ = 1/4 - 10η₀`), and `A5o`'s deterministic rank-1 character
+    Gram collapse `L_γ^χ` with explicit non-vacuity witnesses. -/
+theorem agy_dsb_lattice_and_band18_summary :
+    -- (1) X1 Theorem A★ benchmarks, quarter threshold, and open-box comparison
+    (thmAStarExp (3 / 40) 0 = 1 / 5 ∧
+      (7 / 36 : ℝ) < thmAStarExp (3 / 40) 0 ∧
+      thmAStarOptBandModExp (7 / 20) (1 / 5) = 21 / 20 ∧
+      (∀ v : ℝ, 1 / 4 ≤ thmAStarPlaneExp (dsbT v) 0 ↔ v ≤ 1 / 32) ∧
+      thmAStarPlaneExp (openBoxT (1 / 10) (1988 / 1000)) 0 = 156 / 875 ∧
+      thmAStarPlaneExp (openBoxT (1 / 10) (1997 / 1000)) 0 = 303 / 1750 ∧
+      vrdsbRefinedOpenBoxExp (1 / 10) (1988 / 1000) = 9 / 50 ∧
+      vrdsbRefinedOpenBoxExp (1 / 10) (1997 / 1000) = 243 / 1400) ∧
+    -- (2) X2 Theorem B full-orbit 7/80 & fractional-orbit obstruction
+    (thmBExp (3 / 40) 0 = 7 / 80 ∧
+      thmBExp (3 / 40) (7 / 60) = 0 ∧
+      (∀ v θ : ℝ, 0 < thmBExp v θ ↔ θ < min (dsbT v / 3) (2 * v))) ∧
+    -- (3) X4 Quantifier necessity (e > t - η ⇒ R_exp ≥ 1 + η), essentiality at A★, A7b & A2d hits
+    ((∀ t η e R_exp : ℝ, 0 < η → η ≤ t → t - η < e →
+        (∀ γ : ℝ, 0 < γ → γ ≤ t →
+          lGammaEnergyExp t γ ≤ e → R_exp < lGammaMaxSafeBandExp γ → η ≤ γ) →
+        1 + η ≤ R_exp) ∧
+      (¬ ∃ γ : ℝ, 0 < γ ∧ γ ≤ 7 / 20 ∧ lGammaEnergyExp (7 / 20) γ ≤ 0 ∧ γ < 1 / 5) ∧
+      (∀ η₀ η_buf : ℝ, 0 < η₀ → η₀ < 1 / 40 → 0 ≤ η_buf →
+        0 < 1 / 4 - 10 * η₀ ∧ 1 / 4 - 10 * η₀ < 1 / 4 + 8 * η₀ ∧
+        5 / 4 - 20 * η₀ - 2 * η_buf < lGammaMaxSafeBandExp (1 / 4 - 10 * η₀))) ∧
+    -- (4) A5o deterministic rank-1 Gram L_γ^χ exact collapse & concrete Fin 4 / prime 1009 witnesses
+    (‖opCLM (rankOneGram 3 (![1, Complex.I, -1, -Complex.I] : Fin 4 → ℂ))‖ = 12 ∧
+      (Matrix.trace ((rankOneGram 3 (![1, Complex.I, -1, -Complex.I] : Fin 4 → ℂ)) ^ 2)).re = 144 ∧
+      Nat.Prime 1009 ∧ Nat.Coprime 97 1009) := by
+  rcases thmAStar_benchmarks_exact with ⟨ht, hA, hbeat, _, hopt, _, hob1, _, _, _, hob2, _⟩
+  have hx4 := x4_quantifier_essential_at_thmAStar
+  dsimp only at hx4
+  rw [ht, hA] at hx4
+  have hw4 := witness_fin4_rankOneGram_nonvacuous
+  dsimp only at hw4
+  have hw1009 := witness_prime_1009_bezout_nonvacuous
+  exact ⟨⟨hA, hbeat, hopt,
+      fun v => (thmAStar_plane_line_crossover_and_quarter_iff v 0).2.1,
+      hob1, hob2, vrdsb_refined_openbox_still_below_grh_deficit.1,
+      vrdsb_refined_openbox_still_below_grh_deficit.2.2.1⟩,
+    ⟨(thmB_full_orbit_and_obstruction (3 / 40) 0).2.2.1,
+      (thmB_full_orbit_and_obstruction (3 / 40) 0).2.2.2.2,
+      fun v θ => (thmB_full_orbit_and_obstruction v θ).1⟩,
+    ⟨fun t η e R_exp hη ht he hbb => x4_band_range_necessity hη ht he hbb,
+      hx4.2.2,
+      x4_hits_A7b_and_A2d_deloc.2.2⟩,
+    ⟨hw4.2.2.1, hw4.2.2.2.2.1, hw1009.1, hw1009.2.1⟩⟩
+
+end NonVacuityAndSummary
+
+end
+
+end AgyDSBLatticeBand18

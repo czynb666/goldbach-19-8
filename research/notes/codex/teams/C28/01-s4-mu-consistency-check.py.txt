@@ -1,0 +1,173 @@
+"""Integer checks for the sharp cross-output test; no random simulation."""
+
+from fractions import Fraction
+from math import gcd, isqrt, prod
+
+
+def integer_root(n, power):
+    lo, hi = 0, 1
+    while hi**power <= n:
+        hi *= 2
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if mid**power <= n:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def primes(n):
+    keep = bytearray(b'\x01') * (n + 1)
+    keep[:2] = b'\0\0'
+    for p in range(2, isqrt(n) + 1):
+        if keep[p]:
+            keep[p*p::p] = bytes((n - p*p) // p + 1)
+    return [p for p in range(2, n + 1) if keep[p]]
+
+
+def mobius(n):
+    out, p = 1, 2
+    while p * p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            out *= -1
+        p += 1
+    return -out if n > 1 else out
+
+
+def legal_outputs(qscale, length, n):
+    return [(n // l, l, mobius(n // l)) for l in range(length, 2 * length)
+            if n % l == 0 and qscale <= n // l < 2 * qscale]
+
+
+def arc_right(a, q, order):
+    r = order - ((order + pow(a, -1, q)) % q)
+    assert 0 < r <= order and r + q > order and (a * r + 1) % q == 0
+    return Fraction(1, q * (q + r))
+
+
+def first_prime(lo, hi):
+    for n in range(lo | 1, hi + 1, 2):
+        if all(n % d for d in range(3, isqrt(n) + 1, 2)):
+            return n
+    raise ValueError((lo, hi))
+
+
+def two_representations():
+    Q = 2**64
+    L, K = 2**32, 2**22
+    h = first_prime((51*L + 99)//100, 52*L//100)
+    kk = {35: first_prime(K, 101*K//100),
+          37: first_prime((104*K+99)//100, 105*K//100)}
+    for v in (1, 3):
+        p = first_prime((Q+65*K*v-1)//(65*K*v), Q//(61*K*v))
+        coeff = []
+        for i, k in kk.items():
+            n = 6 * v * i * p * k * h
+            assert p > 2*L and 6*v*i*k < L and Q*L <= n < 2*Q*L
+            # All prime factors are known; enumerate every divisor without the large p.
+            factors = [2, 3] + ([3] if v == 3 else []) + ([5, 7] if i == 35 else [37]) + [k, h]
+            div = {1}
+            for f in factors:
+                div |= {z*f for z in div}
+            short = sorted(t for t in div if L <= t < 2*L and Q <= n//t < 2*Q)
+            assert short == [2*h, 3*h]
+            # Independent mu from the small exact cofactor; p,k are distinct primes.
+            signs = [mobius((n//t)//(p*k)) for t in short]
+            assert signs == ([-mobius(i)]*2 if v == 1 else [0, mobius(i)])
+            coeff.append(sum(signs))
+        assert prod(coeff) == (-4 if v == 1 else -1)
+        print(f'two sharp representations: multiplier {6*v}, p={p}, h={h}, '
+              f'k={kk[35]},{kk[37]}, zero-twist coefficient product {prod(coeff)}')
+
+
+def main():
+    Q = 2**26
+    L, N, K = isqrt(Q), integer_root(Q**3, 4), integer_root(Q**11, 32)
+    R = 2 * L
+    pp = primes(11 * Q // (50 * K))
+    P = [p for p in pp if Q <= 5 * K * p and 50 * K * p <= 11 * Q]
+    H = [l for l in pp if L <= l and 20 * l <= 21 * L]
+    ks = {5: [k for k in pp if K <= k and 5 * k <= 6 * K],
+          6: [k for k in pp if 5 * K <= 4 * k and 5 * k <= 7 * K]}
+    assert all([P, H, ks[5], ks[6]])
+    assert min(P) > max(R, 2 * L) and max(i * max(ks[i]) for i in ks) < L
+    assert len(set(P + H + ks[5] + ks[6])) == sum(map(len, (P, H, *ks.values())))
+
+    # Certifies every unit, either drift sign and every q in (L,2L], not just samples.
+    assert max(2 * max(ks[6]), 5 * max(ks[5]) + 6 * max(ks[6])) < L
+    assert (N - 6 * max(P)) * K * L > R * N
+
+    inputs = [(p, i, k, p * i * k) for p in P for i, ki in ks.items() for k in ki]
+    assert len({d for _, _, _, d in inputs}) == len(inputs)
+    for p, i, k, d in inputs:
+        assert Q <= d < 2 * Q and mobius(d) == (-1 if i == 5 else 1)
+        assert Q * L <= d * min(H) <= d * max(H) < 2 * Q * L
+    for i, ki in ks.items():
+        for k in ki:
+            small_div = [d for d in range(1, i * k + 1) if i * k % d == 0]
+            for l in H:
+                # Every divisor without the large p is on exactly this list.
+                assert [v for t in small_div for v in (t, t*l) if L <= v < 2*L] == [l]
+        for p, k, l in [(P[0], ki[0], H[0]), (P[-1], ki[-1], H[-1])]:
+            assert legal_outputs(Q, L, i*p*k*l) == [(i*p*k, l, -1 if i == 5 else 1)]
+    for k in ks[5]:
+        assert all(gcd(5*k, 6*r) == 1 for r in ks[6])
+    actual = -prod(map(len, (P, H, *ks.values())))
+
+    # Deliberately hit a true label in each sample cell; check every tested p,k there.
+    sample_hits = []
+    candidates = [q for q in range(R - 100, R + 1) if gcd(q, 5 * ks[5][0]) == 1]
+    for j, q in enumerate(candidates[-32:]):
+        d = 5 * P[j % len(P)] * ks[5][0]
+        h = next(h for h in range((d + 4*N - 1) // (4*N), d // (2*N) + 1)
+                 if gcd(h, q) == 1)
+        a = (-h * pow(d, -1, q)) % q
+        drift = Fraction(h, q*d)
+        assert Fraction(1, 4) <= q*N*drift <= Fraction(1, 2)
+        assert drift < arc_right(a, q, N)
+        theta = Fraction(a, q) + drift
+        num, den = theta.numerator, theta.denominator
+        hit = []
+        for p, i, k, z in inputs:
+            r = z * num % den
+            if min(r, den-r) * L <= den:
+                hit.append((p, i, k))
+        assert (P[j % len(P)], 5, ks[5][0]) in hit
+        assert len({p for p, _, _ in hit}) == len(hit)
+        sample_hits.append(len(hit))
+
+    # One actual pair on two true unit arcs, at identical nonzero drift.
+    q, drift = R, Fraction(1, 3*R*N)
+    n, m = 5 * P[0] * ks[5][0] * H[0], 6 * P[0] * ks[6][0] * H[0]
+    assert q & (q-1) == 0 and n % 2 and m % 4 == 2
+    # Both normalized Ramanujan means are exactly zero at this power of two.
+    assert all(sum(t * mobius(q // t) for t in range(1, q + 1)
+                   if q % t == 0 and v % t == 0) == 0 for v in (n, m))
+    defect = n - m
+    den = 3*q*N
+
+    def residue(a):
+        r = defect * (3*N*a + 1) % den
+        return min(r, den - r)
+
+    a = min(range(1, q, 2), key=residue)
+    other = (a + q // 2) % q
+    assert 6 * residue(a) < den and 3 * residue(other) > den
+    assert drift < min(arc_right(a, q, N), arc_right(other, q, N))
+
+    print(f'Q={Q}, L={L}, K={K}, N={N}, shell {L}<q<={R}')
+    print(f'primes P0,H,K5,K6: {len(P)}, {len(H)}, {len(ks[5])}, {len(ks[6])}')
+    print(f'true signed test {actual}; conditional model mean exactly 0 throughout shell')
+    print(f'32 deliberately hit legal cells: {sum(sample_hits)} hits, '
+          f'{min(sample_hits)}..{max(sample_hits)} per cell, no repeated anchor')
+    print(f'n={n}, m={m}, q={q}, gamma={drift}; '
+          f'physical pair with reversal < -1 at a={a}, > 1 at a={other}')
+    two_representations()
+
+
+if __name__ == '__main__':
+    main()

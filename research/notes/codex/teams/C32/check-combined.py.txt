@@ -1,0 +1,170 @@
+"""Index checks for (18)-(24). Python standard library, no asymptotic inference."""
+from cmath import exp
+from collections import defaultdict
+from fractions import Fraction
+from functools import lru_cache
+from math import gcd, log, pi
+from math import exp as realexp
+
+Q, M, L, D = 100, 10, 5, 50
+Y, H = Q*Q, Q**(.5+1/1024)
+q0, a0, b0 = 94, 1, Fraction(2,5*94*Q)
+ms = {11:11, 13:13, 16:2, 17:17, 19:19}
+
+def e(x):
+    return exp(2j*pi*(float(x)%1))
+
+def f(x):
+    if x<=0: return 0.
+    if x>=1: return 1.
+    a,b=realexp(-1/x),realexp(-1/(1-x))
+    return a/(a+b)
+
+def rem(a,q):
+    return (a+q//2)%q-q//2
+
+def dist(y):
+    return abs(y-round(y))
+
+@lru_cache(None)
+def units(q):
+    return tuple(i for i in range(1,q+1) if gcd(i,q)==1)
+
+@lru_cache(None)
+def divisors(q):
+    return tuple(i for i in range(1,q+1) if q%i==0)
+
+@lru_cache(None)
+def mu(q):
+    return 1 if q==1 else -sum(mu(b) for b in divisors(q) if b<q)
+
+def proj(q,r,A):
+    vals=defaultdict(complex)
+    for d in divisors(r):
+        if not mu(r//d): continue
+        fibers=defaultdict(complex)
+        for a in units(q):
+            fibers[a%d]+=A[a]*len(units(d))/len(units(q))
+        for a in units(q):
+            vals[a]+=mu(r//d)*fibers[a%d]
+    return vals
+
+def mask(y):
+    total=0.
+    for s in range(1,6):
+        rad=.13*min(1/(M*s), Q**(-9/32)/s**2)
+        for u in units(s):
+            total+=f(2-dist(y-u/s)/rad)
+    assert -1e-12<=1-total<=1
+    return 1-total
+
+def atom(d,l,n):
+    k=d*l
+    N=k*n
+    if not (280<=k<=730 and 56<=l*n<=146 and 2700<=N<=9500):
+        return 0.
+    cut=f(2*k/(Y**.675/4)-1)*f(2-2*N/Y)
+    return (log(ms[n])*cut*(d/D)**(-.113j)*(l/L)**(-.113j)
+            *(n/M)**.17j)
+
+ds=range(D,2*D)
+table={(d,n):[(l,atom(d,l,n)) for l in range(L,2*L) if atom(d,l,n)]
+       for d in ds for n in ms}
+def block(d,n,x):
+    return sum(c*e(d*l*n*x) for l,c in table[d,n])
+
+sx=a0/q0+float(b0)
+frozen={}
+edges={}
+clipped=0
+for d in ds:
+    raw={n:block(d,n,sx) for n in ms}
+    av=sum(block(d,n,v/q0+float(b0)) for v in units(q0) for n in ms)/len(units(q0))
+    z=sum(raw.values())-av
+    frozen[d]=z.conjugate()/H if abs(z)<=H else 0.
+    clipped+=abs(z)>H
+    for m in ms:
+        edges[d,m]=mask(d*sx)*raw[m].conjugate()/H
+
+maxerr=[0.]*4
+def compare(j,u,v,scale=1.):
+    err=abs(u-v)/max(scale,abs(u),abs(v))
+    maxerr[j]=max(maxerr[j],err)
+    assert err<1e-9,(j,u,v,err)
+
+counts=defaultdict(int)
+late=0.
+for q in (65,72,80,83,84,89,90,91,92,93,95,96,98,99,100):
+    beta=Fraction(-37,100*q*Q)
+    U=units(q)
+    x={a:a/q+float(beta) for a in U}
+    raw={a:sum(frozen[d]*block(d,n,x[a]) for d in ds for n in ms) for a in U}
+    avg=sum(raw.values())/len(U)
+    F={a:raw[a]-avg for a in U}
+    G={a:(F[a].conjugate()*abs(F[a])**2 if abs(F[a])>Q**(17/16) else 0.) for a in U}
+    counts['high_labels']+=sum(bool(v) for v in G.values())
+    counts['labels']+=len(U)
+    target={(a,d):mask(d*x[a]) for a in U for d in ds}
+    khit={}
+    for m in ms:
+        hs=[h for h in range(1,Q+1) if abs(rem(h*m*a0,q0))*M<=q0]
+        for n in ms:
+            for a in U:
+                numer,denom=a*100*Q-37,100*q*Q
+                khit[a,m,n]=(1+2*sum(abs(rem(h*n*numer,denom))*M<=denom for h in hs))<9
+    fixed={(d,n):sum(edges[d,m] for m in ms if m!=n) for d in ds for n in ms}
+    varying={(a,d,n):sum(edges[d,m] for m in ms if m!=n and khit[a,m,n])
+             for a in U for d in ds for n in ms}
+    As=(G,{a:e((a+2)**2/q) for a in U})
+    for w in divisors(q):
+        if w>=9: continue
+        r=q//w
+        counts['projectors']+=1
+        tests=[proj(q,r,A) for A in As]
+        off=defaultdict(complex)
+        wrong=defaultdict(complex)
+        direct=defaultdict(complex)
+        for a in U:
+            for d in ds:
+                g=gcd(d,q)
+                for n in ms:
+                    if gcd(n,q)!=1: continue
+                    j=rem(a*d*n,q)
+                    if not (1<abs(j)//g and abs(j)<=q//2-2): continue
+                    z=target[a,d]*block(d,n,x[a])
+                    if w%g:
+                        off[a]+=z*fixed[d,n]
+                        wrong[a]+=z*varying[a,d,n]
+                    else:
+                        direct[a]+=z*varying[a,d,n]
+        Z=proj(q,r,direct)
+        for u in proj(q,r,off).values():
+            compare(0,u,0.,Q)
+        late=max(late,max(abs(u) for u in proj(q,r,wrong).values()))
+        inverse=[0j,0j]
+        for d in ds:
+            g=gcd(d,q)
+            if w%g: continue
+            S=q//g
+            for n in ms:
+                if gcd(n,q)!=1: continue
+                inv=pow((d//g)*n,-1,S)
+                for l in range(-S//2,S//2+1):
+                    if not (gcd(l,S)==1 and 1<abs(l) and abs(g*l)<=q//2-2): continue
+                    lifts=[a for a in U if a%S==(l*inv)%S]
+                    assert len(lifts)*len(units(S))==len(U)
+                    counts['lifts']+=len(lifts)
+                    if len({varying[a,d,n] for a in lifts})>1:
+                        counts['varying_fibers']+=1
+                    for a in lifts:
+                        compare(1,target[a,d],target[lifts[0],d])
+                    atomvalue=sum(c*e(i*(l/S+d*n*float(beta))) for i,c in table[d,n])
+                    mass=sum(varying[a,d,n] for a in lifts)
+                    for j,T in enumerate(tests):
+                        inverse[j]+=T[lifts[0]]*atomvalue*mass*target[lifts[0],d]
+        for j,A in enumerate(As):
+            compare(j+2,sum(A[a]*Z[a] for a in U),inverse[j],Q)
+
+assert clipped and counts['high_labels'] and counts['varying_fibers'] and late>.001
+print('clipped',clipped,'counts',dict(counts))
+print('scaled errors',maxerr,'wrong order absolute example',late)

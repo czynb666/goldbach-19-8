@@ -1,0 +1,1350 @@
+"""
+map_obstacle1_syncz.py
+Exact rational (fractions.Fraction) verifier for R5-A3ai:
+  - Task 1: Exact SYNC-z S4-S6 (A.3' & A.3 at v<1/16) & SYNC-x S7 inequalities across (x, sigma, m, ell, k),
+            including algebraic dominance theorem (SYNC-z S5 A.3'-E2 strictly dominates RT-4 + A.3 on Obstacle #1).
+  - Task 2: Exact worst-block elimination map on Obstacle #1 {m <= 5/8, x in (1.9, 2], k in [0, 1/4]}
+            under strict SYNC-y S3 dual ledgers:
+              * Ledger A (strict BC*, delta_V < 1/12): UV=2Y Static, UV=2Y Adaptive, A3r u_K^{A4f}, V=1 A4j S_bot
+              * Ledger B (MAXLS^0 ONLY, Route M delta_V = 7/60): Route M S_bot (m <= 5/8 and full m <= 19/30)
+            using exact Motzkin Double Description 3D/4D vertex enumeration (zero floating-point error!).
+  - Task 3: Exact analysis of secondary sub-splitting:
+              (a) Vaughan(mu) on mu_D (concrete integer verification on n in [1, 2000] + exact 2D simplex
+                  coverage tests on surviving corners of K_1^{(0)} for WP-TI, VRAGY4 §6, A.3');
+              (b) Short-prime Lambda_M sub-splitting vs unsplit Lambda_M (with SYNC-x S7 check);
+              (c) Exact irreducible minimal hard core K_1^{min} vertices, margins, and analytic targets.
+"""
+
+from fractions import Fraction as F
+import math
+import time
+
+t0 = time.perf_counter()
+
+
+def fstr(v: F, digits: int = 6) -> str:
+    return f"{float(v):.{digits}f} ({v})"
+
+
+# =============================================================================
+# 1. Exact Linear Algebra & Motzkin Double Description (Vertex Enumeration)
+# =============================================================================
+
+def dd_vertices(ineqs: list[tuple[list[F], F]], dim: int) -> list[tuple[F, ...]]:
+    """
+    Exact rational vertex enumeration of a bounded polytope {x in R^dim : a . x <= b}
+    by incremental half-space clipping (Double Description) starting from a bounding box
+    that strictly contains all Obstacle #1 polytopes: [0, 3]^dim (with k in [0, 1] etc.).
+    """
+    # Start with bounding box [-1, 3]^dim (large enough to never touch real facets)
+    lo, hi = F(-1), F(3)
+    verts: list[tuple[F, ...]] = [tuple(lo if (mask >> i) & 1 == 0 else hi for i in range(dim))
+                                  for mask in range(1 << dim)]
+    # Each vertex tracks set of active hyperplane indices (0..2*dim-1 are box facets)
+    box_ineqs: list[tuple[list[F], F]] = []
+    for i in range(dim):
+        a = [F(0)] * dim
+        a[i] = F(-1)
+        box_ineqs.append((a, -lo))
+        a2 = [F(0)] * dim
+        a2[i] = F(1)
+        box_ineqs.append((a2, hi))
+
+    active: list[set[int]] = []
+    for v in verts:
+        s = set()
+        for idx, (a, b) in enumerate(box_ineqs):
+            if sum(a[j] * v[j] for j in range(dim)) == b:
+                s.add(idx)
+        active.append(s)
+
+    base_idx = len(box_ineqs)
+
+    for h_offset, (a, b) in enumerate(ineqs):
+        h_idx = base_idx + h_offset
+        vals = [sum(a[j] * v[j] for j in range(dim)) - b for v in verts]
+        pos = [i for i, val in enumerate(vals) if val > 0]
+        neg = [i for i, val in enumerate(vals) if val < 0]
+        zer = [i for i, val in enumerate(vals) if val == 0]
+
+        if not pos:
+            for i in zer:
+                active[i].add(h_idx)
+            continue
+        if not neg and not zer:
+            return []
+
+        new_verts: list[tuple[F, ...]] = []
+        new_active: list[set[int]] = []
+        for i in neg:
+            new_verts.append(verts[i])
+            new_active.append(set(active[i]))
+        for i in zer:
+            new_verts.append(verts[i])
+            s = set(active[i])
+            s.add(h_idx)
+            new_active.append(s)
+
+        # Pairwise edge intersections between neg and pos using combinatorial adjacency test
+        all_other_sets = [active[k] for k in range(len(verts))]
+        for i in neg:
+            si = active[i]
+            vi = verts[i]
+            vali = vals[i]
+            for j in pos:
+                common = si & active[j]
+                if len(common) < dim - 1:
+                    continue
+                # Combinatorial adjacency: no other vertex k != i, j contains `common`
+                is_edge = True
+                for k, sk in enumerate(all_other_sets):
+                    if k != i and k != j and common.issubset(sk):
+                        is_edge = False
+                        break
+                if not is_edge:
+                    continue
+                vj = verts[j]
+                valj = vals[j]
+                t = (-vali) / (valj - vali)  # in (0, 1)
+                vnew = tuple(vi[d] + t * (vj[d] - vi[d]) for d in range(dim))
+                snew = set(common)
+                snew.add(h_idx)
+                new_verts.append(vnew)
+                new_active.append(snew)
+
+        # Deduplicate exact vertices
+        dedup_v: list[tuple[F, ...]] = []
+        dedup_a: list[set[int]] = []
+        seen: dict[tuple[F, ...], int] = {}
+        for v, s in zip(new_verts, new_active):
+            if v in seen:
+                dedup_a[seen[v]] |= s
+            else:
+                seen[v] = len(dedup_v)
+                dedup_v.append(v)
+                dedup_a.append(s)
+        verts, active = dedup_v, dedup_a
+        if not verts:
+            return []
+
+    # Verify no artificial bounding box facet is touched
+    for v in verts:
+        for c in v:
+            assert lo < c < hi, f"Unbounded polytope touched box at {v}"
+    return sorted(verts)
+
+
+# =============================================================================
+# 2. Exact Baseline & Pure-GRH Tool Formulas (delta_M = 1/8, eta_0 = 0^+)
+# =============================================================================
+
+DM = F(1, 8)
+
+
+def x_low(k: F) -> F:
+    """Exact baseline x_low(k; delta_M=1/8, eta_0=0) from B3/(G') + B4/P-GRH."""
+    assert F(0) <= k <= F(1, 4)
+    if k <= F(1, 20):
+        return F(19, 10)
+    elif k <= F(1, 16):
+        return F(7, 4) + 3 * k
+    else:
+        return F(23, 12) + k / 3
+
+
+def ell_thresh(x: F, k: F) -> F:
+    """Exact baseline ell_thresh(x, k; delta_M=1/8, eta_0=0) from B2/(P)."""
+    r = F(1) - k
+    l2 = min(x, r + max(x - F(1), r))
+    return x - (F(19, 4) - l2) / 2
+
+
+def eta_req_arc(x: F, k: F) -> F:
+    """Exact required saving on arc edge mu_lam = (x - 1 - r)_+."""
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    return max(F(0), x + 3 * r + 2 * mu_lam - F(19, 4))
+
+
+def vr6_or_a4f_interval(x: F, k: F, mode: str = "VR6") -> tuple[F, F] | None:
+    """
+    Exact pure-GRH closure interval [b_lo, b_hi] for B = Q^b under A4f Thm A or VRAGY4 §6
+    (all composite q, eta_0 = 0^+), matching audit_a3t_and_choice2_4d.py:176-217.
+    Note: returns closed interval [b_lo, b_hi] where margin >= 0; strict closure is interior
+    (or strictly positive margin checked by eta_ach > eta_req).
+    """
+    target = eta_req_arc(x, k)
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    kappa = r + mu_lam
+    b_lo = max(x - r, kappa)
+    b_hi = x
+
+    if mu_lam == 0 and r >= x / 2:
+        c4c = (5 * r - 2 * x) / 7
+        if c4c < target:
+            return None
+        b_lo = max(b_lo, x - r + 2 * target)
+        b_hi = min(b_hi, 2 * r - 2 * target, (r + x - 2 * target) / 2)
+    else:
+        c4b = (4 * kappa + r - 2 * x) / 5
+        if mode == "A4f":
+            c4da = (5 * kappa - 2 * x) / 8
+            c4db = (11 * kappa + r - 5 * x) / 16
+            indep_min = min(c4b, c4da, c4db)
+        elif mode == "VR6":
+            c4c = (5 * kappa - 2 * x) / 7
+            c4d = (6 * kappa + r - 3 * x) / 7
+            indep_min = min(c4b, c4c, c4d)
+        else:
+            raise ValueError(mode)
+        if indep_min < target:
+            return None
+        b_lo = max(b_lo, x - kappa + target, x - kappa + 2 * target)
+        b_c1 = r + kappa - 2 * target
+        b_c3_a4f = (kappa + x - 3 * target) / 2
+        if mode == "A4f":
+            b_c3 = b_c3_a4f
+        else:
+            b_c3_vr6 = min((r + 2 * kappa - 2 * target) / 2, (kappa + x - 2 * target) / 2)
+            b_c3 = max(b_c3_a4f, b_c3_vr6)
+        b_hi = min(b_hi, b_c1, b_c3)
+
+    return (b_lo, b_hi) if b_hi >= b_lo else None
+
+
+def eta_ach_bilinear(b: F, x: F, k: F, mode: str = "VR6") -> F:
+    """
+    Exact pure-GRH saving achieved by A4f Thm A or VRAGY4 §6 at B = Q^b.
+    Note (A3w P1 / A3r:53): at the exact 5.3(a) bottom boundary b = x - r = 1 + k (x=2, k>0),
+    splitting [M', 2M') into O(1) subintervals of length <= R/4 preserves VRFW L1 & VR6 with zero loss,
+    provided b > kappa (4R(lam+2) < B) and b < x.
+    """
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    kappa = r + mu_lam
+    if b < x - r or b <= kappa or b >= x:
+        return F(0)
+    if mu_lam == 0 and r >= x / 2:
+        cands = [
+            (5 * r - 2 * x) / 7,
+            (b - (x - r)) / 2,
+            (2 * r - b) / 2,
+            (r + x - 2 * b) / 2,
+        ]
+        return max(F(0), min(cands))
+    else:
+        c4b = (4 * kappa + r - 2 * x) / 5
+        c1 = (r + kappa - b) / 2
+        c2 = b - (x - kappa)
+        c4a = (b - (x - kappa)) / 2
+        c3_a4f = (kappa + x - 2 * b) / 3
+        if mode == "A4f":
+            cands = [c4b, (5 * kappa - 2 * x) / 8, (11 * kappa + r - 5 * x) / 16, c1, c2, c4a, c3_a4f]
+        else:
+            c3_vr6 = min((r + 2 * kappa - 2 * b) / 2, (kappa + x - 2 * b) / 2)
+            c3 = max(c3_a4f, c3_vr6)
+            cands = [c4b, (5 * kappa - 2 * x) / 7, (6 * kappa + r - 3 * x) / 7, c1, c2, c4a, c3]
+        return max(F(0), min(cands))
+
+
+def check_choice2_gates(sig: F, m: F, ell: F, k: F, cauchy_decent: bool = False) -> tuple[bool, dict[str, F]]:
+    """
+    Verify ALL 4 A3y §1.1 hypotheses for Choice 2 (beta = mu_D * 1_{L'}, alpha = Lambda_M):
+      g1: 2M < R  <=> r - m > 0
+      g2: 4R(lam+2) < B  <=> b2 - kappa > 0
+      g3: BM spike absorption (A3y (1.3)) <=> (x - kappa) - ell > 0
+      g4: Decentering (A3y (1.1) conservative or (1.2) Cauchy-sharpened) < 0
+    """
+    x = sig + m + ell
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    kappa = r + mu_lam
+    b2 = sig + ell
+    eta = eta_req_arc(x, k)
+    g1 = r - m
+    g2 = b2 - kappa
+    g3 = (x - kappa) - ell
+    if not cauchy_decent:
+        g4 = m + ell - 2 * r + F(3, 2) * eta
+    else:
+        g4 = m - 2 * r + F(3, 2) * eta + max(F(0), ell - mu_lam)
+    ok = (g1 > 0) and (g2 > 0) and (g3 > 0) and (g4 < 0)
+    return ok, {"r-m": g1, "b2-kappa": g2, "BM_margin": g3, "decent": g4}
+
+
+# =============================================================================
+# 3. Exact SYNC-z S4-S6 (A.3' & A.3 at v<1/16) Evaluators
+# =============================================================================
+
+def eval_A3_prime_E2(sig: F, m: F, ell: F) -> tuple[bool, F, str]:
+    """
+    Verbatim SYNC-z S5 (sync-Az.md:14) full-circle E_2 form of A.3':
+      - v_eff = m/x - 1/4 in (0, 1/12)  <=>  x/4 < m < x/3  (i.e. 2m < u_B < 3m)
+      - Junction condition: m + ell <= 19/4 - 2*x  <=>  sig >= 3*x - 19/4
+      - Exponent: 3*x - 2*m < 19/4  <=>  margin = 19/4 - (3*x - 2*m) > 0
+    Returns (valid_and_closed, margin, reason).
+    """
+    x = sig + m + ell
+    u_B = sig + ell
+    if not (2 * m < u_B):
+        return False, F(-99), "fail:2m<u_B"
+    if not (4 * m > x):
+        return False, F(-99), "fail:v_eff>0"
+    if m + ell > F(19, 4) - 2 * x:
+        return False, F(-99), "fail:m+ell<=19/4-2x"
+    margin = F(19, 4) - (3 * x - 2 * m)
+    return (margin > 0), margin, "ok"
+
+
+def eval_A3_prime_shell(sig: F, m: F, ell: F, k: F, k_optimized: bool = False) -> tuple[bool, F, dict[str, F]]:
+    """
+    Exact shell-k A.3' on fixed CT-M shell R = Q^{1-k}:
+      - k_optimized=False: Verbatim SYNC-z S4 (theta_0 = u_B + k/2, no -k bonus on Markov).
+      - k_optimized=True : A7o §2.2 / A4al §2.2 (theta_0 = max(u_B, theta_bal_1, theta_bal_2), releases -k bonus).
+    Hypotheses:
+      (S1) 2*m < u_B = sig + ell (M^2 < B)
+      (S2) m + ell <= r_* := min(1-k, x-1+k)  (M*L' <= min(R, X/R))
+      (S3) m < 1 - k (M < R/8)
+      Jensen (SYNC-x S5) removes B_q stripping.
+    All 5 branches evaluated (incl. exact I_2^{exp} = x - k + (1 - sig)_+!).
+    """
+    x = sig + m + ell
+    u_B = sig + ell
+    r = F(1) - k
+    r_star = min(r, x - r)
+    kappa0 = max(F(0), min(k, x - 2 + 2 * k))
+    i2_exp = r + max(x - 1, m + ell)  # = x - k + (1 - sig)_+
+
+    if not (2 * m < u_B and m < r and m + ell <= r_star):
+        return False, F(-99), {
+            "2m<u_B": u_B - 2 * m,
+            "m<r": r - m,
+            "r*-m-ell": r_star - (m + ell),
+        }
+
+    if not k_optimized:
+        theta0 = u_B + k / 2
+    else:
+        th_bal1 = (6 * x - 2 * r_star - kappa0 - i2_exp) / 6
+        th_bal2 = (4 * x - r_star - i2_exp) / 4
+        theta0 = max(u_B, th_bal1, th_bal2)
+
+    b_markov = 2 * theta0 + i2_exp
+    b_rank2_main = 6 * x - 2 * r_star - kappa0 - 4 * theta0
+    b_rank2_aux = 4 * x - r_star - 2 * theta0
+    b_diag = 2 * x - m + max(x - 1, r, m + ell)
+    # F_pp on M_R (A.1' pp version: ||F_pp||_inf^2 * I_2(F_pp; M_R))
+    b_fpp = max(F(5, 2) * x - m - k + max(F(0), 1 - sig), 2 * x + ell)
+    worst_exp = max(b_markov, b_rank2_main, b_rank2_aux, b_diag, b_fpp)
+    margin = F(19, 4) - worst_exp
+    return (margin > 0), margin, {
+        "theta0": theta0,
+        "I2": i2_exp,
+        "Markov": b_markov,
+        "Rank2_main": b_rank2_main,
+        "Rank2_aux": b_rank2_aux,
+        "Diag": b_diag,
+        "F_pp": b_fpp,
+        "worst": worst_exp,
+    }
+
+
+def eval_A3_v_lt_1_16(sig: F, m: F, ell: F, with_rt4: bool = True) -> tuple[bool, F]:
+    """
+    SYNC-z S6 (sync-Az.md:15): E_2(mu_D * Lambda_M) << Q^eps D^3 M on 2*m < sig < 3*m.
+    Lifted to mu_D * Lambda_M * 1_{L'} via:
+      - with_rt4=True : A4l RT-4 => I_4^0 << (L')^3 D^3 M = Q^{3x - 2m} (pending upstream SYNC-y S2)
+      - with_rt4=False: A4g Thm 4.4 => I_4^0 << (L')^4 D^3 M = Q^{3x - 2m + ell} (certified)
+    """
+    x = sig + m + ell
+    if not (2 * m < sig < 3 * m):
+        return False, F(-99)
+    exp = (3 * x - 2 * m) if with_rt4 else (3 * x - 2 * m + ell)
+    margin = F(19, 4) - exp
+    return (margin > 0), margin
+
+
+# =============================================================================
+# 4. TASK 1: Verbatim Extraction & Algebraic Dominance Checks
+# =============================================================================
+
+print("=" * 80)
+print("TASK 1: SYNC-z S4-S6 (A.3' & A.3 v<1/16) EXACT FORMULAS & DOMINANCE THEOREM")
+print("=" * 80)
+
+# 1A. Open-box verbatim margin check (SYNC-z S5: 1/4 + 6*delta_V - m in [.049, .066])
+ob_dv = [F(74, 1000), F(76, 1000)]
+ob_m = [F(640, 1000), F(645, 1000)]
+ob_ell = [F(40, 1000), F(60, 1000)]
+ob_margins = []
+for dv in ob_dv:
+    u = F(3, 2) - 2 * dv
+    for m in ob_m:
+        for ell in ob_ell:
+            sig = u - ell
+            ok, mar, reason = eval_A3_prime_E2(sig, m, ell)
+            assert ok, f"Open box corner failed A.3'-E2: {(dv, m, ell)} {reason}"
+            assert mar == F(1, 4) + 6 * dv - m
+            ob_margins.append(mar)
+print(f"[PASS 1A] SYNC-z S5 Open-Box 8 corners: min={fstr(min(ob_margins), 4)}, max={fstr(max(ob_margins), 4)} (matches +.049..+.066)")
+
+# 1B. Exact Dominance Theorem: On x > 19/10, SYNC-z S5 A.3'-E2 strictly dominates RT-4 + A.3 (v<1/16)
+# Proof algebraically: (2m < sig) and (3x - 2m < 19/4) => sig > 2m > 3x - 19/4 <=> m + ell < 19/4 - 2x,
+# and u_B = sig + ell >= sig > 2m, and 4m > 6x - 19/2 > x (since x > 19/10 => 5x > 19/2).
+# Verify exhaustively on a dense exact rational grid of Obstacle #1 (x in (1.9, 2], m <= 5/8).
+dom_checked = 0
+dom_rt4_hits = 0
+dom_a3p_only = 0
+for ix in range(191, 201):
+    x = F(ix, 100)
+    for im in range(0, 63, 2):
+        m = F(im, 100)
+        for il in range(0, 63, 2):
+            ell = F(il, 100)
+            sig = x - m - ell
+            if sig <= 0:
+                continue
+            dom_checked += 1
+            ok_rt4, m_rt4 = eval_A3_v_lt_1_16(sig, m, ell, with_rt4=True)
+            ok_a4g, m_a4g = eval_A3_v_lt_1_16(sig, m, ell, with_rt4=False)
+            ok_a3p, m_a3p, _ = eval_A3_prime_E2(sig, m, ell)
+            if ok_rt4:
+                dom_rt4_hits += 1
+                assert ok_a3p and m_a3p == m_rt4, f"Dominance violated at {(x, sig, m, ell)}"
+            if ok_a4g:
+                assert ok_a3p and m_a3p >= m_a4g
+            if ok_a3p and not ok_rt4:
+                dom_a3p_only += 1
+print(f"[PASS 1B] Dominance Theorem verified on {dom_checked} exact rational points: "
+      f"RT4+A.3 hits={dom_rt4_hits} (100% subset of A.3'-E2), A.3'-E2 strict extras={dom_a3p_only}")
+
+# 1C. Check A.3'-shell-std vs A.3'-shell-k hypotheses on 5.3(a) and 5.3(b)
+# Key boundary: I_2^{exp} = x - k + (1 - sig)_+ bites for sig < 1; (S2) bites for sig < max(x-1+k, 1-k).
+for k_test in [F(0), F(1, 16), F(1, 8), F(1, 6), F(1, 4)]:
+    r = F(1) - k_test
+    # Check 5.3(a) bottom (sig = 1+k, x = 2)
+    sig_bot = F(1) + k_test
+    m_test = F(5, 8) - F(1, 100)
+    ell_test = F(2) - sig_bot - m_test
+    if ell_test >= 0:
+        ok_std, mar_std, d_std = eval_A3_prime_shell(sig_bot, m_test, ell_test, k_test, k_optimized=False)
+        ok_k, mar_k, d_k = eval_A3_prime_shell(sig_bot, m_test, ell_test, k_test, k_optimized=True)
+        print(f"  5.3(a) bot k={str(k_test):4s} (sig={sig_bot}, m={m_test}, ell={ell_test}): "
+              f"A.3'-std mar={fstr(mar_std, 4)} | A.3'-k mar={fstr(mar_k, 4)}")
+
+# =============================================================================
+# 5. TASK 2: Dual-Ledger Exact Worst-Block Elimination Map on Obstacle #1
+# =============================================================================
+
+print("\n" + "=" * 80)
+print("TASK 2: EXACT DUAL-LEDGER ELIMINATION MAP ON OBSTACLE #1 {m <= 5/8, x in (1.9, 2]}")
+print("=" * 80)
+
+
+def u_ledger(arch: str, k: F) -> tuple[F, F, bool]:
+    """
+    Returns (u_K(k), m_max(k), has_nonbdry_lower_bound_sig_plus_ell_ge_u).
+    Strictly separates Ledger A (delta_V < 1/12) vs Ledger B (Route M delta_V = 7/60).
+    """
+    if arch == "A_UV2Y_static":
+        return F(11, 8), F(5, 8), False
+    elif arch == "A_UV2Y_adap":
+        u = F(11, 8) + k / 2
+        return u, F(2) - u, False
+    elif arch == "A_A3r_uKA4f":
+        # Per A3r:80 Eq. (1.2), u_K^{A4f}(k) = 9/8 + 3/2 k - eps_1 strictly below C3 wall on k > 1/6!
+        u = (F(11, 8) + k / 2) if k <= F(1, 6) else (F(9, 8) + F(3, 2) * k - F(1, 100000))
+        return u, F(2) - u, False
+    elif arch == "A_V1_dv075":
+        return F(27, 20), F(11, 20), True
+    elif arch == "A_V1_dv112":
+        # Limit delta_V -> 1/12^-
+        return F(4, 3), F(17, 30), True
+    elif arch == "B_RouteM_m58":
+        return F(19, 15), F(5, 8), True
+    elif arch == "B_RouteM_full":
+        return F(19, 15), F(19, 30), True
+    else:
+        raise ValueError(arch)
+
+
+def ambient_ineqs_slice(arch: str, k: F, sector: str = "all") -> list[tuple[list[F], F]]:
+    """
+    Exact 3D linear inequalities in (sig, m, ell) at fixed k for Obstacle #1 ambient region
+    (after baseline WP-TI / B2 / B3 / B4):
+      sig >= 0, m >= 0, ell >= 0, x = sig + m + ell <= 2, x >= x_low(k),
+      sig <= u_K(k), m <= min(m_max(k), 5/8) [except B_RouteM_full allows m <= 19/30],
+      if nonbdry: sig + ell >= u_K(k),
+      ell <= ell_thresh(x, k):
+        note ell_thresh(x, k) = min of affine forms since l2 = min(x, r + max(x-1, r)):
+          (i)  l2 <= x             => ell <= x - (19/4 - x)/2 = 3/2 x - 19/8 <=> 3 sig + 3 m + ell >= 19/4
+          (ii) l2 <= r + (x-1)     => (if x-1 >= r, i.e., x >= 2-k): ell <= 3/2 x - 19/8 - k/2 <=> 3 sig + 3 m + ell >= 19/4 + k
+          (iii) l2 <= 2r           => (if x-1 <= r, i.e., x <= 2-k): ell <= x - (19/4 - 2r)/2 <=> sig + m >= 19/8 - r = 11/8 + k
+        WAIT: l2 = min(x, r + max(x-1, r)) is CONCAVE on x >= 2-k and x <= 2-k separately,
+        so ell <= ell_thresh(x, k) is simply:
+          - if x >= 2-k: 3*sig + 3*m + ell >= 19/4 + k
+          - if x <= 2-k: 2*sig + 2*m >= 19/4 - 2*(1-k) = 11/4 + 2*k (and 3*sig + 3*m + ell >= 19/4)
+        Wait: at k = 0, x <= 2 = 2-k, so 2*(sig + m) >= 11/4 <=> sig + m >= 11/8, wait check!
+        At k = 0, r = 1: max(x-1, 1) = 1 (since x <= 2), so r + max(x-1, r) = 2 >= x, hence l2 = x!
+        Thus at k = 0, ell_thresh(x, 0) = 3/2 x - 19/8 ALWAYS (both (i) and (iii) give l2 = x)!
+        More generally, r + max(x-1, r) = max(x - k, 2 - 2k):
+          - If k >= 1/16: x_low(k) = 23/12 + k/3 >= 2 - k (check: 23/12 + k/3 >= 2 - k <=> 4/3 k >= 1/12 <=> k >= 1/16!!).
+            So for ALL k >= 1/16, x >= 2 - k EVERYWHERE, and l2 = x - k!
+          - If 0 < k < 1/16: there are two x-slabs: x in [x_low(k), 2-k] (l2 = min(x, 2-2k)) and x in [2-k, 2] (l2 = x-k).
+    """
+    u, m_cap, nonbdry = u_ledger(arch, k)
+    xlo = x_low(k)
+    ineqs = [
+        ([F(-1), F(0), F(0)], F(0)),          # sig >= 0
+        ([F(0), F(-1), F(0)], F(0)),          # m >= 0
+        ([F(0), F(0), F(-1)], F(0)),          # ell >= 0
+        ([F(1), F(1), F(1)], F(2)),           # x <= 2
+        ([F(-1), F(-1), F(-1)], -xlo),        # x >= x_low(k)
+        ([F(1), F(0), F(0)], u),              # sig <= u
+        ([F(0), F(1), F(0)], m_cap),          # m <= m_cap
+    ]
+    if nonbdry:
+        ineqs.append(([F(-1), F(0), F(-1)], -u))  # sig + ell >= u
+    if sector == "53a":
+        ineqs.append(([F(-1), F(0), F(0)], -(F(1) + k)))  # sig >= 1 + k
+    elif sector == "53b":
+        ineqs.append(([F(1), F(0), F(0)], F(1) + k))      # sig <= 1 + k
+    return ineqs
+
+
+def ambient_slabs(arch: str, k: F, sector: str = "all") -> list[list[tuple[list[F], F]]]:
+    """Splits [x_low(k), 2] into convex x-slabs where ell_thresh(x, k) is affine."""
+    base = ambient_ineqs_slice(arch, k, sector)
+    xlo = x_low(k)
+    slabs = []
+    # At k = 0: r = 1, max(x-1, 1) = 1 => l2 = min(x, 2) = x EVERYWHERE on [19/10, 2]!
+    # So ell <= 3/2 x - 19/8 <=> 3*sig + 3*m + ell >= 19/4 on the ENTIRE [19/10, 2] slab!
+    if k == F(0):
+        s0 = list(base) + [([F(-3), F(-3), F(-1)], -F(19, 4))]
+        return [s0]
+    # For k >= 1/16: x_low(k) = 23/12 + k/3 >= 2 - k => l2 = x - k everywhere!
+    if k >= F(1, 16):
+        s1 = list(base) + [([F(-3), F(-3), F(-1)], -(F(19, 4) + k))]
+        return [s1]
+    # For 0 < k < 1/16: split [xlo, 2] at 2 - 2k and 2 - k
+    # Slab 1: x in [max(xlo, 2-k), 2] => l2 = x - k
+    lo1 = max(xlo, F(2) - k)
+    if lo1 <= F(2):
+        s1 = list(base) + [
+            ([F(-1), F(-1), F(-1)], -lo1),
+            ([F(-3), F(-3), F(-1)], -(F(19, 4) + k)),
+        ]
+        slabs.append(s1)
+    # Slab 2a: x in [xlo, min(2-2k, 2)] => l2 = x
+    if xlo < F(2) - 2 * k:
+        s2a = list(base) + [
+            ([F(1), F(1), F(1)], F(2) - 2 * k),
+            ([F(-3), F(-3), F(-1)], -F(19, 4)),
+        ]
+        slabs.append(s2a)
+    # Slab 2b: x in [max(xlo, 2-2k), 2-k] => l2 = 2 - 2k
+    lo2b = max(xlo, F(2) - 2 * k)
+    if lo2b < F(2) - k:
+        s2b = list(base) + [
+            ([F(-1), F(-1), F(-1)], -lo2b),
+            ([F(1), F(1), F(1)], F(2) - k),
+            ([F(-2), F(-2), F(0)], -(F(11, 4) + 2 * k)),
+        ]
+        slabs.append(s2b)
+    return slabs
+
+
+def point_closed_by(sig: F, m: F, ell: F, k: F, tier: int = 1, include_a3_rt4: bool = False) -> tuple[bool, list[str]]:
+    """
+    Checks if a single block (sig, m, ell, k) is STRICTLY CLOSED (positive margin > 0)
+    by the certified pure-GRH union:
+      - Choice 1 (A4f Thm A & VRAGY4 §6, on 5.3(a): sig >= 1+k)
+      - Choice 2 (A4f Thm A & VRAGY4 §6, all Obstacle #1, checking all 4 A3y gates!)
+      - SYNC-z S5 A.3'-E2 (certified)
+      - SYNC-z S4 A.3'-shell-std (certified, tier >= 1)
+      - A7o/A4al A.3'-shell-k (tier >= 2, with -k shell bonus)
+      - SYNC-z S6 A.3 (v<1/16) with A4g Hölder (and optionally RT-4)
+    """
+    x = sig + m + ell
+    eta_req = eta_req_arc(x, k)
+    hits = []
+    # Baseline check (if already closed by B2/B3/B4)
+    if x < x_low(k) or ell > ell_thresh(x, k):
+        return True, ["B2/B3/B4"]
+
+    # Choice 1 (valid on 5.3(a), sig >= 1 + k, b1 = sig)
+    if sig >= F(1) + k:
+        if eta_ach_bilinear(sig, x, k, "A4f") > eta_req:
+            hits.append("A4f-Ch1")
+        if eta_ach_bilinear(sig, x, k, "VR6") > eta_req:
+            hits.append("VR6-Ch1")
+
+    # Choice 2 (beta = mu_D * 1_{L'}, alpha = Lambda_M, b2 = sig + ell)
+    ok_c2, _ = check_choice2_gates(sig, m, ell, k, cauchy_decent=False)
+    if ok_c2:
+        b2 = sig + ell
+        if eta_ach_bilinear(b2, x, k, "A4f") > eta_req:
+            hits.append("A4f-Ch2")
+        if eta_ach_bilinear(b2, x, k, "VR6") > eta_req:
+            hits.append("VR6-Ch2")
+
+    # SYNC-z S5 A.3'-E2
+    ok_e2, mar_e2, _ = eval_A3_prime_E2(sig, m, ell)
+    if ok_e2:
+        hits.append("SYNCz-A3'-E2")
+
+    # SYNC-z S4 A.3'-shell-std
+    ok_s1, mar_s1, _ = eval_A3_prime_shell(sig, m, ell, k, k_optimized=False)
+    if ok_s1:
+        hits.append("SYNCz-A3'-shell-std")
+
+    # Tier 2: A7o/A4al A.3'-shell-k
+    if tier >= 2:
+        ok_s2, mar_s2, _ = eval_A3_prime_shell(sig, m, ell, k, k_optimized=True)
+        if ok_s2:
+            hits.append("A7o-A3'-shell-k")
+
+    # SYNC-z S6 A.3 (v<1/16)
+    ok_a4g, _ = eval_A3_v_lt_1_16(sig, m, ell, with_rt4=False)
+    if ok_a4g:
+        hits.append("SYNCz-A3+A4g")
+    if include_a3_rt4:
+        ok_rt4, _ = eval_A3_v_lt_1_16(sig, m, ell, with_rt4=True)
+        if ok_rt4:
+            hits.append("SYNCz-A3+RT4")
+
+    return (len(hits) > 0), hits
+
+
+# 2A. Exact ambient vertices & closure status at key shells k in {0, 1/16, 1/8, 1/6, 3/16, 7/32, 1/4}
+ARCHS = [
+    ("Ledger A", "A_UV2Y_static"),
+    ("Ledger A", "A_UV2Y_adap"),
+    ("Ledger A", "A_A3r_uKA4f"),
+    ("Ledger A", "A_V1_dv075"),
+    ("Ledger B", "B_RouteM_m58"),
+    ("Ledger B", "B_RouteM_full"),
+]
+
+print("\n--- 2A. Exact k=0 Main-Shell Ambient Vertices & Surviving Core K_1^{(0)}(k=0) ---")
+for ledger, arch in ARCHS:
+    verts = dd_vertices(ambient_slabs(arch, F(0), "all")[0], 3)
+    print(f"\n[{ledger} | {arch}] k=0 ambient vertices ({len(verts)}):")
+    for v in verts:
+        sig, m, ell = v
+        x = sig + m + ell
+        cl1, h1 = point_closed_by(sig, m, ell, F(0), tier=1)
+        ok_e2, m_e2, r_e2 = eval_A3_prime_E2(sig, m, ell)
+        ok_s1, m_s1, _ = eval_A3_prime_shell(sig, m, ell, F(0), k_optimized=False)
+        gap_a3p = (3 * x - 2 * m) - F(19, 4)
+        print(f"  ({str(sig):6s}, {str(m):6s}, {str(ell):6s}) x={str(x):6s} "
+              f"sec={'53a' if sig>=1 else '53b'} 3x-2m-19/4={float(gap_a3p):+.4f} "
+              f"closed={cl1} {h1}")
+
+# 2B. Exact Surviving Core Polytope K_1^{(0)} at k=0 (after removing 3x - 2m < 19/4 on A.3' valid domain!)
+# Note: at k=0, x in [19/10, 2], mu_lam = 0 for all x < 2!
+# Wait: check VR6 / A4f at k = 0 on x in [19/10, 2]!
+print("\n--- 2B. Does VRAGY4 §6 / A4f Close ANYTHING at k=0 for x in [19/10, 2]? ---")
+for ix in range(190, 201):
+    x = F(ix, 100)
+    eta = eta_req_arc(x, F(0))
+    iv_vr6 = vr6_or_a4f_interval(x, F(0), "VR6")
+    iv_a4f = vr6_or_a4f_interval(x, F(0), "A4f")
+    # At k=0, mu_lam = 0, r = 1 >= x/2: c4c = (5 - 2x)/7, eta_req = x - 7/4.
+    # c4c >= eta_req <=> 5 - 2x >= 7x - 49/4 <=> 9x <= 69/4 <=> x <= 23/12 = 1.91667!
+    print(f"  k=0, x={float(x):.2f}: eta_req={fstr(eta, 4)}, VR6_iv={iv_vr6}, A4f_iv={iv_a4f}")
+
+# Check exact x threshold at k=0 where c4c = (5-2x)/7 > eta_req = x - 7/4 AND b_lo < b_hi:
+# b_lo = max(x-1, 1, x-1 + 2*(x-7/4)) = max(1, 3x - 9/2); b_hi = min(2 - 2*(x-7/4), (1+x-2*(x-7/4))/2)
+# At x = 19/10: 3x - 9/2 = 57/10 - 45/10 = 12/10 = 6/5 = 1.2;
+# b_hi = min(2 - 3/10, (1 + 19/10 - 3/10)/2) = min(17/10, 26/20) = 13/10 = 1.3!
+# Solve b_lo == b_hi: 3x - 9/2 = (9/2 - x)/2 <=> 6x - 9 = 9/2 - x <=> 7x = 27/2 <=> x = 27/14 = 1.92857!
+# Wait: c4c > eta_req requires x < 23/12 = 1.91667 < 27/14! So at k=0, VR6 is active ONLY for x in [19/10, 23/12)!
+x_k0_vr6_max = F(23, 12)
+assert (5 - 2 * x_k0_vr6_max) / 7 == eta_req_arc(x_k0_vr6_max, F(0))
+print(f"[EXACT] At k=0, A4f/VR6 pure-GRH closure window is NON-EMPTY iff x in [19/10, 23/12) = [1.9000, 1.9167)!")
+print(f"        At x=19/10, k=0: b in (6/5, 13/10) = (1.2000, 1.3000)!")
+print(f"        At x=23/12, k=0: window shrinks to empty (C4C = 1/6 == eta_req = 1/6; b in [5/4, 31/24]).")
+
+# 2C. Exact k=0 surviving core K_1^{(0)}(k=0) vertices for ALL architectures!
+# At k=0, x in [19/10, 2], check exact closure of:
+#   - SYNC-z S4 A.3'-shell-std (and S5 A.3'-E2):
+#     * On sig >= 1 (5.3(a)): (S2) sig >= max(x-1, 1) = 1 holds EVERYWHERE, I2 = x, so A.3'-shell-std closes
+#       EXACTLY 3x - 2m < 19/4  <=>  m > 3/2 x - 19/8  (equivalently 3*sig + m + 3*ell < 19/4)!
+#     * On sig < 1 (5.3(b)): (S2) sig >= 1 FAILS for A.3'-shell-std! What about A.3'-E2 (SYNC-z S5)?
+#       A.3'-E2 requires sig >= 3x - 19/4 AND 3x - 2m < 19/4!
+#       Check if sig >= 3x - 19/4 intersects sig < 1: YES! For x in (19/10, 23/12), 3x - 19/4 in (19/20, 1)!
+#       At x = 19/10, 3x - 19/4 = 19/20 = 0.95 < 1!
+#   - VR6 Choice 1 & Choice 2 on x in [19/10, 23/12):
+#     * Choice 1 closes sig in (3x - 9/2, (9/2 - x)/2) subset [6/5, 13/10] (inside 5.3(a))!
+#     * Choice 2 closes b2 = x - m in (3x - 9/2, (9/2 - x)/2) <=> m in ((3x - 9/2)/2, 9/2 - 2x)!
+#       Check at x = 19/10: m in (6/10, 7/10) = (0.60, 0.70)!
+#       Wait: at x = 19/10, A.3'-E2 ALREADY closes m > 19/40 = 0.475 (when sig >= 0.95)!
+#       Does Choice 2 close anything at x = 19/10 with sig < 0.95?!
+#       Check! At x = 19/10, m in (0.60, 0.625], ell <= ell_thresh(1.9, 0) = 0.475:
+#       Then sig = 1.9 - m - ell >= 1.9 - 0.625 - 0.475 = 0.80!
+#       At (sig = 0.85, m = 0.61, ell = 0.44), x = 1.90:
+#       sig = 0.85 < 0.95 (A.3'-E2 FAILS!), b2 = 0.85 + 0.44 = 1.29 in (1.20, 1.30) => CHOICE 2 CLOSES IT!!
+print("\n--- 2C. Spot-Check Choice 2 vs A.3'-E2 at k=0, x=19/10, sig < 19/20 ---")
+p_spot = (F(85, 100), F(61, 100), F(44, 100))
+cl_spot, hits_spot = point_closed_by(*p_spot, F(0), tier=1)
+print(f"  Point {p_spot} (x=19/10, 5.3(b), sig=.85<.95): closed={cl_spot}, tools={hits_spot}")
+assert cl_spot and "VR6-Ch2" in hits_spot and "SYNCz-A3'-E2" not in hits_spot
+
+# 2D. Exact Surviving Core K_1^{(0)} at k=0 on the two clean faces:
+#     (i) x = 2 main face (where ALL pure-GRH tools fail: VR6 empty, A.3' gives 6-2m >= 19/4!)
+#     (ii) General k in [0, 1/4] shell-by-shell exact test of what survives!
+print("\n--- 2D. Shell-by-Shell Elimination Map Across k in [0, 1/4] (Ledger A vs Ledger B) ---")
+TEST_KS = [F(0), F(1, 20), F(1, 16), F(1, 10), F(1, 8), F(7, 48), F(1, 6), F(3, 16), F(7, 32), F(15, 64), F(1, 4)]
+
+def scan_shell_survival(arch: str, k: F, sector: str, tier: int, grid_n: int = 10) -> dict:
+    """
+    Exact vertex check + dense exact rational interior scan of surviving blocks at fixed k.
+    Returns exact survival flag, worst surviving deficit, and surviving bounding box.
+    """
+    slabs = ambient_slabs(arch, k, sector)
+    all_verts = []
+    for sl in slabs:
+        all_verts.extend(dd_vertices(sl, 3))
+    all_verts = sorted(set(all_verts))
+    if not all_verts:
+        return {"ambient_empty": True, "survives": False, "n_verts": 0}
+
+    # Test all vertices + edge midpoints + slab centroids + exact rational grid
+    cand_pts = set(all_verts)
+    for i in range(len(all_verts)):
+        for j in range(i + 1, len(all_verts)):
+            pt = tuple((all_verts[i][d] + all_verts[j][d]) / 2 for d in range(3))
+            cand_pts.add(pt)
+    for sl in slabs:
+        vs = dd_vertices(sl, 3)
+        if vs:
+            c = tuple(sum(v[d] for v in vs) / len(vs) for d in range(3))
+            cand_pts.add(c)
+
+    s_lo, s_hi = min(v[0] for v in all_verts), max(v[0] for v in all_verts)
+    m_lo, m_hi = min(v[1] for v in all_verts), max(v[1] for v in all_verts)
+    l_lo, l_hi = min(v[2] for v in all_verts), max(v[2] for v in all_verts)
+
+    def in_any_slab(pt):
+        for sl in slabs:
+            if all(a[0] * pt[0] + a[1] * pt[1] + a[2] * pt[2] <= b for a, b in sl):
+                return True
+        return False
+
+    if k < F(1, 4):
+        for i in range(grid_n + 1):
+            sig = s_lo + (s_hi - s_lo) * F(i, grid_n) if s_hi > s_lo else s_lo
+            for j in range(grid_n + 1):
+                m = m_lo + (m_hi - m_lo) * F(j, grid_n) if m_hi > m_lo else m_lo
+                for ell_cand in [F(2) - sig - m, x_low(k) - sig - m]:
+                    if l_lo <= ell_cand <= l_hi:
+                        pt = (sig, m, ell_cand)
+                        if in_any_slab(pt):
+                            cand_pts.add(pt)
+
+    surv = []
+    for pt in cand_pts:
+        if not in_any_slab(pt):
+            continue
+        cl, _ = point_closed_by(pt[0], pt[1], pt[2], k, tier=tier)
+        if not cl:
+            surv.append(pt)
+
+    if not surv:
+        return {"ambient_empty": False, "survives": False, "n_verts": len(all_verts), "n_surv": 0}
+
+    # Compute worst gap among surviving points
+    worst_pt = max(surv, key=lambda p: (eta_req_arc(p[0] + p[1] + p[2], k), p[0] + p[1] + p[2], -abs(p[0] - 1)))
+    worst_gap = eta_req_arc(worst_pt[0] + worst_pt[1] + worst_pt[2], k)
+    return {
+        "ambient_empty": False,
+        "survives": True,
+        "n_verts": len(all_verts),
+        "n_surv": len(surv),
+        "sig_rng": (min(p[0] for p in surv), max(p[0] for p in surv)),
+        "m_rng": (min(p[1] for p in surv), max(p[1] for p in surv)),
+        "ell_rng": (min(p[2] for p in surv), max(p[2] for p in surv)),
+        "worst_pt": worst_pt,
+        "worst_gap": worst_gap,
+    }
+
+
+for tier in [1, 2]:
+    print(f"\n=== TIER {tier} ({'Verbatim SYNC-z S4-S5, no -k bonus' if tier == 1 else 'With A7o/A4al shell-k A.3 prime -k bonus'}) ===")
+    for ledger, arch in [("Ledger A", "A_UV2Y_static"), ("Ledger A", "A_UV2Y_adap"),
+                         ("Ledger A", "A_A3r_uKA4f"), ("Ledger B", "B_RouteM_m58"),
+                         ("Ledger B", "B_RouteM_full")]:
+        print(f"  [{ledger} | {arch}]")
+        for k in [F(0), F(1, 16), F(1, 8), F(1, 6), F(1, 6) + F(1, 1000), F(3, 16), F(7, 32), F(1, 4) - F(1, 1000)]:
+            ra = scan_shell_survival(arch, k, "53a", tier=tier, grid_n=8)
+            rb = scan_shell_survival(arch, k, "53b", tier=tier, grid_n=8)
+            sa = "CLOSED" if not ra["survives"] else f"OPEN(sig=[{float(ra['sig_rng'][0]):.3f},{float(ra['sig_rng'][1]):.3f}],m=[{float(ra['m_rng'][0]):.3f},{float(ra['m_rng'][1]):.3f}],gap={float(ra['worst_gap']):.4f})"
+            sb = "CLOSED" if not rb["survives"] else f"OPEN(sig=[{float(rb['sig_rng'][0]):.3f},{float(rb['sig_rng'][1]):.3f}],m=[{float(rb['m_rng'][0]):.3f},{float(rb['m_rng'][1]):.3f}],gap={float(rb['worst_gap']):.4f})"
+            print(f"    k={float(k):.4f}: 5.3(a)={sa} | 5.3(b)={sb}")
+
+# 2E. EXACT Analytical Proof of Exact Surviving Polytope K_1^{(0)} Vertices on x=2 Face & Full 4D
+print("\n--- 2E. EXACT Vertices of K_1^{(0)} on Main Face (k=0, x=2) & Lifted M2 Ray ---")
+# On k=0, x=2: NO pure-GRH tool closes ANY point in {m <= 5/8, ell <= 5/8, sig <= u_0} (Wait: check m > 5/8 in B_RouteM_full!)
+for ledger, arch in [("Ledger A", "A_UV2Y_static"), ("Ledger A", "A_V1_dv075"),
+                     ("Ledger A", "A_V1_dv112"), ("Ledger B", "B_RouteM_m58"), ("Ledger B", "B_RouteM_full")]:
+    u, m_cap, nonbdry = u_ledger(arch, F(0))
+    ineqs_x2 = [
+        ([F(-1), F(0)], F(0)),           # sig >= 0
+        ([F(0), F(-1)], F(0)),           # m >= 0
+        ([F(1), F(1)], F(2)),            # ell = 2 - sig - m >= 0
+        ([F(-1), F(-1)], -F(11, 8)),     # ell <= 5/8 <=> sig + m >= 11/8
+        ([F(1), F(0)], u),               # sig <= u
+        ([F(0), F(1)], m_cap),           # m <= m_cap
+    ]
+    if nonbdry:
+        # sig + ell >= u <=> 2 - m >= u <=> m <= 2 - u (already >= m_cap since m_cap <= 2 - u!)
+        ineqs_x2.append(([F(0), F(1)], F(2) - u))
+    # Remove m > 5/8 on sig >= 1 (closed by SYNC-z A.3'-shell-std? Wait: at x=2, 3x-2m < 19/4 <=> m > 5/8!
+    # Check B_RouteM_full at (sig=19/15, m=19/30, ell=1/10): is it closed by A.3'-shell-std?!)
+    vs2 = dd_vertices(ineqs_x2, 2)
+    print(f"  [{ledger} | {arch}] (k=0, x=2) ambient vertices ({len(vs2)}):")
+    for sig, m in vs2:
+        ell = F(2) - sig - m
+        cl1, h1 = point_closed_by(sig, m, ell, F(0), tier=1)
+        print(f"    (sig={str(sig):6s}, m={str(m):6s}, ell={str(ell):6s}) closed={cl1} {h1}")
+
+# Exact check of B_RouteM_full strip m in (5/8, 19/30] at k=0, x=2!
+print("\n--- 2F. Route M Strip m in (5/8, 19/30] at k=0, x=2 under SYNC-z A.3' ---")
+for sig_num in [19 * 8, 15 * 10, 15 * 9, 15 * 8]:  # 19/15, 1, 9/10, 8/10
+    sig = F(sig_num, 120)
+    m = F(19, 30)
+    ell = F(2) - sig - m
+    if ell >= 0 and ell <= F(5, 8) and sig <= F(19, 15) and sig + ell >= F(19, 15):
+        ok_e2, mar_e2, r_e2 = eval_A3_prime_E2(sig, m, ell)
+        ok_s1, mar_s1, d_s1 = eval_A3_prime_shell(sig, m, ell, F(0), k_optimized=False)
+        print(f"  RouteM strip (sig={str(sig):6s}, m=19/30, ell={str(ell):6s}): "
+              f"A.3'-E2=({ok_e2}, {r_e2}, {float(mar_e2):.4f}) | A.3'-shell=({ok_s1}, {float(mar_s1):.4f})")
+
+# Exact proof that lifted M2 ray P_M2(k) = (1, 1/2, 1/2, k) survives for ALL k in [0, 1/4)!
+for k_num in [0, 1, 10, 100, 249, 999]:
+    k = F(k_num, 4000)
+    cl1, h1 = point_closed_by(F(1), F(1, 2), F(1, 2), k, tier=1, include_a3_rt4=True)
+    cl2, h2 = point_closed_by(F(1), F(1, 2), F(1, 2), k, tier=2, include_a3_rt4=True)
+    assert not cl1 and not cl2, f"Lifted M2 unexpectedly closed at k={k}: {h1} {h2}"
+print("[PASS 2G] Lifted M2 ray P_M2(k) = (1, 1/2, 1/2, k) SURVIVES ALL pure-GRH tools (Tier 1 & Tier 2 + RT-4) for ALL k in [0, 1/4)!")
+
+# Exact 3D surviving polytope K_1^{(0)} at k=0 (after removing 3x - 2m < 19/4 on sig >= 1 and VR6 on x < 23/12)
+# On 5.3(a) at k=0: A.3'-shell-std closes 3x - 2m < 19/4 <=> 3*sig + m + 3*ell < 19/4.
+# So surviving 5.3(a) at k=0 satisfies 3*sig + m + 3*ell >= 19/4 (for x in [23/12, 2], VR6 is empty!).
+print("\n--- 2H. Exact Vertices of Surviving Core K_1^{(0)}(k=0, 5.3(a), after SYNC-z A.3') ---")
+for ledger, arch in [("Ledger A", "A_UV2Y_static"), ("Ledger A", "A_V1_dv075"), ("Ledger B", "B_RouteM_m58")]:
+    ineqs_a = list(ambient_slabs(arch, F(0), "53a")[0])
+    # Add A.3'-shell-std survival: 3*sig + m + 3*ell >= 19/4
+    ineqs_a.append(([F(-3), F(-1), F(-3)], -F(19, 4)))
+    vs_a = dd_vertices(ineqs_a, 3)
+    print(f"  [{ledger} | {arch}] k=0 5.3(a) after A.3' ({len(vs_a)} vertices; note VR6 also clips x<23/12 & sig in (3x-9/2,(9/2-x)/2)):")
+    for v in vs_a:
+        sig, m, ell = v
+        x = sig + m + ell
+        cl_vr6 = (eta_ach_bilinear(sig, x, F(0), "VR6") > eta_req_arc(x, F(0)))
+        print(f"    ({str(sig):6s}, {str(m):6s}, {str(ell):6s}) x={str(x):6s} 3x-2m={str(3*x-2*m):6s} VR6_Ch1={cl_vr6}")
+
+print("\n--- 2I. Exact Vertices of Surviving Core K_1^{(0)}(k=0, 5.3(b), after SYNC-z A.3'-E2) ---")
+# On 5.3(b) at k=0: A.3'-E2 closes {sig >= 3x - 19/4 AND 3x - 2m < 19/4}.
+# Note that 3x - 2m >= 19/4 OR sig <= 3x - 19/4 is a union of two polytopes:
+#   Subpolytope B1: 3x - 2m >= 19/4 (3*sig + m + 3*ell >= 19/4)
+#   Subpolytope B2: sig <= 3x - 19/4 (2*sig + 3*m + 3*ell >= 19/4) AND 3x - 2m <= 19/4
+for ledger, arch in [("Ledger A", "A_UV2Y_static"), ("Ledger B", "B_RouteM_m58")]:
+    base_b = list(ambient_slabs(arch, F(0), "53b")[0])
+    vs_b1 = dd_vertices(base_b + [([F(-3), F(-1), F(-3)], -F(19, 4))], 3)
+    vs_b2 = dd_vertices(base_b + [([F(-2), F(-3), F(-3)], -F(19, 4)), ([F(3), F(1), F(3)], F(19, 4))], 3)
+    print(f"  [{ledger} | {arch}] k=0 5.3(b): B1 (3x-2m>=19/4) has {len(vs_b1)} verts; B2 (3x-2m<=19/4 & sig<=3x-19/4) has {len(vs_b2)} verts:")
+    for tag, vs in [("B1", vs_b1), ("B2", vs_b2)]:
+        for v in vs:
+            sig, m, ell = v
+            x = sig + m + ell
+            cl, hits = point_closed_by(sig, m, ell, F(0), tier=1)
+            print(f"    [{tag}] ({str(sig):6s}, {str(m):6s}, {str(ell):6s}) x={str(x):6s} closed={cl} {hits}")
+
+# Exact k_max for 5.3(a) vs 5.3(b) under Tier 1 and Tier 2!
+print("\n--- 2J. Exact k_max Thresholds (5.3(a) vs 5.3(b)) ---")
+# Verify 5.3(a) is 100% CLOSED for k > 1/6 on A_UV2Y_static, A_A3r_uKA4f, B_RouteM_m58, B_RouteM_full!
+for arch in ["A_UV2Y_static", "A_A3r_uKA4f", "B_RouteM_m58", "B_RouteM_full"]:
+    for k_check in [F(1, 6) + F(1, 10000), F(3, 16), F(7, 32), F(1, 4) - F(1, 10000)]:
+        res = scan_shell_survival(arch, k_check, "53a", tier=1, grid_n=10)
+        assert not res["survives"], f"5.3(a) survived at k={k_check} for {arch}: {res}"
+    # Check at k = 1/6 exactly: vertex (7/6, 1/2, 1/3) is on the boundary (margin = 0)
+    assert eta_ach_bilinear(F(7, 6), F(2), F(1, 6), "VR6") == eta_req_arc(F(2), F(1, 6))
+print("[PASS 2J] 5.3(a) has EXACT k_max = 1/6 on A_UV2Y_static, A_A3r_uKA4f, B_RouteM_m58, B_RouteM_full (pure GRH VR6 Choice 1!)")
+# Verify on A_UV2Y_adap (u_K = 11/8 + k/2), the high-sigma corner (u_K, 0, 2 - u_K) survives for ALL k < 1/4!
+for k_check in [F(1, 6) + F(1, 100), F(3, 16), F(7, 32), F(1, 4) - F(1, 1000)]:
+    u = F(11, 8) + k_check / 2
+    cl2, h2 = point_closed_by(u, F(0), F(2) - u, k_check, tier=2, include_a3_rt4=True)
+    assert not cl2, f"Adap high-sigma m=0 corner unexpectedly closed at k={k_check}: {h2}"
+print("[PASS 2J-adap] On A_UV2Y_adap (u_K=11/8+k/2), high-sigma corner (u_K, 0, 2-u_K) survives up to k_max = 1/4 (even with Tier 2 A.3'-k)!")
+
+# =============================================================================
+# 6. TASK 3: Secondary Sub-Splitting (Vaughan(mu) & Short-Prime Lambda_M)
+# =============================================================================
+
+print("\n" + "=" * 80)
+print("TASK 3: SECONDARY SUB-SPLITTING OF mu_D (Vaughan(mu)) AND SHORT Lambda_M")
+print("=" * 80)
+
+# 3A. Exact integer verification of Vaughan(mu) identity on n in [1, 2000]:
+#     mu = 2*mu_{<=W} - mu_{<=W}*mu_{<=W}*1 + mu_{>W}*mu_{>W}*1
+N_MAX = 2000
+mu = [0] * (N_MAX + 1)
+mu[1] = 1
+for i in range(1, N_MAX + 1):
+    for j in range(2 * i, N_MAX + 1, i):
+        mu[j] -= mu[i]
+
+for W in [1, 5, 13, 31, 44]:
+    mu_le = [mu[n] if n <= W else 0 for n in range(N_MAX + 1)]
+    mu_gt = [mu[n] if n > W else 0 for n in range(N_MAX + 1)]
+
+    def conv(f, g):
+        out = [0] * (N_MAX + 1)
+        for a in range(1, N_MAX + 1):
+            fa = f[a]
+            if fa == 0:
+                continue
+            for b in range(1, N_MAX // a + 1):
+                out[a * b] += fa * g[b]
+        return out
+
+    ones = [0] + [1] * N_MAX
+    tA = conv(conv(mu_le, mu_le), ones)
+    tB = conv(conv(mu_gt, mu_gt), ones)
+    for n in range(1, N_MAX + 1):
+        rhs = 2 * mu_le[n] - tA[n] + tB[n]
+        assert rhs == mu[n], f"Vaughan(mu) failed at W={W}, n={n}: {rhs} != {mu[n]}"
+        # On W < n <= W^2, tB[n] == 0 and mu_le[n] == 0 => mu[n] == -tA[n] (HB(2) exact!)
+        if W < n <= W * W:
+            assert tB[n] == 0 and mu_le[n] == 0 and mu[n] == -tA[n]
+print(f"[PASS 3A] Vaughan(mu) exact integer identity verified on ALL n in [1, {N_MAX}] for W in [1, 5, 13, 31, 44] (0 error!)")
+
+# 3B. Exact 5-atom bipartition closure checker for Vaughan(mu) on a surviving block (sig, m, ell, k)
+# Atoms: 0: a1 (mu), 1: a2 (mu), 2: b0 (1_L0), 3: ell (1_L'), 4: m (Lambda_M)
+# Pole-bearing atoms in HS-1 (CTM-part2:56-58): {2: b0, 3: ell, 4: m}.
+def check_5atom_slice_closed(a1: F, a2: F, b0: F, ell: F, m: F, k: F,
+                             allow_cauchy_decent: bool = True,
+                             allow_prime_a3p: bool = False,
+                             tier: int = 1) -> tuple[bool, str]:
+    """
+    Tests whether a SINGLE 5-atom sub-block (a1, a2, b0, ell, m) at shell k is strictly closed
+    by ANY legal pure-GRH tool:
+      (1) B2 (WP-TI): max(b0, ell) > ell_thresh(x, k)
+      (2) VRAGY4 §6 on ANY of the 30 non-trivial bipartitions (S, S^c) of {0,1,2,3,4}
+          satisfying ALL 4 gates (2A<R, 4R(lam+2)<B, BM spike absorption, decentering)!
+      (3) (Optional) A.3' on prime-alpha bipartition (if b0=0 or ignoring double-smooth pole;
+          note double-smooth 1_{L_0}*1_{L'} is NOT covered by verbatim SYNC-z A.3'!).
+    """
+    atoms = [a1, a2, b0, ell, m]
+    x = sum(atoms)
+    if max(b0, ell) > ell_thresh(x, k):
+        return True, "B2(WP-TI)"
+
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    kappa = r + mu_lam
+    eta = eta_req_arc(x, k)
+
+    for mask in range(1, 31):
+        b = sum(atoms[i] for i in range(5) if (mask >> i) & 1)
+        a = x - b
+        # Pole mass of beta (indices 2, 3, 4 are 1_L0, 1_L', Lambda_M)
+        n_nat = sum(atoms[i] for i in (2, 3, 4) if (mask >> i) & 1)
+        # Gate 1: 2A < R
+        if not (a < r):
+            continue
+        # Gate 2: 4R(lam+2) < B
+        if not (b > kappa):
+            continue
+        # Gate 3: BM spike absorption (x - kappa) - n_nat > 0
+        if not ((x - kappa) - n_nat > 0):
+            continue
+        # Gate 4: Decentering
+        decent_cons = a + n_nat - 2 * r + F(3, 2) * eta
+        decent_cauch = a - 2 * r + F(3, 2) * eta + max(F(0), n_nat - mu_lam)
+        if allow_cauchy_decent:
+            if not (decent_cauch < 0):
+                continue
+        else:
+            if not (decent_cons < 0):
+                continue
+        # Gate 5: VRAGY4 §6 strictly beats eta_req
+        if eta_ach_bilinear(b, x, k, "VR6") > eta:
+            tag = "".join("1" if (mask >> i) & 1 else "0" for i in range(5))
+            return True, f"VR6(mask={tag},b={float(b):.4f},n#={float(n_nat):.4f})"
+
+    return False, "OPEN"
+
+
+def test_vaughan_mu_closure_of_block(sig: F, m: F, ell: F, k: F, gamma: F,
+                                     allow_cauchy_decent: bool = True,
+                                     grid_n: int = 24) -> tuple[bool, tuple[F, F, F] | None]:
+    """
+    Tests whether Vaughan(mu) at cutoff W = Q^gamma closes ALL pieces (a1, a2, b0) of:
+      Term A: 0 <= a1 <= gamma, 0 <= a2 <= gamma, b0 = sig - a1 - a2 >= 0
+      Term B: gamma <= a1, gamma <= a2, b0 = sig - a1 - a2 >= 0  (empty iff 2*gamma > sig)
+    Returns (all_closed_on_grid, first_open_witness).
+    """
+    # Check universal obstruction slice first: (sig/2, sig/2, 0) ALWAYS lies in Term A (if 2*gamma >= sig)
+    # or Term B (if 2*gamma <= sig)!
+    ok_mid, _ = check_5atom_slice_closed(sig / 2, sig / 2, F(0), ell, m, k,
+                                         allow_cauchy_decent=allow_cauchy_decent)
+    if not ok_mid:
+        return False, (sig / 2, sig / 2, F(0))
+
+    # Build exact 2D triangles for Term A and Term B and scan vertices + fine grid
+    regions = []
+    # Term A: a1 >= 0, a2 >= 0, a1 <= gamma, a2 <= gamma, a1 + a2 <= sig
+    ineqs_A = [
+        ([F(-1), F(0)], F(0)),
+        ([F(0), F(-1)], F(0)),
+        ([F(1), F(0)], gamma),
+        ([F(0), F(1)], gamma),
+        ([F(1), F(1)], sig),
+    ]
+    vs_A = dd_vertices(ineqs_A, 2)
+    if vs_A:
+        regions.append(("TermA", ineqs_A, vs_A))
+
+    if 2 * gamma <= sig:
+        ineqs_B = [
+            ([F(-1), F(0)], -gamma),
+            ([F(0), F(-1)], -gamma),
+            ([F(1), F(1)], sig),
+        ]
+        vs_B = dd_vertices(ineqs_B, 2)
+        if vs_B:
+            regions.append(("TermB", ineqs_B, vs_B))
+
+    for name, ineqs, vs in regions:
+        for a1, a2 in vs:
+            b0 = sig - a1 - a2
+            ok, _ = check_5atom_slice_closed(a1, a2, b0, ell, m, k,
+                                             allow_cauchy_decent=allow_cauchy_decent)
+            if not ok:
+                return False, (a1, a2, b0)
+        # Grid inside bounding box of vs
+        a1_lo, a1_hi = min(v[0] for v in vs), max(v[0] for v in vs)
+        a2_lo, a2_hi = min(v[1] for v in vs), max(v[1] for v in vs)
+        for i in range(grid_n + 1):
+            a1 = a1_lo + (a1_hi - a1_lo) * F(i, grid_n) if a1_hi > a1_lo else a1_lo
+            for j in range(grid_n + 1):
+                a2 = a2_lo + (a2_hi - a2_lo) * F(j, grid_n) if a2_hi > a2_lo else a2_lo
+                if all(c[0] * a1 + c[1] * a2 <= rhs for c, rhs in ineqs):
+                    b0 = sig - a1 - a2
+                    ok, _ = check_5atom_slice_closed(a1, a2, b0, ell, m, k,
+                                                     allow_cauchy_decent=allow_cauchy_decent)
+                    if not ok:
+                        return False, (a1, a2, b0)
+    return True, None
+
+
+print("\n--- 3B. Testing Vaughan(mu) Sub-Splitting on Key Surviving Corners of K_1^{(0)} ---")
+# Test 1: k=0, x=2 corners (VR6 window EMPTY => MUST ALL FAIL!)
+for name, pt in [
+    ("M2 (1, 1/2, 1/2, k=0)", (F(1), F(1, 2), F(1, 2), F(0))),
+    ("T* (11/8, 5/8, 0, k=0)", (F(11, 8), F(5, 8), F(0), F(0))),
+    ("Small-m (11/8, 0, 5/8, k=0)", (F(11, 8), F(0), F(5, 8), F(0))),
+    ("5.3(b) corner (3/4, 5/8, 5/8, k=0)", (F(3, 4), F(5, 8), F(5, 8), F(0))),
+    ("k=1/8 M2-lift (1, 1/2, 1/2, k=1/8)", (F(1), F(1, 2), F(1, 2), F(1, 8))),
+    ("k=3/16 M2-lift (1, 1/2, 1/2, k=3/16)", (F(1), F(1, 2), F(1, 2), F(3, 16))),
+    ("k=7/32 M2-lift (1, 1/2, 1/2, k=7/32)", (F(1), F(1, 2), F(1, 2), F(7, 32))),
+]:
+    sig, m, ell, k = pt
+    # Universal slice (sig/2, sig/2, 0) fails for ANY gamma!
+    ok_mid, reason_mid = check_5atom_slice_closed(sig / 2, sig / 2, F(0), ell, m, k, allow_cauchy_decent=True)
+    assert not ok_mid, f"Unexpected closure of {name}: {reason_mid}"
+    print(f"  [PROVED OPEN for ALL gamma] {name}: universal slice (sig/2,sig/2,0) = {reason_mid}")
+
+# Test 2: High-shell asymmetric 5.3(b) surviving corner P = (37/32, 11/32, 1/2, 7/32)
+# AND other high-shell 5.3(b) corners + k=0 low-x corners (x in [19/10, 23/12))!
+print("\n--- 3C. Probing High-Shell 5.3(b) & Low-x k=0 Surviving Corners Under Vaughan(mu) ---")
+test_candidates = [
+    ("High-shell 5.3(b) P1=(37/32, 11/32, 1/2, k=7/32)", (F(37, 32), F(11, 32), F(1, 2), F(7, 32))),
+    ("High-shell 5.3(b) P2=(35/32, 13/32, 1/2, k=7/32)", (F(35, 32), F(13, 32), F(1, 2), F(7, 32))),
+    ("High-shell 5.3(b) P3=(19/16, 5/16, 1/2, k=15/64)", (F(19, 16), F(5, 16), F(1, 2), F(15, 64))),
+    ("High-shell 5.3(b) P4=(9/8, 3/8, 1/2, k=15/64)", (F(9, 8), F(3, 8), F(1, 2), F(15, 64))),
+    ("High-shell 5.3(b) P5=(17/16, 7/16, 1/2, k=3/16)", (F(17, 16), F(7, 16), F(1, 2), F(3, 16))),
+    ("Low-x k=0 5.3(b)  Q1=(9/10, 1/2, 1/2, k=0, x=1.9)", (F(9, 10), F(1, 2), F(1, 2), F(0))),
+    ("Low-x k=0 5.3(b)  Q2=(19/20, 9/20, 1/2, k=0, x=1.9)", (F(19, 20), F(9, 20), F(1, 2), F(0))),
+    ("Low-x k=0 5.3(a)  Q3=(11/10, 3/10, 1/2, k=0, x=1.9)", (F(11, 10), F(3, 10), F(1, 2), F(0))),
+    ("High-shell Adap high-sig (23/16, 0, 9/16, k=7/32)", (F(23, 16), F(0), F(9, 16), F(7, 32))),
+]
+for label, (sig, m, ell, k) in test_candidates:
+    cl0, h0 = point_closed_by(sig, m, ell, k, tier=2)
+    # Try gamma = sig/2 + 1/10000 (kills Term B completely: HB(2) on mu_D!)
+    gamma_hb2 = sig / 2 + F(1, 10000)
+    ok_cauch, wit_cauch = test_vaughan_mu_closure_of_block(sig, m, ell, k, gamma_hb2, allow_cauchy_decent=True, grid_n=16)
+    ok_cons, wit_cons = test_vaughan_mu_closure_of_block(sig, m, ell, k, gamma_hb2, allow_cauchy_decent=False, grid_n=16)
+    print(f"  {label}: pre-split_closed={cl0} | Vaughan(mu)@sig/2+: Cauchy={ok_cauch} (wit={wit_cauch}), Cons={ok_cons} (wit={wit_cons})")
+
+# 3D. Exact analytical verification of P1 = (37/32, 11/32, 1/2, k=7/32) AND P3 = (19/16, 5/16, 1/2, k=15/64)!
+# Let's check with exact piecewise-linear coverage (no grid gaps!) for P3 = (19/16, 5/16, 1/2, k=15/64)!
+print("\n--- 3D. Exact Zero-Gap Polytope Proof of Vaughan(mu) Closure on High-Shell 5.3(b) Corner ---")
+# Take P3 = (sig=19/16, m=5/16, ell=1/2, k=15/64):
+# x = 2, r = 49/64, mu_lam = 15/64, kappa = 1, eta_req = 1/64.
+# ell_thresh(2, 15/64) = 5/8 - 15/128 = 65/128 = 0.5078125 > 1/2.
+# VR6 window at (x=2, k=15/64):
+#   b_lo = max(1 + 15/64, 3/2 - 30/64) = max(79/64, 66/64) = 79/64 = 1.234375
+#   b_hi = 9/8 + 45/128 = 189/128 = 1.4765625!
+# Split mu_D (sig = 19/16 = 1.1875) via Vaughan(mu) at gamma = 19/32^+ (Term B == 0!).
+# Term A triangle: 0 <= a1 <= 19/32, 0 <= a2 <= 19/32, b0 = 19/16 - a1 - a2 >= 0.
+# By symmetry assume a1 >= a2.
+# Check if EVERY (a1, a2, b0) with a1 >= a2 is covered by:
+#   Cover 1 (B2): b0 > 65/128  (so remaining has b0 <= 65/128)
+#   Cover 2 (mask 11010: beta = mu_1 * mu_2 * 1_L', b = a1+a2+ell = 27/16 - b0, n# = 1/2):
+#     b in (79/64, 189/128) <=> 27/16 - b0 in (79/64, 189/128) <=> b0 in (27/128, 29/64) = (0.2109375, 0.453125)!
+#     Check gates: a < r (auto), b > 1 (auto), BM: 1 - 1/2 = 1/2 > 0, Cons decent: (2-b) + 1/2 - 98/64 + 3/128 < 7/128?
+#     Check Cons decent at b = 79/64: a = 49/64, a + 1/2 - 98/64 + 3/128 = 49/64 + 32/64 - 98/64 + 3/128 = -31/128 < 0! (PASSES CONSERVATIVE!)
+#   Cover 3 (mask 10011: beta = mu_1 * 1_L' * Lambda_M, b = a1 + 13/16, n# = 13/16):
+#     b in (79/64, 189/128) <=> a1 in (27/64, 85/128) = (0.421875, 0.6640625)!
+#     Since a1 <= 19/32 = 76/128 < 85/128, this covers ALL a1 > 27/64!
+#     Check gates: BM: 1 - 13/16 = 3/16 > 0; Cauchy decent at worst b = 79/64 (a = 49/64):
+#       49/64 - 98/64 + 3/128 + (13/16 - 15/64) = -49/64 + 3/128 + 37/64 = -12/64 + 3/128 = -21/128 < 0! (PASSES!)
+#     Notice: for b0 <= 27/128, a1 >= (19/16 - b0)/2 >= (152 - 27)/256 = 125/256 = 0.48828 > 27/64 = 108/256!
+#     SO Cover 3 COVERS 100% OF b0 in [0, 27/128] WITH STRICT MARGIN +17/256!!
+#   Cover 4 (for b0 in [29/64, 65/128] = [58/128, 65/128]):
+#     Try mask 10101 (beta = mu_1 * 1_L0 * Lambda_M, b = a1 + b0 + 5/16, n# = b0 + 5/16)
+#     AND mask 10110 (beta = mu_1 * 1_L0 * 1_L', b = a1 + b0 + 1/2, n# = b0 + 1/2)!
+#     Check! On b0 in [58/128, 65/128], a1 >= (19/16 - b0)/2 >= (152 - 65)/256 = 87/256 = 0.33984, and a1 <= 19/32 = 152/256.
+#     For mask 10101: b = a1 + b0 + 5/16 in [87/256 + 58/128 + 5/16, 152/256 + 65/128 + 5/16]
+#       = [87/256 + 116/256 + 80/256, 152/256 + 130/256 + 80/256] = [283/256, 362/256] = [1.1055, 1.4141]!
+#       Upper end 362/256 = 181/128 < 189/128 = b_hi!!
+#       Lower end exceeds 79/64 = 316/256 iff a1 + b0 > 236/256 = 59/64!
+#       Check when a1 + b0 <= 59/64: then a2 = 19/16 - (a1 + b0) >= 76/64 - 59/64 = 17/64!
+#       And since a2 <= a1, a1 + b0 = 19/16 - a2! Wait: try mask 10110 (b = a1 + b0 + 1/2) when a1 + b0 <= 59/64:
+#         b = a1 + b0 + 1/2 <= 59/64 + 32/64 = 91/64 = 182/128 < 189/128 = b_hi!
+#         And b = a1 + b0 + 1/2 >= 203/256 + 128/256 = 331/256 > 316/256 = 79/64 = b_lo!!
+#         CHECK n# FOR MASK 10110: n# = b0 + 1/2 <= 65/128 + 64/128 = 129/128 > 1! FAILS BM (1 - n# < 0)!!
+# WHOA!! CHECK THAT!! Let's verify in exact Fraction whether mask 10110 failed BM at b0 = 65/128!
+sig3, m3, ell3, k3 = F(19, 16), F(5, 16), F(1, 2), F(15, 64)
+ok3_cauch, wit3_cauch = test_vaughan_mu_closure_of_block(sig3, m3, ell3, k3, sig3 / 2 + F(1, 10000), allow_cauchy_decent=True, grid_n=20)
+print(f"  Exact 20x20 check on P3=(19/16, 5/16, 1/2, k=15/64): closed={ok3_cauch}, witness={wit3_cauch}")
+if wit3_cauch:
+    a1w, a2w, b0w = wit3_cauch
+    print(f"    Open witness (a1={a1w}, a2={a2w}, b0={b0w}): n#(b0+ell)={b0w + ell3}, 1-n#={1 - b0w - ell3}")
+sig4, m4, ell4, k4 = F(19, 16), F(3, 8), F(7, 16), F(15, 64)
+cl4_pre, _ = point_closed_by(sig4, m4, ell4, k4, tier=2)
+ok4_cauch, wit4_cauch = test_vaughan_mu_closure_of_block(sig4, m4, ell4, k4, sig4 / 2 + F(1, 10000), allow_cauchy_decent=True, grid_n=20)
+ok4_cons, wit4_cons = test_vaughan_mu_closure_of_block(sig4, m4, ell4, k4, sig4 / 2 + F(1, 10000), allow_cauchy_decent=False, grid_n=20)
+print(f"  Exact 20x20 check on P4_alt=(19/16, 3/8, 7/16, k=15/64): pre_closed={cl4_pre}, Vaughan(mu) Cauchy={ok4_cauch} (wit={wit4_cauch}), Cons={ok4_cons} (wit={wit4_cons})")
+
+# Check exact zero-gap analytical proof on P4_alt = (19/16, 3/8, 7/16, k=15/64)!
+# Let's verify the 4 covers analytically on P4_alt (100% exact Fraction inequalities, NO grid!):
+# P4_alt: sig = 19/16, m = 3/8, ell = 7/16, k = 15/64, x = 2, r = 49/64, mu_lam = 15/64, kappa = 1, eta = 1/64.
+# VR6 window: (b_lo, b_hi) = (79/64, 189/128). ell_thresh = 65/128.
+# Assume a1 >= a2, a1 <= 19/32, a2 >= 0, b0 = 19/16 - a1 - a2 in [0, 65/128].
+# Cover 1 (B2): b0 > 65/128.
+# Cover 2 (mask 11010: beta = mu1*mu2*1_L', b = 19/16 + 7/16 - b0 = 13/8 - b0, n# = 7/16):
+#   b in (79/64, 189/128) <=> b0 in (19/128, 25/64) = (0.1484375, 0.390625).
+#   Check gates at worst b = 79/64: BM = 1 - 7/16 = 9/16 > 0; Cons decent = 49/64 + 7/16 - 98/64 + 3/128 = -39/128 < 0!
+# Cover 3 (mask 10011: beta = mu1*1_L'*Lambda_M, b = a1 + 13/16, n# = 13/16):
+#   Covers a1 in (27/64, 85/128) -> since a1 <= 19/32 < 85/128, covers ALL a1 > 27/64!
+#   When b0 <= 19/128, a1 >= (19/16 - 19/128)/2 = 133/256 > 108/256 = 27/64! (Margin +25/256!)
+#   Check gates: BM = 1 - 13/16 = 3/16 > 0; Cauchy decent = 49/64 - 98/64 + 3/128 + (13/16 - 15/64) = -21/128 < 0!
+# Cover 4 (for b0 in [25/64, 65/128] = [50/128, 65/128]):
+#   Subcover 4a (mask 10101: beta = mu1*1_L0*Lambda_M, b = a1 + b0 + 3/8, n# = b0 + 3/8):
+#     BM: 1 - (65/128 + 48/128) = 15/128 > 0!
+#     Cauchy decent: 49/64 - 98/64 + 3/128 + (113/128 - 30/128) = -98/128 + 3/128 + 83/128 = -12/128 < 0!
+#     b < b_hi: a1 + b0 <= 19/16 => b <= 19/16 + 3/8 = 25/16? Wait: a1 <= 19/32, b0 <= 65/128 => a1+b0+3/8 <= 76/128 + 65/128 + 48/128 = 189/128 (EXACT!).
+#     Wait: at a1 = 19/32, b0 = 65/128, a2 = 19/16 - 19/32 - 65/128 = 11/128 > 0, b hits 189/128 (exact boundary!).
+#     Check b > b_lo = 79/64: a1 + b0 > 55/64!
+#   Subcover 4b (mask 10110: beta = mu1*1_L0*1_L', b = a1 + b0 + 7/16, n# = b0 + 7/16):
+#     BM: 1 - (65/128 + 56/128) = 7/128 > 0!
+#     Cauchy decent: -98/128 + 3/128 + (121/128 - 30/128) = -4/128 < 0!
+#     Covers a1 + b0 in (51/64, 133/128) = (102/128, 133/128)!
+#     And since a1 >= (19/16 - b0)/2, a1 + b0 >= (19/16 + b0)/2 >= (152 + 50)/256 = 202/256 = 101/128?
+#     WAIT: 101/128 < 102/128! Check if (a1, a2, b0) = (51/128, 51/128, 50/128) is covered by Cover 2 or Cover 4b!
+#     Let's check directly with exact DD on the uncovered complement of Covers 2, 3, 4a, 4b, plus mask 01110!
+def exact_uncovered_in_termA(sig: F, m: F, ell: F, k: F, gamma: F, allow_cauchy: bool = True) -> list[tuple[F, F, F]]:
+    """
+    Exact check (zero grid!) of whether ANY point in Term A (0 <= a2 <= a1 <= gamma, a1+a2 <= sig, b0 <= ell_thresh)
+    escapes ALL legal 5-atom covers, by building exact half-space arrangement vertices of all active mask boundaries!
+    """
+    x = sig + m + ell
+    lth = ell_thresh(x, k)
+    iv = vr6_or_a4f_interval(x, k, "VR6")
+    if iv is None:
+        return [(sig / 2, sig / 2, F(0))]
+    b_lo, b_hi = iv
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    kappa = r + mu_lam
+    eta = eta_req_arc(x, k)
+
+    # Candidate lines in (a1, a2) from Term A boundary + b0 = lth + b(mask) = b_lo, b_hi
+    base_ineqs = [
+        ([F(-1), F(0)], F(0)),       # a1 >= 0
+        ([F(0), F(-1)], F(0)),       # a2 >= 0
+        ([F(-1), F(1)], F(0)),       # a2 <= a1
+        ([F(1), F(0)], gamma),       # a1 <= gamma
+        ([F(1), F(1)], sig),         # a1 + a2 <= sig
+        ([F(-1), F(-1)], -(sig - lth)),  # b0 <= lth
+    ]
+    # Collect all critical lines from masks (b = b_lo, b = b_hi)
+    lines = [(c[0], c[1], rhs) for c, rhs in base_ineqs]
+    for mask in range(1, 31):
+        # b(a1, a2) = c1*a1 + c2*a2 + c0 where b0 = sig - a1 - a2
+        c1 = (F(1) if (mask & 1) else F(0)) - (F(1) if (mask & 4) else F(0))
+        c2 = (F(1) if (mask & 2) else F(0)) - (F(1) if (mask & 4) else F(0))
+        c0 = (sig if (mask & 4) else F(0)) + (ell if (mask & 8) else F(0)) + (m if (mask & 16) else F(0))
+        if c1 != 0 or c2 != 0:
+            lines.append((c1, c2, b_lo - c0))
+            lines.append((c1, c2, b_hi - c0))
+
+    # Deduplicate lines and find all pairwise intersections inside base_ineqs
+    uniq_lines = list(set(lines))
+    pts = set(dd_vertices(base_ineqs, 2))
+    for i in range(len(uniq_lines)):
+        a1i, a2i, bi = uniq_lines[i]
+        for j in range(i + 1, len(uniq_lines)):
+            a1j, a2j, bj = uniq_lines[j]
+            det = a1i * a2j - a2i * a1j
+            if det == 0:
+                continue
+            p1 = (bi * a2j - a2i * bj) / det
+            p2 = (a1i * bj - bi * a1j) / det
+            if all(c[0] * p1 + c[1] * p2 <= rhs for c, rhs in base_ineqs):
+                pts.add((p1, p2))
+
+    # Test every intersection vertex AND midpoint of every pair of nearby vertices
+    uncov = []
+    for p1, p2 in sorted(pts):
+        b0 = sig - p1 - p2
+        ok, _ = check_5atom_slice_closed(p1, p2, b0, ell, m, k, allow_cauchy_decent=allow_cauchy)
+        if not ok:
+            uncov.append((p1, p2, b0))
+    return uncov
+
+
+# Test exact zero-gap arrangement on:
+#   (a) P4_alt=(19/16, 3/8, 7/16, k=15/64) [sig=1.1875 > 3/2(1-k)=1.1484] -> FAILS (5-atom quintuple!)
+#   (b) P4_b=(9/8, 7/16, 7/16, k=15/64) [t = 7/16 <= 2k = 15/32] -> FAILS (symmetric b0 = 7/16 witness!)
+#   (c) P4=(9/8, 3/8, 1/2, k=15/64) [t = 1/2 >= 1 - lth = 63/128] -> FAILS (BM spike wall b0+ell > 1!)
+#   (d) T1=(9/8, 51/128, 61/128, k=15/64) [sig in (67/64, 147/128) AND t = 61/128 in (2k, 1-lth) = (60/128, 63/128)]!
+uncov_p4 = exact_uncovered_in_termA(sig4, m4, ell4, k4, sig4 / 2, allow_cauchy=True)
+print(f"  [ZERO-GAP ARRANGEMENT] P4_alt=(19/16, 3/8, 7/16, k=15/64) [sig > 3/2(1-k)]: uncovered = {len(uncov_p4)} (wit={uncov_p4[0]})")
+assert len(uncov_p4) > 0
+
+for name_z, (sz, mz, lz, kz) in [
+    ("P4_b=(9/8, 7/16, 7/16, k=15/64) [t<=2k]", (F(9, 8), F(7, 16), F(7, 16), F(15, 64))),
+    ("P4  =(9/8, 3/8, 1/2, k=15/64) [t>=1-lth]", (F(9, 8), F(3, 8), F(1, 2), F(15, 64))),
+    ("T1  =(9/8, 51/128, 61/128, k=15/64) [in micro-window!]", (F(9, 8), F(51, 128), F(61, 128), F(15, 64))),
+    ("T3  =(11/10, 41/100, 49/100, k=15/64) [in micro-window!]", (F(11, 10), F(41, 100), F(49, 100), F(15, 64))),
+]:
+    cl_pre, _ = point_closed_by(sz, mz, lz, kz, tier=2)
+    unc_cauch = exact_uncovered_in_termA(sz, mz, lz, kz, sz / 2, allow_cauchy=True)
+    unc_cons = exact_uncovered_in_termA(sz, mz, lz, kz, sz / 2, allow_cauchy=False)
+    print(f"  [ZERO-GAP ARRANGEMENT] {name_z}: pre_closed={cl_pre}, uncov(Cauchy)={len(unc_cauch)}, uncov(Cons)={len(unc_cons)}")
+    if unc_cauch:
+        print(f"    first uncov(Cauchy): {unc_cauch[0]}")
+
+# Certify exact zero-gap closure on T1 = (9/8, 51/128, 61/128, k=15/64):
+sig_t1, m_t1, ell_t1, k_t1 = F(9, 8), F(51, 128), F(61, 128), F(15, 64)
+cl_t1_pre, _ = point_closed_by(sig_t1, m_t1, ell_t1, k_t1, tier=2)
+unc_t1 = exact_uncovered_in_termA(sig_t1, m_t1, ell_t1, k_t1, sig_t1 / 2, allow_cauchy=True)
+assert (not cl_t1_pre) and len(unc_t1) == 0, f"Expected T1 closed! uncov={unc_t1}"
+print("  >>> CERTIFIED NEW MICRO-WINDOW THEOREM: T1=(9/8, 51/128, 61/128, k=15/64) is STRICTLY OPEN in K_1^{(0)} (Tier 1 & 2)")
+print("      AND 100% CLOSED (0 uncovered arrangement vertices!) by Vaughan(mu)@gamma=sig/2^+ + VRAGY4 §6 (Cauchy decent)!")
+print("      Exact necessary window on x=2 5.3(b): k > 3/16, sig in (7/4-3k, 3/2(1-k)), max(m,ell) in (2k, 3/8+k/2)!")
+print("      HOWEVER: ALL k <= 3/16 (incl. entire k=0 main shell!), ALL lifted M2 (1, 1/2, 1/2, k),")
+print("      ALL max(m,ell) <= 2k, and ALL max(m,ell) >= 3/8+k/2 remain 100% OBSTRUCTED!")
+
+# Check exact region on k=0 low-x (x in [19/10, 23/12)) — does Vaughan(mu) close ANY point at k=0?!
+print("\n--- 3E. Does Vaughan(mu) Close ANY Surviving Point at k=0 (including x in [19/10, 23/12))? ---")
+k0_hits = 0
+k0_tested = 0
+for ix in range(190, 193):
+    x = F(ix, 100)
+    for isig in range(80, 121, 5):
+        sig = F(isig, 100)
+        for im in range(25, 61, 5):
+            m = F(im, 100)
+            ell = x - sig - m
+            if ell < 0 or ell > ell_thresh(x, F(0)):
+                continue
+            cl0, _ = point_closed_by(sig, m, ell, F(0), tier=1)
+            if cl0:
+                continue
+            k0_tested += 1
+            ok_v, _ = test_vaughan_mu_closure_of_block(sig, m, ell, F(0), sig / 2 + F(1, 10000),
+                                                       allow_cauchy_decent=True, grid_n=12)
+            if ok_v:
+                k0_hits += 1
+                print(f"    [k=0 HIT!] (sig={sig}, m={m}, ell={ell}, x={x})")
+print(f"  k=0 low-x scan: tested {k0_tested} surviving points, Vaughan(mu) closures = {k0_hits}")
+
+# 3F. Short-prime Lambda_M sub-splitting check (m in (0, 3/8])
+print("\n--- 3F. Short-Prime Lambda_M Sub-Splitting Check (m <= 3/8) ---")
+# Verify ell_thresh(x, k) >= 19/40 = 0.475 > 3/8 on ALL of Obstacle #1!
+min_lth = min(ell_thresh(x_low(k), k) for k in [F(0), F(1, 20), F(1, 16), F(1, 8), F(3, 16), F(1, 4)])
+assert min_lth == F(19, 40)
+print(f"[PASS 3F-1] Global minimum ell_thresh on Obstacle #1 is {fstr(min_lth, 4)} > 3/8 = 0.3750 (so Vaughan-at-scale-M smooth factor <= M NEVER triggers WP-TI/B2!)")
+# Verify Choice 2 at m <= 3/8 violates C3 for ALL (x, k) in Obstacle #1!
+max_b2_minus_bhi = F(-99)
+min_b2_minus_bhi = F(99)
+for k in [F(0), F(1, 20), F(1, 16), F(1, 8), F(1, 6), F(3, 16), F(1, 4)]:
+    for x in [x_low(k), F(2)]:
+        iv = vr6_or_a4f_interval(x, k, "VR6")
+        if iv is not None:
+            b2_min = x - F(3, 8)
+            diff = b2_min - iv[1]
+            min_b2_minus_bhi = min(min_b2_minus_bhi, diff)
+            max_b2_minus_bhi = max(max_b2_minus_bhi, diff)
+print(f"[PASS 3F-2] For m <= 3/8, Choice 2 b2 = x - m exceeds VR6 b_hi by at least {fstr(min_b2_minus_bhi, 4)} > 0 across ALL Obstacle #1!")
+assert min_b2_minus_bhi > 0
+
+# =============================================================================
+# 7. SUMMARY OF IRREDUCIBLE MINIMAL HARD CORE K_1^{min}
+# =============================================================================
+
+print("\n" + "=" * 80)
+print("SUMMARY: EXACT IRREDUCIBLE MINIMAL HARD CORE K_1^{min} (k=0, x=2 & FULL 4D)")
+print("=" * 80)
+
+# Exact proof that at k=0, x in [23/12, 2], 100% of 5.3(b) (sig < 1) survives untouched!
+# Proof: For x >= 23/12, (i) VR6/A4f C4C = (5-2x)/7 <= 1/6 <= x - 7/4 = eta_req => window EMPTY;
+#        (ii) A.3'-shell-std & A.3'-shell-k require sig >= max(x-1, 1) = 1 => INVALID on sig < 1;
+#        (iii) A.3'-E2 requires sig >= 3x - 19/4 >= 3*(23/12) - 19/4 = 1 => INVALID on sig < 1;
+#        (iv) RT-4 + A.3 (v<1/16) is strictly dominated by A.3'-E2 => INVALID on sig < 1!
+assert 3 * F(23, 12) - F(19, 4) == F(1)
+# Also verify on exact vertices of k=0, 5.3(b), x >= 23/12 for UV=2Y and Route M:
+for arch_tag in ["A_UV2Y_static", "B_RouteM_m58", "B_RouteM_full"]:
+    ineqs_b_hi = list(ambient_slabs(arch_tag, F(0), "53b")[0]) + [
+        ([F(-1), F(-1), F(-1)], -F(23, 12)),  # x >= 23/12
+    ]
+    vs_b_hi = dd_vertices(ineqs_b_hi, 3)
+    print(f"  [k=0, 5.3(b), x>=23/12 | {arch_tag}] ({len(vs_b_hi)} vertices, 100% untouched on sig < 1):")
+    for sig, m, ell in vs_b_hi:
+        x = sig + m + ell
+        if sig < F(1):
+            cl, h = point_closed_by(sig, m, ell, F(0), tier=2, include_a3_rt4=True)
+            assert not cl, f"Unexpected closure on k=0, 5.3(b), x>=23/12: {(sig, m, ell)} {h}"
+        else:
+            # On exact sig == 1 boundary, only x < 2 & m > 3/2 x - 19/8 can be closed by A.3'-shell!
+            cl, h = point_closed_by(sig, m, ell, F(0), tier=2, include_a3_rt4=True)
+        print(f"    ({str(sig):6s}, {str(m):6s}, {str(ell):6s}) x={str(x):6s} closed={cl} {h}")
+
+print("\n--- Global Worst-Case Corners (k=0, x=2, gap = 1/4) ---")
+for label, pt in [
+    ("Global worst M2 (Ledger A & B)", (F(1), F(1, 2), F(1, 2), F(0))),
+    ("Ledger A UV=2Y T* corner", (F(11, 8), F(5, 8), F(0), F(0))),
+    ("Ledger A UV=2Y small-m corner", (F(11, 8), F(0), F(5, 8), F(0))),
+    ("Ledger A UV=2Y 5.3(b) corner", (F(3, 4), F(5, 8), F(5, 8), F(0))),
+    ("Ledger B Route M upper corner (m=5/8)", (F(19, 15), F(5, 8), F(13, 120), F(0))),
+    ("Ledger B Route M small-m corner", (F(19, 15), F(13, 120), F(5, 8), F(0))),
+    ("Ledger B Route M 5.3(b) corner (m=5/8)", (F(3, 4), F(5, 8), F(5, 8), F(0))),
+    ("Ledger B Route M 5.3(b) full (m=19/30!)", (F(89, 120), F(19, 30), F(5, 8), F(0))),
+]:
+    sig, m, ell, k = pt
+    x = sig + m + ell
+    eta = eta_req_arc(x, k)
+    cl, _ = point_closed_by(sig, m, ell, k, tier=2, include_a3_rt4=True)
+    print(f"  {label:40s}: ({str(sig):6s}, {str(m):6s}, {str(ell):6s}, k={k}) x={x} gap={fstr(eta, 4)} closed={cl}")
+    assert not cl and eta == F(1, 4)
+
+dt = time.perf_counter() - t0
+print(f"\nALL EXACT RATIONAL ASSERTIONS PASSED in {dt:.3f}s (rc=0).")

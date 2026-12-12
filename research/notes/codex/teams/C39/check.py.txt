@@ -1,0 +1,112 @@
+"""Small finite checks for the additive grid and Fourier normalization.
+No analytic estimates and no assumptions about zeros are tested here.
+"""
+from cmath import exp, pi
+from fractions import Fraction
+from math import gcd, isqrt, log
+from pathlib import Path
+import re
+
+base = Path(__file__).resolve().parents[2] / 'paper' / 'src'
+sources = {p.stem: p.read_text() for p in base.glob('*.tex')}
+labels = re.findall(r'\\label\{([^}]+)\}', '\n'.join(sources.values()))
+for name, prefix in [('grid', 'a-'), ('transfer', 'f-')]:
+    raw = sources[name]
+    assert raw.isascii() and ';' not in raw and r'\tag' not in raw
+    stack = []
+    for tok, env in re.findall(r'\\(begin|end)\{([^}]+)\}', raw):
+        if tok == 'begin':
+            stack.append(env)
+        else:
+            assert stack.pop() == env
+    assert not stack
+    for label in re.findall(r'\\label\{([^}]+)\}', raw):
+        assert label.startswith(prefix) and labels.count(label) == 1
+    for ref in re.findall(r'\\(?:eq)?ref\{([^}]+)\}', raw):
+        assert labels.count(ref) == 1
+print('Both inputs ASCII, environments balanced, labels and references resolved.')
+
+def mu(n):
+    result = 1
+    p = 2
+    while p * p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            result *= -1
+        p += 1
+    return result * (-1 if n > 1 else 1)
+
+units = {q: [a for a in range(q) if gcd(a, q) == 1] for q in range(1, 129)}
+
+def phi(q):
+    return len(units[q])
+
+def ram(q, b):
+    return sum(d * mu(q // d) for d in range(1, q + 1)
+               if q % d == b % d == 0)
+
+def e(x):
+    return exp(2j*pi*x)
+
+for h in units:
+    for b in range(h):
+        k = h // gcd(h, b)
+        assert ram(h,b) * phi(k) == mu(k) * phi(h)
+        assert abs(ram(h,b) - sum(e(a*b/h) for a in units[h])) < 2e-10
+    for n in range(1,513):
+        if mu(h):
+            d = gcd(h,n)
+            assert abs(ram(h,n)) * phi(d) * phi(h // d)**2 == phi(h)**2
+    # Check additive Parseval, including nonunits. The values need
+    # no arithmetic assumptions since the identity is linear before squaring.
+    B = [complex(a+1, a % 5 - 2) for a in range(h)]
+    T = 2+3j
+    left = sum(abs(sum(B[a]*e(a*b/h) for a in range(h))
+                   -ram(h,b)*T/phi(h))**2 for b in range(h))
+    right = h * sum(abs(B[a] - (T/phi(h) if gcd(a,h) == 1 else 0))**2
+                    for a in range(h))
+    assert abs(left-right) < 1e-11*right
+print('h=1..128 incl. zero/nonunit labels, exact Ramanujan identities,')
+print('squared-normalization check, squarefree factorization for n=1..512.')
+
+for Q in range(2,129):
+    fares = sorted(Fraction(a,q) for q in range(1,Q+1) for a in units[q]) + [Fraction(1)]
+    for x,y in zip(fares, fares[1:]):
+        q,r = x.denominator,y.denominator
+        mid = Fraction(x.numerator+y.numerator, q+r)
+        assert y-x == Fraction(1,q*r)
+        for side,s in [(mid-x,q),(y-mid,r)]:
+            assert side == Fraction(1,s*(q+r))
+            assert Fraction(1,2*s*Q) <= side <= Fraction(1,s*(Q+1))
+print('Exact two-sided mediant widths for all Farey orders 2..128.')
+
+for Y in (47,90,143):
+    Q = isqrt(Y)
+    # A finite orthogonality test only requires a flat initial segment.
+    w = [0]+[min(1,2*(1-n/Y)) for n in range(1,Y+1)]
+    lm = [0.0]*(Y+1)
+    for p in range(2,Y+1):
+        if all(p%d for d in range(2,isqrt(p)+1)):
+            t = p
+            while t<=Y:
+                lm[t] = log(p)
+                t *= p
+    D = 2*Y+1
+    def spec(t,coef):
+        z = e(t)
+        v = 0j
+        for a in reversed(coef):
+            v = z*v + a
+        return v
+    prime = [spec(k/D,[a*b for a,b in zip(w,lm)])**2 for k in range(D)]
+    model = [sum((mu(q)/phi(q)*spec(k/D-c/q,w))**2
+                 for q in range(1,Q+1) for c in units[q]) for k in range(D)]
+    for n in range(Y//4+1,Y//2+1):
+        r = sum(lm[j]*lm[n-j] for j in range(1,n))
+        g = (n-1)*sum(mu(q)**2*ram(q,n)/phi(q)**2 for q in range(1,Q+1))
+        assert abs(spec(-n/D,prime)/D - r) < 2e-9
+        assert abs(spec(-n/D,model)/D - g) < 2e-9
+print('DFT for S^2 and the full-circle model G agrees with R(n) and')
+print('(n-1) S_Q(n) for Y=47,90,143 and all Y/4 < n <= Y/2.')

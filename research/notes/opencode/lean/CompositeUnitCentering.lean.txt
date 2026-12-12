@@ -1,0 +1,186 @@
+import Mathlib
+
+/-!
+# Composite-Modulus Unit-Centering L2 Bound from GRH HS-1
+
+Formalizes the algebraic chain `composite_unit_centering_l2_from_hs1` for `ideas/g1-composite-line-closed.md` §6
+and `report-B1a.md`:
+1. `sum_gcd_eq_sum_totient_filter`: for any `S : Finset ℕ` and `0 < t`,
+   `∑ m ∈ S, Nat.gcd m t = ∑ d ∈ t.divisors, d.totient * (S.filter (fun m => d ∣ m)).card`.
+2. `card_Icc_filter_dvd`: for `0 < d`, `((Finset.Icc 1 N).filter (fun m => d ∣ m)).card = N / d`.
+3. `sum_Icc_gcd_eq_sum_totient_mul_div` & `sum_Icc_gcd_le_mul_divisors_card`:
+   exact identity `∑ m ∈ Finset.Icc 1 N, Nat.gcd m t = ∑ d ∈ t.divisors, d.totient * (N / d)`
+   and upper bound `≤ N * t.divisors.card`.
+4. `composite_unit_centering_l2_from_hs1` & `composite_unit_centering_l2_range_from_hs1`:
+   under the abstract GRH `HS-1` bound `‖M t m‖ ≤ C * Real.sqrt (B / ((t : ℝ) / Nat.gcd m t))`,
+   derives `∑ m ∈ Finset.Icc 1 N, w m * ‖M t m‖ ^ 2 ≤ C ^ 2 * W_max * N * (t.divisors.card : ℝ) * B / t`
+   (and the `Finset.range (N + 1)` version when `w 0 = 0`).
+-/
+
+open Finset
+
+namespace BCleafG1Composite
+
+/-- Exact totient-divisor identity for `gcd(·, t)` summed over any finite set `S : Finset ℕ` (`0 < t`). -/
+theorem sum_gcd_eq_sum_totient_filter (S : Finset ℕ) {t : ℕ} (ht : 0 < t) :
+    ∑ m ∈ S, Nat.gcd m t =
+      ∑ d ∈ t.divisors, d.totient * (S.filter (fun m => d ∣ m)).card := by
+  have hgcd_pos : ∀ m : ℕ, 0 < Nat.gcd m t := fun m => Nat.gcd_pos_of_pos_right m ht
+  have hterm : ∀ m ∈ S,
+      Nat.gcd m t = ∑ d ∈ t.divisors, (if d ∣ m then d.totient else 0) := by
+    intro m _
+    have hsum : (Nat.gcd m t).divisors.sum Nat.totient = Nat.gcd m t := Nat.sum_totient (Nat.gcd m t)
+    have hdiv_eq : (Nat.gcd m t).divisors = t.divisors.filter (fun d => d ∣ m) := by
+      ext d
+      simp only [Nat.mem_divisors, Finset.mem_filter, Nat.dvd_gcd_iff]
+      exact ⟨fun ⟨⟨hm, hd⟩, _⟩ => ⟨⟨hd, ht.ne'⟩, hm⟩,
+        fun ⟨⟨hd, _⟩, hm⟩ => ⟨⟨hm, hd⟩, (hgcd_pos m).ne'⟩⟩
+    rw [← hsum, hdiv_eq, Finset.sum_filter]
+  calc
+    ∑ m ∈ S, Nat.gcd m t
+        = ∑ m ∈ S, ∑ d ∈ t.divisors, (if d ∣ m then d.totient else 0) :=
+          Finset.sum_congr rfl hterm
+    _ = ∑ d ∈ t.divisors, ∑ m ∈ S, (if d ∣ m then d.totient else 0) := Finset.sum_comm
+    _ = ∑ d ∈ t.divisors, d.totient * (S.filter (fun m => d ∣ m)).card := by
+          refine Finset.sum_congr rfl fun d _ => ?_
+          rw [← Finset.sum_filter, Finset.sum_const, smul_eq_mul, mul_comm]
+
+/-- For `0 < d`, the number of multiples of `d` in `[1, N]` equals `N / d`. -/
+theorem card_Icc_filter_dvd (N : ℕ) {d : ℕ} (hd : 0 < d) :
+    ((Finset.Icc 1 N).filter (fun m => d ∣ m)).card = N / d := by
+  have hbij :
+      ((Finset.Icc 1 N).filter (fun m => d ∣ m)).card = (Finset.Icc 1 (N / d)).card := by
+    refine Finset.card_bij (fun m _ => m / d) ?_ ?_ ?_
+    · intro m hm
+      rw [Finset.mem_filter, Finset.mem_Icc] at hm
+      rcases hm with ⟨⟨hm1, hmN⟩, k, rfl⟩
+      have hk_pos : 0 < k := by
+        rcases Nat.eq_zero_or_pos k with rfl | hk
+        · simp at hm1
+        · exact hk
+      have hkd : d * k / d = k := Nat.mul_div_right k hd
+      rw [Finset.mem_Icc, hkd]
+      refine ⟨hk_pos, ?_⟩
+      rw [← hkd]
+      exact Nat.div_le_div_right hmN
+    · intro m₁ hm₁ m₂ hm₂ hdiv
+      rw [Finset.mem_filter] at hm₁ hm₂
+      calc
+        m₁ = d * (m₁ / d) := (Nat.mul_div_cancel' hm₁.2).symm
+        _ = d * (m₂ / d) := by rw [hdiv]
+        _ = m₂ := Nat.mul_div_cancel' hm₂.2
+    · intro k hk
+      rw [Finset.mem_Icc] at hk
+      refine ⟨d * k, ?_, Nat.mul_div_right k hd⟩
+      rw [Finset.mem_filter, Finset.mem_Icc]
+      refine ⟨⟨?_, ?_⟩, dvd_mul_right d k⟩
+      · exact Nat.mul_pos hd hk.1
+      · calc
+          d * k ≤ d * (N / d) := Nat.mul_le_mul_left d hk.2
+          _ ≤ N := Nat.mul_div_le N d
+  rw [hbij]
+  simp
+
+/-- Exact identity for `∑ m ∈ [1, N], gcd(m, t)` when `0 < t`. -/
+theorem sum_Icc_gcd_eq_sum_totient_mul_div (N : ℕ) {t : ℕ} (ht : 0 < t) :
+    ∑ m ∈ Finset.Icc 1 N, Nat.gcd m t =
+      ∑ d ∈ t.divisors, d.totient * (N / d) := by
+  rw [sum_gcd_eq_sum_totient_filter (Finset.Icc 1 N) ht]
+  refine Finset.sum_congr rfl fun d hd => ?_
+  have hd_pos : 0 < d := Nat.pos_of_mem_divisors hd
+  rw [card_Icc_filter_dvd N hd_pos]
+
+/-- Divisor-count upper bound: `∑ m ∈ [1, N], gcd(m, t) ≤ N * t.divisors.card` for `0 < t`. -/
+theorem sum_Icc_gcd_le_mul_divisors_card (N : ℕ) {t : ℕ} (ht : 0 < t) :
+    ∑ m ∈ Finset.Icc 1 N, Nat.gcd m t ≤ N * t.divisors.card := by
+  rw [sum_Icc_gcd_eq_sum_totient_mul_div N ht]
+  calc
+    ∑ d ∈ t.divisors, d.totient * (N / d)
+        ≤ ∑ _d ∈ t.divisors, N := by
+          refine Finset.sum_le_sum fun d _ => ?_
+          calc
+            d.totient * (N / d) ≤ d * (N / d) := Nat.mul_le_mul_right (N / d) (Nat.totient_le d)
+            _ ≤ N := Nat.mul_div_le N d
+    _ = N * t.divisors.card := by
+          rw [Finset.sum_const, smul_eq_mul, mul_comm]
+
+/-- Composite-modulus unit-centering L2 bound over `1 ≤ m ≤ N` from the GRH `HS-1` hypothesis
+`‖M t m‖ ≤ C * Real.sqrt (B / ((t : ℝ) / Nat.gcd m t))`. -/
+theorem composite_unit_centering_l2_from_hs1 {t N : ℕ} (ht : 0 < t)
+    (w : ℕ → ℝ) (M : ℕ → ℕ → ℂ) (B C W_max : ℝ)
+    (hB : 0 ≤ B) (_hC : 0 ≤ C)
+    (hW : ∀ m ∈ Finset.Icc 1 N, 0 ≤ w m ∧ w m ≤ W_max)
+    (hHS1 : ∀ m ∈ Finset.Icc 1 N,
+      ‖M t m‖ ≤ C * Real.sqrt (B / ((t : ℝ) / (Nat.gcd m t : ℝ)))) :
+    ∑ m ∈ Finset.Icc 1 N, w m * ‖M t m‖ ^ 2 ≤
+      C ^ 2 * W_max * (N : ℝ) * (t.divisors.card : ℝ) * B / (t : ℝ) := by
+  by_cases hN : 1 ≤ N
+  · have ht_pos : (0 : ℝ) < (t : ℝ) := by exact_mod_cast ht
+    have ht_ne : (t : ℝ) ≠ 0 := ht_pos.ne'
+    have hW_max_nonneg : 0 ≤ W_max := by
+      have hm1 : 1 ∈ Finset.Icc 1 N := Finset.mem_Icc.mpr ⟨le_rfl, hN⟩
+      exact (hW 1 hm1).1.trans (hW 1 hm1).2
+    have hpt : ∀ m ∈ Finset.Icc 1 N,
+        w m * ‖M t m‖ ^ 2 ≤ W_max * (C ^ 2 * (B / (t : ℝ)) * (Nat.gcd m t : ℝ)) := by
+      intro m hm
+      have hg_pos : (0 : ℝ) < (Nat.gcd m t : ℝ) := by
+        exact_mod_cast Nat.gcd_pos_of_pos_right m ht
+      have hrad_nonneg : 0 ≤ B / ((t : ℝ) / (Nat.gcd m t : ℝ)) :=
+        div_nonneg hB (div_pos ht_pos hg_pos).le
+      have hnorm_sq : ‖M t m‖ ^ 2 ≤ C ^ 2 * (B / (t : ℝ)) * (Nat.gcd m t : ℝ) := by
+        have h1 : ‖M t m‖ ^ 2 ≤ (C * Real.sqrt (B / ((t : ℝ) / (Nat.gcd m t : ℝ)))) ^ 2 :=
+          pow_le_pow_left₀ (norm_nonneg _) (hHS1 m hm) 2
+        have h2 : (C * Real.sqrt (B / ((t : ℝ) / (Nat.gcd m t : ℝ)))) ^ 2 =
+            C ^ 2 * (B / (t : ℝ)) * (Nat.gcd m t : ℝ) := by
+          rw [mul_pow, Real.sq_sqrt hrad_nonneg]
+          field_simp [ht_ne, hg_pos.ne']
+        exact h1.trans_eq h2
+      have hwm := hW m hm
+      calc
+        w m * ‖M t m‖ ^ 2
+            ≤ w m * (C ^ 2 * (B / (t : ℝ)) * (Nat.gcd m t : ℝ)) :=
+              mul_le_mul_of_nonneg_left hnorm_sq hwm.1
+        _ ≤ W_max * (C ^ 2 * (B / (t : ℝ)) * (Nat.gcd m t : ℝ)) := by
+              refine mul_le_mul_of_nonneg_right hwm.2 ?_
+              positivity
+    have hgcd_real : (∑ m ∈ Finset.Icc 1 N, (Nat.gcd m t : ℝ)) ≤
+        (N : ℝ) * (t.divisors.card : ℝ) := by
+      have hnat := sum_Icc_gcd_le_mul_divisors_card N ht
+      have hreal : ((∑ m ∈ Finset.Icc 1 N, Nat.gcd m t : ℕ) : ℝ) ≤
+          ((N * t.divisors.card : ℕ) : ℝ) := by exact_mod_cast hnat
+      simpa [Nat.cast_sum, Nat.cast_mul] using hreal
+    calc
+      ∑ m ∈ Finset.Icc 1 N, w m * ‖M t m‖ ^ 2
+          ≤ ∑ m ∈ Finset.Icc 1 N, W_max * (C ^ 2 * (B / (t : ℝ)) * (Nat.gcd m t : ℝ)) :=
+            Finset.sum_le_sum hpt
+      _ = W_max * (C ^ 2 * (B / (t : ℝ))) * ∑ m ∈ Finset.Icc 1 N, (Nat.gcd m t : ℝ) := by
+            simp_rw [← mul_assoc, ← Finset.mul_sum]
+      _ ≤ W_max * (C ^ 2 * (B / (t : ℝ))) * ((N : ℝ) * (t.divisors.card : ℝ)) := by
+            refine mul_le_mul_of_nonneg_left hgcd_real ?_
+            positivity
+      _ = C ^ 2 * W_max * (N : ℝ) * (t.divisors.card : ℝ) * B / (t : ℝ) := by
+            ring
+  · have hN0 : N = 0 := by omega
+    subst hN0
+    simp
+
+/-- Companion `Finset.range (N + 1)` version when `w 0 = 0` (covering `m ≤ N` with `supp w₀ ⊂ [1/2, 3]`). -/
+theorem composite_unit_centering_l2_range_from_hs1 {t N : ℕ} (ht : 0 < t)
+    (w : ℕ → ℝ) (M : ℕ → ℕ → ℂ) (B C W_max : ℝ)
+    (hB : 0 ≤ B) (hC : 0 ≤ C) (hw0 : w 0 = 0)
+    (hW : ∀ m ∈ Finset.Icc 1 N, 0 ≤ w m ∧ w m ≤ W_max)
+    (hHS1 : ∀ m ∈ Finset.Icc 1 N,
+      ‖M t m‖ ≤ C * Real.sqrt (B / ((t : ℝ) / (Nat.gcd m t : ℝ)))) :
+    ∑ m ∈ Finset.range (N + 1), w m * ‖M t m‖ ^ 2 ≤
+      C ^ 2 * W_max * (N : ℝ) * (t.divisors.card : ℝ) * B / (t : ℝ) := by
+  have hrange : Finset.range (N + 1) = insert 0 (Finset.Icc 1 N) := by
+    ext m
+    simp only [Finset.mem_range, Finset.mem_insert, Finset.mem_Icc]
+    omega
+  have h0_not_mem : (0 : ℕ) ∉ Finset.Icc 1 N := by
+    simp only [Finset.mem_Icc]
+    omega
+  rw [hrange, Finset.sum_insert h0_not_mem, hw0, zero_mul, zero_add]
+  exact composite_unit_centering_l2_from_hs1 ht w M B C W_max hB hC hW hHS1
+
+end BCleafG1Composite

@@ -1,0 +1,1173 @@
+"""
+Exact 8D Polytope Audit & Fast Checker (<10s) for B2a-NonBoundaryMap.
+Covers V=1 Vaughan + HB full-split (Lemma 5.2'(b3)) non-boundary (II) blocks
+at delta_M = 1/8 (1/16 < v < 1/12, 0 <= k <= 1/4, eta0 >= 0).
+
+Features:
+1. Exact Fraction Simplex LP (Bland's rule) & Double-Description (Motzkin) vertex
+   enumerator for both 8D HB k=2 polytope (v, k, sigma, ell, m1, m2, n1, n2)
+   and 6D HB k=1 degenerate face (m2 = n2 = 0).
+2. Exact dominance proofs among C1..C8, verification of README:39 2-2k deviation,
+   and exact x_low(k, eta0) and ell_thresh(x, k, eta0) geometry.
+3. Exact extremal vertices of the unpaid hard core by B12-G cases:
+   (a) sigma >= 1+k, (b) sigma < 1+k & m > ell, (b) sigma < 1+k & ell >= m,
+   plus the exact subdomain saved ONLY by ell_* = max(ell, n1, n2) > ell.
+4. Fast grid & 8D Halton volume scans (3D worst-case face, HB k=1 6D, HB k=2 8D).
+"""
+import time
+from fractions import Fraction
+
+F = Fraction
+
+
+# ==============================================================================
+# 1. Exact Rational Linear Programming (Two-Phase Simplex with Bland's Rule)
+# ==============================================================================
+def solve_lp_exact(c, A_ub, b_ub):
+    """
+    Maximize c^T x subject to A_ub x <= b_ub, x >= 0 (all entries Fraction).
+    Returns (status, opt_val, x_opt) where status in {'optimal', 'infeasible', 'unbounded'}.
+    """
+    m = len(A_ub)
+    n = len(c)
+    if m == 0:
+        return ("unbounded", None, None)
+
+    neg_rows = [i for i in range(m) if b_ub[i] < 0]
+    num_art = len(neg_rows)
+    total_vars = n + m + num_art
+
+    tab = []
+    basis = []
+    art_map = {row_idx: n + m + k for k, row_idx in enumerate(neg_rows)}
+
+    for i in range(m):
+        row = [F(0)] * (total_vars + 1)
+        if b_ub[i] >= 0:
+            for j in range(n):
+                row[j] = F(A_ub[i][j])
+            row[n + i] = F(1)
+            row[-1] = F(b_ub[i])
+            basis.append(n + i)
+        else:
+            for j in range(n):
+                row[j] = -F(A_ub[i][j])
+            row[n + i] = F(-1)
+            art_col = art_map[i]
+            row[art_col] = F(1)
+            row[-1] = -F(b_ub[i])
+            basis.append(art_col)
+        tab.append(row)
+
+    def pivot(tab_rows, basis_list, piv_r, piv_c):
+        piv_val = tab_rows[piv_r][piv_c]
+        prow = [v / piv_val for v in tab_rows[piv_r]]
+        tab_rows[piv_r] = prow
+        nz = [(j, pval) for j, pval in enumerate(prow) if pval]
+        for r in range(len(tab_rows)):
+            if r == piv_r:
+                continue
+            trow = tab_rows[r]
+            factor = trow[piv_c]
+            if factor:
+                for j, pval in nz:
+                    trow[j] -= factor * pval
+        basis_list[piv_r] = piv_c
+
+    def run_simplex(tab_rows, basis_list, obj_row, allowed_cols):
+        tab_full = tab_rows + [obj_row]
+        num_rows = len(tab_rows)
+        while True:
+            orow = tab_full[-1]
+            enter = -1
+            for j in allowed_cols:
+                if orow[j] < 0:
+                    enter = j
+                    break
+            if enter == -1:
+                return "optimal", tab_full[:-1], tab_full[-1][-1]
+            leave = -1
+            min_ratio = None
+            for i in range(num_rows):
+                a_ij = tab_full[i][enter]
+                if a_ij > 0:
+                    ratio = tab_full[i][-1] / a_ij
+                    if (
+                        leave == -1
+                        or ratio < min_ratio
+                        or (ratio == min_ratio and basis_list[i] < basis_list[leave])
+                    ):
+                        min_ratio = ratio
+                        leave = i
+            if leave == -1:
+                return "unbounded", tab_full[:-1], None
+            pivot(tab_full, basis_list, leave, enter)
+
+    if num_art > 0:
+        obj1 = [F(0)] * (total_vars + 1)
+        for i in neg_rows:
+            obj1[art_map[i]] = F(1)
+        for i in neg_rows:
+            r = tab[i]
+            for j, rval in enumerate(r):
+                if rval:
+                    obj1[j] -= rval
+        _, tab, val1 = run_simplex(tab, basis, obj1, list(range(total_vars)))
+        if val1 < 0:
+            return ("infeasible", None, None)
+        art_cols_set = set(art_map.values())
+        for i in range(m):
+            if basis[i] in art_cols_set:
+                piv_c = -1
+                for j in range(n + m):
+                    if tab[i][j] != 0:
+                        piv_c = j
+                        break
+                if piv_c != -1:
+                    pivot(tab, basis, i, piv_c)
+        keep_rows = [i for i in range(m) if basis[i] not in art_cols_set]
+        if len(keep_rows) < m:
+            tab = [tab[i] for i in keep_rows]
+            basis = [basis[i] for i in keep_rows]
+        tab = [row[: n + len(A_ub)] + [row[-1]] for row in tab]
+
+    orig_m = len(tab)
+    obj2 = [F(0)] * (n + len(A_ub) + 1)
+    for j in range(n):
+        obj2[j] = -F(c[j])
+    for i in range(orig_m):
+        bcol = basis[i]
+        coeff = obj2[bcol]
+        if coeff:
+            r = tab[i]
+            for j, rval in enumerate(r):
+                if rval:
+                    obj2[j] -= coeff * rval
+    status2, tab, val2 = run_simplex(tab, basis, obj2, list(range(n + len(A_ub))))
+    if status2 == "unbounded":
+        return ("unbounded", None, None)
+    x_opt = [F(0)] * n
+    for i in range(orig_m):
+        if basis[i] < n:
+            x_opt[basis[i]] = tab[i][-1]
+    return ("optimal", val2, tuple(x_opt))
+
+
+# ==============================================================================
+# 2. Exact Rational Double-Description (Motzkin) Vertex Enumerator
+# ==============================================================================
+def solve_dd_box(lbs, ubs, extra_ineqs):
+    """
+    Enumerate exact vertices of {x in R^d : lbs[i] <= x_i <= ubs[i], A x <= b}.
+    All entries must be Fraction. Handles lower-dimensional faces safely.
+    """
+    d = len(lbs)
+    verts = []
+    masks = []
+    for bits in range(1 << d):
+        pt = []
+        mask = 0
+        for i in range(d):
+            if (bits >> i) & 1:
+                pt.append(ubs[i])
+                mask |= 1 << (2 * i + 1)
+            else:
+                pt.append(lbs[i])
+                mask |= 1 << (2 * i)
+        verts.append(tuple(pt))
+        masks.append(mask)
+
+    bit_idx = 2 * d
+    for a, b in extra_ineqs:
+        vals = [sum(ai * xi for ai, xi in zip(a, v)) - b for v in verts]
+        neg = [i for i, val in enumerate(vals) if val < 0]
+        zero = [i for i, val in enumerate(vals) if val == 0]
+        pos = [i for i, val in enumerate(vals) if val > 0]
+        if not pos:
+            for i in zero:
+                masks[i] |= 1 << bit_idx
+            bit_idx += 1
+            continue
+        if not neg and not zero:
+            return []
+        if not neg:
+            verts = [verts[i] for i in zero]
+            masks = [masks[i] | (1 << bit_idx) for i in zero]
+            bit_idx += 1
+            continue
+        new_verts = [verts[i] for i in neg] + [verts[i] for i in zero]
+        new_masks = [masks[i] for i in neg] + [
+            masks[i] | (1 << bit_idx) for i in zero
+        ]
+        all_masks = masks
+        for i in neg:
+            mi = all_masks[i]
+            vi = verts[i]
+            di = vals[i]
+            for j in pos:
+                common = mi & all_masks[j]
+                if common.bit_count() < d - 1:
+                    continue
+                adj = True
+                for k_idx, mk in enumerate(all_masks):
+                    if k_idx != i and k_idx != j and (mk & common) == common:
+                        adj = False
+                        break
+                if adj:
+                    dj = vals[j]
+                    t = (-di) / (dj - di)
+                    new_pt = tuple(
+                        vi[r] + t * (verts[j][r] - vi[r]) for r in range(d)
+                    )
+                    new_verts.append(new_pt)
+                    new_masks.append(common | (1 << bit_idx))
+        verts = new_verts
+        masks = new_masks
+        bit_idx += 1
+    return verts
+
+
+# ==============================================================================
+# 3. Exact Condition Evaluators C1..C8 (Non-Boundary (II) Blocks at delta_M=1/8)
+# ==============================================================================
+def eval_conditions_exact(v, k, sigma, ell, m1, m2, n1, n2, eta0=F(0)):
+    r = 1 - k
+    m = m1 + m2 + n1 + n2
+    x = sigma + ell + m
+    ell_star = max(ell, n1, n2)
+    c1 = 3 * x < F(19, 4)
+    l2_min = min(x, r + max(x - 1, r) + 4 * eta0)
+    c2_ell = 2 * max(x - ell, F(1), x - 1 + k) + l2_min < F(19, 4)
+    c2_star = 2 * max(x - ell_star, F(1), x - 1 + k) + l2_min < F(19, 4)
+    c3_star = (2 - k) + 4 * eta0 + 2 * max(x - 1 + k - ell_star, F(0)) + 2 * max(ell_star, r) < F(19, 4)
+    c4 = (F(5, 2) * x < F(19, 4)) or (F(3, 2) * x + l2_min < F(19, 4))
+    c5 = x + 3 * r + 2 * max(x - 2 + k, F(0)) + 8 * eta0 < F(19, 4)
+    b_rhs = x + max(F(0), r - x / 2) + (F(7, 4) - 8 * eta0) * r + 4 * eta0
+    c6_star = r + 2 * max(x - ell_star, r) + min(k, ell_star) < b_rhs
+    c7 = x + max(x, 2 * r) < b_rhs
+    c8 = r + F(3, 2) * x < b_rhs
+    return {
+        "x": x,
+        "m": m,
+        "ell_star": ell_star,
+        "paid_readme": c1 or c2_ell,
+        "paid_all_ell": c1 or c2_ell or c4 or c5 or (r + 2 * max(x - ell, r) + min(k, ell) < b_rhs) or c7 or c8,
+        "paid_all_star": c1 or c2_star or c3_star or c4 or c5 or c6_star or c7 or c8,
+    }
+
+
+def eval_gaps_fast(k, x, l_var, eta0):
+    """Return (gap_phys, gap_maxls, gaps_dict) where gap = LHS - target."""
+    r = 1.0 - k
+    l2_grh = r + (x - 1.0 if x - 1.0 > r else r) + 4.0 * eta0
+    l2_min = x if x < l2_grh else l2_grh
+    g1 = 3.0 * x - 4.75
+    s1 = x - l_var
+    if 1.0 > s1:
+        s1 = 1.0
+    if x - 1.0 + k > s1:
+        s1 = x - 1.0 + k
+    g2 = 2.0 * s1 + l2_min - 4.75
+    g3 = (2.0 - k) + 4.0 * eta0 + 2.0 * (x - 1.0 + k - l_var if x - 1.0 + k > l_var else 0.0) + 2.0 * (l_var if l_var > r else r) - 4.75
+    g4_u = 2.5 * x - 4.75
+    g4_g = 1.5 * x + l2_min - 4.75
+    g4 = g4_u if g4_u < g4_g else g4_g
+    g5 = x + 3.0 * r + (2.0 * (x - 2.0 + k) if x > 2.0 - k else 0.0) + 8.0 * eta0 - 4.75
+    gap_phys = min(g1, g2, g3, g4, g5)
+
+    b_rhs = x + (r - 0.5 * x if r > 0.5 * x else 0.0) + (1.75 - 8.0 * eta0) * r + 4.0 * eta0
+    g6 = r + 2.0 * (x - l_var if x - l_var > r else r) + (k if k < l_var else l_var) - b_rhs
+    g7 = x + (x if x > 2.0 * r else 2.0 * r) - b_rhs
+    g8 = r + 1.5 * x - b_rhs
+    gap_maxls = min(g6, g7, g8)
+    return gap_phys, gap_maxls, (g2, g4, g5, g6, g8)
+
+
+def is_paid_fast(k, x, l_var, eta0):
+    """Fast float evaluation of union C1..C8 for a given inner variable l_var."""
+    if 3.0 * x < 4.75 or 2.5 * x < 4.75:
+        return True
+    r = 1.0 - k
+    l2_grh = r + (x - 1.0 if x - 1.0 > r else r) + 4.0 * eta0
+    l2_min = x if x < l2_grh else l2_grh
+    if 1.5 * x + l2_min < 4.75:
+        return True
+    if x + 3.0 * r + (2.0 * (x - 2.0 + k) if x > 2.0 - k else 0.0) + 8.0 * eta0 < 4.75:
+        return True
+    s1 = x - l_var
+    if 1.0 > s1:
+        s1 = 1.0
+    if x - 1.0 + k > s1:
+        s1 = x - 1.0 + k
+    if 2.0 * s1 + l2_min < 4.75:
+        return True
+    # C3 (WP-TI)
+    wpti = (2.0 - k) + 4.0 * eta0 + 2.0 * (x - 1.0 + k - l_var if x - 1.0 + k > l_var else 0.0) + 2.0 * (l_var if l_var > r else r)
+    if wpti < 4.75:
+        return True
+    # C6..C8 (MAXLS^0)
+    b_rhs = x + (r - 0.5 * x if r > 0.5 * x else 0.0) + (1.75 - 8.0 * eta0) * r + 4.0 * eta0
+    if r + 2.0 * (x - l_var if x - l_var > r else r) + (k if k < l_var else l_var) < b_rhs:
+        return True
+    if x + (x if x > 2.0 * r else 2.0 * r) < b_rhs:
+        return True
+    if r + 1.5 * x < b_rhs:
+        return True
+    return False
+
+
+def x_low_exact(k, eta0=F(0)):
+    if k <= F(1, 14) + F(8, 7) * eta0:
+        x_c4_grh = F(11, 6) + F(4, 3) * k - F(8, 3) * eta0
+    else:
+        x_c4_grh = (F(19) + 4 * k) / 10 - F(8, 5) * eta0
+    x_c4 = max(F(19, 10), x_c4_grh)
+    if k <= F(1, 16) + 2 * eta0:
+        x_c5 = F(7, 4) + 3 * k - 8 * eta0
+    else:
+        x_c5 = (F(23) + 4 * k) / 12 - F(8, 3) * eta0
+    return max(x_c4, x_c5)
+
+
+# ==============================================================================
+# 4. Exact 8D/6D Halfspace Decomposition of Unpaid Cells + LP & DD Audits
+# ==============================================================================
+# 8D coordinate order: 0:v, 1:k, 2:sigma, 3:ell, 4:m1, 5:m2, 6:n1, 7:n2
+def base_8d_box_and_ineqs(hb_k1=False):
+    lbs = [F(1, 16), F(0), F(0), F(0), F(0), F(0), F(0), F(0)]
+    ubs = [F(1, 12), F(1, 4), F(3, 2), F(5, 8), F(1, 3), F(1, 3), F(5, 8), F(5, 8)]
+    ineqs = [
+        ((F(2), F(0), F(1), F(0), F(0), F(0), F(0), F(0)), F(3, 2)),
+        ((-F(2), F(0), -F(1), -F(1), F(0), F(0), F(0), F(0)), -F(3, 2)),
+        ((-F(1), F(0), F(0), F(0), F(1), F(0), F(0), F(0)), F(1, 4)),
+        ((-F(1), F(0), F(0), F(0), F(0), F(1), F(0), F(0)), F(1, 4)),
+        ((F(0), F(0), F(1), F(1), F(1), F(1), F(1), F(1)), F(2)),
+    ]
+    if hb_k1:
+        ubs[5] = F(0)
+        ubs[7] = F(0)
+    return lbs, ubs, ineqs
+
+
+def to_lp_system(lbs, ubs, extra_ineqs):
+    A, b = [], []
+    d = len(lbs)
+    for i in range(d):
+        if lbs[i] > 0:
+            row = [F(0)] * d
+            row[i] = F(-1)
+            A.append(row)
+            b.append(-lbs[i])
+        if ubs[i] > 0 or lbs[i] == 0:
+            row = [F(0)] * d
+            row[i] = F(1)
+            A.append(row)
+            b.append(ubs[i])
+    for ai, bi in extra_ineqs:
+        A.append(list(ai))
+        b.append(bi)
+    return A, b
+
+
+def lin_x_ge(rhs_const, rhs_k_coeff):
+    return ((F(0), rhs_k_coeff, -F(1), -F(1), -F(1), -F(1), -F(1), -F(1)), -rhs_const)
+
+
+def lin_x_le(rhs_const, rhs_k_coeff):
+    return ((F(0), -rhs_k_coeff, F(1), F(1), F(1), F(1), F(1), F(1)), rhs_const)
+
+
+def lin_var_le_thresh(var_idx, cx, ck, cc):
+    row = [F(0), -ck, -cx, -cx, -cx, -cx, -cx, -cx]
+    row[var_idx] += F(1)
+    return (tuple(row), cc)
+
+
+def lin_var_ge_thresh(var_idx, cx, ck, cc):
+    row = [F(0), ck, cx, cx, cx, cx, cx, cx]
+    row[var_idx] -= F(1)
+    return (tuple(row), -cc)
+
+
+def build_unpaid_cells(eta0=F(0)):
+    cells = []
+    k_pts = sorted(
+        set(
+            [
+                F(0),
+                4 * eta0,
+                F(1, 20) + 2 * eta0,
+                F(1, 20) + F(16, 5) * eta0,
+                F(1, 16) + 2 * eta0,
+                F(1, 14) + F(8, 7) * eta0,
+                max(F(0), F(1, 4) - 16 * eta0),
+                F(1, 4),
+            ]
+        )
+    )
+    k_pts = [kp for kp in k_pts if F(0) <= kp <= F(1, 4)]
+
+    for idx in range(len(k_pts) - 1):
+        k_lo, k_hi = k_pts[idx], k_pts[idx + 1]
+        k_mid = (k_lo + k_hi) / 2
+        if k_mid <= F(1, 20) + 2 * eta0:
+            c4_c, c4_k = F(19, 10), F(0)
+        elif k_mid <= F(1, 14) + F(8, 7) * eta0:
+            c4_c, c4_k = F(11, 6) - F(8, 3) * eta0, F(4, 3)
+        else:
+            c4_c, c4_k = F(19, 10) - F(8, 5) * eta0, F(2, 5)
+
+        if k_mid <= F(1, 16) + 2 * eta0:
+            c5_c, c5_k = F(7, 4) - 8 * eta0, F(3)
+        else:
+            c5_c, c5_k = F(23, 12) - F(8, 3) * eta0, F(1, 3)
+
+        xl_c, xl_k = (c4_c, c4_k) if c4_c + c4_k * k_mid >= c5_c + c5_k * k_mid else (c5_c, c5_k)
+        k_ineqs = [
+            ((F(0), -F(1), F(0), F(0), F(0), F(0), F(0), F(0)), -k_lo),
+            ((F(0), F(1), F(0), F(0), F(0), F(0), F(0), F(0)), k_hi),
+        ]
+
+        if k_mid <= 4 * eta0:
+            cells.append(
+                {
+                    "k_lo": k_lo,
+                    "k_hi": k_hi,
+                    "ineqs": k_ineqs + [lin_x_ge(xl_c, xl_k)],
+                    "thresh": (F(3, 2), F(0), -F(19, 8)),
+                }
+            )
+        else:
+            b1_mid = 2 - 2 * k_mid + 4 * eta0
+            b2_mid = 2 - k_mid
+            x_low_mid = xl_c + xl_k * k_mid
+            if x_low_mid < b1_mid:
+                cells.append(
+                    {
+                        "k_lo": k_lo,
+                        "k_hi": k_hi,
+                        "ineqs": k_ineqs + [lin_x_ge(xl_c, xl_k), lin_x_le(2 + 4 * eta0, -F(2))],
+                        "thresh": (F(3, 2), F(0), -F(19, 8)),
+                    }
+                )
+            if x_low_mid < b2_mid:
+                lo_c, lo_k = (2 + 4 * eta0, -F(2)) if x_low_mid < b1_mid else (xl_c, xl_k)
+                cells.append(
+                    {
+                        "k_lo": k_lo,
+                        "k_hi": k_hi,
+                        "ineqs": k_ineqs + [lin_x_ge(lo_c, lo_k), lin_x_le(F(2), -F(1))],
+                        "thresh": (F(1), -F(1), -F(11, 8) + 2 * eta0),
+                    }
+                )
+            lo_c, lo_k = (F(2), -F(1)) if x_low_mid < b2_mid else (xl_c, xl_k)
+            cells.append(
+                {
+                    "k_lo": k_lo,
+                    "k_hi": k_hi,
+                    "ineqs": k_ineqs + [lin_x_ge(lo_c, lo_k)],
+                    "thresh": (F(3, 2), -F(1, 2), -F(19, 8) + 2 * eta0),
+                }
+            )
+    return cells
+
+
+def b12g_ineqs(case_name):
+    if case_name == "a":
+        return [((F(0), F(1), -F(1), F(0), F(0), F(0), F(0), F(0)), -F(1))]
+    elif case_name == "b_MgtL":
+        return [
+            ((F(0), -F(1), F(1), F(0), F(0), F(0), F(0), F(0)), F(1)),
+            ((F(0), F(0), F(0), F(1), -F(1), -F(1), -F(1), -F(1)), F(0)),
+        ]
+    elif case_name == "b_LgeM":
+        return [
+            ((F(0), -F(1), F(1), F(0), F(0), F(0), F(0), F(0)), F(1)),
+            ((F(0), F(0), F(0), -F(1), F(1), F(1), F(1), F(1)), F(0)),
+        ]
+    raise ValueError(case_name)
+
+
+# ==============================================================================
+# 5. Deterministic 8D Halton Volume Sampler & Grid Scans
+# ==============================================================================
+PRIMES = [2, 3, 5, 7, 11, 13, 17, 19]
+
+
+def halton_points(n_pts, dim=8):
+    pts = []
+    for i in range(1, n_pts + 1):
+        pt = []
+        for p in PRIMES[:dim]:
+            f = 1.0
+            r = 0.0
+            idx = i
+            while idx > 0:
+                f /= p
+                r += f * (idx % p)
+                idx //= p
+            pt.append(r)
+        pts.append(pt)
+    return pts
+
+
+def run_scans():
+    t0 = time.time()
+    print("=" * 72)
+    print("B2a NON-BOUNDARY (II) BLOCK 1/8 FULL POLYTOPE AUDIT & EXACT CHECKS")
+    print("=" * 72)
+
+    # ------------------------------------------------------------------
+    # PART A: Exact LP Structural Proofs on 8D Legal Polytope
+    # ------------------------------------------------------------------
+    lbs8, ubs8, ineqs8 = base_8d_box_and_ineqs(hb_k1=False)
+    A8, b8 = to_lp_system(lbs8, ubs8, ineqs8)
+
+    st, val, pt = solve_lp_exact([-F(4), F(0), -F(1), F(0), F(0), F(0), F(0), F(0)], A8, b8)
+    assert st == "optimal"
+    print(f"[LP1] Automatic D > D0: min(sigma - (1-4v)) on closure = {-val - 1} (at v={pt[0]}, ell={pt[3]}); strictly > 0 on open domain (v>1/16, ell<5/8).")
+
+    st, val, pt = solve_lp_exact([F(2), F(1), F(0), F(0), F(0), F(0), F(0), F(0)], A8, b8)
+    assert st == "optimal"
+    print(f"[LP2] Automatic B12-G (N1)(N2): max(k - (1/2-2v)) on closure = {val - F(1, 2)} (strictly < 0, margin >= 1/12).")
+
+    print("\n[LP3] README.md:39 deviation verification (C1 U C2(ell) only, eta0=0):")
+    for k_test in [F(0), F(1, 50), F(1, 20), F(1, 10), F(1, 6), F(1, 5), F(1, 4)]:
+        k_fix = [
+            ((F(0), F(1), F(0), F(0), F(0), F(0), F(0), F(0)), k_test),
+            ((F(0), -F(1), F(0), F(0), F(0), F(0), F(0), F(0)), -k_test),
+        ]
+        c_min_x = [F(0), F(0), -F(1), -F(1), -F(1), -F(1), -F(1), -F(1)]
+        best_x = None
+        for x_lo_c, x_lo_k, x_hi_c, x_hi_k, th in [
+            (F(19, 12), F(0), F(2), -F(2), (F(3, 2), F(0), -F(19, 8))),
+            (F(2), -F(2), F(2), -F(1), (F(1), -F(1), -F(11, 8))),
+            (F(2), -F(1), F(2), F(0), (F(3, 2), -F(1, 2), -F(19, 8))),
+        ]:
+            A_b, b_b = to_lp_system(
+                lbs8,
+                ubs8,
+                ineqs8 + k_fix + [lin_x_ge(x_lo_c, x_lo_k), lin_x_le(x_hi_c, x_hi_k), lin_var_le_thresh(3, *th)],
+            )
+            sb, vb, _ = solve_lp_exact(c_min_x, A_b, b_b)
+            if sb == "optimal" and (best_x is None or -vb < best_x):
+                best_x = -vb
+        readme_claim = F(19, 12) if k_test == 0 else F(2) - 2 * k_test
+        print(
+            f"  k={float(k_test):.4f} ({str(k_test):>4s}): exact min_x(C1/C2 unpaid)={float(best_x):.4f} ({best_x}) vs README={float(readme_claim):.4f} | gap={float(readme_claim - best_x):+.4f}"
+        )
+
+    w_res = eval_conditions_exact(F(3, 40), F(1, 50), F(135, 100), F(1, 100), F(59, 200), F(59, 200), F(0), F(0), F(0))
+    assert not w_res["paid_readme"] and not w_res["paid_all_star"]
+    print(f"  PRELIM witness (k=0.02, v=0.075, sigma=1.35, ell=0.01, m=0.59, x=1.95 < 2-2k=1.96): paid_readme={w_res['paid_readme']}, paid_all={w_res['paid_all_star']}")
+
+    # ------------------------------------------------------------------
+    # PART B: Exact LP Dominance Check (C3, C6, C7, C8 vs C1 U C2 U C4 U C5)
+    # ------------------------------------------------------------------
+    print("\n[LP4] Exact Dominance Proof: do C3(WP-TI), C6(MAXLS-int), C7(Farey), C8(3atom-sup) add ANY points beyond C1 U C2 U C4 U C5?")
+    for eta0 in [F(0), F(1, 200)]:
+        cells = build_unpaid_cells(eta0)
+        extra_found = {name: 0 for name in ["c3_star", "c6_star", "c7", "c8"]}
+        for cell in cells:
+            th = cell["thresh"]
+            base_c_ineqs = ineqs8 + cell["ineqs"] + [lin_var_le_thresh(3, *th), lin_var_le_thresh(6, *th), lin_var_le_thresh(7, *th)]
+            A_c, b_c = to_lp_system(lbs8, ubs8, base_c_ineqs)
+
+            # By n1 <-> n2 symmetry in base_c_ineqs, checking v_idx in (3, 6) covers all {ell, n1, n2}!
+            for v_idx in (3, 6):
+                c_obj = [F(0), F(1), -F(2), -F(2), -F(2), -F(2), -F(2), -F(2)]
+                c_obj[v_idx] += F(2)
+                st, val, _ = solve_lp_exact(c_obj, A_c, b_c)
+                if st == "optimal" and val + F(11, 4) - 4 * eta0 > 0:
+                    extra_found["c3_star"] += 1
+
+            for sgn_rx in (1, -1):
+                rx_ineq = (
+                    ((F(0), F(1), F(1, 2), F(1, 2), F(1, 2), F(1, 2), F(1, 2), F(1, 2)), F(1))
+                    if sgn_rx == 1
+                    else ((F(0), -F(1), -F(1, 2), -F(1, 2), -F(1, 2), -F(1, 2), -F(1, 2), -F(1, 2)), -F(1))
+                )
+                A_sub, b_sub = to_lp_system(lbs8, ubs8, base_c_ineqs + [rx_ineq])
+
+                c7_const = (F(7, 4) - 8 * eta0) + 4 * eta0
+                c7_k = -(F(7, 4) - 8 * eta0) - (F(1) if sgn_rx == 1 else F(0))
+                c7_x = -F(1) - (F(1, 2) if sgn_rx == 1 else F(0))
+                c7_obj = [F(0), c7_k, c7_x, c7_x, c7_x, c7_x, c7_x, c7_x]
+                st7, val7, _ = solve_lp_exact(c7_obj, A_sub, b_sub)
+                if st7 == "optimal" and val7 + c7_const + (F(1) if sgn_rx == 1 else F(0)) > 0:
+                    extra_found["c7"] += 1
+
+                c8_const = (F(3, 4) - 8 * eta0) + 4 * eta0 + (F(1) if sgn_rx == 1 else F(0))
+                c8_k = -(F(3, 4) - 8 * eta0) - (F(1) if sgn_rx == 1 else F(0))
+                c8_x = -F(1, 2) - (F(1, 2) if sgn_rx == 1 else F(0))
+                c8_obj = [F(0), c8_k, c8_x, c8_x, c8_x, c8_x, c8_x, c8_x]
+                st8, val8, _ = solve_lp_exact(c8_obj, A_sub, b_sub)
+                if st8 == "optimal" and val8 + c8_const > 0:
+                    extra_found["c8"] += 1
+
+                for v_idx in (3, 6):
+                    for var_le_k in (True, False):
+                        v_ineq = [F(0)] * 8
+                        v_ineq[v_idx] = F(1) if var_le_k else F(-1)
+                        v_ineq[1] = F(-1) if var_le_k else F(1)
+                        A_s6, b_s6 = to_lp_system(lbs8, ubs8, base_c_ineqs + [rx_ineq, (tuple(v_ineq), F(0))])
+                        c6_const = (F(3, 4) - 8 * eta0) + 4 * eta0 + (F(1) if sgn_rx == 1 else F(0))
+                        c6_k = -(F(3, 4) - 8 * eta0) - (F(1) if sgn_rx == 1 else F(0)) - (F(0) if var_le_k else F(1))
+                        c6_x = -F(1) - (F(1, 2) if sgn_rx == 1 else F(0))
+                        c6_obj = [F(0), c6_k, c6_x, c6_x, c6_x, c6_x, c6_x, c6_x]
+                        c6_obj[v_idx] += F(1) if var_le_k else F(2)
+                        st6, val6, _ = solve_lp_exact(c6_obj, A_s6, b_s6)
+                        if st6 == "optimal" and val6 + c6_const > 0:
+                            extra_found["c6_star"] += 1
+
+        print(f"  eta0={float(eta0)}: strict extra points beyond (C1 U C2 U C4 U C5) = {extra_found}")
+        assert all(val == 0 for val in extra_found.values())
+
+    # ------------------------------------------------------------------
+    # PART C: Exact 8D and HB k=1 Vertex Enumeration + Hard-Core Geometry
+    # ------------------------------------------------------------------
+    print("\n[DD/LP5] Exact 8D & HB k=1 Unpaid Hard-Core Vertex Audit:")
+    for eta0 in [F(0), F(1, 200)]:
+        cells = build_unpaid_cells(eta0)
+        print(f"\n  --- eta0 = {eta0} ({float(eta0)}) ---")
+        for k_val in [F(0), F(1, 20), F(1, 16), F(1, 10), F(1, 6), F(1, 4)]:
+            min_x_k = None
+            for cell in cells:
+                if cell["k_lo"] <= k_val <= cell["k_hi"]:
+                    th = cell["thresh"]
+                    k_fix = [
+                        ((F(0), F(1), F(0), F(0), F(0), F(0), F(0), F(0)), k_val),
+                        ((F(0), -F(1), F(0), F(0), F(0), F(0), F(0), F(0)), -k_val),
+                    ]
+                    A_k, b_k = to_lp_system(
+                        lbs8,
+                        ubs8,
+                        ineqs8 + cell["ineqs"] + k_fix + [lin_var_le_thresh(3, *th), lin_var_le_thresh(6, *th), lin_var_le_thresh(7, *th)],
+                    )
+                    st, val, _ = solve_lp_exact([F(0), F(0), -F(1), -F(1), -F(1), -F(1), -F(1), -F(1)], A_k, b_k)
+                    if st == "optimal":
+                        min_x_k = -val if min_x_k is None else min(min_x_k, -val)
+            assert min_x_k == x_low_exact(k_val, eta0)
+        print(f"  Exact LP min_x verified across k in [0,1/4]: k=0 -> {x_low_exact(F(0), eta0)}, k=1/4 -> {x_low_exact(F(1,4), eta0)} ({float(x_low_exact(F(1,4), eta0)):.4f})")
+
+        for hb_k1 in [False, True]:
+            lbs_c, ubs_c, ineqs_c = base_8d_box_and_ineqs(hb_k1=hb_k1)
+            label = "HB k=1 (m2=n2=0)" if hb_k1 else "HB k=2 (full 8D)"
+            all_hc_verts = {"a": set(), "b_MgtL": set(), "b_LgeM": set()}
+            for cell in cells:
+                th = cell["thresh"]
+                hc_ineqs = ineqs_c + cell["ineqs"] + [lin_var_le_thresh(3, *th), lin_var_le_thresh(6, *th), lin_var_le_thresh(7, *th)]
+                for bcase in ["a", "b_MgtL", "b_LgeM"]:
+                    for pt in solve_dd_box(lbs_c, ubs_c, hc_ineqs + b12g_ineqs(bcase)):
+                        all_hc_verts[bcase].add(pt)
+            print(f"  [{label}] Hard-core exact unique vertices by B12-G: { {bc: len(s) for bc, s in all_hc_verts.items()} }")
+            if eta0 == F(1, 200) and not hb_k1:
+                for bc in ["a", "b_MgtL", "b_LgeM"]:
+                    s = list(all_hc_verts[bc])
+                    print(f"    Representative vertices for B12-G ({bc}):")
+                    for tag, p in [
+                        ("min_x", min(s, key=lambda p: (sum(p[2:]), p[1], -p[0]))),
+                        ("max_ell", max(s, key=lambda p: (p[3], -p[1], sum(p[2:])))),
+                        ("min_sig", min(s, key=lambda p: (p[2], -p[1], sum(p[2:])))),
+                        ("max_k", max(s, key=lambda p: (p[1], -p[3], sum(p[2:])))),
+                    ]:
+                        print(f"      {tag:7s}: v={str(p[0]):>4s} k={str(p[1]):>4s} sig={float(p[2]):.4f} ell={float(p[3]):.4f} m=({float(p[4]):.3f},{float(p[5]):.3f},{float(p[6]):.3f},{float(p[7]):.3f})[m={float(sum(p[4:])):.4f}] x={float(sum(p[2:])):.4f}")
+
+        # Exact extra-saved subdomain by ell_* = max(ell, n1, n2) > ell (using n1 <-> n2 symmetry for DD!)
+        saved_verts = {"a": set(), "b_MgtL": set(), "b_LgeM": set()}
+        for cell in cells:
+            th = cell["thresh"]
+            base_saved = ineqs8 + cell["ineqs"] + [lin_var_le_thresh(3, *th), lin_var_ge_thresh(6, *th)]
+            for bcase in ["a", "b_MgtL", "b_LgeM"]:
+                for pt in solve_dd_box(lbs8, ubs8, base_saved + b12g_ineqs(bcase)):
+                    saved_verts[bcase].add(pt)
+                    # Symmetric vertex with n1 <-> n2 swapped
+                    saved_verts[bcase].add((pt[0], pt[1], pt[2], pt[3], pt[4], pt[5], pt[7], pt[6]))
+
+        print("  Exact extra-saved subdomain by ell_* = max(ell,n1,n2) > ell:")
+        for bc in ["a", "b_MgtL", "b_LgeM"]:
+            best_gap = -F(10)
+            best_pt = None
+            for cell in cells:
+                th = cell["thresh"]
+                obj = [F(0), -th[1], -th[0], -th[0], -th[0], -th[0], -th[0] + F(1), -th[0]]
+                A_s, b_s = to_lp_system(lbs8, ubs8, ineqs8 + cell["ineqs"] + [lin_var_le_thresh(3, *th)] + b12g_ineqs(bc))
+                st, val, pt = solve_lp_exact(obj, A_s, b_s)
+                if st == "optimal" and val - th[2] > best_gap:
+                    best_gap = val - th[2]
+                    best_pt = pt
+            print(f"    B12-G ({bc}): #verts={len(saved_verts[bc])}, max(max(n1,n2)-thresh)={float(best_gap):+.4f} ({best_gap}) at v={best_pt[0]}, k={best_pt[1]}, sig={float(best_pt[2]):.4f}, ell={float(best_pt[3]):.4f}, n1={float(best_pt[6]):.4f}, x={float(sum(best_pt[2:])):.4f}")
+
+        lbs1, ubs1, ineqs1 = base_8d_box_and_ineqs(hb_k1=True)
+        max_forced_gap = -F(10)
+        for cell in cells:
+            th = cell["thresh"]
+            m1_fix = [
+                ((-F(1), F(0), F(0), F(0), F(1), F(0), F(0), F(0)), F(1, 4)),
+                ((F(1), F(0), F(0), F(0), -F(1), F(0), F(0), F(0)), -F(1, 4)),
+            ]
+            obj = [F(0), -th[1], -th[0], -th[0], -th[0], -th[0], -th[0] + F(1), -th[0]]
+            A_1, b_1 = to_lp_system(lbs1, ubs1, ineqs1 + cell["ineqs"] + m1_fix + [lin_var_le_thresh(3, *th)])
+            st, val, _ = solve_lp_exact(obj, A_1, b_1)
+            if st == "optimal" and val - th[2] > max_forced_gap:
+                max_forced_gap = val - th[2]
+        print(f"  [HB k=1 forced n1] max(m-(1/4+v)-thresh) on unpaid core = {float(max_forced_gap):.4f} ({max_forced_gap}) < 0 => 3D projection identical to HB k=2!")
+
+    # ------------------------------------------------------------------
+    # PART D: Fast Grid & 8D Halton Volume Scans (3D, HB k=1 6D, HB k=2 8D)
+    # ------------------------------------------------------------------
+    print("\n[SCANS] Running fast 3D grid, 6D HB k=1 & 8D HB k=2 Halton + 8D lattice checks:")
+    h_pts_all = halton_points(120000, 8)
+    vs = [0.063, 0.070, 0.075, 0.080, 0.083]
+    ks = [0.0, 0.02, 0.05, 0.10, 0.125, 0.16, 0.20, 0.25]
+
+    for eta0 in [0.0, 0.005]:
+        # D1) 3D worst-case face grid (step 0.02, exact match to polytope_precheck.py)
+        step = 0.02
+        tot3 = 0
+        unp3 = 0
+        b3 = {"a": 0, "b_MgtL": 0, "b_LgeM": 0}
+        for v in vs:
+            u = 1.5 - 2.0 * v
+            for k in ks:
+                ell = 0.0
+                while ell < 0.625 - 1e-9:
+                    s = max(1.0 - 4.0 * v, u - ell)
+                    while s <= u + 1e-12:
+                        m_max = min(0.5 + 2.0 * v, 2.0 - s - ell)
+                        m = 0.0
+                        while m <= m_max + 1e-12:
+                            tot3 += 1
+                            if not is_paid_fast(k, s + ell + m, ell, eta0):
+                                unp3 += 1
+                                if s >= 1.0 + k:
+                                    b3["a"] += 1
+                                elif m > ell:
+                                    b3["b_MgtL"] += 1
+                                else:
+                                    b3["b_LgeM"] += 1
+                            m += step
+                        s += step
+                    ell = round(ell + step, 6)
+
+        # D2) Full 8D HB k=2 Halton volume integration (N = 120,000)
+        w_tot = w_unp_ell = w_unp_star = w_saved = 0.0
+        w_b_unp = {"a": 0.0, "b_MgtL": 0.0, "b_LgeM": 0.0}
+        w_b_sav = {"a": 0.0, "b_MgtL": 0.0, "b_LgeM": 0.0}
+        for h in h_pts_all:
+            v = 0.0625 + (1.0 / 12.0 - 0.0625) * h[0]
+            k = 0.25 * h[1]
+            ell = 0.625 * h[2]
+            u = 1.5 - 2.0 * v
+            sigma = (u - ell) + ell * h[3]
+            m_rem = 2.0 - sigma - ell
+            m_sum = m_rem * (h[4] ** 0.25)
+            c0, c1, c2 = sorted((h[5], h[6], h[7]))
+            m1 = m_sum * c0
+            m2 = m_sum * (c1 - c0)
+            n1 = m_sum * (c2 - c1)
+            n2 = m_sum * (1.0 - c2)
+            if m1 > 0.25 + v or m2 > 0.25 + v or n1 >= 0.625 or n2 >= 0.625:
+                continue
+            jac = ell * (m_rem ** 4) / 24.0
+            w_tot += jac
+            x = sigma + ell + m_sum
+            ell_star = ell if ell >= n1 and ell >= n2 else (n1 if n1 >= n2 else n2)
+            p_ell = is_paid_fast(k, x, ell, eta0)
+            p_star = p_ell if ell_star == ell else is_paid_fast(k, x, ell_star, eta0)
+            bc = "a" if sigma >= 1.0 + k else ("b_MgtL" if m_sum > ell else "b_LgeM")
+            if not p_ell:
+                w_unp_ell += jac
+                if p_star:
+                    w_saved += jac
+                    w_b_sav[bc] += jac
+            if not p_star:
+                w_unp_star += jac
+                w_b_unp[bc] += jac
+            # Cross-check exact analytical characterization vs raw evaluator (away from boundary ties)
+            x_c4 = 1.8333333333333333 + 4.0 * k / 3.0 - 8.0 * eta0 / 3.0 if k <= 1.0 / 14.0 + 8.0 * eta0 / 7.0 else 1.9 + 0.4 * k - 1.6 * eta0
+            if 1.9 > x_c4:
+                x_c4 = 1.9
+            x_c5 = 1.75 + 3.0 * k - 8.0 * eta0 if k <= 0.0625 + 2.0 * eta0 else (23.0 + 4.0 * k) / 12.0 - 8.0 * eta0 / 3.0
+            x_l = x_c4 if x_c4 > x_c5 else x_c5
+            ell_th = (
+                1.5 * x - 2.375 if (k <= 4.0 * eta0 or x <= 2.0 - 2.0 * k + 4.0 * eta0)
+                else (x - k - 1.375 + 2.0 * eta0 if x <= 2.0 - k else 1.5 * x - 0.5 * k - 2.375 + 2.0 * eta0)
+            )
+            if abs(x - x_l) > 1e-9 and abs(ell - ell_th) > 1e-9 and abs(ell_star - ell_th) > 1e-9:
+                assert p_ell == ((x < x_l) or (ell > ell_th)), (k, x, ell, x_l, ell_th, p_ell)
+                assert p_star == ((x < x_l) or (ell_star > ell_th)), (k, x, ell_star, x_l, ell_th, p_star)
+
+        # D3) HB k=1 6D Halton volume integration (N = 60,000)
+        w1_tot = w1_unp_ell = w1_unp_star = w1_saved = 0.0
+        w1_b_unp = {"a": 0.0, "b_MgtL": 0.0, "b_LgeM": 0.0}
+        for h in h_pts_all[:60000]:
+            v = 0.0625 + (1.0 / 12.0 - 0.0625) * h[0]
+            k = 0.25 * h[1]
+            ell = 0.625 * h[2]
+            u = 1.5 - 2.0 * v
+            sigma = (u - ell) + ell * h[3]
+            m_rem = 2.0 - sigma - ell
+            m_sum = m_rem * (h[4] ** 0.5)
+            m1 = m_sum * h[5]
+            n1 = m_sum * (1.0 - h[5])
+            if m1 > 0.25 + v or n1 >= 0.625:
+                continue
+            jac = ell * (m_rem ** 2) / 2.0
+            w1_tot += jac
+            x = sigma + ell + m_sum
+            ell_star = ell if ell >= n1 else n1
+            p_ell = is_paid_fast(k, x, ell, eta0)
+            p_star = p_ell if ell_star == ell else is_paid_fast(k, x, ell_star, eta0)
+            bc = "a" if sigma >= 1.0 + k else ("b_MgtL" if m_sum > ell else "b_LgeM")
+            if not p_ell:
+                w1_unp_ell += jac
+                if p_star:
+                    w1_saved += jac
+            if not p_star:
+                w1_unp_star += jac
+                w1_b_unp[bc] += jac
+
+        b3_pct = {k_: round(100.0 * val / unp3, 1) for k_, val in b3.items()}
+        print(f"\n  [eta0 = {eta0}]")
+        print(f"    3D worst-face grid ({tot3} pts): unpaid={unp3} ({100*unp3/tot3:.2f}%), B12-G={b3} ({b3_pct}%)")
+        print(f"    8D HB k=2 Halton vol: unpaid(ell)={100*w_unp_ell/w_tot:.2f}%, extra-saved(ell_*)={100*w_saved/w_tot:.2f}% ({100*w_saved/w_unp_ell:.2f}% of ell-unpaid), hard-core={100*w_unp_star/w_tot:.2f}%")
+        print(f"      8D hard-core B12-G: a={100*w_b_unp['a']/w_unp_star:.1f}%, b(M>L')={100*w_b_unp['b_MgtL']/w_unp_star:.1f}%, b(L'>=M)={100*w_b_unp['b_LgeM']/w_unp_star:.1f}%")
+        print(f"      8D extra-saved B12-G: a={100*w_b_sav['a']/w_saved:.1f}%, b(M>L')={100*w_b_sav['b_MgtL']/w_saved:.1f}%, b(L'>=M)={100*w_b_sav['b_LgeM']/w_saved:.1f}%")
+        print(f"    6D HB k=1 Halton vol: unpaid(ell)={100*w1_unp_ell/w1_tot:.2f}%, extra-saved(ell_*)={100*w1_saved/w1_tot:.2f}% ({100*w1_saved/w1_unp_ell:.2f}% of ell-unpaid), hard-core={100*w1_unp_star/w1_tot:.2f}%")
+        print(f"      6D HB k=1 B12-G: a={100*w1_b_unp['a']/w1_unp_star:.1f}%, b(M>L')={100*w1_b_unp['b_MgtL']/w1_unp_star:.1f}%, b(L'>=M)={100*w1_b_unp['b_LgeM']/w1_unp_star:.1f}%")
+
+    # D4) Quick 8D deterministic lattice cross-check at eta0=0.005 (v in {0.068, 0.075, 0.082}, k in {0,0.05,0.1,0.15,0.2,0.25}, step 0.08 on 6 coords)
+    lat_tot = lat_unp_ell = lat_unp_star = lat_sav = 0
+    lat_b = {"a": 0, "b_MgtL": 0, "b_LgeM": 0}
+    step8 = 0.08
+    # Prebuild valid 4-tuples (m1,m2,n1,n2) up to sum<=0.67
+    vals_n = [round(i * step8, 4) for i in range(8)] # 0..0.56 < 0.625
+    vals_m = [round(i * step8, 4) for i in range(5)] # 0..0.32
+    m_tuples = []
+    for m1 in vals_m:
+        for m2 in vals_m:
+            if m1 + m2 > 0.67:
+                continue
+            for n1 in vals_n:
+                if m1 + m2 + n1 > 0.67:
+                    continue
+                for n2 in vals_n:
+                    ms = m1 + m2 + n1 + n2
+                    if ms <= 0.67:
+                        m_tuples.append((m1, m2, n1, n2, ms))
+    for v in (0.068, 0.075, 0.082):
+        u = 1.5 - 2.0 * v
+        m_cap = 0.25 + v
+        v_tups = [(m1, m2, ms, n1 if n1 >= n2 else n2) for (m1, m2, n1, n2, ms) in m_tuples if m1 <= m_cap and m2 <= m_cap]
+        for k in (0.0, 0.05, 0.10, 0.15, 0.20, 0.25):
+            for ell in vals_n:
+                sig = u - ell
+                while sig <= u + 1e-9:
+                    rem = 2.0 - sig - ell
+                    for m1, m2, ms, nmax in v_tups:
+                        if ms <= rem + 1e-9:
+                            lat_tot += 1
+                            x = sig + ell + ms
+                            p_ell = is_paid_fast(k, x, ell, 0.005)
+                            ell_star = ell if ell >= nmax else nmax
+                            p_star = p_ell if ell_star == ell else is_paid_fast(k, x, ell_star, 0.005)
+                            if not p_ell:
+                                lat_unp_ell += 1
+                                if p_star:
+                                    lat_sav += 1
+                            if not p_star:
+                                lat_unp_star += 1
+                                bc = "a" if sig >= 1.0 + k else ("b_MgtL" if ms > ell else "b_LgeM")
+                                lat_b[bc] += 1
+                    sig += step8
+    print(f"\n  [8D Cartesian lattice check (eta0=0.005, step=0.08)]: {lat_tot} legal pts, unpaid(ell)={100*lat_unp_ell/lat_tot:.2f}%, saved(ell_*)={100*lat_sav/lat_tot:.2f}% ({100*lat_sav/lat_unp_ell:.2f}% of unpaid), hard-core={100*lat_unp_star/lat_tot:.2f}%, B12-G={ {k_: round(100*val/lat_unp_star,1) for k_, val in lat_b.items()} }%")
+
+    # ------------------------------------------------------------------
+    # PART E: Verified Strict-Interior Witnesses (exact Fraction check)
+    # ------------------------------------------------------------------
+    print("\n[WITNESSES] Strict-interior exact rational witnesses (eta0=0.005 unless noted):")
+    witnesses = [
+        ("README-dev (k=0.10,x=1.59<2-2k)", (F(3,40), F(1,10), F(27,20), F(0), F(3,25), F(3,25), F(0), F(0)), F(0), True, "paid_readme=False, paid_all=True"),
+        ("HC (a) T*-end (k=0,ell=0)", (F(2,25), F(0), F(67,50), F(0), F(33,100), F(33,100), F(0), F(0)), F(1,200), False, "unpaid hard-core"),
+        ("HC (a) min-x (k=0,x=1.90)", (F(2,25), F(0), F(67,50), F(0), F(7,25), F(7,25), F(0), F(0)), F(1,200), False, "unpaid hard-core"),
+        ("HC (a) top-shell (k=1/4,x=1.992)", (F(2,25), F(1,4), F(67,50), F(1,100), F(321,1000), F(321,1000), F(0), F(0)), F(1,200), False, "unpaid hard-core"),
+        ("HC (b M>L') balanced (k=0,x=2)", (F(3,40), F(0), F(99,100), F(49,100), F(13,50), F(13,50), F(0), F(0)), F(1,200), False, "unpaid hard-core"),
+        ("HC (b M>L') max-ell (k=0,x=2)", (F(2,25), F(0), F(73,100), F(61,100), F(33,100), F(33,100), F(0), F(0)), F(1,200), False, "unpaid hard-core"),
+        ("HC (b M>L') top-shell (k=1/4,x=1.992)", (F(2,25), F(1,4), F(124,100), F(1,10), F(326,1000), F(326,1000), F(0), F(0)), F(1,200), False, "unpaid hard-core"),
+        ("HC (b L'>=M) main (k=0,x=2)", (F(2,25), F(0), F(4,5), F(3,5), F(3,10), F(3,10), F(0), F(0)), F(1,200), False, "unpaid hard-core"),
+        ("HC (b L'>=M) top-shell (k=1/4,x=1.992)", (F(2,25), F(1,4), F(124,100), F(38,100), F(186,1000), F(186,1000), F(0), F(0)), F(1,200), False, "unpaid hard-core"),
+        ("Saved-by-n1 (a) (k=0.16,x=1.96)", (F(2,25), F(4,25), F(118,100), F(17,100), F(0), F(0), F(61,100), F(0)), F(1,200), "saved", "paid_ell=False, paid_star=True"),
+        ("Saved-by-n1 (b M>L') (k=0.16,x=1.96)", (F(2,25), F(4,25), F(86,100), F(49,100), F(0), F(0), F(61,100), F(0)), F(1,200), "saved", "paid_ell=False, paid_star=True"),
+    ]
+    for wname, coords, w_eta, expect, desc in witnesses:
+        v, k, sig, ell, m1, m2, n1, n2 = coords
+        u = F(3, 2) - 2 * v
+        assert F(1, 16) < v < F(1, 12)
+        assert F(0) <= k <= F(1, 4)
+        assert sig <= u and sig + ell >= u and F(0) <= ell < F(5, 8)
+        assert F(0) <= m1 <= F(1, 4) + v and F(0) <= m2 <= F(1, 4) + v
+        assert F(0) <= n1 < F(5, 8) and F(0) <= n2 < F(5, 8)
+        assert sig + ell + m1 + m2 + n1 + n2 <= F(2)
+        r = eval_conditions_exact(v, k, sig, ell, m1, m2, n1, n2, w_eta)
+        if expect is True:
+            assert (not r["paid_readme"]) and r["paid_all_star"]
+        elif expect is False:
+            assert (not r["paid_all_star"])
+        elif expect == "saved":
+            assert (not r["paid_all_ell"]) and r["paid_all_star"]
+        print(f"  OK {wname:40s} | x={float(r['x']):.4f} ell={float(ell):.3f} ell*={float(r['ell_star']):.3f} | {desc}")
+
+    # ------------------------------------------------------------------
+    # PART F: Phase 2 - Max Gap Distribution (9D Exact LP + 8D Halton) & M7 (g^3 s^5, J_*)
+    # ------------------------------------------------------------------
+    print("\n[PHASE 2] Exact 9D LP Peak Gaps & 8D Hard-Core Gap Distribution + M7 Refinements:")
+
+    def lin_t_le_diff(coeff_8, const_val, coeff_t=F(1)):
+        # t <= coeff_8 . x + const_val  <=>  -coeff_8 . x + coeff_t * t <= const_val
+        return (tuple(-c for c in coeff_8) + (coeff_t,), const_val)
+
+    for eta0 in [F(0), F(1, 200)]:
+        cells = build_unpaid_cells(eta0)
+        print(f"\n  --- Exact 9D LP Peak Gaps (eta0 = {eta0}) ---")
+        lbs9 = lbs8 + [F(0)]
+        ubs9 = ubs8 + [F(5)]
+        ineqs9_base = [((ai + (F(0),)), bi) for ai, bi in ineqs8]
+        obj_max_t = [F(0)] * 8 + [F(1)]
+
+        for bc in ["a", "b_MgtL", "b_LgeM"]:
+            bc_ineqs9 = [(ai + (F(0),), bi) for ai, bi in b12g_ineqs(bc)]
+            best_phys = (-F(1), None)
+            best_maxls = (-F(1), None)
+
+            for cell in cells:
+                th = cell["thresh"]
+                c_ineqs9 = (
+                    ineqs9_base
+                    + bc_ineqs9
+                    + [(ai + (F(0),), bi) for ai, bi in cell["ineqs"]]
+                    + [
+                        (lin_var_le_thresh(3, *th)[0] + (F(0),), lin_var_le_thresh(3, *th)[1]),
+                        (lin_var_le_thresh(6, *th)[0] + (F(0),), lin_var_le_thresh(6, *th)[1]),
+                        (lin_var_le_thresh(7, *th)[0] + (F(0),), lin_var_le_thresh(7, *th)[1]),
+                    ]
+                )
+                # Determine linear form of C4_grh on this cell:
+                # R0: k <= 4*eta0 => min = x; R1: x <= 2-2k+4*eta0 => min = x;
+                # R2: 2-2k+4*eta0 <= x <= 2-k => min = 2-2k+4*eta0; R3: x >= 2-k => min = x-k+4*eta0
+                # Note cell['thresh'] tells us which regime!
+                # th == (3/2, 0, -19/8) -> l2_min = x
+                # th == (1, -1, -11/8 + 2*eta0) -> l2_min = 2 - 2k + 4*eta0
+                # th == (3/2, -1/2, -19/8 + 2*eta0) -> l2_min = x - k + 4*eta0
+                if th == (F(3, 2), F(0), -F(19, 8)):
+                    l2_c8 = [F(0), F(0), F(1), F(1), F(1), F(1), F(1), F(1)]
+                    l2_c0 = F(0)
+                elif th[0] == F(1):
+                    l2_c8 = [F(0), -F(2), F(0), F(0), F(0), F(0), F(0), F(0)]
+                    l2_c0 = F(2) + 4 * eta0
+                else:
+                    l2_c8 = [F(0), -F(1), F(1), F(1), F(1), F(1), F(1), F(1)]
+                    l2_c0 = 4 * eta0
+
+                # C2(var): 2*(x - var) + l2_min - 19/4
+                t_ineqs_phys = []
+                for v_idx in (3, 6, 7):
+                    c2_8 = [2 * (F(0) if j < 2 else F(1)) + l2_c8[j] for j in range(8)]
+                    c2_8[v_idx] -= F(2)
+                    c2_8[1] = l2_c8[1]
+                    t_ineqs_phys.append(lin_t_le_diff(c2_8, l2_c0 - F(19, 4)))
+                # C4: min(5/2 x - 19/4, 3/2 x + l2_min - 19/4)
+                c4u_8 = [F(0), F(0)] + [F(5, 2)] * 6
+                t_ineqs_phys.append(lin_t_le_diff(c4u_8, -F(19, 4)))
+                c4g_8 = [F(0), l2_c8[1]] + [F(3, 2) + l2_c8[j] for j in range(2, 8)]
+                t_ineqs_phys.append(lin_t_le_diff(c4g_8, l2_c0 - F(19, 4)))
+                # C5: split (x - 2 + k)_+ via x <= 2-k vs x >= 2-k
+                c5_branches = (
+                    [(lin_x_le(F(2), -F(1)), [F(0), -F(3)] + [F(1)] * 6, F(3) + 8 * eta0 - F(19, 4))]
+                    if th == (F(3, 2), F(0), -F(19, 8))
+                    else (
+                        [(None, [F(0), -F(3)] + [F(1)] * 6, F(3) + 8 * eta0 - F(19, 4))]
+                        if th[0] == F(1)
+                        else [(None, [F(0), -F(1)] + [F(3)] * 6, -F(1) + 8 * eta0 - F(19, 4))]
+                    )
+                )
+                if th == (F(3, 2), F(0), -F(19, 8)):
+                    c5_branches.append((lin_x_ge(F(2), -F(1)), [F(0), -F(1)] + [F(3)] * 6, -F(1) + 8 * eta0 - F(19, 4)))
+                for br_ineq, c5_8, c5_0 in c5_branches:
+                    extra_br = [(br_ineq[0] + (F(0),), br_ineq[1])] if br_ineq else []
+                    Ap, bp = to_lp_system(lbs9, ubs9, c_ineqs9 + extra_br + t_ineqs_phys + [lin_t_le_diff(c5_8, c5_0)])
+                    st, val, pt = solve_lp_exact(obj_max_t, Ap, bp)
+                    if st == "optimal" and val > best_phys[0]:
+                        best_phys = (val, pt)
+
+                # MAXLS peak gap: split sgn(r - x/2), i.e., k + x/2 <= 1 (sgn_rx=1) vs k + x/2 >= 1 (sgn_rx=-1)
+                for sgn_rx in (1, -1):
+                    rx_9 = (
+                        ((F(0), F(1), F(1, 2), F(1, 2), F(1, 2), F(1, 2), F(1, 2), F(1, 2), F(0)), F(1))
+                        if sgn_rx == 1
+                        else ((F(0), -F(1), -F(1, 2), -F(1, 2), -F(1, 2), -F(1, 2), -F(1, 2), -F(1, 2), F(0)), -F(1))
+                    )
+                    # B_rhs = x + (1 - k - x/2 if sgn==1 else 0) + (7/4 - 8*eta0)*(1 - k) + 4*eta0
+                    br_8 = [F(0), -(F(7, 4) - 8 * eta0) - (F(1) if sgn_rx == 1 else F(0))] + [
+                        F(1) - (F(1, 2) if sgn_rx == 1 else F(0))
+                    ] * 6
+                    br_0 = (F(7, 4) - 8 * eta0) + 4 * eta0 + (F(1) if sgn_rx == 1 else F(0))
+                    t_ineqs_mx = []
+                    # C8: (1 - k) + 3/2 x - B_rhs
+                    c8_8 = [F(0), -F(1) - br_8[1]] + [F(3, 2) - br_8[j] for j in range(2, 8)]
+                    t_ineqs_mx.append(lin_t_le_diff(c8_8, F(1) - br_0))
+                    # C6(var): (1 - k) + 2(x - var) + min(k, var) - B_rhs
+                    for v_idx in (3, 6, 7):
+                        c6k_8 = [F(0), -br_8[1]] + [F(2) - br_8[j] for j in range(2, 8)]
+                        c6k_8[v_idx] -= F(2)
+                        t_ineqs_mx.append(lin_t_le_diff(c6k_8, F(1) - br_0))
+                        c6v_8 = [F(0), -F(1) - br_8[1]] + [F(2) - br_8[j] for j in range(2, 8)]
+                        c6v_8[v_idx] -= F(1)
+                        t_ineqs_mx.append(lin_t_le_diff(c6v_8, F(1) - br_0))
+                    Am, bm = to_lp_system(lbs9, ubs9, c_ineqs9 + [rx_9] + t_ineqs_mx)
+                    st, val, pt = solve_lp_exact(obj_max_t, Am, bm)
+                    if st == "optimal" and val > best_maxls[0]:
+                        best_maxls = (val, pt)
+
+            gp, pp = best_phys
+            gm, pm = best_maxls
+            print(
+                f"    B12-G ({bc:6s}): max_gap_phys={float(gp):.4f} ({gp}) at v={pp[0]},k={pp[1]},sig={float(pp[2]):.4f},ell={float(pp[3]):.4f},x={float(sum(pp[2:8])):.4f}"
+            )
+            print(
+                f"                    max_gap_MAXLS={float(gm):.4f} ({gm}) at v={pm[0]},k={pm[1]},sig={float(pm[2]):.4f},ell={float(pm[3]):.4f},x={float(sum(pm[2:8])):.4f}"
+            )
+
+    # 8D Halton Gap Distribution & M7 refinements (eta0 = 0.005 and eta0 = 0.0)
+    print("\n  --- 8D Halton Hard-Core Gap Distribution & M7 (g^3 s^5 & J_*) Volume Impact ---")
+    for eta0 in [0.0, 0.005]:
+        w_hc = 0.0
+        b_w = {"a": 0.0, "b_MgtL": 0.0, "b_LgeM": 0.0}
+        b_gp_sum = {"a": 0.0, "b_MgtL": 0.0, "b_LgeM": 0.0}
+        b_gm_sum = {"a": 0.0, "b_MgtL": 0.0, "b_LgeM": 0.0}
+        b_gp_max = {"a": 0.0, "b_MgtL": 0.0, "b_LgeM": 0.0}
+        b_gm_max = {"a": 0.0, "b_MgtL": 0.0, "b_LgeM": 0.0}
+        bins_p = [0.0] * 5  # [0,.05), [.05,.10), [.10,.15), [.15,.20), [.20,.25+]
+        k_bins_w = [0.0] * 5
+        k_bins_gsum = [0.0] * 5
+        k_bins_gmax = [0.0] * 5
+
+        w_g3s5_k0 = 0.0
+        w_m7_z_8eta = 0.0
+        w_m7_z_4eta = 0.0
+        w_m7_jstar_int = 0.0
+        w_without_jstar_c5 = 0.0
+        w_tot = 0.0
+
+        for h in h_pts_all:
+            v = 0.0625 + (1.0 / 12.0 - 0.0625) * h[0]
+            k = 0.25 * h[1]
+            ell = 0.625 * h[2]
+            u = 1.5 - 2.0 * v
+            sigma = (u - ell) + ell * h[3]
+            m_rem = 2.0 - sigma - ell
+            m_sum = m_rem * (h[4] ** 0.25)
+            c0, c1, c2 = sorted((h[5], h[6], h[7]))
+            m1 = m_sum * c0
+            m2 = m_sum * (c1 - c0)
+            n1 = m_sum * (c2 - c1)
+            n2 = m_sum * (1.0 - c2)
+            if m1 > 0.25 + v or m2 > 0.25 + v or n1 >= 0.625 or n2 >= 0.625:
+                continue
+            jac = ell * (m_rem ** 4) / 24.0
+            w_tot += jac
+            x = sigma + ell + m_sum
+            ell_star = ell if ell >= n1 and ell >= n2 else (n1 if n1 >= n2 else n2)
+            # Check what unpaid would be if C5 used K instead of J_* (i.e. x + 3r + 2k + 8*eta0 < 4.75)
+            p_star = is_paid_fast(k, x, ell_star, eta0)
+            if p_star:
+                continue
+
+            # Hard core point!
+            w_hc += jac
+            bc = "a" if sigma >= 1.0 + k else ("b_MgtL" if m_sum > ell else "b_LgeM")
+            gp, gm, _ = eval_gaps_fast(k, x, ell_star, eta0)
+            b_w[bc] += jac
+            b_gp_sum[bc] += jac * gp
+            b_gm_sum[bc] += jac * gm
+            if gp > b_gp_max[bc]:
+                b_gp_max[bc] = gp
+            if gm > b_gm_max[bc]:
+                b_gm_max[bc] = gm
+
+            bidx = min(4, int(gp / 0.05))
+            bins_p[bidx] += jac
+            kidx = min(4, int(k / 0.05))
+            k_bins_w[kidx] += jac
+            k_bins_gsum[kidx] += jac * gp
+            if gp > k_bins_gmax[kidx]:
+                k_bins_gmax[kidx] = gp
+
+            # M7 tests on hard core:
+            # 1) Standard g^3 s^5 (g=s=1 primitive layer): 2x - 15/4 < 0 => x < 1.875
+            if x < 1.875:
+                w_g3s5_k0 += jac
+            # 2) Generalized Z_{q,g,f} L^2 = (X_lambda/Q)*(1 + X_lambda/(RQ)) on x < 2-k:
+            c_ex = 2.0 * (x - 2.0 + k) if x > 2.0 - k else 0.0
+            # With conservative 8*eta0 (g=s=1 or C5+Z) & 4*eta0 (C4/C2 + Z):
+            z_g1 = (1.0 - 2.0 * k + 2.0 * x + c_ex + 8.0 * eta0) < 4.75
+            z_c4_4 = (1.5 * x + (x - k) + c_ex + 4.0 * eta0) < 4.75
+            z_c2_4 = (2.0 * max(x - ell_star, 1.0, x - 1.0 + k) + (x - k) + 0.5 * c_ex + 4.0 * eta0) < 4.75
+            z_c4_8 = (1.5 * x + (x - k) + c_ex + 8.0 * eta0) < 4.75
+            z_c2_8 = (2.0 * max(x - ell_star, 1.0, x - 1.0 + k) + (x - k) + 0.5 * c_ex + 8.0 * eta0) < 4.75
+            if z_g1 or z_c4_8 or z_c2_8:
+                w_m7_z_8eta += jac
+            if z_g1 or z_c4_4 or z_c2_4:
+                w_m7_z_4eta += jac
+            # 3) J_* interval (actual-maxls-interval with J_* instead of K):
+            r = 1.0 - k
+            ex_j = max(x - 2.0 + k, 0.0)
+            c9_jint = (4.0 * eta0 + r + max(x - 1.0, r) + 2.0 * max(x - ell_star, r) + ex_j + min(ex_j, ell_star)) < 4.75
+            if c9_jint:
+                w_m7_jstar_int += jac
+
+        # Also check how much J_* inside C5 ALREADY paid (comparing C5 with K vs C5 with J_*)
+        for h in h_pts_all:
+            v = 0.0625 + (1.0 / 12.0 - 0.0625) * h[0]
+            k = 0.25 * h[1]
+            ell = 0.625 * h[2]
+            u = 1.5 - 2.0 * v
+            sigma = (u - ell) + ell * h[3]
+            m_rem = 2.0 - sigma - ell
+            m_sum = m_rem * (h[4] ** 0.25)
+            c0, c1, c2 = sorted((h[5], h[6], h[7]))
+            m1, m2, n1, n2 = m_sum * c0, m_sum * (c1 - c0), m_sum * (c2 - c1), m_sum * (1.0 - c2)
+            if m1 > 0.25 + v or m2 > 0.25 + v or n1 >= 0.625 or n2 >= 0.625:
+                continue
+            x = sigma + ell + m_sum
+            ell_star = ell if ell >= n1 and ell >= n2 else (n1 if n1 >= n2 else n2)
+            r = 1.0 - k
+            # Paid ONLY by C5's J_* (would fail if C5 used K: x + 3r + 2k + 8*eta0 >= 4.75, and fails C1..C4,C6..C8)
+            c5_k_paid = (x + 3.0 * r + 2.0 * k + 8.0 * eta0) < 4.75
+            c5_j_paid = (x + 3.0 * r + 2.0 * max(x - 2.0 + k, 0.0) + 8.0 * eta0) < 4.75
+            if c5_j_paid and not c5_k_paid:
+                # Check if not already paid by C1..C4, C6..C8
+                if not (3.0 * x < 4.75 or 2.5 * x < 4.75):
+                    l2_min = min(x, r + max(x - 1.0, r) + 4.0 * eta0)
+                    if not (1.5 * x + l2_min < 4.75 or 2.0 * max(x - ell_star, 1.0, x - 1.0 + k) + l2_min < 4.75):
+                        w_without_jstar_c5 += ell * (m_rem ** 4) / 24.0
+
+        print(f"\n  [eta0 = {eta0}] Hard-core vol = {100*w_hc/w_tot:.2f}%:")
+        for bc in ["a", "b_MgtL", "b_LgeM"]:
+            print(
+                f"    {bc:6s}: mean_phys={b_gp_sum[bc]/b_w[bc]:.4f} (max={b_gp_max[bc]:.4f}), mean_MAXLS={b_gm_sum[bc]/b_w[bc]:.4f} (max={b_gm_max[bc]:.4f})"
+            )
+        print(f"    Gap_phys histogram [0-.05, .05-.10, .10-.15, .15-.20, .20-.25]: {[round(100*v/w_hc, 1) for v in bins_p]}%")
+        print(f"    k-shell shares [0-.05..0.20-.25]: {[round(100*v/w_hc, 1) for v in k_bins_w]}%, mean_phys={[round(k_bins_gsum[i]/k_bins_w[i],4) if k_bins_w[i] else 0 for i in range(5)]}, max_phys={[round(k_bins_gmax[i],4) for i in range(5)]}")
+        print(f"    M7 impact on hard-core ({100*w_hc/w_tot:.2f}%):")
+        print(f"      - standard g^3 s^5 (g=s=1 primitive layer <4.75): {100*w_g3s5_k0/w_hc:.2f}% of HC (0% full-block reduction)")
+        print(f"      - generalized Z_{{q,g,f}} L^2 (X/Q on x<2-k): reduces {100*w_m7_z_8eta/w_hc:.2f}% of HC (at 8*eta0) / {100*w_m7_z_4eta/w_hc:.2f}% (at 4*eta0) => new HC={100*(w_hc-w_m7_z_8eta)/w_tot:.2f}%..{100*(w_hc-w_m7_z_4eta)/w_tot:.2f}%")
+        print(f"      - J_* interval (C9 replacing K in C6): {100*w_m7_jstar_int/w_hc:.2f}% extra beyond C1..C8 (0%, dominated by C2); note C5's J_* vs K already prevents +{100*w_without_jstar_c5/w_tot:.2f}% extra HC!")
+
+    elapsed = time.time() - t0
+    print(f"\nTotal runtime: {elapsed:.3f}s")
+    assert elapsed < 10.0, f"Too slow: {elapsed:.3f}s"
+
+
+if __name__ == "__main__":
+    run_scans()

@@ -1,0 +1,275 @@
+"""SVD & low-rank m-subspace projection probe for 5.3(a) blocks (B2c / M2-MainShell).
+
+Constructs centered matrices M_{q,m} = b_hat^0_{q,m}(a_q) on q in (Q/2, Q], m in [M, 2M),
+comparing true maximizers a_q^* vs uniform random a_q in U_q, and measures singular value
+spectra and top-r (r = ceil(Q^{1/4})) subspace capture of alpha_tilde and M @ alpha_tilde.
+"""
+import argparse
+import math
+import time
+import numpy as np
+
+
+def mobius_sieve(n_max: int) -> np.ndarray:
+    mu = np.ones(n_max, dtype=np.int8)
+    mu[0] = 0
+    is_prime = np.ones(n_max, dtype=bool)
+    is_prime[:2] = False
+    for p in range(2, n_max):
+        if is_prime[p]:
+            mu[p::p] = -mu[p::p]
+            p2 = p * p
+            if p2 < n_max:
+                is_prime[p2::p] = False
+                mu[p2::p2] = 0
+    return mu
+
+
+def von_mangoldt_sieve(n_max: int) -> np.ndarray:
+    lam = np.zeros(n_max, dtype=np.float64)
+    is_prime = np.ones(n_max, dtype=bool)
+    is_prime[:2] = False
+    for p in range(2, n_max):
+        if is_prime[p]:
+            if p * p < n_max:
+                is_prime[p * p::p] = False
+            lp = math.log(p)
+            pk = p
+            while pk < n_max:
+                lam[pk] = lp
+                pk *= p
+    return lam
+
+
+def build_alpha(M: int, kind: str, twist: float) -> np.ndarray:
+    m_vals = np.arange(M, 2 * M, dtype=np.int64)
+    if kind == "lambda":
+        lam = von_mangoldt_sieve(2 * M)
+        a = lam[M:2 * M].astype(np.complex128)
+    elif kind == "hb":
+        m1 = max(2, int(math.isqrt(M)))
+        l1 = max(2, M // m1)
+        lam = von_mangoldt_sieve(2 * m1)
+        a = np.zeros(M, dtype=np.complex128)
+        for p in range(m1, 2 * m1):
+            if lam[p] == 0.0:
+                continue
+            lo = max(l1, (M + p - 1) // p)
+            hi = min(2 * l1, (2 * M - 1) // p + 1)
+            if lo < hi:
+                idx = p * np.arange(lo, hi) - M
+                a[idx] += lam[p]
+    elif kind == "flat":
+        a = np.ones(M, dtype=np.complex128)
+    else:
+        raise ValueError(f"Unknown alpha kind: {kind}")
+    if twist != 0.0:
+        a = a * np.exp(1j * twist * np.log(m_vals / float(M)))
+    return a
+
+
+def precompute_q_data(Q: int, D: int, M: int, mu: np.ndarray, twist: float):
+    n_vals = np.arange(D, 2 * D, dtype=np.int64)
+    b = mu[D:2 * D].astype(np.complex128)
+    if twist != 0.0:
+        b = b * np.exp(1j * twist * np.log(n_vals / float(D)))
+    m_vals = np.arange(M, 2 * M, dtype=np.int64)
+    q_list = list(range(Q // 2 + 1, Q + 1))
+    data = []
+    for q in q_list:
+        folded = np.zeros(q, dtype=np.complex128)
+        np.add.at(folded, n_vals % q, b)
+        F = q * np.fft.ifft(folded)  # F[x] = sum b_n e(+n x / q)
+        units = np.array([u for u in range(1, q) if math.gcd(u, q) == 1], dtype=np.int64)
+        g_arr = np.gcd(m_vals, q)
+        mean_vec = np.empty(M, dtype=np.complex128)
+        for g in np.unique(g_arr):
+            g_int = int(g)
+            s = q // g_int
+            if s == 1:
+                mv = F[0]
+            else:
+                us = np.array([v for v in range(1, s) if math.gcd(v, s) == 1], dtype=np.int64)
+                mv = np.mean(F[g_int * us])
+            mean_vec[g_arr == g] = mv
+        data.append((q, F, units, mean_vec))
+    return m_vals, data
+
+
+def build_matrix_and_verify(m_vals, q_data, a_choices, alpha, d0_ref=None, brute_check=False):
+    nq, M = len(q_data), len(m_vals)
+    mat = np.empty((nq, M), dtype=np.complex128)
+    for i, ((q, F, units, mean_vec), aq) in enumerate(zip(q_data, a_choices)):
+        idx = (int(aq) * m_vals) % q
+        mat[i] = F[idx] - mean_vec
+        if brute_check and i < 4:
+            brute_mean = np.mean(F[(units[:, None] * m_vals[None, :]) % q], axis=0)
+            err_m = np.max(np.abs(mean_vec - brute_mean))
+            assert err_m < 1e-10, f"Centering mismatch at q={q}: {err_m}"
+    if d0_ref is not None:
+        mv = mat @ alpha
+        rel_err = np.max(np.abs(mv - d0_ref) / (1.0 + np.abs(d0_ref)))
+        assert rel_err < 1e-10, f"M @ alpha != D^0(a^*): rel_err={rel_err}"
+    return mat
+
+
+def find_maximizers(m_vals, q_data, alpha):
+    a_star = np.empty(len(q_data), dtype=np.int64)
+    d0_star = np.empty(len(q_data), dtype=np.complex128)
+    for i, (q, F, units, mean_vec) in enumerate(q_data):
+        idx = (units[:, None] * m_vals[None, :]) % q
+        s_vals = F[idx] @ alpha
+        d0_vals = s_vals - np.mean(s_vals)
+        best = int(np.argmax(np.abs(d0_vals)))
+        a_star[i] = units[best]
+        d0_star[i] = d0_vals[best]
+    return a_star, d0_star
+
+
+def svd_metrics(mat, alpha, Q: int, D: int, M: int, r: int):
+    _, s, vh = np.linalg.svd(mat, full_matrices=False)
+    s2 = s * s
+    frob2 = float(np.sum(s2))
+    lam0 = D * (Q ** 1.75)
+    c = vh @ alpha
+    c2 = np.abs(c) ** 2
+    a2 = float(np.sum(np.abs(alpha) ** 2))
+    ma2 = float(np.sum(s2 * c2))
+    r_eff = min(r, len(s))
+    rho_a1 = float(c2[0] / a2)
+    rho_ar = float(np.sum(c2[:r_eff]) / a2)
+    rho_ak = float(np.sum(c2) / a2)
+    rho_m1 = float((s2[0] * c2[0]) / ma2)
+    rho_mr = float(np.sum(s2[:r_eff] * c2[:r_eff]) / ma2)
+    ef_r = float(np.sum(s2[:r_eff]) / frob2)
+    r_stab = float(frob2 / s2[0])
+    r_part = float((frob2 ** 2) / np.sum(s2 * s2))
+    r_opn = int(np.sum(s2 >= lam0))
+    u_a = alpha / math.sqrt(a2)
+    m_perp = mat - np.outer(mat @ u_a, u_a.conj())
+    s_perp1 = float(np.linalg.svd(m_perp, compute_uv=False)[0])
+    return {
+        "s": s, "frob2": frob2, "sig1_sq_norm": float(s2[0] / lam0),
+        "sig1_s2_gap": float(s[0] / s[1]) if len(s) > 1 else float("nan"),
+        "ef_r": ef_r, "r_stab": r_stab, "r_part": r_part, "r_opn": r_opn,
+        "rho_a1": rho_a1, "rho_ar": rho_ar, "rho_ak": rho_ak,
+        "rho_m1": rho_m1, "rho_mr": rho_mr,
+        "ma2_norm": float(ma2 / (M * lam0)),
+        "res_norm": float((ma2 - np.sum(s2[:r_eff] * c2[:r_eff])) / (M * lam0)),
+        "ma2": ma2, "a2": a2, "s_perp1": s_perp1,
+    }
+
+
+def run_probe(Q: int, sigma_exp: float, alpha_kind: str, twist: float, mc: int, rng):
+    D = int(math.floor(Q ** sigma_exp))
+    M = int(math.floor(Q ** (2.0 - sigma_exp)))
+    r = int(math.ceil(Q ** 0.25))
+    mu = mobius_sieve(2 * D)
+    alpha = build_alpha(M, alpha_kind, twist)
+    m_vals, q_data = precompute_q_data(Q, D, M, mu, twist)
+    a_star, d0_star = find_maximizers(m_vals, q_data, alpha)
+    mat_star = build_matrix_and_verify(
+        m_vals, q_data, a_star, alpha, d0_ref=d0_star, brute_check=(Q == 128)
+    )
+    m_star = svd_metrics(mat_star, alpha, Q, D, M, r)
+    mc_res = []
+    for _ in range(mc):
+        a_rand = np.array([u[rng.integers(len(u))] for _, _, u, _ in q_data], dtype=np.int64)
+        mat_r = build_matrix_and_verify(m_vals, q_data, a_rand, alpha)
+        mc_res.append(svd_metrics(mat_r, alpha, Q, D, M, r))
+    return D, M, r, m_star, mc_res
+
+
+def fmt_mc(mc_res, key):
+    vals = np.array([d[key] for d in mc_res], dtype=np.float64)
+    return float(np.mean(vals)), float(np.std(vals))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--qs", type=int, nargs="+", default=[128, 256, 512])
+    ap.add_argument("--mc", type=int, default=10)
+    ap.add_argument("--seed", type=int, default=20261211)
+    ap.add_argument("--include-hb", action="store_true")
+    ap.add_argument("--include-twist", action="store_true")
+    args = ap.parse_args()
+
+    t0 = time.perf_counter()
+    rng = np.random.default_rng(args.seed)
+    tau1 = 2.0 * math.pi / (math.log(4.0) + 2.0)
+
+    configs = [("lambda", 0.0, "j=0")]
+    if args.include_twist:
+        configs.append(("lambda", tau1, "j=1"))
+    if args.include_hb:
+        configs.append(("hb", 0.0, "j=0"))
+
+    for alpha_kind, twist, jtag in configs:
+        print(f"\n=== alpha={alpha_kind} | {jtag} (t={twist:.6f}) | mc={args.mc} ===")
+        hdr = (
+            "  Q  sig    D   M  r | mode |  sig1^2/(DQ^7/4)  s1/s2  r_stab  r_part  "
+            "E_F(r) | rho_a(1) rho_a(r) | rho_Ma(1) rho_Ma(r) | Ma2/Bgt Res/Bgt | amp"
+        )
+        print(hdr)
+        print("-" * len(hdr))
+        for sigma_exp in (1.35, 1.10):
+            for Q in args.qs:
+                D, M, r, ms, mcr = run_probe(Q, sigma_exp, alpha_kind, twist, args.mc, rng)
+                rm_ma2, _ = fmt_mc(mcr, "ma2")
+                amp = ms["ma2"] / rm_ma2
+                print(
+                    f"{Q:3d} {sigma_exp:4.2f} {D:4d} {M:3d} {r:2d} | a*   | "
+                    f"{ms['sig1_sq_norm']:16.4f} {ms['sig1_s2_gap']:6.3f} "
+                    f"{ms['r_stab']:7.2f} {ms['r_part']:7.2f} {ms['ef_r']:7.4f} | "
+                    f"{ms['rho_a1']:8.4f} {ms['rho_ar']:8.4f} | "
+                    f"{ms['rho_m1']:9.4f} {ms['rho_mr']:9.4f} | "
+                    f"{ms['ma2_norm']:7.3f} {ms['res_norm']:7.3f} | {amp:4.2f}x"
+                )
+                s1n_m, s1n_s = fmt_mc(mcr, "sig1_sq_norm")
+                gap_m, _ = fmt_mc(mcr, "sig1_s2_gap")
+                rst_m, _ = fmt_mc(mcr, "r_stab")
+                rpa_m, _ = fmt_mc(mcr, "r_part")
+                efr_m, efr_s = fmt_mc(mcr, "ef_r")
+                ra1_m, _ = fmt_mc(mcr, "rho_a1")
+                rar_m, rar_s = fmt_mc(mcr, "rho_ar")
+                rm1_m, _ = fmt_mc(mcr, "rho_m1")
+                rmr_m, rmr_s = fmt_mc(mcr, "rho_mr")
+                man_m, _ = fmt_mc(mcr, "ma2_norm")
+                res_m, _ = fmt_mc(mcr, "res_norm")
+                print(
+                    f"{Q:3d} {sigma_exp:4.2f} {D:4d} {M:3d} {r:2d} | rand | "
+                    f"{s1n_m:9.4f}+/-{s1n_s:<4.2f} {gap_m:6.3f} "
+                    f"{rst_m:7.2f} {rpa_m:7.2f} {efr_m:7.4f} | "
+                    f"{ra1_m:8.4f} {rar_m:8.4f} | "
+                    f"{rm1_m:9.4f} {rmr_m:9.4f} | "
+                    f"{man_m:7.3f} {res_m:7.3f} | 1.00x"
+                )
+                s_top = ", ".join(f"{x:.1f}" for x in ms["s"][:min(6, len(ms["s"]))])
+                sr_top = ", ".join(
+                    f"{np.mean([d['s'][k] for d in mcr]):.1f}"
+                    for k in range(min(6, len(ms["s"])))
+                )
+                s1_rand = float(np.mean([d["s"][0] for d in mcr]))
+                gamma = M / float(Q // 2)
+                nv = ms["frob2"] / float(M)
+                if amp > 1.0 + math.sqrt(gamma):
+                    bbp_s1 = math.sqrt(nv * amp * (1.0 + gamma / (amp - 1.0)))
+                    bbp_r1 = (1.0 - gamma / ((amp - 1.0) ** 2)) / (1.0 + gamma / (amp - 1.0))
+                else:
+                    bbp_s1, bbp_r1 = math.nan, 0.0
+                print(
+                    f"    spec[a*  ] top6=[{s_top}] s_K={ms['s'][-1]:.1f} "
+                    f"s_perp1={ms['s_perp1']:.1f} (vs s1_rand={s1_rand:.1f}, ratio={ms['s_perp1']/s1_rand:.3f}) "
+                    f"r_opn={ms['r_opn']} frob2/(QMD)={ms['frob2']/(Q*M*D):.4f}"
+                )
+                print(
+                    f"    spec[rand] top6=[{sr_top}] s_K={np.mean([d['s'][-1] for d in mcr]):.1f} "
+                    f"bbp_pred=(s1={bbp_s1:.1f}, rho1={bbp_r1:.4f}) "
+                    f"iso(r/M)={r/M:.4f} std(rho_ar)={rar_s:.4f} std(rho_mr)={rmr_s:.4f}"
+                )
+    elapsed = time.perf_counter() - t0
+    print(f"\nTotal elapsed: {elapsed:.2f}s (all assertions passed)")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,126 @@
+"""
+Exact rational verification of:
+1. 2D (c1, delta_BC) single-point vs dyadic-curve geometry & all linear barriers;
+2. Shell-adaptive (c1(k), delta_BC(k)) and dyadic-curve thr_K / K^2 & sub-barriers;
+3. Lemma 7.8 / WithBC / delta_V trade-off table;
+4. Exact vertices & barrier margins of residual hard blocks (V=1 vs A3 UV=2Y).
+"""
+from fractions import Fraction as F
+
+def check_dyadic_curve():
+    print("=== 1. DYADIC CURVE C(delta_S) EXACT RATIONAL CHECKS ===")
+    for name, dS in [("delta_M=1/8 (dS=1/4)", F(1,4)),
+                     ("delta_M=1/8-0.01 (dS=0.23)", F(23,100)),
+                     ("delta_M=1/6 (dS=1/3)", F(1,3)),
+                     ("delta_M->1/4 (dS=49/100)", F(49,100))]:
+        # Single point P = (dS, 2/3 dS)
+        c_sp, d_sp = dS, F(2,3)*dS
+        h_sp = 2*c_sp + 3*d_sp
+        s_sp = 4*c_sp + 3*d_sp
+        g1_sp = c_sp + 3*d_sp
+        sr_sp = c_sp + 2*d_sp
+        F_sp = 2 - 2*c_sp - 6*d_sp
+
+        # Dyadic curve endpoints: c=0 -> (0, 2/3 dS), c=dS -> (dS, 0)
+        def eval_curve(c):
+            d = F(2,3)*(dS - c)
+            return {
+                "h": 2*c + 3*d,
+                "s": 4*c + 3*d,
+                "g1": c + 3*d,
+                "sr": c + 2*d,
+                "F": 2 - 2*c - 6*d,
+                "pc24_rhs": 2 - 2*c,
+                "hgcd7_rhs": 1 - 2*c,
+                "X0": F(1,2) - 2*d,
+            }
+        e0 = eval_curve(F(0))
+        e1 = eval_curve(dS)
+        assert e0["h"] == 2*dS and e1["h"] == 2*dS
+        assert e0["s"] == 2*dS and e1["s"] == 4*dS
+        assert e0["g1"] == 2*dS and e1["g1"] == dS
+        assert e0["sr"] == F(4,3)*dS and e1["sr"] == dS
+        assert e0["F"] == 2 - 4*dS and e1["F"] == 2 - 2*dS
+        print(f"\n[{name}]")
+        print(f"  Single-point ({c_sp}, {d_sp}): h={h_sp} ({float(h_sp):.4f}), s={s_sp} ({float(s_sp):.4f}), G1={g1_sp} ({float(g1_sp):.4f}), single-ratio={sr_sp} ({float(sr_sp):.4f}), F_exp={F_sp} ({float(F_sp):.4f})")
+        print(f"  Dyadic curve c in [0, {dS}]:")
+        print(f"    h(c)      = {e0['h']} = {float(e0['h']):.4f} (CONSTANT!)")
+        print(f"    s(c)      in [{e0['s']}, {e1['s']}] = [{float(e0['s']):.4f}, {float(e1['s']):.4f}]")
+        print(f"    G1(c)     in [{e1['g1']}, {e0['g1']}] = [{float(e1['g1']):.4f}, {float(e0['g1']):.4f}]")
+        print(f"    sr(c)     in [{e1['sr']}, {e0['sr']}] = [{float(e1['sr']):.4f}, {float(e0['sr']):.4f}]")
+        print(f"    F_exp(c)  in [{e0['F']}, {e1['F']}] = [{float(e0['F']):.4f}, {float(e1['F']):.4f}]")
+        print(f"    X0_exp(c) in [{e0['X0']}, {e1['X0']}] = [{float(e0['X0']):.4f}, {float(e1['X0']):.4f}]")
+
+def check_shell_adaptive():
+    print("\n=== 2. SHELL-ADAPTIVE (BC*) CHECKS AT delta_M = 1/8 (gamma=0, eta0=0) ===")
+    dM = F(1,8)
+    for k in [F(0), F(1,22), F(1,16), F(1,12), F(1,10), F(1,8), F(1,6), F(1,5), F(1,4)]:
+        r = 1 - k
+        dSk = (2*dM - k) / r
+        h_sp = 4*dSk
+        s_sp = 6*dSk
+        sr_sp = F(7,3)*dSk
+        thr_sp = r*(1 - h_sp)
+        thr_sp_over_K2 = thr_sp - 2*k
+        # Dyadic curve
+        h_dc = 2*dSk
+        thr_dc = r*(1 - h_dc)
+        thr_dc_over_K2 = thr_dc - 2*k
+        # pc24 RHS = (2 - 2*dSk)*r = 3/2 (constant!)
+        pc24_rhs = (2 - 2*dSk)*r
+        assert pc24_rhs == F(3,2)
+        # hgcd7 RHS = (1 - 2*dSk)*r = 1/2 + k!
+        hgcd7_rhs = (1 - 2*dSk)*r
+        assert hgcd7_rhs == F(1,2) + k
+        assert thr_sp_over_K2 == k
+        assert thr_dc_over_K2 == F(1,2) - k
+        print(f"  k={str(k):>4s} ({float(k):.4f}) | dS(k)={float(dSk):.4f} | SP: h={float(h_sp):.4f}, s={float(s_sp):.4f}, sr={float(sr_sp):.4f}, thr/K^2=Q^{float(thr_sp_over_K2):+.4f} | DC: h={float(h_dc):.4f}, thr/K^2=Q^{float(thr_dc_over_K2):+.4f} | hgcd7_rhs={float(hgcd7_rhs):.4f} vs ell_max={float(F(5,8)-k/2):.4f}")
+
+def check_deltaV_tradeoff():
+    print("\n=== 3. DELTA_V TRADE-OFF TABLE AT delta_M = 1/8 - gamma (gamma=0 and gamma=1/1000) ===")
+    for dv_name, dv in [("1/16", F(1,16)), ("7/96", F(7,96)), ("3/40", F(3,40)), ("1/12", F(1,12))]:
+        D0 = 1 - 4*dv
+        U = F(3,2) - 2*dv
+        L0 = F(1,2) + 2*dv
+        k0 = F(1,2) - 2*dv
+        eta0_max_78 = (F(1,8) - dv) / 4  # Lemma 7.8: dv + 4*eta0 <= 1/8
+        # Type I slack at dM=1/8
+        ti_slack = 2*dv - F(1,8)
+        # M3 minimax M(dv, 0) = 1/4 + 28/25 dv
+        M_minimax = F(1,4) + F(28,25)*dv
+        # pc24 fixed-c1=1/4 worst margin at k=1/4: 1/8 - 2*dv
+        pc24_fixed = F(1,8) - 2*dv
+        # T* p|q and I4(alpha_tilde) slack at D=U: 4*dv - 1/4
+        tstar_pq_slack = 4*dv - F(1,4)
+        # TS-G3^0 T2 bounce excess at D=U: 1/2 - 6*dv
+        tsg3_T2_ex = F(1,2) - 6*dv
+        # sig_min in 5.2'(b3) at dM=1/8: 7/8 - 2*dv
+        sig_min = F(7,8) - 2*dv
+        # A_min on (a) at x=1.90: 1.90 - U = 2/5 + 2*dv
+        A_min_a = F(2,5) + 2*dv
+        print(f"  dV={dv_name:>4s} ({float(dv):.5f}): D0={float(D0):.4f}, sig_min={float(sig_min):.4f}, U={float(U):.4f}, L0={float(L0):.4f}, k0={float(k0):.4f} | eta0_max(7.8)={float(eta0_max_78):.5f} | TI_slk={float(ti_slack):+.4f} | pc24_fix={float(pc24_fixed):+.4f} | M_bdry={float(M_minimax):.4f} | T*pq_slk={float(tstar_pq_slack):+.4f} | T2_ex={float(tsg3_T2_ex):+.4f} | A_min(a)={float(A_min_a):.4f}")
+
+def check_2d_cone_intersections():
+    print("\n=== 4. 2D (c1, delta_BC) LINE INTERSECTIONS ON h = 1 - theta ===")
+    # On 2*c1 + 3*d = 1 - th: d = (1 - th - 2*c1)/3
+    # Symmetric point: c1 = (1-th)/4, d = (1-th)/6
+    # Check each line intersection with h = 1 (setting th = 0):
+    # 1. s = 4*c1 + 3*d = 1 => 2*c1 + h = 1 => c1 = th/2, d = (1 - 2*th)/3
+    # 2. G1: c1 + 3*d = 1 => h - c1 = 1 => c1 = -th (NO intersection for th > 0! At th=0: (0, 1/3))
+    # 3. single-ratio: c1 + 2*d = 1/2 => c1 + 2/3*(1-th-2c1) = 1/2 => -c1/3 = 1/2 - 2/3*(1-th) = -1/6 + 2/3*th => c1 = 1/2 - 2*th, d = th
+    # 4. Leaf_max: c1 + d = 2/3 => c1 + (1-th-2c1)/3 = 2/3 => c1/3 = 1/3 + th/3 => c1 = 1 + th (OUTSIDE c1 < 1/2! Never binds!)
+    for th in [F(0), F(1,100), F(1,20)]:
+        h = 1 - th
+        c_sym, d_sym = h/4, h/6
+        c_s, d_s = th/2, (1 - 2*th)/3
+        c_sr, d_sr = F(1,2) - 2*th, th
+        assert 2*c_s + 3*d_s == h and 4*c_s + 3*d_s == 1
+        assert 2*c_sr + 3*d_sr == h and c_sr + 2*d_sr == F(1,2)
+        print(f"  theta={str(th):>4s}: sym=({c_sym},{d_sym}) d'={c_sym} | s=1 int=({c_s},{d_s}) d'={min(c_s, F(3,2)*d_s)} | sr=1/2 int=({c_sr},{d_sr}) d'={min(c_sr, F(3,2)*d_sr)}")
+
+if __name__ == "__main__":
+    check_dyadic_curve()
+    check_shell_adaptive()
+    check_deltaV_tradeoff()
+    check_2d_cone_intersections()
+    print("\nALL EXACT RATIONAL ASSERTIONS PASSED!")

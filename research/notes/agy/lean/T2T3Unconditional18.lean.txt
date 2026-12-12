@@ -1,0 +1,1516 @@
+import Mathlib
+
+/-!
+# Unconditional `T_2` / `E_2^+` / `T_3` Foundations: Dyadic Splits, Farey Packing & 3D Lattice Count
+
+Self-contained pure-Mathlib formalization (`namespace AgyT2T3Unconditional18`, zero gaps)
+delivering Parts 0–3 of the `A2a` / `A2b` / `A2f` unconditional trace-moment pipeline
+(paired with companion `agy/lean/A2bFareyAndIS218.lean` for Parts 4–6):
+- **Part 0–1**: Core definitions, `torusDist`, discrete `|Q_R| ≤ q_1` (odd/real `R` fix),
+  audit-fixed non-integer `|subBox| ≤ 2 M'`, `Finset`-only dyadic kernel splits (`p=4, p=2`,
+  zero `tsum`), and elementary harmonic bound `∑_{d=1}^n 1/d ≤ 1 + log n`.
+- **Part 2**: `lemma1_farey_arc_packing` (`≤ 5 + 2 h R^2`).
+- **Part 3**: `lemma2_exists_successive_minima` (explicit 2-step Bezout `SL_3(ℤ)`),
+  `lemma2_collision_le_lattice`, `lemma2_four_case_count` (unit-shear volume, no Minkowski 2nd),
+  and explicit non-vacuity witness `nonvacuity_selector_kernel_and_minima`.
+-/
+
+open Finset MeasureTheory
+open scoped BigOperators Classical Matrix
+
+namespace AgyT2T3Unconditional18
+
+noncomputable section
+
+/-! ### Part 0. Core Definitions -/
+
+def torusDist (x : ℝ) : ℝ := |x - (round x : ℝ)|
+def QShell (R : ℝ) : Finset ℕ := Finset.Icc (Nat.floor (R / 2) + 1) (Nat.floor R)
+def MBox (M : ℝ) : Finset ℕ :=
+  (Finset.range (Nat.ceil (2 * M) + 1)).filter (fun m : ℕ => M ≤ (m : ℝ) ∧ (m : ℝ) < 2 * M)
+def subBox (M M' : ℝ) (α : ℕ) : Finset ℕ :=
+  (MBox M).filter (fun m : ℕ => M + (α : ℝ) * M' ≤ (m : ℝ) ∧ (m : ℝ) < M + ((α + 1 : ℕ) : ℝ) * M')
+
+structure AdmissibleSelector (R Q : ℝ) where
+  a : ℕ → ℤ
+  β : ℕ → ℝ
+  coprime : ∀ q ∈ QShell R, Int.gcd (a q) (q : ℤ) = 1
+  drift : ∀ q ∈ QShell R, |β q| ≤ 1 / ((q : ℝ) * Q)
+
+def AdmissibleSelector.θ {R Q : ℝ} (sel : AdmissibleSelector R Q) (q : ℕ) : ℝ :=
+  (sel.a q : ℝ) / (q : ℝ) + sel.β q
+
+def KernelDecay3 (D CK : ℝ) (K : ℝ → ℂ) : Prop :=
+  ∀ x : ℝ, ‖K x‖ ≤ CK * D / (1 + D * torusDist x) ^ 3
+
+def HPlus {R Q : ℝ} (M : ℝ) (sel : AdmissibleSelector R Q)
+    (α : ℕ → ℂ) (K : ℝ → ℂ) (q₁ q₂ : ℕ) : ℝ :=
+  ∑ m ∈ MBox M, ∑ m' ∈ MBox M, ‖α m‖ * ‖α m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖
+
+def T2Abs (R Q M : ℝ) (sel : AdmissibleSelector R Q) (α : ℕ → ℂ) (K : ℝ → ℂ) : ℝ :=
+  ∑ q₁ ∈ QShell R, ∑ q₂ ∈ (QShell R).erase q₁, (HPlus M sel α K q₁ q₂) ^ 4
+
+def E2Plus (R Q M : ℝ) (sel : AdmissibleSelector R Q) (α : ℕ → ℂ) (K : ℝ → ℂ) (q₁ : ℕ) : ℝ :=
+  ∑ q₂ ∈ (QShell R).erase q₁, (HPlus M sel α K q₁ q₂) ^ 2
+
+def collisionSet {R Q : ℝ} (M M' D Δ : ℝ) (sel : AdmissibleSelector R Q)
+    (α β q₁ q₂ : ℕ) : Finset (ℕ × ℕ) :=
+  (subBox M M' α ×ˢ subBox M M' β).filter (fun p =>
+    torusDist ((p.1 : ℝ) * sel.θ q₁ - (p.2 : ℝ) * sel.θ q₂) ≤ Δ / D)
+
+def bodyNorm (θ₁ θ₂ M' η : ℝ) (v : Fin 3 → ℝ) : ℝ :=
+  max (|v 0| / M') (max (|v 1| / M') (|v 0 * θ₁ - v 1 * θ₂ - v 2| / η))
+
+def castVec (v : Fin 3 → ℤ) : Fin 3 → ℝ := fun i => (v i : ℝ)
+
+def bodyLatticePts (θ₁ θ₂ M' η : ℝ) : Finset (Fin 3 → ℤ) :=
+  let Bm : ℤ := Int.ceil M'
+  let Bz : ℤ := Int.ceil (M' * (|θ₁| + |θ₂|) + η)
+  ((Finset.Icc (-Bm) Bm ×ˢ (Finset.Icc (-Bm) Bm ×ˢ Finset.Icc (-Bz) Bz)).image
+    (fun t : ℤ × ℤ × ℤ => ![t.1, t.2.1, t.2.2])).filter
+    (fun v => bodyNorm θ₁ θ₂ M' η (castVec v) ≤ 1)
+
+def bodyBox (θ₁ θ₂ M' η B : ℝ) : Finset (Fin 3 → ℤ) :=
+  bodyLatticePts θ₁ θ₂ (B * M') (B * η)
+
+/-! ### Part 1. Elementary `torusDist`, Shell, Sub-Box & `Finset`-Only Dyadic Splits -/
+
+lemma int_natAbs_cast_real (n : ℤ) : (n.natAbs : ℝ) = |(n : ℝ)| := by
+  rw [← Int.cast_natCast, Int.natCast_natAbs, Int.cast_abs]
+
+lemma int_one_le_abs_real {z : ℤ} (hz : z ≠ 0) : (1 : ℝ) ≤ |(z : ℝ)| := by
+  have h1 : (1 : ℝ) ≤ ((|z| : ℤ) : ℝ) := by exact_mod_cast Int.one_le_abs hz
+  simpa [Int.cast_abs] using h1
+
+lemma torusDist_nonneg (x : ℝ) : 0 ≤ torusDist x := abs_nonneg _
+lemma torusDist_le_half (x : ℝ) : torusDist x ≤ 1 / 2 := abs_sub_round x
+
+lemma torusDist_add_int (x : ℝ) (k : ℤ) : torusDist (x + (k : ℝ)) = torusDist x := by
+  unfold torusDist; rw [round_add_intCast]; push_cast; ring_nf
+
+lemma torusDist_sub_int (x : ℝ) (k : ℤ) : torusDist (x - (k : ℝ)) = torusDist x := by
+  simpa [sub_eq_add_neg] using torusDist_add_int x (-k)
+
+lemma torusDist_le_abs_sub_int (x : ℝ) (k : ℤ) : torusDist x ≤ |x - (k : ℝ)| := by
+  have hhalf := torusDist_le_half x; unfold torusDist at hhalf ⊢
+  by_cases h : k = round x
+  · subst h; exact le_rfl
+  · have hdist : (1 : ℝ) ≤ |(round x : ℝ) - (k : ℝ)| := by
+      simpa using int_one_le_abs_real (sub_ne_zero.mpr (Ne.symm h))
+    have htri : |(round x : ℝ) - (k : ℝ)| ≤ |x - (round x : ℝ)| + |x - (k : ℝ)| := by
+      rw [show (round x : ℝ) - (k : ℝ) = (x - (k : ℝ)) + (-(x - (round x : ℝ))) by ring]
+      linarith [abs_add_le (x - (k : ℝ)) (-(x - (round x : ℝ))), abs_neg (x - (round x : ℝ))]
+    linarith
+
+lemma torusDist_le_abs (x : ℝ) : torusDist x ≤ |x| := by
+  simpa using torusDist_le_abs_sub_int x 0
+
+lemma torusDist_neg (x : ℝ) : torusDist (-x) = torusDist x := by
+  refine le_antisymm ?_ ?_
+  · have h := torusDist_le_abs_sub_int (-x) (-(round x))
+    rw [show -x - ((-(round x) : ℤ) : ℝ) = -(x - (round x : ℝ)) by push_cast; ring, abs_neg] at h
+    exact h
+  · have h := torusDist_le_abs_sub_int x (-(round (-x)))
+    rw [show x - ((-(round (-x)) : ℤ) : ℝ) = -(-x - (round (-x) : ℝ)) by push_cast; ring, abs_neg] at h
+    exact h
+
+lemma torusDist_add_le (x y : ℝ) : torusDist (x + y) ≤ torusDist x + torusDist y := by
+  have h := torusDist_le_abs_sub_int (x + y) (round x + round y)
+  rw [show x + y - ((round x + round y : ℤ) : ℝ) = (x - (round x : ℝ)) + (y - (round y : ℝ)) by
+    push_cast; ring] at h
+  exact h.trans (abs_add_le _ _)
+
+lemma torusDist_sub_le (x y : ℝ) : torusDist (x - y) ≤ torusDist x + torusDist y := by
+  rw [sub_eq_add_neg]; exact (torusDist_add_le x (-y)).trans (by rw [torusDist_neg])
+
+lemma torusDist_sub_ge (x y : ℝ) : torusDist x - torusDist y ≤ torusDist (x - y) := by
+  have h := torusDist_add_le (x - y) y; rw [sub_add_cancel] at h; linarith
+
+lemma torusDist_rat_ge_inv {a u : ℤ} {q : ℕ} (hq : 0 < q)
+    (hcop : Int.gcd a (q : ℤ) = 1) (hu0 : u ≠ 0) (huq : u.natAbs < q) :
+    1 / (q : ℝ) ≤ torusDist ((u : ℝ) * (a : ℝ) / (q : ℝ)) := by
+  set w : ℤ := round ((u : ℝ) * (a : ℝ) / (q : ℝ))
+  have hqpos : (0 : ℝ) < (q : ℝ) := by exact_mod_cast hq
+  have hne : u * a - w * (q : ℤ) ≠ 0 := by
+    intro h0
+    have hcop' : Int.gcd (q : ℤ) a = 1 := by
+      change Nat.gcd (q : ℤ).natAbs a.natAbs = 1; rw [Nat.gcd_comm]; exact hcop
+    have hnat : q ∣ u.natAbs :=
+      Int.natCast_dvd.mp (Int.dvd_of_dvd_mul_left_of_gcd_one ⟨w, by linarith⟩ hcop')
+    have := Nat.le_of_dvd (Int.natAbs_pos.mpr hu0) hnat; omega
+  have h1r : (1 : ℝ) ≤ |(u : ℝ) * (a : ℝ) - (w : ℝ) * (q : ℝ)| := by
+    simpa using int_one_le_abs_real hne
+  have hdiv : (u : ℝ) * (a : ℝ) / (q : ℝ) - (w : ℝ) =
+      ((u : ℝ) * (a : ℝ) - (w : ℝ) * (q : ℝ)) / (q : ℝ) := by field_simp [hqpos.ne']
+  unfold torusDist; change 1 / (q : ℝ) ≤ |(u : ℝ) * (a : ℝ) / (q : ℝ) - (w : ℝ)|
+  rw [hdiv, abs_div, abs_of_pos hqpos]
+  exact div_le_div_of_nonneg_right h1r hqpos.le
+
+lemma torusDist_farey_sep {a₁ a₂ : ℤ} {q₁ q₂ : ℕ} (hq₁ : 0 < q₁) (hq₂ : 0 < q₂)
+    (hne : q₁ ≠ q₂) (hc₁ : Int.gcd a₁ (q₁ : ℤ) = 1) (hc₂ : Int.gcd a₂ (q₂ : ℤ) = 1) :
+    1 / ((q₁ : ℝ) * (q₂ : ℝ)) ≤ torusDist ((a₁ : ℝ) / (q₁ : ℝ) - (a₂ : ℝ) / (q₂ : ℝ)) := by
+  set w : ℤ := round ((a₁ : ℝ) / (q₁ : ℝ) - (a₂ : ℝ) / (q₂ : ℝ))
+  have hq₁p : (0 : ℝ) < (q₁ : ℝ) := by exact_mod_cast hq₁
+  have hq₂p : (0 : ℝ) < (q₂ : ℝ) := by exact_mod_cast hq₂
+  have hnum_ne : a₁ * (q₂ : ℤ) - a₂ * (q₁ : ℤ) - w * (q₁ : ℤ) * (q₂ : ℤ) ≠ 0 := by
+    intro h0
+    have hc1' : Int.gcd (q₁ : ℤ) a₁ = 1 := by
+      change Nat.gcd (q₁ : ℤ).natAbs a₁.natAbs = 1; rw [Nat.gcd_comm]; exact hc₁
+    have hc2' : Int.gcd (q₂ : ℤ) a₂ = 1 := by
+      change Nat.gcd (q₂ : ℤ).natAbs a₂.natAbs = 1; rw [Nat.gcd_comm]; exact hc₂
+    have h12 : q₁ ∣ q₂ :=
+      Int.natCast_dvd_natCast.mp (Int.dvd_of_dvd_mul_right_of_gcd_one ⟨a₂ + w * (q₂ : ℤ), by linarith⟩ hc1')
+    have h21 : q₂ ∣ q₁ :=
+      Int.natCast_dvd_natCast.mp (Int.dvd_of_dvd_mul_right_of_gcd_one ⟨a₁ - w * (q₁ : ℤ), by linarith⟩ hc2')
+    exact hne (Nat.dvd_antisymm h12 h21)
+  have h1r : (1 : ℝ) ≤ |(a₁ : ℝ) * (q₂ : ℝ) - (a₂ : ℝ) * (q₁ : ℝ) - (w : ℝ) * (q₁ : ℝ) * (q₂ : ℝ)| := by
+    simpa using int_one_le_abs_real hnum_ne
+  have hdiv : (a₁ : ℝ) / (q₁ : ℝ) - (a₂ : ℝ) / (q₂ : ℝ) - (w : ℝ) =
+      ((a₁ : ℝ) * (q₂ : ℝ) - (a₂ : ℝ) * (q₁ : ℝ) - (w : ℝ) * (q₁ : ℝ) * (q₂ : ℝ)) /
+        ((q₁ : ℝ) * (q₂ : ℝ)) := by field_simp [hq₁p.ne', hq₂p.ne']
+  unfold torusDist; change 1 / ((q₁ : ℝ) * (q₂ : ℝ)) ≤ |(a₁ : ℝ) / (q₁ : ℝ) - (a₂ : ℝ) / (q₂ : ℝ) - (w : ℝ)|
+  rw [hdiv, abs_div, abs_of_pos (mul_pos hq₁p hq₂p)]
+  exact div_le_div_of_nonneg_right h1r (mul_pos hq₁p hq₂p).le
+
+lemma mem_QShell {R : ℝ} (hR : 0 ≤ R) {q : ℕ} :
+    q ∈ QShell R ↔ R / 2 < (q : ℝ) ∧ (q : ℝ) ≤ R := by
+  unfold QShell; rw [Finset.mem_Icc]; constructor
+  · rintro ⟨h1, h2⟩; exact ⟨(Nat.floor_lt (by linarith)).mp (by omega), (Nat.le_floor_iff hR).mp h2⟩
+  · rintro ⟨h1, h2⟩; have := (Nat.floor_lt (by linarith)).mpr h1; exact ⟨by omega, (Nat.le_floor_iff hR).mpr h2⟩
+
+/-- Exact shell cardinality bound (audit fix for odd/real `R`): `|Q_R| ≤ q_1` for all `q_1 ∈ Q_R`. -/
+lemma card_QShell_le_mem {R : ℝ} (hR : 1 ≤ R) {q₁ : ℕ} (hq₁ : q₁ ∈ QShell R) :
+    (QShell R).card ≤ q₁ := by
+  unfold QShell at hq₁ ⊢; rw [Finset.mem_Icc] at hq₁; rw [Nat.card_Icc]
+  have hlt := Nat.lt_floor_add_one (R / 2)
+  have hfl : Nat.floor R < 2 * Nat.floor (R / 2) + 2 :=
+    (Nat.floor_lt (by linarith)).mpr (by push_cast; linarith)
+  omega
+
+lemma card_QShell_le_real {R : ℝ} (hR : 2 ≤ R) : ((QShell R).card : ℝ) ≤ R := by
+  unfold QShell; rw [Nat.card_Icc]
+  have hlt := Nat.lt_floor_add_one (R / 2)
+  have hfl : Nat.floor R < 2 * Nat.floor (R / 2) + 2 :=
+    (Nat.floor_lt (by linarith)).mpr (by push_cast; linarith)
+  have hle_real : ((Nat.floor R + 1 - (Nat.floor (R / 2) + 1) : ℕ) : ℝ) ≤
+      (Nat.floor (R / 2) : ℝ) + 1 := by exact_mod_cast (by omega : Nat.floor R + 1 - (Nat.floor (R / 2) + 1) ≤ Nat.floor (R / 2) + 1)
+  linarith [Nat.floor_le (by linarith : 0 ≤ R / 2)]
+
+lemma mem_MBox {M : ℝ} (hM : 0 ≤ M) {m : ℕ} :
+    m ∈ MBox M ↔ M ≤ (m : ℝ) ∧ (m : ℝ) < 2 * M := by
+  unfold MBox; rw [Finset.mem_filter, Finset.mem_range]; constructor
+  · exact fun h => h.2
+  · rintro ⟨h1, h2⟩; have := Nat.lt_ceil.mpr h2; exact ⟨by omega, h1, h2⟩
+
+lemma mem_subBox {M M' : ℝ} (hM : 0 ≤ M) {α m : ℕ} :
+    m ∈ subBox M M' α ↔
+      (M ≤ (m : ℝ) ∧ (m : ℝ) < 2 * M) ∧
+      (M + (α : ℝ) * M' ≤ (m : ℝ) ∧ (m : ℝ) < M + ((α + 1 : ℕ) : ℝ) * M') := by
+  unfold subBox; rw [Finset.mem_filter, mem_MBox hM]
+
+/-- Audit-fixed non-integer sub-box difference bound: `|m - m_0| < M'`. -/
+lemma subBox_diff_lt {M M' : ℝ} {α m m₀ : ℕ}
+    (hm : m ∈ subBox M M' α) (hm₀ : m₀ ∈ subBox M M' α) :
+    |((m : ℤ) - (m₀ : ℤ) : ℝ)| < M' := by
+  unfold subBox at hm hm₀; rw [Finset.mem_filter] at hm hm₀
+  have h1 := hm.2; have h2 := hm₀.2; push_cast at h1 h2 ⊢; rw [abs_lt]; constructor <;> linarith
+
+/-- Audit-fixed non-integer sub-box cardinality bound: `|subBox M M' α| ≤ 2 M'`. -/
+lemma card_subBox_le_two_mul {M M' : ℝ} (hM' : 1 ≤ M') (α : ℕ) :
+    ((subBox M M' α).card : ℝ) ≤ 2 * M' := by
+  set s := subBox M M' α
+  by_cases hne : s.Nonempty
+  · set m₀ := s.min' hne; set m₁ := s.max' hne
+    have hm₀ := Finset.min'_mem s hne; have hm₁ := Finset.max'_mem s hne
+    have hcard_le : s.card ≤ m₁ + 1 - m₀ :=
+      (Finset.card_le_card fun m hm => Finset.mem_Icc.mpr ⟨Finset.min'_le s m hm, Finset.le_max' s m hm⟩).trans_eq (Nat.card_Icc m₀ m₁)
+    have hmle : m₀ ≤ m₁ := Finset.min'_le s m₁ hm₁
+    have hdiff := (abs_lt.mp (subBox_diff_lt hm₁ hm₀)).2; push_cast at hdiff
+    have hcard_r : (s.card : ℝ) ≤ ((m₁ + 1 - m₀ : ℕ) : ℝ) := by exact_mod_cast hcard_le
+    rw [Nat.cast_sub (by omega), Nat.cast_add, Nat.cast_one] at hcard_r; linarith
+  · rw [Finset.not_nonempty_iff_eq_empty.mp hne, Finset.card_empty, Nat.cast_zero]; linarith
+
+lemma sum_MBox_eq_sum_subBox {M : ℝ} (hM : 0 < M) {J : ℕ} (hJ : 1 ≤ J) (f : ℕ → ℝ) :
+    ∑ m ∈ MBox M, f m = ∑ α ∈ Finset.range J, ∑ m ∈ subBox M (M / (J : ℝ)) α, f m := by
+  have hJpos : (0 : ℝ) < (J : ℝ) := by exact_mod_cast (by omega : 0 < J)
+  have hM'pos : 0 < M / (J : ℝ) := div_pos hM hJpos
+  have hbiU : MBox M = (Finset.range J).biUnion (subBox M (M / (J : ℝ))) := by
+    ext m; rw [Finset.mem_biUnion, mem_MBox hM.le]; constructor
+    · rintro ⟨hm1, hm2⟩
+      set α : ℕ := Nat.floor ((m - M) / (M / (J : ℝ)))
+      have hq_nn : 0 ≤ ((m : ℝ) - M) / (M / (J : ℝ)) := div_nonneg (by linarith) hM'pos.le
+      have hq_lt : ((m : ℝ) - M) / (M / (J : ℝ)) < (J : ℝ) := by
+        rw [div_lt_iff₀ hM'pos, show (J : ℝ) * (M / (J : ℝ)) = M by field_simp [hJpos.ne']]; linarith
+      refine ⟨α, Finset.mem_range.mpr ((Nat.floor_lt hq_nn).mpr hq_lt), (mem_subBox hM.le).mpr ⟨⟨hm1, hm2⟩, ?_, ?_⟩⟩
+      · have hfl : (α : ℝ) ≤ ((m : ℝ) - M) / (M / (J : ℝ)) := Nat.floor_le hq_nn
+        have := (le_div_iff₀ hM'pos).mp hfl; linarith
+      · have hfl : ((m : ℝ) - M) / (M / (J : ℝ)) < (α : ℝ) + 1 := Nat.lt_floor_add_one _
+        have := (div_lt_iff₀ hM'pos).mp hfl; push_cast; linarith
+    · rintro ⟨_, _, hmem⟩; exact ((mem_subBox hM.le).mp hmem).1
+  rw [hbiU]
+  refine Finset.sum_biUnion fun α _ β _ hne => Finset.disjoint_left.mpr fun m hmα hmβ => ?_
+  have h1 := ((mem_subBox hM.le).mp hmα).2; have h2 := ((mem_subBox hM.le).mp hmβ).2
+  rcases Nat.lt_or_gt_of_ne hne with hlt | hgt
+  · have : ((α + 1 : ℕ) : ℝ) * (M / (J : ℝ)) ≤ (β : ℝ) * (M / (J : ℝ)) :=
+      mul_le_mul_of_nonneg_right (by exact_mod_cast hlt) hM'pos.le
+    linarith
+  · have : ((β + 1 : ℕ) : ℝ) * (M / (J : ℝ)) ≤ (α : ℝ) * (M / (J : ℝ)) :=
+      mul_le_mul_of_nonneg_right (by exact_mod_cast hgt) hM'pos.le
+    linarith
+
+lemma geom_sum_le_inv_one_sub {r : ℝ} (hr0 : 0 ≤ r) (hr1 : r < 1) (n : ℕ) :
+    ∑ j ∈ Finset.range n, r ^ j ≤ 1 / (1 - r) := by
+  rw [geom_sum_eq (ne_of_lt hr1)]
+  have hpos : 0 < 1 - r := by linarith
+  rw [show (r ^ n - 1) / (r - 1) = (1 - r ^ n) / (1 - r) by
+    field_simp [hpos.ne', sub_ne_zero.mpr (ne_of_lt hr1)] <;> ring]
+  exact div_le_div_of_nonneg_right (by linarith [pow_nonneg hr0 n]) hpos.le
+
+lemma two_zpow_neg_mul (k j : ℕ) : (2 : ℝ) ^ (-((k : ℤ) * (j : ℤ))) = (1 / (2 : ℝ) ^ k) ^ j := by
+  rw [show -((k : ℤ) * (j : ℤ)) = -((k * j : ℕ) : ℤ) by push_cast; ring,
+    zpow_neg, zpow_natCast, one_div, inv_pow, pow_mul]
+
+/-- Elementary harmonic bound `∑_{d=1}^n 1/d ≤ 1 + log n` (zero integrals, via `1 + x ≤ exp x`). -/
+lemma harmonic_sum_le_one_add_log (n : ℕ) (hn : 1 ≤ n) :
+    ∑ d ∈ Finset.Icc 1 n, (1 / (d : ℝ)) ≤ 1 + Real.log (n : ℝ) := by
+  induction n with
+  | zero => omega
+  | succ m ih =>
+    rcases Nat.eq_zero_or_pos m with rfl | hm
+    · simp
+    · rw [Finset.sum_Icc_succ_top (by omega : 1 ≤ m + 1)]
+      have ihm := ih hm
+      have hmR : (0 : ℝ) < (m : ℝ) := by exact_mod_cast hm
+      have hm1R : (0 : ℝ) < ((m + 1 : ℕ) : ℝ) := by positivity
+      have hstep : 1 / ((m + 1 : ℕ) : ℝ) ≤ Real.log ((m + 1 : ℕ) : ℝ) - Real.log (m : ℝ) := by
+        have h1 : (m : ℝ) / ((m + 1 : ℕ) : ℝ) ≤ Real.exp (-(1 / ((m + 1 : ℕ) : ℝ))) := by
+          have hexp := Real.add_one_le_exp (-(1 / ((m + 1 : ℕ) : ℝ)))
+          have heq : -(1 / ((m + 1 : ℕ) : ℝ)) + 1 = (m : ℝ) / ((m + 1 : ℕ) : ℝ) := by
+            push_cast; field_simp [hm1R.ne'] <;> ring
+          linarith
+        have hlog := Real.log_le_log (div_pos hmR hm1R) h1
+        rw [Real.log_div hmR.ne' hm1R.ne', Real.log_exp] at hlog
+        linarith
+      linarith
+
+lemma sum_weighted_pow_four_le {ι : Type*} (s : Finset ι) (w x : ι → ℝ) (hw : ∀ i ∈ s, 0 ≤ w i) :
+    (∑ i ∈ s, w i * x i) ^ 4 ≤ (∑ i ∈ s, w i) ^ 3 * ∑ i ∈ s, w i * (x i) ^ 4 := by
+  have hcs : ∀ y : ι → ℝ, (∑ i ∈ s, w i * y i) ^ 2 ≤ (∑ i ∈ s, w i) * ∑ i ∈ s, w i * (y i) ^ 2 := fun y => by
+    have h := Finset.sum_mul_sq_le_sq_mul_sq s (fun i => Real.sqrt (w i)) (fun i => Real.sqrt (w i) * y i)
+    have hL : ∑ i ∈ s, Real.sqrt (w i) * (Real.sqrt (w i) * y i) = ∑ i ∈ s, w i * y i :=
+      Finset.sum_congr rfl fun i hi => by rw [← mul_assoc, Real.mul_self_sqrt (hw i hi)]
+    have hR1 : ∑ i ∈ s, (Real.sqrt (w i)) ^ 2 = ∑ i ∈ s, w i :=
+      Finset.sum_congr rfl fun i hi => Real.sq_sqrt (hw i hi)
+    have hR2 : ∑ i ∈ s, (Real.sqrt (w i) * y i) ^ 2 = ∑ i ∈ s, w i * (y i) ^ 2 :=
+      Finset.sum_congr rfl fun i hi => by rw [mul_pow, Real.sq_sqrt (hw i hi)]
+    rwa [hL, hR1, hR2] at h
+  have h1 := hcs x
+  have h2 : (∑ i ∈ s, w i * (x i) ^ 2) ^ 2 ≤ (∑ i ∈ s, w i) * ∑ i ∈ s, w i * (x i) ^ 4 := by
+    have h2' := hcs (fun i => (x i) ^ 2)
+    have hr : ∑ i ∈ s, w i * ((x i) ^ 2) ^ 2 = ∑ i ∈ s, w i * (x i) ^ 4 :=
+      Finset.sum_congr rfl fun i _ => by ring
+    rwa [hr] at h2'
+  calc (∑ i ∈ s, w i * x i) ^ 4 = ((∑ i ∈ s, w i * x i) ^ 2) ^ 2 := by ring
+    _ ≤ ((∑ i ∈ s, w i) * ∑ i ∈ s, w i * (x i) ^ 2) ^ 2 := pow_le_pow_left₀ (sq_nonneg _) h1 2
+    _ = (∑ i ∈ s, w i) ^ 2 * (∑ i ∈ s, w i * (x i) ^ 2) ^ 2 := by ring
+    _ ≤ (∑ i ∈ s, w i) ^ 2 * ((∑ i ∈ s, w i) * ∑ i ∈ s, w i * (x i) ^ 4) :=
+        mul_le_mul_of_nonneg_left h2 (sq_nonneg _)
+    _ = (∑ i ∈ s, w i) ^ 3 * ∑ i ∈ s, w i * (x i) ^ 4 := by ring
+
+lemma sum_biUnion_le_sum_of_nonneg {ι α : Type*} (s : Finset ι) (t : ι → Finset α) (f : α → ℝ)
+    (hf : ∀ x, 0 ≤ f x) : ∑ x ∈ s.biUnion t, f x ≤ ∑ i ∈ s, ∑ x ∈ t i, f x := by
+  induction s using Finset.induction_on with
+  | empty => simp
+  | insert a s ha ih =>
+    rw [Finset.biUnion_insert, Finset.sum_insert ha]
+    have hunion : ∑ x ∈ t a ∪ s.biUnion t, f x ≤ ∑ x ∈ t a, f x + ∑ x ∈ s.biUnion t, f x := by
+      rw [← Finset.sum_union_inter]; linarith [Finset.sum_nonneg (s := t a ∩ s.biUnion t) (fun x _ => hf x)]
+    linarith
+
+/-- Abstract near/far dyadic split on any finite index set `P` (zero `subBox`/`collisionSet` unfolding). -/
+lemma dyadic_finset_split {ι : Type*} (P : Finset ι) (φ term : ι → ℝ)
+    {D M' CK Binf : ℝ} (hD : 4 ≤ D) (hM' : 1 ≤ M') (hCK : 0 ≤ CK) (hB : 0 ≤ Binf)
+    (hφ : ∀ p, 0 ≤ φ p) (hterm_nn : ∀ p, 0 ≤ term p)
+    (hterm_le : ∀ p ∈ P, term p ≤ Binf ^ 2 * (CK * D / (1 + D * φ p) ^ 3))
+    (hP_card : (P.card : ℝ) ≤ 4 * M' ^ 2) :
+    let jCut := Nat.clog 2 (Nat.ceil (D / 4))
+    ∑ p ∈ P, term p ≤
+      8 * CK * D * Binf ^ 2 *
+        (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j *
+          ((P.filter (fun p => φ p ≤ (2 : ℝ) ^ j / D)).card : ℝ)) +
+      128 * CK * Binf ^ 2 * M' ^ 2 := by
+  intro jCut
+  have hDpos : 0 < D := by linarith
+  by_cases hj0 : jCut = 0
+  · have hceil : Nat.ceil (D / 4) ≤ 1 := by
+      simpa [jCut, hj0] using Nat.le_pow_clog (by norm_num : 1 < 2) (Nat.ceil (D / 4))
+    have hD4 : D ≤ 4 := by
+      have h2 : (Nat.ceil (D / 4) : ℝ) ≤ 1 := by exact_mod_cast hceil
+      linarith [Nat.le_ceil (D / 4)]
+    have hsum_le : ∑ p ∈ P, term p ≤ (P.card : ℝ) * (Binf ^ 2 * (CK * D)) :=
+      (Finset.sum_le_sum fun p hp => (hterm_le p hp).trans (mul_le_mul_of_nonneg_left
+        (div_le_self (mul_nonneg hCK hDpos.le) (one_le_pow₀ (by nlinarith [hφ p]))) (sq_nonneg _))).trans_eq (by simp)
+    have hfar : (P.card : ℝ) * (Binf ^ 2 * (CK * D)) ≤ 128 * CK * Binf ^ 2 * M' ^ 2 := by
+      have h1 : (P.card : ℝ) * (Binf ^ 2 * (CK * D)) ≤ (4 * M' ^ 2) * (Binf ^ 2 * (CK * 4)) :=
+        mul_le_mul hP_card (mul_le_mul_of_nonneg_left (mul_le_mul_of_nonneg_left hD4 hCK) (sq_nonneg Binf))
+          (by positivity) (by positivity)
+      have h2 : (4 * M' ^ 2) * (Binf ^ 2 * (CK * 4)) = 16 * CK * Binf ^ 2 * M' ^ 2 := by ring
+      have h3 : 0 ≤ CK * Binf ^ 2 * M' ^ 2 := by positivity
+      linarith
+    rw [hj0]; simp; linarith
+  · have hjpos : 1 ≤ jCut := Nat.one_le_iff_ne_zero.mpr hj0
+    set cutVal : ℝ := (2 : ℝ) ^ (jCut - 1)
+    have hD8_le : D / 8 ≤ cutVal := by
+      have h2r : (Nat.ceil (D / 4) : ℝ) ≤ (2 : ℝ) ^ jCut := by
+        exact_mod_cast Nat.le_pow_clog (by norm_num : 1 < 2) (Nat.ceil (D / 4))
+      have hpow : (2 : ℝ) ^ jCut = 2 * cutVal := by
+        dsimp only [cutVal]
+        rw [show (2 : ℝ) ^ jCut = (2 : ℝ) ^ ((jCut - 1) + 1) by congr 1; omega, pow_succ]; ring
+      linarith [Nat.le_ceil (D / 4)]
+    set P_near := P.filter (fun p => D * φ p ≤ cutVal)
+    set P_far := P.filter (fun p => cutVal < D * φ p)
+    have hsplit : ∑ p ∈ P, term p = ∑ p ∈ P_near, term p + ∑ p ∈ P_far, term p := by
+      rw [← Finset.sum_filter_add_sum_filter_not P (fun p => D * φ p ≤ cutVal) term]
+      congr 1; refine Finset.sum_congr ?_ fun _ _ => rfl; ext p; simp [P_far, not_le]
+    have hfar_bound : ∑ p ∈ P_far, term p ≤ 128 * CK * Binf ^ 2 * M' ^ 2 := by
+      have hpt : ∀ p ∈ P_far, term p ≤ 32 * CK * Binf ^ 2 := fun p hp => by
+        have hgt : D / 8 < D * φ p := lt_of_le_of_lt hD8_le (Finset.mem_filter.mp hp).2
+        have hdiv : CK * D / (1 + D * φ p) ^ 3 ≤ CK * D / (D / 8) ^ 3 :=
+          div_le_div_of_nonneg_left (mul_nonneg hCK hDpos.le) (by positivity) (pow_le_pow_left₀ (by linarith) (by linarith) 3)
+        have h32 : CK * D / (D / 8) ^ 3 ≤ 32 * CK := by
+          have hD2 : 16 ≤ D ^ 2 := by nlinarith
+          rw [show CK * D / (D / 8) ^ 3 = 512 * CK / D ^ 2 by field_simp [hDpos.ne'] <;> ring,
+            div_le_iff₀ (by positivity)]
+          nlinarith
+        exact (hterm_le p (Finset.mem_filter.mp hp).1).trans
+          ((mul_le_mul_of_nonneg_left (hdiv.trans h32) (sq_nonneg Binf)).trans_eq (by ring))
+      calc ∑ p ∈ P_far, term p ≤ (P_far.card : ℝ) * (32 * CK * Binf ^ 2) := (Finset.sum_le_sum hpt).trans_eq (by simp)
+        _ ≤ (P.card : ℝ) * (32 * CK * Binf ^ 2) :=
+            mul_le_mul_of_nonneg_right (by exact_mod_cast Finset.card_le_card (Finset.filter_subset _ _)) (by positivity)
+        _ ≤ (4 * M' ^ 2) * (32 * CK * Binf ^ 2) := mul_le_mul_of_nonneg_right hP_card (by positivity)
+        _ = 128 * CK * Binf ^ 2 * M' ^ 2 := by ring
+    set A : ℕ → Finset ι := fun j =>
+      if j = 0 then P.filter (fun p => D * φ p ≤ 1)
+      else P.filter (fun p => (2 : ℝ) ^ (j - 1) < D * φ p ∧ D * φ p ≤ (2 : ℝ) ^ j)
+    have hnear_sub : P_near ⊆ (Finset.range jCut).biUnion A := by
+      intro p hp; rw [Finset.mem_filter] at hp; rw [Finset.mem_biUnion]
+      by_cases h1 : D * φ p ≤ 1
+      · refine ⟨0, Finset.mem_range.mpr (by omega), ?_⟩
+        simp only [A, ↓reduceIte, Finset.mem_filter]; exact ⟨hp.1, h1⟩
+      · push_neg at h1
+        set n : ℕ := Nat.ceil (D * φ p); set j : ℕ := Nat.clog 2 n
+        have hj_pos : 0 < j := Nat.clog_pos (by norm_num) (Nat.lt_ceil.mpr h1)
+        have hj_lt : j < jCut := by
+          have hn_le : n ≤ 2 ^ (jCut - 1) := Nat.ceil_le.mpr (by simpa [cutVal] using hp.2)
+          have : j ≤ jCut - 1 := (Nat.clog_le_iff_le_pow (by norm_num)).mpr hn_le
+          omega
+        have hhi : D * φ p ≤ (2 : ℝ) ^ j := by
+          have h2r : (n : ℝ) ≤ (2 : ℝ) ^ j := by exact_mod_cast Nat.le_pow_clog (by norm_num : 1 < 2) n
+          linarith [Nat.le_ceil (D * φ p)]
+        have hlo : (2 : ℝ) ^ (j - 1) < D * φ p := by
+          have hnot : ¬ n ≤ 2 ^ (j - 1) := mt (Nat.clog_le_iff_le_pow (by norm_num)).mpr (by omega)
+          simpa using Nat.lt_ceil.mp (by omega : 2 ^ (j - 1) < n)
+        refine ⟨j, Finset.mem_range.mpr hj_lt, ?_⟩
+        simp only [A, Nat.ne_of_gt hj_pos, ↓reduceIte, Finset.mem_filter]; exact ⟨hp.1, hlo, hhi⟩
+    have hnear_bound : ∑ p ∈ P_near, term p ≤
+        8 * CK * D * Binf ^ 2 *
+          (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j * ((P.filter (fun p => φ p ≤ (2 : ℝ) ^ j / D)).card : ℝ)) := by
+      have h1 : ∑ p ∈ P_near, term p ≤ ∑ j ∈ Finset.range jCut, ∑ p ∈ A j, term p :=
+        (Finset.sum_le_sum_of_subset_of_nonneg hnear_sub fun p _ _ => hterm_nn p).trans
+          (sum_biUnion_le_sum_of_nonneg (Finset.range jCut) A term hterm_nn)
+      have h2 : ∑ j ∈ Finset.range jCut, ∑ p ∈ A j, term p ≤
+          ∑ j ∈ Finset.range jCut, (8 * CK * D * Binf ^ 2) *
+            ((1 / (8 : ℝ)) ^ j * ((P.filter (fun p => φ p ≤ (2 : ℝ) ^ j / D)).card : ℝ)) := by
+        refine Finset.sum_le_sum fun j _ => ?_
+        have hA_sub : A j ⊆ P.filter (fun p => φ p ≤ (2 : ℝ) ^ j / D) := fun p hp => by
+          rw [Finset.mem_filter]
+          by_cases hjz : j = 0
+          · subst hjz; simp only [A, ↓reduceIte, Finset.mem_filter] at hp
+            exact ⟨hp.1, by rw [pow_zero, le_div_iff₀ hDpos]; linarith⟩
+          · simp only [A, hjz, ↓reduceIte, Finset.mem_filter] at hp
+            exact ⟨hp.1, by rw [le_div_iff₀ hDpos]; linarith [hp.2.2]⟩
+        have hA_pt : ∀ p ∈ A j, term p ≤ (8 * CK * D * Binf ^ 2) * (1 / (8 : ℝ)) ^ j := fun p hp => by
+          by_cases hjz : j = 0
+          · subst hjz; simp only [A, ↓reduceIte, Finset.mem_filter] at hp
+            have hK1 : CK * D / (1 + D * φ p) ^ 3 ≤ CK * D :=
+              div_le_self (mul_nonneg hCK hDpos.le) (one_le_pow₀ (by nlinarith [hφ p]))
+            have ht := (hterm_le p hp.1).trans (mul_le_mul_of_nonneg_left hK1 (sq_nonneg Binf))
+            have hnn : 0 ≤ CK * D * Binf ^ 2 := by positivity
+            rw [pow_zero, mul_one]; linarith
+          · simp only [A, hjz, ↓reduceIte, Finset.mem_filter] at hp
+            have hdiv : CK * D / (1 + D * φ p) ^ 3 ≤ CK * D / ((2 : ℝ) ^ (j - 1)) ^ 3 :=
+              div_le_div_of_nonneg_left (mul_nonneg hCK hDpos.le) (by positivity) (pow_le_pow_left₀ (by positivity) (by linarith [hp.2.1]) 3)
+            have hK2 : CK * D / ((2 : ℝ) ^ (j - 1)) ^ 3 = 8 * CK * D * (1 / (8 : ℝ)) ^ j := by
+              have h8 : (1 / (8 : ℝ)) ^ (j - 1) = 1 / ((2 : ℝ) ^ (j - 1)) ^ 3 := by
+                rw [one_div_pow, ← pow_mul, mul_comm (j - 1) 3, pow_mul]; congr 1; norm_num
+              have hpow : (1 : ℝ) / ((2 : ℝ) ^ (j - 1)) ^ 3 = 8 * (1 / (8 : ℝ)) ^ j := by
+                have hj : (1 / (8 : ℝ)) ^ j = (1 / (8 : ℝ)) ^ (j - 1) * (1 / (8 : ℝ)) := by
+                  conv_lhs => rw [show j = (j - 1) + 1 by omega]
+                  rw [pow_succ]
+                rw [hj, h8]; ring
+              rw [div_eq_mul_one_div, hpow]; ring
+            have ht := (hterm_le p hp.1).trans (mul_le_mul_of_nonneg_left (hdiv.trans_eq hK2) (sq_nonneg Binf))
+            linarith
+        calc ∑ p ∈ A j, term p ≤ ((A j).card : ℝ) * ((8 * CK * D * Binf ^ 2) * (1 / (8 : ℝ)) ^ j) :=
+              (Finset.sum_le_sum hA_pt).trans_eq (by simp)
+          _ ≤ ((P.filter (fun p => φ p ≤ (2 : ℝ) ^ j / D)).card : ℝ) * ((8 * CK * D * Binf ^ 2) * (1 / (8 : ℝ)) ^ j) :=
+              mul_le_mul_of_nonneg_right (by exact_mod_cast Finset.card_le_card hA_sub) (by positivity)
+          _ = _ := by ring
+      rw [← Finset.mul_sum] at h2; exact h1.trans h2
+    linarith
+
+/-- Core linear near/far split of a single sub-box `H^{+,\alpha,\beta}` sum (zero `tsum`). -/
+lemma kernel_dyadic_linear_split {R Q D M M' CK Binf : ℝ} (hD : 4 ≤ D) (hM' : 1 ≤ M')
+    (hCK : 0 ≤ CK) (hB : 0 ≤ Binf) (sel : AdmissibleSelector R Q)
+    (w : ℕ → ℂ) (hw : ∀ m ∈ MBox M, ‖w m‖ ≤ Binf)
+    (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) (α β q₁ q₂ : ℕ) :
+    let jCut := Nat.clog 2 (Nat.ceil (D / 4))
+    ∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+        ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖ ≤
+      8 * CK * D * Binf ^ 2 *
+        (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j *
+          ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q₁ q₂).card : ℝ)) +
+      128 * CK * Binf ^ 2 * M' ^ 2 := by
+  have hP_card : (((subBox M M' α ×ˢ subBox M M' β).card : ℝ)) ≤ 4 * M' ^ 2 := by
+    rw [Finset.card_product, Nat.cast_mul]
+    linarith [mul_le_mul (card_subBox_le_two_mul hM' α (M := M))
+      (card_subBox_le_two_mul hM' β (M := M)) (Nat.cast_nonneg (α := ℝ) _) (by linarith)]
+  rw [← Finset.sum_product']
+  exact dyadic_finset_split (subBox M M' α ×ˢ subBox M M' β)
+    (fun p => torusDist ((p.1 : ℝ) * sel.θ q₁ - (p.2 : ℝ) * sel.θ q₂))
+    (fun p => ‖w p.1‖ * ‖w p.2‖ * ‖K ((p.1 : ℝ) * sel.θ q₁ - (p.2 : ℝ) * sel.θ q₂)‖)
+    hD hM' hCK hB (fun _ => torusDist_nonneg _) (fun _ => by positivity)
+    (fun p hp => by
+      have h1 := hw p.1 (Finset.mem_filter.mp (Finset.mem_product.mp hp).1).1
+      have h2 := hw p.2 (Finset.mem_filter.mp (Finset.mem_product.mp hp).2).1
+      exact mul_le_mul (by rw [sq]; exact mul_le_mul h1 h2 (norm_nonneg _) hB) (hK _) (norm_nonneg _) (sq_nonneg Binf))
+    hP_card
+
+lemma kernel_dyadic_split_p4 {R Q D M M' CK Binf : ℝ} (hD : 4 ≤ D) (hM' : 1 ≤ M')
+    (hCK : 0 ≤ CK) (hB : 0 ≤ Binf) (sel : AdmissibleSelector R Q)
+    (w : ℕ → ℂ) (hw : ∀ m ∈ MBox M, ‖w m‖ ≤ Binf)
+    (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) (α β q₁ q₂ : ℕ) :
+    let jCut := Nat.clog 2 (Nat.ceil (D / 4))
+    (∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+        ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖) ^ 4 ≤
+      163840 * CK ^ 4 * D ^ 4 * Binf ^ 8 *
+        (∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(8 * (j : ℤ))) *
+          ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q₁ q₂).card : ℝ) ^ 4) +
+      (2 : ℝ) ^ 31 * CK ^ 4 * Binf ^ 8 * M' ^ 8 := by
+  intro jCut
+  have hlin := kernel_dyadic_linear_split hD hM' hCK hB sel w hw K hK α β q₁ q₂
+  have hLHS_nn : 0 ≤ ∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+      ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖ :=
+    Finset.sum_nonneg fun _ _ => Finset.sum_nonneg fun _ _ => by positivity
+  set c : ℕ → ℝ := fun j => ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q₁ q₂).card : ℝ)
+  set A := 8 * CK * D * Binf ^ 2 * (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j * c j)
+  set B := 128 * CK * Binf ^ 2 * M' ^ 2
+  have hpow4 : (A + B) ^ 4 ≤ 8 * A ^ 4 + 8 * B ^ 4 := by
+    have h1 : (A + B) ^ 2 ≤ 2 * (A ^ 2 + B ^ 2) := by nlinarith [sq_nonneg (A - B)]
+    have h2 : (A ^ 2 + B ^ 2) ^ 2 ≤ 2 * (A ^ 4 + B ^ 4) := by nlinarith [sq_nonneg (A ^ 2 - B ^ 2)]
+    nlinarith [pow_le_pow_left₀ (sq_nonneg (A + B)) h1 2]
+  have hsum4 : (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j * c j) ^ 4 ≤
+      5 * ∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(8 * (j : ℤ))) * (c j) ^ 4 := by
+    set wt : ℕ → ℝ := fun j => (2 / 5 : ℝ) ^ j; set x : ℕ → ℝ := fun j => (5 / 16 : ℝ) ^ j * c j
+    simp_rw [show ∀ j, (1 / (8 : ℝ)) ^ j * c j = wt j * x j from fun j => by
+      dsimp only [wt, x]; rw [← mul_assoc, ← mul_pow]; norm_num]
+    have hcs := sum_weighted_pow_four_le (Finset.range jCut) wt x (fun j _ => by dsimp only [wt]; positivity)
+    have hwt3 : (∑ j ∈ Finset.range jCut, wt j) ^ 3 ≤ 5 := by
+      have h1 : ∑ j ∈ Finset.range jCut, wt j ≤ 5 / 3 :=
+        (geom_sum_le_inv_one_sub (r := (2 / 5 : ℝ)) (by norm_num) (by norm_num) jCut).trans (by norm_num)
+      exact (pow_le_pow_left₀ (Finset.sum_nonneg fun j _ => by dsimp only [wt]; positivity) h1 3).trans (by norm_num)
+    have hterm_le : ∑ j ∈ Finset.range jCut, wt j * (x j) ^ 4 ≤
+        ∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(8 * (j : ℤ))) * (c j) ^ 4 :=
+      Finset.sum_le_sum fun j _ => by
+        dsimp only [wt, x]
+        have hzp : (2 : ℝ) ^ (-(8 * (j : ℤ))) = (1 / 256 : ℝ) ^ j := by
+          rw [show -(8 * (j : ℤ)) = -((8 * j : ℕ) : ℤ) by push_cast; ring, zpow_neg, zpow_natCast, pow_mul, ← inv_pow]; norm_num
+        rw [hzp, mul_pow, ← mul_assoc, ← pow_mul, mul_comm j 4, pow_mul, ← mul_pow]
+        exact mul_le_mul_of_nonneg_right (pow_le_pow_left₀ (by norm_num) (by norm_num) j) (pow_nonneg (Nat.cast_nonneg (α := ℝ) _) 4)
+    exact hcs.trans ((mul_le_mul_of_nonneg_right hwt3 (Finset.sum_nonneg fun j _ => by dsimp only [wt, x]; positivity)).trans
+      (mul_le_mul_of_nonneg_left hterm_le (by norm_num)))
+  have hA4 : 8 * A ^ 4 ≤ 163840 * CK ^ 4 * D ^ 4 * Binf ^ 8 *
+      (∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(8 * (j : ℤ))) * (c j) ^ 4) := by
+    rw [show 8 * A ^ 4 = (32768 * CK ^ 4 * D ^ 4 * Binf ^ 8) *
+      (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j * c j) ^ 4 by dsimp only [A]; ring]
+    exact (mul_le_mul_of_nonneg_left hsum4 (by positivity)).trans_eq (by ring)
+  have hB4 : 8 * B ^ 4 = (2 : ℝ) ^ 31 * CK ^ 4 * Binf ^ 8 * M' ^ 8 := by dsimp only [B]; ring
+  linarith [pow_le_pow_left₀ hLHS_nn hlin 4]
+
+lemma kernel_dyadic_split_p2 {R Q D M M' CK Binf : ℝ} (hD : 4 ≤ D) (hM' : 1 ≤ M')
+    (hCK : 0 ≤ CK) (hB : 0 ≤ Binf) (sel : AdmissibleSelector R Q)
+    (w : ℕ → ℂ) (hw : ∀ m ∈ MBox M, ‖w m‖ ≤ Binf)
+    (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) (α β q₁ q₂ : ℕ) :
+    let jCut := Nat.clog 2 (Nat.ceil (D / 4))
+    (∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+        ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖) ^ 2 ≤
+      256 * CK ^ 2 * D ^ 2 * Binf ^ 4 *
+        (∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(4 * (j : ℤ))) *
+          ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q₁ q₂).card : ℝ) ^ 2) +
+      32768 * CK ^ 2 * Binf ^ 4 * M' ^ 4 := by
+  intro jCut
+  have hlin := kernel_dyadic_linear_split hD hM' hCK hB sel w hw K hK α β q₁ q₂
+  have hLHS_nn : 0 ≤ ∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+      ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q₁ - (m' : ℝ) * sel.θ q₂)‖ :=
+    Finset.sum_nonneg fun _ _ => Finset.sum_nonneg fun _ _ => by positivity
+  set c : ℕ → ℝ := fun j => ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q₁ q₂).card : ℝ)
+  set A := 8 * CK * D * Binf ^ 2 * (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j * c j)
+  set B := 128 * CK * Binf ^ 2 * M' ^ 2
+  have hpow2 : (A + B) ^ 2 ≤ 2 * A ^ 2 + 2 * B ^ 2 := by nlinarith [sq_nonneg (A - B)]
+  have hsum2 : (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j * c j) ^ 2 ≤
+      2 * ∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(4 * (j : ℤ))) * (c j) ^ 2 := by
+    simp_rw [show ∀ j, (1 / (8 : ℝ)) ^ j * c j = (1 / (2 : ℝ)) ^ j * ((1 / (4 : ℝ)) ^ j * c j) from
+      fun j => by rw [← mul_assoc, ← mul_pow]; norm_num]
+    have hcs := Finset.sum_mul_sq_le_sq_mul_sq (Finset.range jCut) (fun j => (1 / (2 : ℝ)) ^ j) (fun j => (1 / (4 : ℝ)) ^ j * c j)
+    have hgeo : ∑ j ∈ Finset.range jCut, ((1 / (2 : ℝ)) ^ j) ^ 2 ≤ 2 := by
+      simp_rw [show ∀ j, ((1 / (2 : ℝ)) ^ j) ^ 2 = (1 / (4 : ℝ)) ^ j from fun j => by
+        rw [← pow_mul, mul_comm j 2, pow_mul]; congr 1; norm_num]
+      exact (geom_sum_le_inv_one_sub (r := (1 / 4 : ℝ)) (by norm_num) (by norm_num) jCut).trans (by norm_num)
+    have hterm_eq : ∑ j ∈ Finset.range jCut, ((1 / (4 : ℝ)) ^ j * c j) ^ 2 =
+        ∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(4 * (j : ℤ))) * (c j) ^ 2 :=
+      Finset.sum_congr rfl fun j _ => by
+        have hzp : (2 : ℝ) ^ (-(4 * (j : ℤ))) = (1 / 16 : ℝ) ^ j := by
+          rw [show -(4 * (j : ℤ)) = -((4 * j : ℕ) : ℤ) by push_cast; ring, zpow_neg, zpow_natCast, pow_mul, ← inv_pow]; norm_num
+        rw [hzp, mul_pow, ← pow_mul, mul_comm j 2, pow_mul]; congr 1; norm_num
+    rw [hterm_eq] at hcs
+    exact hcs.trans (mul_le_mul_of_nonneg_right hgeo (Finset.sum_nonneg fun j _ => by positivity))
+  have hA2 : 2 * A ^ 2 ≤ 256 * CK ^ 2 * D ^ 2 * Binf ^ 4 *
+      (∑ j ∈ Finset.range jCut, (2 : ℝ) ^ (-(4 * (j : ℤ))) * (c j) ^ 2) := by
+    rw [show 2 * A ^ 2 = (128 * CK ^ 2 * D ^ 2 * Binf ^ 4) *
+      (∑ j ∈ Finset.range jCut, (1 / (8 : ℝ)) ^ j * c j) ^ 2 by dsimp only [A]; ring]
+    exact (mul_le_mul_of_nonneg_left hsum2 (by positivity)).trans_eq (by ring)
+  have hB2 : 2 * B ^ 2 = 32768 * CK ^ 2 * Binf ^ 4 * M' ^ 4 := by dsimp only [B]; ring
+  linarith [pow_le_pow_left₀ hLHS_nn hlin 2]
+
+/-! ### Part 2. Lemma 1 — Farey `R⁻²`-Spacing Packing (`A2a` Lemma 1) -/
+
+lemma card_separated_Icc_le {α : Type*} (s : Finset α) (f : α → ℝ) {a b δ : ℝ}
+    (hδ : 0 < δ) (hs : s.Nonempty) (hmem : ∀ x ∈ s, a ≤ f x ∧ f x ≤ b)
+    (hsep : ∀ x ∈ s, ∀ y ∈ s, x ≠ y → δ ≤ |f x - f y|) :
+    ((s.card : ℝ) - 1) * δ ≤ b - a := by
+  induction hn : s.card using Nat.strong_induction_on generalizing s a with
+  | ind n ih =>
+    rcases n with _ | _ | k
+    · exact absurd hn (Finset.card_ne_zero.mpr hs)
+    · rcases hs with ⟨x, hx⟩; have hxb := hmem x hx
+      simp; linarith
+    · obtain ⟨x₀, hx₀, hmin⟩ := Set.exists_min_image (s : Set α) f s.finite_toSet hs
+      set s' := s.erase x₀
+      have hcard' : s'.card = k + 1 := by rw [Finset.card_erase_of_mem hx₀, hn]; omega
+      have hmem' : ∀ y ∈ s', f x₀ + δ ≤ f y ∧ f y ≤ b := fun y hy => by
+        have hy_s := (Finset.mem_erase.mp hy).2
+        have hsep_y := hsep y hy_s x₀ hx₀ (Finset.mem_erase.mp hy).1
+        rw [abs_of_nonneg (sub_nonneg.mpr (hmin y hy_s))] at hsep_y
+        exact ⟨by linarith, (hmem y hy_s).2⟩
+      have hrec := ih (k + 1) (by omega) s' (Finset.card_pos.mp (by omega)) hmem'
+        (fun x hx y hy hxy => hsep x (Finset.mem_of_mem_erase hx) y (Finset.mem_of_mem_erase hy) hxy) hcard'
+      have hlin : (((k + 2 : ℕ) : ℝ) - 1) * δ = (((k + 1 : ℕ) : ℝ) - 1) * δ + δ := by push_cast; ring
+      change (((k + 2 : ℕ) : ℝ) - 1) * δ ≤ b - a
+      rw [hlin]; linarith [(hmem x₀ hx₀).1]
+
+/-- **Lemma 1 (`A2a` Lemma 1)**: At most `5 + 2 h R^2` moduli `q ∈ QShell R` lie in any arc of half-width `h`. -/
+theorem lemma1_farey_arc_packing {R Q c h : ℝ} (hR : 1 ≤ R) (hRQ : R ≤ Q)
+    (hh0 : 0 ≤ h) (hh1 : h ≤ 1 / 2) (sel : AdmissibleSelector R Q) :
+    (((QShell R).filter (fun q => torusDist (sel.θ q - c) ≤ h)).card : ℝ) ≤
+      5 + (2 * h) * R ^ 2 := by
+  have _ := hh1
+  have hRpos : 0 < R := by linarith
+  have hQpos : 0 < Q := by linarith
+  set S := (QShell R).filter (fun q => torusDist (sel.θ q - c) ≤ h)
+  by_cases hS1 : S.card ≤ 1
+  · have hS1R : (S.card : ℝ) ≤ 1 := by exact_mod_cast hS1
+    nlinarith [sq_nonneg R]
+  · have hSne : S.Nonempty := Finset.card_pos.mp (by omega)
+    have hsep_frac : ∀ q₁ ∈ S, ∀ q₂ ∈ S, q₁ ≠ q₂ →
+        1 / R ^ 2 ≤ torusDist ((sel.a q₁ : ℝ) / (q₁ : ℝ) - (sel.a q₂ : ℝ) / (q₂ : ℝ)) := fun q₁ hq₁ q₂ hq₂ hne => by
+      have h1 := (mem_QShell hRpos.le).mp (Finset.mem_filter.mp hq₁).1
+      have h2 := (mem_QShell hRpos.le).mp (Finset.mem_filter.mp hq₂).1
+      have hq₁p : 0 < q₁ := by exact_mod_cast (by linarith : (0 : ℝ) < q₁)
+      have hq₂p : 0 < q₂ := by exact_mod_cast (by linarith : (0 : ℝ) < q₂)
+      have hsep := torusDist_farey_sep hq₁p hq₂p hne (sel.coprime q₁ (Finset.mem_filter.mp hq₁).1)
+        (sel.coprime q₂ (Finset.mem_filter.mp hq₂).1)
+      have hprod : (q₁ : ℝ) * (q₂ : ℝ) ≤ R ^ 2 := by rw [sq]; exact mul_le_mul h1.2 h2.2 (by linarith) hRpos.le
+      exact (div_le_div_of_nonneg_left zero_le_one (mul_pos (by linarith) (by linarith)) hprod).trans hsep
+    set r : ℝ := h + 2 / (R * Q)
+    have h4RQ : 4 * R / Q ≤ 4 := by rw [div_le_iff₀ hQpos]; linarith
+    have hr_exp : 2 * r * R ^ 2 = 2 * h * R ^ 2 + 4 * R / Q := by
+      dsimp only [r]; field_simp [hRpos.ne', hQpos.ne'] <;> ring
+    by_cases hr_lt : r < 1 / 2
+    · set f : ℕ → ℝ := fun q => ((sel.a q : ℝ) / (q : ℝ) - c) - (round ((sel.a q : ℝ) / (q : ℝ) - c) : ℝ)
+      have hmem : ∀ q ∈ S, -r ≤ f q ∧ f q ≤ r := fun q hq => by
+        have hqS := (Finset.mem_filter.mp hq).1; have hqB := (mem_QShell hRpos.le).mp hqS
+        have hβ : |sel.β q| ≤ 2 / (R * Q) := (sel.drift q hqS).trans
+          (by rw [div_le_div_iff₀ (mul_pos (by linarith) hQpos) (mul_pos hRpos hQpos)]; nlinarith [hqB.1])
+        have htd : torusDist ((sel.a q : ℝ) / (q : ℝ) - c) ≤ r := by
+          rw [show (sel.a q : ℝ) / (q : ℝ) - c = (sel.θ q - c) - sel.β q by unfold AdmissibleSelector.θ; ring]
+          exact (torusDist_sub_le _ _).trans (add_le_add (Finset.mem_filter.mp hq).2 ((torusDist_le_abs _).trans hβ))
+        exact abs_le.mp htd
+      have hsep_f : ∀ q₁ ∈ S, ∀ q₂ ∈ S, q₁ ≠ q₂ → 1 / R ^ 2 ≤ |f q₁ - f q₂| := fun q₁ hq₁ q₂ hq₂ hne => by
+        have h1 := hsep_frac q₁ hq₁ q₂ hq₂ hne
+        rw [← torusDist_sub_int _ (round ((sel.a q₁ : ℝ) / (q₁ : ℝ) - c) - round ((sel.a q₂ : ℝ) / (q₂ : ℝ) - c)),
+          show ((sel.a q₁ : ℝ) / (q₁ : ℝ) - (sel.a q₂ : ℝ) / (q₂ : ℝ)) -
+            (((round ((sel.a q₁ : ℝ) / (q₁ : ℝ) - c) - round ((sel.a q₂ : ℝ) / (q₂ : ℝ) - c) : ℤ) : ℝ)) =
+            f q₁ - f q₂ by dsimp only [f]; push_cast; ring] at h1
+        exact h1.trans (torusDist_le_abs _)
+      have hmul := mul_le_mul_of_nonneg_right (card_separated_Icc_le S f (by positivity) hSne hmem hsep_f) (sq_nonneg R)
+      rw [show ((S.card : ℝ) - 1) * (1 / R ^ 2) * R ^ 2 = (S.card : ℝ) - 1 by field_simp [hRpos.ne']] at hmul
+      linarith
+    · push_neg at hr_lt; obtain ⟨q₀, hq₀⟩ := hSne; set S' := S.erase q₀; set δ : ℝ := 1 / R ^ 2
+      set g : ℕ → ℝ := fun q => Int.fract ((sel.a q : ℝ) / (q : ℝ) - (sel.a q₀ : ℝ) / (q₀ : ℝ))
+      have hmem' : ∀ q ∈ S', δ ≤ g q ∧ g q ≤ 1 - δ := fun q hq => by
+        have hsep0 := hsep_frac q (Finset.mem_of_mem_erase hq) q₀ hq₀ (Finset.mem_erase.mp hq).1
+        rw [show torusDist ((sel.a q : ℝ) / (q : ℝ) - (sel.a q₀ : ℝ) / (q₀ : ℝ)) = min (g q) (1 - g q) from abs_sub_round_eq_min _] at hsep0
+        exact ⟨hsep0.trans (min_le_left _ _), by linarith [hsep0.trans (min_le_right _ _)]⟩
+      have hsep_g : ∀ q₁ ∈ S', ∀ q₂ ∈ S', q₁ ≠ q₂ → δ ≤ |g q₁ - g q₂| := fun q₁ hq₁ q₂ hq₂ hne => by
+        have h1 := hsep_frac q₁ (Finset.mem_of_mem_erase hq₁) q₂ (Finset.mem_of_mem_erase hq₂) hne
+        set x₁ := (sel.a q₁ : ℝ) / (q₁ : ℝ) - (sel.a q₀ : ℝ) / (q₀ : ℝ)
+        set x₂ := (sel.a q₂ : ℝ) / (q₂ : ℝ) - (sel.a q₀ : ℝ) / (q₀ : ℝ)
+        have hdiff : g q₁ - g q₂ = ((sel.a q₁ : ℝ) / (q₁ : ℝ) - (sel.a q₂ : ℝ) / (q₂ : ℝ)) -
+            (((Int.floor x₁ - Int.floor x₂ : ℤ) : ℝ)) := by
+          dsimp only [g, x₁, x₂]; push_cast; linarith [Int.fract_add_floor x₁, Int.fract_add_floor x₂]
+        rw [← torusDist_sub_int _ (Int.floor x₁ - Int.floor x₂), ← hdiff] at h1
+        exact h1.trans (torusDist_le_abs _)
+      have hbound := card_separated_Icc_le S' g (by positivity)
+        (Finset.card_pos.mp (by rw [Finset.card_erase_of_mem hq₀]; omega)) hmem' hsep_g
+      have hcard_eq : (S.card : ℝ) = (S'.card : ℝ) + 1 := by
+        rw [Finset.card_erase_of_mem hq₀, Nat.cast_sub (by omega : 1 ≤ S.card), Nat.cast_one]; ring
+      have hSR2 : (S.card : ℝ) ≤ R ^ 2 := by
+        have hmul := mul_le_mul_of_nonneg_right (by rw [hcard_eq]; linarith : (S.card : ℝ) * δ ≤ 1) (sq_nonneg R)
+        rw [show (S.card : ℝ) * δ * R ^ 2 = (S.card : ℝ) by dsimp only [δ]; field_simp [hRpos.ne'], one_mul] at hmul
+        exact hmul
+      nlinarith [sq_nonneg R]
+
+/-! ### Part 3. Lemma 2 — Elementary 4-Case 3D Lattice Counting (No Minkowski 2nd Theorem) -/
+
+lemma vec3_val_zero {α : Type*} (a b c : α) : (![a, b, c] : Fin 3 → α) 0 = a :=
+  Matrix.cons_val_zero a ![b, c]
+lemma vec3_val_one {α : Type*} (a b c : α) : (![a, b, c] : Fin 3 → α) 1 = b := by
+  rw [Matrix.cons_val_one, Matrix.cons_val_zero]
+lemma vec3_val_two {α : Type*} (a b c : α) : (![a, b, c] : Fin 3 → α) 2 = c := by
+  rw [Matrix.cons_val_two, Matrix.tail_cons, Matrix.head_cons]
+
+lemma castVec_zero : castVec 0 = 0 := by ext i; simp [castVec]
+lemma castVec_add (u v : Fin 3 → ℤ) : castVec (u + v) = castVec u + castVec v := by ext i; simp [castVec]
+lemma castVec_sub (u v : Fin 3 → ℤ) : castVec (u - v) = castVec u - castVec v := by ext i; simp [castVec]
+lemma castVec_neg (v : Fin 3 → ℤ) : castVec (-v) = -castVec v := by ext i; simp [castVec]
+lemma castVec_smul (c : ℤ) (v : Fin 3 → ℤ) : castVec (c • v) = (c : ℝ) • castVec v := by ext i; simp [castVec]
+lemma castVec_inj : Function.Injective castVec := fun u v h => by
+  ext i; have hi : (u i : ℝ) = (v i : ℝ) := congr_fun h i; exact_mod_cast hi
+
+lemma castVec_mulVec (M : Matrix (Fin 3) (Fin 3) ℤ) (v : Fin 3 → ℤ) :
+    castVec (M *ᵥ v) = ((Int.castRingHom ℝ).mapMatrix M) *ᵥ castVec v := by
+  ext i; simp [castVec, Matrix.mulVec, dotProduct, Fin.sum_univ_three, RingHom.mapMatrix]
+
+lemma mulVec_fin3_eq_sum {R : Type*} [CommRing R] (M : Matrix (Fin 3) (Fin 3) R) (c : Fin 3 → R) :
+    M *ᵥ c = c 0 • (fun i => M i 0) + c 1 • (fun i => M i 1) + c 2 • (fun i => M i 2) := by
+  ext i; simp [Matrix.mulVec, dotProduct, Fin.sum_univ_three]; ring
+
+lemma bodyNorm_nonneg {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) (v : Fin 3 → ℝ) :
+    0 ≤ bodyNorm θ₁ θ₂ M' η v := le_trans (div_nonneg (abs_nonneg _) hM'.le) (le_max_left _ _)
+
+lemma bodyNorm_le_iff {θ₁ θ₂ M' η B : ℝ} (hM' : 0 < M') (hη : 0 < η) (v : Fin 3 → ℝ) :
+    bodyNorm θ₁ θ₂ M' η v ≤ B ↔ |v 0| ≤ B * M' ∧ |v 1| ≤ B * M' ∧ |v 0 * θ₁ - v 1 * θ₂ - v 2| ≤ B * η := by
+  unfold bodyNorm; rw [max_le_iff, max_le_iff, div_le_iff₀ hM', div_le_iff₀ hM', div_le_iff₀ hη]
+
+lemma bodyNorm_eq_zero_iff {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) (v : Fin 3 → ℝ) :
+    bodyNorm θ₁ θ₂ M' η v = 0 ↔ v = 0 := by
+  constructor
+  · intro h0; have hle := (bodyNorm_le_iff hM' hη v).mp h0.le; rw [zero_mul, zero_mul] at hle
+    have hv0 := abs_nonpos_iff.mp hle.1; have hv1 := abs_nonpos_iff.mp hle.2.1
+    have hv2 : v 2 = 0 := by have := abs_nonpos_iff.mp hle.2.2; rw [hv0, hv1] at this; linarith
+    ext i; fin_cases i <;> simp [hv0, hv1, hv2]
+  · rintro rfl; unfold bodyNorm; simp
+
+lemma bodyNorm_pos_of_ne_zero {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) {v : Fin 3 → ℝ} (hv : v ≠ 0) :
+    0 < bodyNorm θ₁ θ₂ M' η v :=
+  lt_of_le_of_ne (bodyNorm_nonneg hM' hη v) (Ne.symm (mt (bodyNorm_eq_zero_iff hM' hη v).mp hv))
+
+lemma bodyNorm_smul {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) (c : ℝ) (v : Fin 3 → ℝ) :
+    bodyNorm θ₁ θ₂ M' η (c • v) = |c| * bodyNorm θ₁ θ₂ M' η v := by
+  unfold bodyNorm
+  have h1 : |(c • v) 0| / M' = |c| * (|v 0| / M') := by simp [abs_mul, mul_div_assoc]
+  have h2 : |(c • v) 1| / M' = |c| * (|v 1| / M') := by simp [abs_mul, mul_div_assoc]
+  have h3 : |(c • v) 0 * θ₁ - (c • v) 1 * θ₂ - (c • v) 2| / η = |c| * (|v 0 * θ₁ - v 1 * θ₂ - v 2| / η) := by
+    rw [show (c • v) 0 * θ₁ - (c • v) 1 * θ₂ - (c • v) 2 = c * (v 0 * θ₁ - v 1 * θ₂ - v 2) by simp; ring,
+      abs_mul, mul_div_assoc]
+  rw [h1, h2, h3, ← mul_max_of_nonneg _ _ (abs_nonneg c), ← mul_max_of_nonneg _ _ (abs_nonneg c)]
+
+lemma bodyNorm_add_le {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) (u v : Fin 3 → ℝ) :
+    bodyNorm θ₁ θ₂ M' η (u + v) ≤ bodyNorm θ₁ θ₂ M' η u + bodyNorm θ₁ θ₂ M' η v := by
+  rw [bodyNorm_le_iff hM' hη]
+  have hu := (bodyNorm_le_iff (θ₁ := θ₁) (θ₂ := θ₂) (B := bodyNorm θ₁ θ₂ M' η u) hM' hη u).mp le_rfl
+  have hv := (bodyNorm_le_iff (θ₁ := θ₁) (θ₂ := θ₂) (B := bodyNorm θ₁ θ₂ M' η v) hM' hη v).mp le_rfl
+  refine ⟨by simp only [Pi.add_apply]; linarith [abs_add_le (u 0) (v 0)],
+          by simp only [Pi.add_apply]; linarith [abs_add_le (u 1) (v 1)], ?_⟩
+  simp only [Pi.add_apply]
+  rw [show (u 0 + v 0) * θ₁ - (u 1 + v 1) * θ₂ - (u 2 + v 2) =
+    (u 0 * θ₁ - u 1 * θ₂ - u 2) + (v 0 * θ₁ - v 1 * θ₂ - v 2) by ring]
+  linarith [abs_add_le (u 0 * θ₁ - u 1 * θ₂ - u 2) (v 0 * θ₁ - v 1 * θ₂ - v 2)]
+
+lemma bodyNorm_neg {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) (v : Fin 3 → ℝ) :
+    bodyNorm θ₁ θ₂ M' η (-v) = bodyNorm θ₁ θ₂ M' η v := by simpa using bodyNorm_smul hM' hη (-1) v
+
+lemma bodyNorm_sub_le {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) (u v : Fin 3 → ℝ) :
+    bodyNorm θ₁ θ₂ M' η (u - v) ≤ bodyNorm θ₁ θ₂ M' η u + bodyNorm θ₁ θ₂ M' η v := by
+  rw [sub_eq_add_neg]; exact (bodyNorm_add_le hM' hη u (-v)).trans_eq (by rw [bodyNorm_neg hM' hη])
+
+lemma mem_bodyLatticePts {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) (v : Fin 3 → ℤ) :
+    v ∈ bodyLatticePts θ₁ θ₂ M' η ↔ bodyNorm θ₁ θ₂ M' η (castVec v) ≤ 1 := by
+  unfold bodyLatticePts; rw [Finset.mem_filter]; constructor
+  · exact fun h => h.2
+  · intro hle; refine ⟨?_, hle⟩
+    have hb := (bodyNorm_le_iff hM' hη (castVec v)).mp hle; rw [one_mul, one_mul] at hb
+    dsimp only [castVec] at hb
+    rw [Finset.mem_image]; refine ⟨(v 0, v 1, v 2), ?_, by ext i; fin_cases i <;> rfl⟩
+    rw [Finset.mem_product, Finset.mem_product, Finset.mem_Icc, Finset.mem_Icc, Finset.mem_Icc]
+    have h0b := abs_le.mp (hb.1.trans (Int.le_ceil M'))
+    have h1b := abs_le.mp (hb.2.1.trans (Int.le_ceil M'))
+    have hv2_abs : |(v 2 : ℝ)| ≤ M' * (|θ₁| + |θ₂|) + η := by
+      rw [show (v 2 : ℝ) = ((v 0 : ℝ) * θ₁ - (v 1 : ℝ) * θ₂) + (-((v 0 : ℝ) * θ₁ - (v 1 : ℝ) * θ₂ - (v 2 : ℝ))) by ring]
+      have h1 := abs_add_le ((v 0 : ℝ) * θ₁ - (v 1 : ℝ) * θ₂) (-((v 0 : ℝ) * θ₁ - (v 1 : ℝ) * θ₂ - (v 2 : ℝ)))
+      rw [abs_neg] at h1
+      have h2 : |(v 0 : ℝ) * θ₁ - (v 1 : ℝ) * θ₂| ≤ |(v 0 : ℝ)| * |θ₁| + |(v 1 : ℝ)| * |θ₂| := by
+        rw [sub_eq_add_neg]; simpa [abs_neg, abs_mul] using abs_add_le ((v 0 : ℝ) * θ₁) (-((v 1 : ℝ) * θ₂))
+      linarith [hb.2.2, mul_le_mul_of_nonneg_right hb.1 (abs_nonneg θ₁), mul_le_mul_of_nonneg_right hb.2.1 (abs_nonneg θ₂)]
+    have h2b := abs_le.mp (hv2_abs.trans (Int.le_ceil _))
+    rw [← Int.cast_neg] at h0b h1b h2b
+    exact ⟨⟨by exact_mod_cast h0b.1, by exact_mod_cast h0b.2⟩,
+      ⟨by exact_mod_cast h1b.1, by exact_mod_cast h1b.2⟩, ⟨by exact_mod_cast h2b.1, by exact_mod_cast h2b.2⟩⟩
+
+lemma mem_bodyBox {θ₁ θ₂ M' η B : ℝ} (hM' : 0 < M') (hη : 0 < η) (hB : 0 < B) (v : Fin 3 → ℤ) :
+    v ∈ bodyBox θ₁ θ₂ M' η B ↔ bodyNorm θ₁ θ₂ M' η (castVec v) ≤ B := by
+  unfold bodyBox
+  rw [mem_bodyLatticePts (mul_pos hB hM') (mul_pos hB hη), bodyNorm_le_iff (mul_pos hB hM') (mul_pos hB hη),
+    bodyNorm_le_iff hM' hη]; simp only [one_mul]
+
+structure SuccessiveMinima3D (θ₁ θ₂ M' η : ℝ) where
+  b₁ : Fin 3 → ℤ
+  b₂ : Fin 3 → ℤ
+  b₃ : Fin 3 → ℤ
+  lam1 : ℝ
+  lam2 : ℝ
+  lam3 : ℝ
+  hlam_pos : 0 < lam1
+  hlam_ord : lam1 ≤ lam2 ∧ lam2 ≤ lam3
+  hdet : |(Matrix.of ![b₁, b₂, b₃]).det| = 1
+  hb₁_norm : bodyNorm θ₁ θ₂ M' η (castVec b₁) = lam1
+  hb₂_norm : bodyNorm θ₁ θ₂ M' η (castVec b₂) = lam2
+  hb₃_norm : bodyNorm θ₁ θ₂ M' η (castVec b₃) ≤ (3 / 2 : ℝ) * lam3
+  hmin₁ : ∀ v : Fin 3 → ℤ, v ≠ 0 → lam1 ≤ bodyNorm θ₁ θ₂ M' η (castVec v)
+  hmin₂ : ∀ v : Fin 3 → ℤ, (∀ t : ℝ, castVec v ≠ t • castVec b₁) → lam2 ≤ bodyNorm θ₁ θ₂ M' η (castVec v)
+  hmin₃ : ∀ v : Fin 3 → ℤ, (∀ s t : ℝ, castVec v ≠ s • castVec b₁ + t • castVec b₂) → lam3 ≤ bodyNorm θ₁ θ₂ M' η (castVec v)
+
+lemma exists_sl3_first_col_of_primitive (x : Fin 3 → ℤ)
+    (hprim : Int.gcd (x 0) (Int.gcd (x 1) (x 2) : ℤ) = 1) :
+    ∃ U : Matrix (Fin 3) (Fin 3) ℤ, U.det = 1 ∧ ∀ i, U i 0 = x i := by
+  set g : ℕ := Int.gcd (x 1) (x 2)
+  by_cases hg0 : g = 0
+  · have hx1 : x 1 = 0 := Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp hg0).1
+    have hx2 : x 2 = 0 := Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp hg0).2
+    have hx0_abs : (x 0).natAbs = 1 := by simpa [Int.gcd] using (show Int.gcd (x 0) (0 : ℤ) = 1 by simpa [g, hg0] using hprim)
+    rcases Int.natAbs_eq_iff.mp hx0_abs with h1 | hm1
+    · exact ⟨!![1, 0, 0; 0, 1, 0; 0, 0, 1], by rw [Matrix.det_fin_three]; simp, fun i => by fin_cases i <;> simp [h1, hx1, hx2]⟩
+    · exact ⟨!![-1, 0, 0; 0, -1, 0; 0, 0, 1], by rw [Matrix.det_fin_three]; simp, fun i => by fin_cases i <;> simp [hm1, hx1, hx2]⟩
+  · have hgpos : (g : ℤ) ≠ 0 := by exact_mod_cast hg0
+    set y₁ := x 1 / (g : ℤ); set y₂ := x 2 / (g : ℤ)
+    have hgy1 : (g : ℤ) * y₁ = x 1 := Int.mul_ediv_cancel' (Int.gcd_dvd_left (x 1) (x 2))
+    have hgy2 : (g : ℤ) * y₂ = x 2 := Int.mul_ediv_cancel' (Int.gcd_dvd_right (x 1) (x 2))
+    set a := Int.gcdA (x 1) (x 2); set b := Int.gcdB (x 1) (x 2)
+    have hbez1 : y₁ * a + y₂ * b = 1 := mul_left_cancel₀ hgpos (by
+      have h := Int.gcd_eq_gcd_ab (x 1) (x 2); change (g : ℤ) = x 1 * a + x 2 * b at h
+      linear_combination -h + a * hgy1 + b * hgy2)
+    set p := Int.gcdA (x 0) (g : ℤ); set q := Int.gcdB (x 0) (g : ℤ)
+    have hbez2 : x 0 * p + (g : ℤ) * q = 1 := by
+      have h := Int.gcd_eq_gcd_ab (x 0) (g : ℤ); rw [hprim] at h; simpa [p, q] using h.symm
+    refine ⟨!![x 0, -q, 0; (g : ℤ) * y₁, p * y₁, -b; (g : ℤ) * y₂, p * y₂, a], ?_, fun i => by fin_cases i <;> simp [hgy1, hgy2]⟩
+    rw [Matrix.det_fin_three]
+    simp only [Matrix.of_apply, vec3_val_zero, vec3_val_one, vec3_val_two]
+    linear_combination (y₁ * a + y₂ * b) * hbez2 + hbez1
+
+lemma unimodular_basis_coords {b₁ b₂ b₃ : Fin 3 → ℤ} (hdet : |(Matrix.of ![b₁, b₂, b₃]).det| = 1) :
+    let B : Matrix (Fin 3) (Fin 3) ℤ := (Matrix.of ![b₁, b₂, b₃]).transpose
+    let Binv : Matrix (Fin 3) (Fin 3) ℤ := B.det • B.adjugate
+    (B * Binv = 1 ∧ Binv * B = 1) ∧
+    (∀ v : Fin 3 → ℤ, v = (Binv *ᵥ v) 0 • b₁ + (Binv *ᵥ v) 1 • b₂ + (Binv *ᵥ v) 2 • b₃) ∧
+    (∀ v : Fin 3 → ℤ, ∀ s t : ℝ, castVec v = s • castVec b₁ + t • castVec b₂ →
+      (Binv *ᵥ v) 2 = 0 ∧ v = (Binv *ᵥ v) 0 • b₁ + (Binv *ᵥ v) 1 • b₂) ∧
+    (∀ v : Fin 3 → ℤ, ∀ t : ℝ, castVec v = t • castVec b₁ →
+      (Binv *ᵥ v) 1 = 0 ∧ (Binv *ᵥ v) 2 = 0 ∧ v = (Binv *ᵥ v) 0 • b₁) ∧
+    (∀ m : ℤ, ∀ t : ℝ, castVec (m • b₁ + b₂) ≠ t • castVec b₁) := by
+  intro B Binv
+  have hBdet_sq : B.det * B.det = 1 := by
+    have hB : |B.det| = 1 := by dsimp only [B]; rw [Matrix.det_transpose]; exact hdet
+    rcases (abs_eq (by norm_num : (0 : ℤ) ≤ 1)).mp hB with h1 | hm1 <;> [rw [h1]; rw [hm1]] <;> norm_num
+  have hmul1 : B * Binv = 1 := by dsimp only [Binv]; rw [Matrix.mul_smul, Matrix.mul_adjugate, smul_smul, hBdet_sq, one_smul]
+  have hmul2 : Binv * B = 1 := by dsimp only [Binv]; rw [Matrix.smul_mul, Matrix.adjugate_mul, smul_smul, hBdet_sq, one_smul]
+  have hcols : (fun i => B i 0) = b₁ ∧ (fun i => B i 1) = b₂ ∧ (fun i => B i 2) = b₃ :=
+    ⟨by ext i; simp only [B, Matrix.transpose_apply, Matrix.of_apply, vec3_val_zero],
+     by ext i; simp only [B, Matrix.transpose_apply, Matrix.of_apply, vec3_val_one],
+     by ext i; simp only [B, Matrix.transpose_apply, Matrix.of_apply, vec3_val_two]⟩
+  have hcoord : ∀ v : Fin 3 → ℤ, v = (Binv *ᵥ v) 0 • b₁ + (Binv *ᵥ v) 1 • b₂ + (Binv *ᵥ v) 2 • b₃ := fun v => by
+    have h1 : B *ᵥ (Binv *ᵥ v) = v := by rw [Matrix.mulVec_mulVec, hmul1, Matrix.one_mulVec]
+    conv_lhs => rw [← h1]
+    rw [mulVec_fin3_eq_sum B (Binv *ᵥ v), hcols.1, hcols.2.1, hcols.2.2]
+  set BR := (Int.castRingHom ℝ).mapMatrix B; set BRinv := (Int.castRingHom ℝ).mapMatrix Binv
+  have hRmul2 : BRinv * BR = 1 := by dsimp only [BR, BRinv]; rw [← map_mul, hmul2, map_one]
+  have hRcol_eq : ∀ j : Fin 3, (fun i => BR i j) = castVec (fun i => B i j) := fun j => by
+    ext i; simp [BR, castVec, RingHom.mapMatrix]
+  have hRcols : (fun i => BR i 0) = castVec b₁ ∧ (fun i => BR i 1) = castVec b₂ ∧ (fun i => BR i 2) = castVec b₃ :=
+    ⟨by rw [hRcol_eq 0, hcols.1], by rw [hRcol_eq 1, hcols.2.1], by rw [hRcol_eq 2, hcols.2.2]⟩
+  have hR_eval : ∀ c : Fin 3 → ℝ, BRinv *ᵥ (c 0 • castVec b₁ + c 1 • castVec b₂ + c 2 • castVec b₃) = c := fun c => by
+    rw [show c 0 • castVec b₁ + c 1 • castVec b₂ + c 2 • castVec b₃ = BR *ᵥ c by
+      rw [mulVec_fin3_eq_sum BR c, hRcols.1, hRcols.2.1, hRcols.2.2], Matrix.mulVec_mulVec, hRmul2, Matrix.one_mulVec]
+  refine ⟨⟨hmul1, hmul2⟩, hcoord, fun v s t hv => ?_, fun v t hv => ?_, fun m t heq => ?_⟩
+  · have h1 : castVec (Binv *ᵥ v) = ![s, t, 0] := by
+      rw [castVec_mulVec]; change BRinv *ᵥ castVec v = ![s, t, 0]
+      rw [show castVec v = (![s, t, 0] : Fin 3 → ℝ) 0 • castVec b₁ + (![s, t, 0] : Fin 3 → ℝ) 1 • castVec b₂ +
+        (![s, t, 0] : Fin 3 → ℝ) 2 • castVec b₃ by
+        rw [vec3_val_zero, vec3_val_one, vec3_val_two, zero_smul, add_zero]; exact hv, hR_eval]
+    have hc2 : (Binv *ᵥ v) 2 = 0 := by
+      have h2r : ((Binv *ᵥ v) 2 : ℝ) = 0 := by simpa [castVec, vec3_val_two] using congr_fun h1 2
+      exact_mod_cast h2r
+    have hv0 := hcoord v; rw [hc2, zero_smul, add_zero] at hv0; exact ⟨hc2, hv0⟩
+  · have h1 : castVec (Binv *ᵥ v) = ![t, 0, 0] := by
+      rw [castVec_mulVec]; change BRinv *ᵥ castVec v = ![t, 0, 0]
+      rw [show castVec v = (![t, 0, 0] : Fin 3 → ℝ) 0 • castVec b₁ + (![t, 0, 0] : Fin 3 → ℝ) 1 • castVec b₂ +
+        (![t, 0, 0] : Fin 3 → ℝ) 2 • castVec b₃ by
+        rw [vec3_val_zero, vec3_val_one, vec3_val_two, zero_smul, zero_smul, add_zero, add_zero]; exact hv, hR_eval]
+    have hc1 : (Binv *ᵥ v) 1 = 0 := by
+      have h1r : ((Binv *ᵥ v) 1 : ℝ) = 0 := by simpa [castVec, vec3_val_one] using congr_fun h1 1
+      exact_mod_cast h1r
+    have hc2 : (Binv *ᵥ v) 2 = 0 := by
+      have h2r : ((Binv *ᵥ v) 2 : ℝ) = 0 := by simpa [castVec, vec3_val_two] using congr_fun h1 2
+      exact_mod_cast h2r
+    have hv0 := hcoord v; rw [hc1, hc2, zero_smul, zero_smul, add_zero, add_zero] at hv0; exact ⟨hc1, hc2, hv0⟩
+  · have hL : BRinv *ᵥ castVec (m • b₁ + b₂) = ![(m : ℝ), 1, 0] := by
+      rw [show castVec (m • b₁ + b₂) = (![(m : ℝ), 1, 0] : Fin 3 → ℝ) 0 • castVec b₁ +
+        (![(m : ℝ), 1, 0] : Fin 3 → ℝ) 1 • castVec b₂ + (![(m : ℝ), 1, 0] : Fin 3 → ℝ) 2 • castVec b₃ by
+        rw [vec3_val_zero, vec3_val_one, vec3_val_two, castVec_add, castVec_smul, one_smul, zero_smul, add_zero], hR_eval]
+    have hR : BRinv *ᵥ (t • castVec b₁) = ![t, 0, 0] := by
+      rw [show t • castVec b₁ = (![t, 0, 0] : Fin 3 → ℝ) 0 • castVec b₁ + (![t, 0, 0] : Fin 3 → ℝ) 1 • castVec b₂ +
+        (![t, 0, 0] : Fin 3 → ℝ) 2 • castVec b₃ by
+        rw [vec3_val_zero, vec3_val_one, vec3_val_two, zero_smul, zero_smul, add_zero, add_zero], hR_eval]
+    rw [heq] at hL; have h10 : (1 : ℝ) = 0 := by simpa [vec3_val_one] using congr_fun (hL.symm.trans hR) 1
+    norm_num at h10
+
+/-- **Existence of 3D Successive Minima & Saturated Unimodular Basis** (explicit 2-step Bezout). -/
+theorem lemma2_exists_successive_minima {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) :
+    Nonempty (SuccessiveMinima3D θ₁ θ₂ M' η) := by
+  set std0 : Fin 3 → ℤ := ![1, 0, 0]; set std1 : Fin 3 → ℤ := ![0, 1, 0]; set std2 : Fin 3 → ℤ := ![0, 0, 1]
+  set N : (Fin 3 → ℤ) → ℝ := fun v => bodyNorm θ₁ θ₂ M' η (castVec v)
+  set B₀ : ℝ := max (N std0) (max (N std1) (N std2)) + 1
+  have hB₀_pos : 0 < B₀ := by
+    linarith [bodyNorm_nonneg (θ₁ := θ₁) (θ₂ := θ₂) hM' hη (castVec std0), le_max_left (N std0) (max (N std1) (N std2))]
+  have hstd_lt : N std0 < B₀ ∧ N std1 < B₀ ∧ N std2 < B₀ :=
+    ⟨by linarith [le_max_left (N std0) (max (N std1) (N std2))],
+     by linarith [le_trans (le_max_left (N std1) (N std2)) (le_max_right (N std0) _)],
+     by linarith [le_trans (le_max_right (N std1) (N std2)) (le_max_right (N std0) _)]⟩
+  have hstd_mem : std0 ∈ bodyBox θ₁ θ₂ M' η B₀ ∧ std1 ∈ bodyBox θ₁ θ₂ M' η B₀ ∧ std2 ∈ bodyBox θ₁ θ₂ M' η B₀ :=
+    ⟨(mem_bodyBox hM' hη hB₀_pos _).mpr hstd_lt.1.le, (mem_bodyBox hM' hη hB₀_pos _).mpr hstd_lt.2.1.le,
+     (mem_bodyBox hM' hη hB₀_pos _).mpr hstd_lt.2.2.le⟩
+  -- Step 1: e₁
+  set S₁ := (bodyBox θ₁ θ₂ M' η B₀).filter (fun v => v ≠ 0)
+  obtain ⟨e₁, he₁_mem, he₁_min⟩ := Set.exists_min_image (S₁ : Set (Fin 3 → ℤ)) N S₁.finite_toSet
+    ⟨std0, Finset.mem_filter.mpr ⟨hstd_mem.1, by decide⟩⟩
+  have he₁_ne : e₁ ≠ 0 := (Finset.mem_filter.mp he₁_mem).2
+  set lam1 : ℝ := N e₁
+  have hlam1_pos : 0 < lam1 := bodyNorm_pos_of_ne_zero hM' hη fun h => he₁_ne (castVec_inj (h.trans castVec_zero.symm))
+  have hlam1_lt_B₀ : lam1 < B₀ := lt_of_le_of_lt (he₁_min std0 (Finset.mem_filter.mpr ⟨hstd_mem.1, by decide⟩)) hstd_lt.1
+  have hmin₁ : ∀ v : Fin 3 → ℤ, v ≠ 0 → lam1 ≤ N v := fun v hv => by
+    by_cases hle : N v ≤ B₀
+    · exact he₁_min v (Finset.mem_filter.mpr ⟨(mem_bodyBox hM' hη hB₀_pos v).mpr hle, hv⟩)
+    · linarith
+  -- Step 2: e₂
+  set S₂ := (bodyBox θ₁ θ₂ M' η B₀).filter (fun v => ∀ t : ℝ, castVec v ≠ t • castVec e₁)
+  have hS₂_std : std0 ∈ S₂ ∨ std1 ∈ S₂ := by
+    by_contra hnone; push_neg at hnone
+    have hs0 : ∃ t : ℝ, castVec std0 = t • castVec e₁ := by
+      by_contra h; push_neg at h; exact hnone.1 (Finset.mem_filter.mpr ⟨hstd_mem.1, h⟩)
+    have hs1 : ∃ t : ℝ, castVec std1 = t • castVec e₁ := by
+      by_contra h; push_neg at h; exact hnone.2 (Finset.mem_filter.mpr ⟨hstd_mem.2.1, h⟩)
+    obtain ⟨t₀, ht₀⟩ := hs0; obtain ⟨t₁, ht₁⟩ := hs1
+    have hc00 : (1 : ℝ) = t₀ * (e₁ 0 : ℝ) := by simpa [std0, castVec] using congr_fun ht₀ 0
+    have hc10 : (0 : ℝ) = t₁ * (e₁ 0 : ℝ) := by simpa [std1, castVec] using congr_fun ht₁ 0
+    have hc11 : (1 : ℝ) = t₁ * (e₁ 1 : ℝ) := by simpa [std1, castVec] using congr_fun ht₁ 1
+    have he10 : (e₁ 0 : ℝ) ≠ 0 := fun hz => by rw [hz, mul_zero] at hc00; norm_num at hc00
+    rw [(mul_eq_zero.mp hc10.symm).resolve_right he10, zero_mul] at hc11; norm_num at hc11
+  obtain ⟨e₂, he₂_mem, he₂_min⟩ := Set.exists_min_image (S₂ : Set (Fin 3 → ℤ)) N S₂.finite_toSet
+    (by rcases hS₂_std with h | h <;> exact ⟨_, h⟩)
+  have he₂_out : ∀ t : ℝ, castVec e₂ ≠ t • castVec e₁ := (Finset.mem_filter.mp he₂_mem).2
+  set lam2 : ℝ := N e₂
+  have hlam12 : lam1 ≤ lam2 := hmin₁ e₂ fun h0 => he₂_out 0 (by simp [h0, castVec_zero])
+  have hlam2_lt_B₀ : lam2 < B₀ := by
+    rcases hS₂_std with h | h
+    · exact lt_of_le_of_lt (he₂_min std0 h) hstd_lt.1
+    · exact lt_of_le_of_lt (he₂_min std1 h) hstd_lt.2.1
+  have hmin₂ : ∀ v : Fin 3 → ℤ, (∀ t : ℝ, castVec v ≠ t • castVec e₁) → lam2 ≤ N v := fun v hv => by
+    by_cases hle : N v ≤ B₀
+    · exact he₂_min v (Finset.mem_filter.mpr ⟨(mem_bodyBox hM' hη hB₀_pos v).mpr hle, hv⟩)
+    · linarith
+  -- Step 3: e₃
+  set S₃ := (bodyBox θ₁ θ₂ M' η B₀).filter (fun v => ∀ s t : ℝ, castVec v ≠ s • castVec e₁ + t • castVec e₂)
+  have hS₃_std : std0 ∈ S₃ ∨ std1 ∈ S₃ ∨ std2 ∈ S₃ := by
+    by_contra hnone; push_neg at hnone
+    have hs : ∀ u, u ∈ bodyBox θ₁ θ₂ M' η B₀ → u ∉ S₃ → ∃ s t : ℝ, castVec u = s • castVec e₁ + t • castVec e₂ := fun u hu hnot => by
+      by_contra h; push_neg at h; exact hnot (Finset.mem_filter.mpr ⟨hu, h⟩)
+    obtain ⟨s₀, t₀, h0⟩ := hs std0 hstd_mem.1 hnone.1
+    obtain ⟨s₁, t₁, h1⟩ := hs std1 hstd_mem.2.1 hnone.2.1
+    obtain ⟨s₂, t₂, h2⟩ := hs std2 hstd_mem.2.2 hnone.2.2
+    set M1 : Matrix (Fin 3) (Fin 3) ℝ := !![(e₁ 0 : ℝ), (e₂ 0 : ℝ), 0; (e₁ 1 : ℝ), (e₂ 1 : ℝ), 0; (e₁ 2 : ℝ), (e₂ 2 : ℝ), 0]
+    set M2 : Matrix (Fin 3) (Fin 3) ℝ := !![s₀, s₁, s₂; t₀, t₁, t₂; 0, 0, 0]
+    have hprod : M1 * M2 = 1 := by
+      ext i j; fin_cases i <;> fin_cases j <;>
+        simp only [M1, M2, Matrix.mul_apply, Fin.sum_univ_three, Matrix.one_apply, Matrix.of_apply,
+          vec3_val_zero, vec3_val_one, vec3_val_two, mul_zero, add_zero]
+      · simpa [std0, castVec, vec3_val_zero, mul_comm] using (congr_fun h0 0).symm
+      · simpa [std1, castVec, vec3_val_zero, mul_comm] using (congr_fun h1 0).symm
+      · simpa [std2, castVec, vec3_val_zero, mul_comm] using (congr_fun h2 0).symm
+      · simpa [std0, castVec, vec3_val_one, mul_comm] using (congr_fun h0 1).symm
+      · simpa [std1, castVec, vec3_val_one, mul_comm] using (congr_fun h1 1).symm
+      · simpa [std2, castVec, vec3_val_one, mul_comm] using (congr_fun h2 1).symm
+      · simpa [std0, castVec, vec3_val_two, mul_comm] using (congr_fun h0 2).symm
+      · simpa [std1, castVec, vec3_val_two, mul_comm] using (congr_fun h1 2).symm
+      · simpa [std2, castVec, vec3_val_two, mul_comm] using (congr_fun h2 2).symm
+    have hdet1 : M1.det = 0 := by rw [Matrix.det_fin_three]; simp [M1]
+    have h10 : (1 : ℝ) = 0 := by
+      calc (1 : ℝ) = (1 : Matrix (Fin 3) (Fin 3) ℝ).det := Matrix.det_one.symm
+        _ = (M1 * M2).det := by rw [hprod]
+        _ = 0 := by rw [Matrix.det_mul, hdet1, zero_mul]
+    norm_num at h10
+  obtain ⟨e₃, he₃_mem, he₃_min⟩ := Set.exists_min_image (S₃ : Set (Fin 3 → ℤ)) N S₃.finite_toSet
+    (by rcases hS₃_std with h | h | h <;> exact ⟨_, h⟩)
+  have he₃_out : ∀ s t : ℝ, castVec e₃ ≠ s • castVec e₁ + t • castVec e₂ := (Finset.mem_filter.mp he₃_mem).2
+  set lam3 : ℝ := N e₃
+  have hlam23 : lam2 ≤ lam3 := hmin₂ e₃ fun t h => he₃_out t 0 (by simpa using h)
+  have hlam3_lt_B₀ : lam3 < B₀ := by
+    rcases hS₃_std with h | h | h
+    · exact lt_of_le_of_lt (he₃_min std0 h) hstd_lt.1
+    · exact lt_of_le_of_lt (he₃_min std1 h) hstd_lt.2.1
+    · exact lt_of_le_of_lt (he₃_min std2 h) hstd_lt.2.2
+  have hmin₃ : ∀ v : Fin 3 → ℤ, (∀ s t : ℝ, castVec v ≠ s • castVec e₁ + t • castVec e₂) → lam3 ≤ N v := fun v hv => by
+    by_cases hle : N v ≤ B₀
+    · exact he₃_min v (Finset.mem_filter.mpr ⟨(mem_bodyBox hM' hη hB₀_pos v).mpr hle, hv⟩)
+    · linarith
+  -- Step 4: Primitivity of e₁ and 2-step Bezout SL_3(ℤ)
+  have he₁_prim : Int.gcd (e₁ 0) (Int.gcd (e₁ 1) (e₁ 2) : ℤ) = 1 := by
+    set d : ℕ := Int.gcd (e₁ 0) (Int.gcd (e₁ 1) (e₁ 2) : ℤ)
+    have hd_pos : 0 < d := by
+      by_contra hd0; have hd_eq : d = 0 := by omega
+      have h0 : e₁ 0 = 0 := Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp hd_eq).1
+      have h12 : Int.gcd (e₁ 1) (e₁ 2) = 0 := by
+        have := (Nat.gcd_eq_zero_iff.mp hd_eq).2; simpa using this
+      exact he₁_ne (by ext i; fin_cases i <;> simp [h0, Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp h12).1,
+        Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp h12).2])
+    by_contra hd_ne1
+    have hd_ge2 : (2 : ℝ) ≤ (d : ℝ) := by exact_mod_cast (by omega : 2 ≤ d)
+    set v : Fin 3 → ℤ := fun i => e₁ i / (d : ℤ)
+    have hdv : (d : ℤ) • v = e₁ := by
+      ext i; simp only [v, Pi.smul_apply, smul_eq_mul]
+      have hd12 : (d : ℤ) ∣ (Int.gcd (e₁ 1) (e₁ 2) : ℤ) := Int.gcd_dvd_right (e₁ 0) (Int.gcd (e₁ 1) (e₁ 2) : ℤ)
+      fin_cases i
+      · exact Int.mul_ediv_cancel' (Int.gcd_dvd_left _ _)
+      · exact Int.mul_ediv_cancel' (hd12.trans (Int.gcd_dvd_left (e₁ 1) (e₁ 2)))
+      · exact Int.mul_ediv_cancel' (hd12.trans (Int.gcd_dvd_right (e₁ 1) (e₁ 2)))
+    have hv_ne : v ≠ 0 := fun h0 => he₁_ne (by rw [← hdv, h0, smul_zero])
+    have hNv : (d : ℝ) * N v = lam1 := by
+      dsimp only [N, lam1]; rw [← hdv, castVec_smul, bodyNorm_smul hM' hη, Int.cast_natCast, abs_of_pos (by linarith : (0 : ℝ) < d)]
+    nlinarith [hmin₁ v hv_ne]
+  obtain ⟨U, hUdet, hUcol0⟩ := exists_sl3_first_col_of_primitive e₁ he₁_prim
+  have hUinv : U * U.adjugate = 1 := by rw [Matrix.mul_adjugate, hUdet, one_smul]
+  set w : Fin 3 → ℤ := U.adjugate *ᵥ e₂
+  have hUw : U *ᵥ w = e₂ := by dsimp only [w]; rw [Matrix.mulVec_mulVec, hUinv, Matrix.one_mulVec]
+  set I : ℕ := Int.gcd (w 1) (w 2)
+  have hI_pos : 0 < I := by
+    by_contra hI0; have hIeq : I = 0 := by omega
+    have hw1 : w 1 = 0 := Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp hIeq).1
+    have hw2 : w 2 = 0 := Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp hIeq).2
+    have he2_eq : e₂ = w 0 • e₁ := by
+      rw [← hUw, mulVec_fin3_eq_sum U w, hw1, hw2, zero_smul, zero_smul, add_zero, add_zero]; ext i; simp [hUcol0]
+    exact he₂_out (w 0 : ℝ) (by rw [he2_eq, castVec_smul])
+  have hI_ne : (I : ℤ) ≠ 0 := by exact_mod_cast (by omega : I ≠ 0)
+  set z₁ := w 1 / (I : ℤ); set z₂ := w 2 / (I : ℤ)
+  have hIz1 : (I : ℤ) * z₁ = w 1 := Int.mul_ediv_cancel' (Int.gcd_dvd_left (w 1) (w 2))
+  have hIz2 : (I : ℤ) * z₂ = w 2 := Int.mul_ediv_cancel' (Int.gcd_dvd_right (w 1) (w 2))
+  set rI := Int.gcdA (w 1) (w 2); set sI := Int.gcdB (w 1) (w 2)
+  have hbezI : z₁ * rI + z₂ * sI = 1 := mul_left_cancel₀ hI_ne (by
+    have h := Int.gcd_eq_gcd_ab (w 1) (w 2); change (I : ℤ) = w 1 * rI + w 2 * sI at h
+    linear_combination -h + rI * hIz1 + sI * hIz2)
+  set V : Matrix (Fin 3) (Fin 3) ℤ := !![1, 0, 0; 0, z₁, -sI; 0, z₂, rI]
+  have hVdet : V.det = 1 := by
+    rw [Matrix.det_fin_three]
+    simp only [V, Matrix.of_apply, vec3_val_zero, vec3_val_one, vec3_val_two]
+    linear_combination hbezI
+  set W : Matrix (Fin 3) (Fin 3) ℤ := U * V
+  have hWdet : W.det = 1 := by dsimp only [W]; rw [Matrix.det_mul, hUdet, hVdet, mul_one]
+  set u₂ : Fin 3 → ℤ := fun i => W i 1; set u₃ : Fin 3 → ℤ := fun i => W i 2
+  have hWcol0 : (fun i => W i 0) = e₁ := by
+    ext i; simp only [W, V, Matrix.mul_apply, Fin.sum_univ_three, Matrix.of_apply,
+      vec3_val_zero, vec3_val_one, vec3_val_two, hUcol0]; ring
+  have he2_decomp : e₂ = w 0 • e₁ + (I : ℤ) • u₂ := by
+    have hw_eq : w = V *ᵥ ![w 0, (I : ℤ), 0] := by
+      ext i; fin_cases i
+      · change w 0 = (V *ᵥ ![w 0, (I : ℤ), 0]) 0
+        simp only [V, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+          vec3_val_zero, vec3_val_one, vec3_val_two]; ring
+      · change w 1 = (V *ᵥ ![w 0, (I : ℤ), 0]) 1
+        simp only [V, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+          vec3_val_zero, vec3_val_one, vec3_val_two]; linear_combination -hIz1
+      · change w 2 = (V *ᵥ ![w 0, (I : ℤ), 0]) 2
+        simp only [V, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+          vec3_val_zero, vec3_val_one, vec3_val_two]; linear_combination -hIz2
+    have h1 : e₂ = W *ᵥ ![w 0, (I : ℤ), 0] := by
+      dsimp only [W]; rw [← Matrix.mulVec_mulVec, ← hw_eq, hUw]
+    rw [h1, mulVec_fin3_eq_sum W ![w 0, (I : ℤ), 0], hWcol0,
+      vec3_val_zero, vec3_val_one, vec3_val_two, zero_smul, add_zero]
+  have he2_cast : ∀ i, (e₂ i : ℝ) = (w 0 : ℝ) * (e₁ i : ℝ) + (I : ℝ) * (u₂ i : ℝ) := fun i => by
+    have := congr_fun he2_decomp i; simp only [Pi.add_apply, Pi.smul_apply, smul_eq_mul] at this; exact_mod_cast this
+  set k₁ : ℤ := if I = 1 then w 0 else round ((w 0 : ℝ) / (I : ℝ))
+  set b₂ : Fin 3 → ℤ := u₂ + k₁ • e₁
+  set T₁ : Matrix (Fin 3) (Fin 3) ℤ := !![1, k₁, 0; 0, 1, 0; 0, 0, 1]
+  set W₁ : Matrix (Fin 3) (Fin 3) ℤ := W * T₁
+  have hW₁det : W₁.det = 1 := by
+    dsimp only [W₁]
+    rw [Matrix.det_mul, hWdet, show T₁.det = 1 by
+      rw [Matrix.det_fin_three]; simp only [T₁, Matrix.of_apply, vec3_val_zero, vec3_val_one, vec3_val_two]; ring, mul_one]
+  have hW₁cols : (fun i => W₁ i 0) = e₁ ∧ (fun i => W₁ i 1) = b₂ ∧ (fun i => W₁ i 2) = u₃ :=
+    ⟨by ext i; simp only [W₁, T₁, Matrix.mul_apply, Fin.sum_univ_three, Matrix.of_apply,
+          vec3_val_zero, vec3_val_one, vec3_val_two]; rw [show W i 0 = e₁ i from congr_fun hWcol0 i]; ring,
+     by ext i; simp only [W₁, T₁, b₂, u₂, Matrix.mul_apply, Fin.sum_univ_three, Matrix.of_apply,
+          vec3_val_zero, vec3_val_one, vec3_val_two, Pi.add_apply, Pi.smul_apply, smul_eq_mul]
+        rw [show W i 0 = e₁ i from congr_fun hWcol0 i]; ring,
+     by ext i; simp only [W₁, T₁, u₃, Matrix.mul_apply, Fin.sum_univ_three, Matrix.of_apply,
+          vec3_val_zero, vec3_val_one, vec3_val_two]; ring⟩
+  have hb₂_out : ∀ t : ℝ, castVec b₂ ≠ t • castVec e₁ := fun t ht => by
+    have hdetW1 : |(Matrix.of ![e₁, b₂, u₃]).det| = 1 := by
+      have htr : (Matrix.of ![e₁, b₂, u₃]).transpose = W₁ := by
+        ext i j; fin_cases j
+        · simp only [Matrix.transpose_apply, Matrix.of_apply, vec3_val_zero]; exact (congr_fun hW₁cols.1 i).symm
+        · simp only [Matrix.transpose_apply, Matrix.of_apply, vec3_val_one]; exact (congr_fun hW₁cols.2.1 i).symm
+        · simp only [Matrix.transpose_apply, Matrix.of_apply, vec3_val_two]; exact (congr_fun hW₁cols.2.2 i).symm
+      rw [← Matrix.det_transpose, htr, hW₁det]; norm_num
+    exact (unimodular_basis_coords hdetW1).2.2.2.2 0 t (by simpa using ht)
+  have hb₂_norm : N b₂ = lam2 := le_antisymm (by
+    by_cases hI1 : I = 1
+    · rw [show b₂ = e₂ by dsimp only [b₂, k₁]; rw [if_pos hI1, he2_decomp, hI1]; simp [add_comm]]
+    · have hIge2 : (2 : ℝ) ≤ (I : ℝ) := by exact_mod_cast (by omega : 2 ≤ I)
+      have hIposR : (0 : ℝ) < (I : ℝ) := by linarith
+      have hcast_b₂ : castVec b₂ = (1 / (I : ℝ)) • castVec e₂ + ((k₁ : ℝ) - (w 0 : ℝ) / (I : ℝ)) • castVec e₁ := by
+        ext i; simp only [b₂, castVec, Pi.add_apply, Pi.smul_apply, smul_eq_mul, Int.cast_add, Int.cast_mul]
+        rw [he2_cast i]; field_simp [hIposR.ne'] <;> ring
+      have htri : N b₂ ≤ |(1 / (I : ℝ))| * lam2 + |((k₁ : ℝ) - (w 0 : ℝ) / (I : ℝ))| * lam1 := by
+        dsimp only [N]; rw [hcast_b₂]
+        exact (bodyNorm_add_le hM' hη _ _).trans (add_le_add (by rw [bodyNorm_smul hM' hη]) (by rw [bodyNorm_smul hM' hη]))
+      have hinv : |(1 / (I : ℝ))| ≤ 1 / 2 := by rw [abs_of_pos (by positivity), div_le_div_iff₀ hIposR (by norm_num)]; linarith
+      have halpha : |((k₁ : ℝ) - (w 0 : ℝ) / (I : ℝ))| ≤ 1 / 2 := by
+        rw [show k₁ = round ((w 0 : ℝ) / (I : ℝ)) by dsimp only [k₁]; rw [if_neg hI1], abs_sub_comm]; exact abs_sub_round _
+      nlinarith [hlam1_pos, hlam12]) (hmin₂ b₂ hb₂_out)
+  have hspan_eq : ∀ v : Fin 3 → ℤ, (∀ s t : ℝ, castVec v ≠ s • castVec e₁ + t • castVec b₂) →
+      (∀ s t : ℝ, castVec v ≠ s • castVec e₁ + t • castVec e₂) := fun v hv s t heq =>
+    hv (s + t * ((w 0 : ℝ) - (I : ℝ) * (k₁ : ℝ))) (t * (I : ℝ)) (by
+      rw [heq]; ext i; simp only [b₂, castVec, Pi.add_apply, Pi.smul_apply, smul_eq_mul, Int.cast_add, Int.cast_mul]
+      rw [he2_cast i]; ring)
+  -- Step 5: e₃ -> b₃
+  have hW₁_inv1 : W₁ * W₁.adjugate = 1 := by rw [Matrix.mul_adjugate, hW₁det, one_smul]
+  set c : Fin 3 → ℤ := W₁.adjugate *ᵥ e₃
+  have he₃_decomp : e₃ = c 0 • e₁ + c 1 • b₂ + c 2 • u₃ := by
+    have h1 : W₁ *ᵥ c = e₃ := by dsimp only [c]; rw [Matrix.mulVec_mulVec, hW₁_inv1, Matrix.one_mulVec]
+    rw [← h1, mulVec_fin3_eq_sum W₁ c, hW₁cols.1, hW₁cols.2.1, hW₁cols.2.2]
+  have hc2_ne : c 2 ≠ 0 := fun h0 => by
+    have hIposR : (0 : ℝ) < (I : ℝ) := by exact_mod_cast hI_pos
+    exact he₃_out ((c 0 : ℝ) + (c 1 : ℝ) * (k₁ : ℝ) - (c 1 : ℝ) * (w 0 : ℝ) / (I : ℝ)) ((c 1 : ℝ) / (I : ℝ)) (by
+      have he₃_2 : e₃ = c 0 • e₁ + c 1 • b₂ := by rw [he₃_decomp, h0, zero_smul, add_zero]
+      rw [he₃_2]; ext i; simp only [b₂, castVec, Pi.add_apply, Pi.smul_apply, smul_eq_mul, Int.cast_add, Int.cast_mul]
+      rw [he2_cast i]; field_simp [hIposR.ne'] <;> ring)
+  set sgn : ℤ := if 0 < c 2 then 1 else -1
+  set J : ℕ := (c 2).natAbs
+  have hJ_pos : 0 < J := Int.natAbs_pos.mpr hc2_ne
+  have hc2_eq : c 2 = (J : ℤ) * sgn := by
+    dsimp only [J, sgn]; split_ifs with hp
+    · rw [mul_one, Int.natCast_natAbs, abs_of_pos hp]
+    · rw [Int.natCast_natAbs, abs_of_neg (lt_of_le_of_ne (not_lt.mp hp) hc2_ne)]; ring
+  set u₃' : Fin 3 → ℤ := sgn • u₃
+  have he₃_decomp' : e₃ = c 0 • e₁ + c 1 • b₂ + (J : ℤ) • u₃' := by
+    rw [he₃_decomp, hc2_eq]; dsimp only [u₃']; rw [smul_smul]
+  set m₁ : ℤ := if J = 1 then c 0 else round ((c 0 : ℝ) / (J : ℝ))
+  set m₂ : ℤ := if J = 1 then c 1 else round ((c 1 : ℝ) / (J : ℝ))
+  set b₃ : Fin 3 → ℤ := u₃' + m₁ • e₁ + m₂ • b₂
+  set T₂ : Matrix (Fin 3) (Fin 3) ℤ := !![1, 0, m₁; 0, 1, m₂; 0, 0, sgn]
+  set B : Matrix (Fin 3) (Fin 3) ℤ := W₁ * T₂
+  have hBdet : |B.det| = 1 := by
+    dsimp only [B]
+    rw [Matrix.det_mul, hW₁det, show T₂.det = sgn by
+      rw [Matrix.det_fin_three]; simp only [T₂, Matrix.of_apply, vec3_val_zero, vec3_val_one, vec3_val_two]; ring, one_mul]
+    dsimp only [sgn]; split_ifs <;> norm_num
+  have hdet_final : |(Matrix.of ![e₁, b₂, b₃]).det| = 1 := by
+    have htr : (Matrix.of ![e₁, b₂, b₃]).transpose = B := by
+      ext i j; fin_cases j
+      · change (Matrix.of ![e₁, b₂, b₃]).transpose i 0 = B i 0
+        simp only [Matrix.transpose_apply, Matrix.of_apply, vec3_val_zero, B, T₂, Matrix.mul_apply,
+          Fin.sum_univ_three, vec3_val_one, vec3_val_two]
+        rw [show W₁ i 0 = e₁ i from congr_fun hW₁cols.1 i]; ring
+      · change (Matrix.of ![e₁, b₂, b₃]).transpose i 1 = B i 1
+        simp only [Matrix.transpose_apply, Matrix.of_apply, vec3_val_one, B, T₂, Matrix.mul_apply,
+          Fin.sum_univ_three, vec3_val_zero, vec3_val_two]
+        rw [show W₁ i 1 = b₂ i from congr_fun hW₁cols.2.1 i]; ring
+      · change (Matrix.of ![e₁, b₂, b₃]).transpose i 2 = B i 2
+        simp only [Matrix.transpose_apply, Matrix.of_apply, vec3_val_two, B, T₂, b₃, u₃', Matrix.mul_apply,
+          Fin.sum_univ_three, vec3_val_zero, vec3_val_one, Pi.add_apply, Pi.smul_apply, smul_eq_mul]
+        rw [show W₁ i 0 = e₁ i from congr_fun hW₁cols.1 i,
+          show W₁ i 1 = b₂ i from congr_fun hW₁cols.2.1 i,
+          show W₁ i 2 = u₃ i from congr_fun hW₁cols.2.2 i]; ring
+    rw [← Matrix.det_transpose, htr]; exact hBdet
+  have hb₃_norm : N b₃ ≤ (3 / 2 : ℝ) * lam3 := by
+    by_cases hJ1 : J = 1
+    · rw [show b₃ = e₃ by dsimp only [b₃, m₁, m₂]; rw [if_pos hJ1, if_pos hJ1, he₃_decomp', hJ1]; ext i; simp; ring]
+      dsimp only [lam3]; linarith [hlam1_pos, hlam12, hlam23]
+    · have hJge2 : (2 : ℝ) ≤ (J : ℝ) := by exact_mod_cast (by omega : 2 ≤ J)
+      have hJposR : (0 : ℝ) < (J : ℝ) := by linarith
+      have hcast_b₃ : castVec b₃ = (1 / (J : ℝ)) • castVec e₃ +
+          (((m₁ : ℝ) - (c 0 : ℝ) / (J : ℝ)) • castVec e₁ + ((m₂ : ℝ) - (c 1 : ℝ) / (J : ℝ)) • castVec b₂) := by
+        ext i
+        have hi : (e₃ i : ℝ) = (c 0 : ℝ) * (e₁ i : ℝ) + (c 1 : ℝ) * (b₂ i : ℝ) + (J : ℝ) * (u₃' i : ℝ) := by
+          have := congr_fun he₃_decomp' i; simp only [Pi.add_apply, Pi.smul_apply, smul_eq_mul] at this; exact_mod_cast this
+        simp only [b₃, castVec, Pi.add_apply, Pi.smul_apply, smul_eq_mul, Int.cast_add, Int.cast_mul]
+        rw [hi]; field_simp [hJposR.ne'] <;> ring
+      have htri : N b₃ ≤ |(1 / (J : ℝ))| * lam3 + (|((m₁ : ℝ) - (c 0 : ℝ) / (J : ℝ))| * lam1 + |((m₂ : ℝ) - (c 1 : ℝ) / (J : ℝ))| * lam2) := by
+        dsimp only [N]; rw [hcast_b₃]
+        have h1 := bodyNorm_add_le (θ₁ := θ₁) (θ₂ := θ₂) hM' hη ((1 / (J : ℝ)) • castVec e₃)
+          (((m₁ : ℝ) - (c 0 : ℝ) / (J : ℝ)) • castVec e₁ + ((m₂ : ℝ) - (c 1 : ℝ) / (J : ℝ)) • castVec b₂)
+        have h2 := bodyNorm_add_le (θ₁ := θ₁) (θ₂ := θ₂) hM' hη (((m₁ : ℝ) - (c 0 : ℝ) / (J : ℝ)) • castVec e₁)
+          (((m₂ : ℝ) - (c 1 : ℝ) / (J : ℝ)) • castVec b₂)
+        rw [bodyNorm_smul hM' hη] at h1
+        rw [bodyNorm_smul hM' hη, bodyNorm_smul hM' hη] at h2
+        change bodyNorm θ₁ θ₂ M' η (castVec b₂) = lam2 at hb₂_norm; rw [hb₂_norm] at h2; linarith
+      have hinv : |(1 / (J : ℝ))| ≤ 1 / 2 := by rw [abs_of_pos (by positivity), div_le_div_iff₀ hJposR (by norm_num)]; linarith
+      have ha1 : |((m₁ : ℝ) - (c 0 : ℝ) / (J : ℝ))| ≤ 1 / 2 := by
+        rw [show m₁ = round ((c 0 : ℝ) / (J : ℝ)) by dsimp only [m₁]; rw [if_neg hJ1], abs_sub_comm]; exact abs_sub_round _
+      have ha2 : |((m₂ : ℝ) - (c 1 : ℝ) / (J : ℝ))| ≤ 1 / 2 := by
+        rw [show m₂ = round ((c 1 : ℝ) / (J : ℝ)) by dsimp only [m₂]; rw [if_neg hJ1], abs_sub_comm]; exact abs_sub_round _
+      nlinarith [hlam1_pos, hlam12, hlam23]
+  exact ⟨⟨e₁, b₂, b₃, lam1, lam2, lam3, hlam1_pos, ⟨hlam12, hlam23⟩, hdet_final, rfl, hb₂_norm, hb₃_norm,
+    hmin₁, hmin₂, fun v hv => hmin₃ v (hspan_eq v hv)⟩⟩
+
+/-- Collision embedding `|C^{α,β}(q₁, q₂; Δ)| ≤ |K ∩ ℤ^3|` when `0 < Δ` and `2Δ/D < 1/2`. -/
+theorem lemma2_collision_le_lattice {R Q M M' D Δ : ℝ} (hD : 0 < D) (hΔ0 : 0 < Δ)
+    (hΔ : 2 * Δ / D < 1 / 2) (sel : AdmissibleSelector R Q) (α β q₁ q₂ : ℕ) :
+    (collisionSet M M' D Δ sel α β q₁ q₂).card ≤
+      (bodyLatticePts (sel.θ q₁) (sel.θ q₂) M' (2 * Δ / D)).card := by
+  have _ := hΔ
+  set C := collisionSet M M' D Δ sel α β q₁ q₂
+  by_cases hne : C.Nonempty
+  · obtain ⟨p₀, hp₀⟩ := hne
+    have hp₀_sub := (Finset.mem_filter.mp hp₀).1; have hp₀_td := (Finset.mem_filter.mp hp₀).2
+    have hM'pos : 0 < M' := by simpa using subBox_diff_lt (Finset.mem_product.mp hp₀_sub).1 (Finset.mem_product.mp hp₀_sub).1
+    have hηpos : 0 < 2 * Δ / D := by positivity
+    set f : ℕ × ℕ → (Fin 3 → ℤ) := fun p =>
+      let u : ℤ := (p.1 : ℤ) - (p₀.1 : ℤ); let v : ℤ := (p.2 : ℤ) - (p₀.2 : ℤ)
+      ![u, v, round ((u : ℝ) * sel.θ q₁ - (v : ℝ) * sel.θ q₂)]
+    refine Finset.card_le_card_of_injOn f (fun p hp => ?_) (fun p₁ _ p₂ _ heq => ?_)
+    · have hp_sub := (Finset.mem_filter.mp hp).1; have hp_td := (Finset.mem_filter.mp hp).2
+      rw [Finset.mem_coe, mem_bodyLatticePts hM'pos hηpos, bodyNorm_le_iff hM'pos hηpos, one_mul, one_mul]
+      have hu : |(((p.1 : ℤ) - (p₀.1 : ℤ) : ℤ) : ℝ)| < M' := by
+        simpa using subBox_diff_lt (Finset.mem_product.mp hp_sub).1 (Finset.mem_product.mp hp₀_sub).1
+      have hv : |(((p.2 : ℤ) - (p₀.2 : ℤ) : ℤ) : ℝ)| < M' := by
+        simpa using subBox_diff_lt (Finset.mem_product.mp hp_sub).2 (Finset.mem_product.mp hp₀_sub).2
+      have htd : torusDist ((((p.1 : ℤ) - (p₀.1 : ℤ) : ℤ) : ℝ) * sel.θ q₁ -
+          (((p.2 : ℤ) - (p₀.2 : ℤ) : ℤ) : ℝ) * sel.θ q₂) ≤ 2 * Δ / D := by
+        rw [show (((p.1 : ℤ) - (p₀.1 : ℤ) : ℤ) : ℝ) * sel.θ q₁ - (((p.2 : ℤ) - (p₀.2 : ℤ) : ℤ) : ℝ) * sel.θ q₂ =
+          ((p.1 : ℝ) * sel.θ q₁ - (p.2 : ℝ) * sel.θ q₂) - ((p₀.1 : ℝ) * sel.θ q₁ - (p₀.2 : ℝ) * sel.θ q₂) by push_cast; ring]
+        change torusDist ((p.1 : ℝ) * sel.θ q₁ - (p.2 : ℝ) * sel.θ q₂) ≤ Δ / D at hp_td
+        change torusDist ((p₀.1 : ℝ) * sel.θ q₁ - (p₀.2 : ℝ) * sel.θ q₂) ≤ Δ / D at hp₀_td
+        have h2D : Δ / D + Δ / D = 2 * Δ / D := by ring
+        linarith [torusDist_sub_le ((p.1 : ℝ) * sel.θ q₁ - (p.2 : ℝ) * sel.θ q₂) ((p₀.1 : ℝ) * sel.θ q₁ - (p₀.2 : ℝ) * sel.θ q₂)]
+      exact ⟨by simpa [f, castVec] using hu.le, by simpa [f, castVec] using hv.le, by simpa [f, castVec, torusDist] using htd⟩
+    · have h0 : (p₁.1 : ℤ) - (p₀.1 : ℤ) = (p₂.1 : ℤ) - (p₀.1 : ℤ) := by simpa [f] using congr_fun heq 0
+      have h1 : (p₁.2 : ℤ) - (p₀.2 : ℤ) = (p₂.2 : ℤ) - (p₀.2 : ℤ) := by simpa [f] using congr_fun heq 1
+      ext <;> omega
+  · rw [Finset.not_nonempty_iff_eq_empty.mp hne, Finset.card_empty]; exact Nat.zero_le _
+
+/-- **Lemma 2 (`A2a` Lemma 2)**: Four-case elementary 3D lattice count without Minkowski's 2nd theorem. -/
+theorem lemma2_four_case_count {θ₁ θ₂ M' η : ℝ} (hM' : 0 < M') (hη : 0 < η)
+    (sm : SuccessiveMinima3D θ₁ θ₂ M' η) :
+    let N := ((bodyLatticePts θ₁ θ₂ M' η).card : ℝ)
+    (1 < sm.lam1 → N = 1) ∧
+    (sm.lam1 ≤ 1 ∧ 1 < sm.lam2 → N ≤ 2 / sm.lam1 + 1) ∧
+    (sm.lam1 ≤ 1 ∧ sm.lam2 ≤ 1 ∧ 1 < sm.lam3 → N ≤ 15 / (sm.lam1 * sm.lam2)) ∧
+    (sm.lam3 ≤ 1 → N ≤ (11 / 4 : ℝ) ^ 3 * (8 * M' ^ 2 * η)) := by
+  intro N
+  have hlam1_pos := sm.hlam_pos
+  have hlam2_pos : 0 < sm.lam2 := lt_of_lt_of_le hlam1_pos sm.hlam_ord.1
+  have hcoords := unimodular_basis_coords sm.hdet
+  set B : Matrix (Fin 3) (Fin 3) ℤ := (Matrix.of ![sm.b₁, sm.b₂, sm.b₃]).transpose
+  set Binv : Matrix (Fin 3) (Fin 3) ℤ := B.det • B.adjugate
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hgt
+    have heq : bodyLatticePts θ₁ θ₂ M' η = {0} := by
+      ext v; rw [mem_bodyLatticePts hM' hη, Finset.mem_singleton]; constructor
+      · intro hle; by_contra hne; linarith [sm.hmin₁ v hne]
+      · rintro rfl; rw [castVec_zero, (bodyNorm_eq_zero_iff hM' hη 0).mpr rfl]; exact zero_le_one
+    dsimp only [N]; rw [heq, Finset.card_singleton, Nat.cast_one]
+  · rintro ⟨h1, h2⟩
+    set K₁ : ℕ := Nat.floor (1 / sm.lam1)
+    have hsub : bodyLatticePts θ₁ θ₂ M' η ⊆ (Finset.Icc (-(K₁ : ℤ)) (K₁ : ℤ)).image (fun a : ℤ => a • sm.b₁) := fun v hv => by
+      have hnorm := (mem_bodyLatticePts hM' hη v).mp hv
+      have hcol : ∃ t : ℝ, castVec v = t • castVec sm.b₁ := by by_contra hnot; push_neg at hnot; linarith [sm.hmin₂ v hnot]
+      obtain ⟨t, ht⟩ := hcol
+      have hv_eq : v = (Binv *ᵥ v) 0 • sm.b₁ := (hcoords.2.2.2.1 v t ht).2.2
+      have ha_bound : |((Binv *ᵥ v) 0 : ℝ)| ≤ 1 / sm.lam1 := (le_div_iff₀ hlam1_pos).mpr (by
+        rw [← sm.hb₁_norm, ← bodyNorm_smul hM' hη, ← castVec_smul, ← hv_eq]; exact hnorm)
+      have ha_K : |(Binv *ᵥ v) 0| ≤ (K₁ : ℤ) := by
+        rw [← Int.natCast_natAbs]; exact_mod_cast (Nat.le_floor_iff (by positivity)).mpr (by rwa [int_natAbs_cast_real])
+      exact Finset.mem_image.mpr ⟨(Binv *ᵥ v) 0, Finset.mem_Icc.mpr (abs_le.mp ha_K), hv_eq.symm⟩
+    have hcard : (bodyLatticePts θ₁ θ₂ M' η).card ≤ 2 * K₁ + 1 :=
+      (Finset.card_le_card hsub).trans (Finset.card_image_le.trans (by rw [Int.card_Icc]; omega))
+    have hcardR : N ≤ 2 * (K₁ : ℝ) + 1 := by dsimp only [N]; exact_mod_cast hcard
+    have hfl1 : (K₁ : ℝ) ≤ 1 / sm.lam1 := Nat.floor_le (by positivity)
+    have h2div : 2 * (1 / sm.lam1) = 2 / sm.lam1 := by ring
+    linarith
+  · rintro ⟨h1, h2, h3⟩
+    set K₂ : ℕ := Nat.floor (2 / sm.lam2); set K₁ : ℕ := Nat.floor (2 / sm.lam1)
+    set bRange : Finset ℤ := Finset.Icc (-(K₂ : ℤ)) (K₂ : ℤ)
+    have hrep_of_mem : ∀ v ∈ bodyLatticePts θ₁ θ₂ M' η,
+        v = (Binv *ᵥ v) 0 • sm.b₁ + (Binv *ᵥ v) 1 • sm.b₂ := fun v hv => by
+      have hspan : ∃ s t : ℝ, castVec v = s • castVec sm.b₁ + t • castVec sm.b₂ := by
+        by_contra hnot; push_neg at hnot; linarith [sm.hmin₃ v hnot, (mem_bodyLatticePts hM' hη v).mp hv]
+      obtain ⟨s, t, hst⟩ := hspan; exact (hcoords.2.2.1 v s t hst).2
+    have hmaps : ∀ v ∈ bodyLatticePts θ₁ θ₂ M' η, (Binv *ᵥ v) 1 ∈ bRange := fun v hv => by
+      have hnorm := (mem_bodyLatticePts hM' hη v).mp hv; have hv_eq := hrep_of_mem v hv
+      set a := (Binv *ᵥ v) 0; set b := (Binv *ᵥ v) 1
+      have hb_bound : |(b : ℝ)| ≤ 2 / sm.lam2 := by
+        by_cases hb0 : b = 0
+        · rw [hb0, Int.cast_zero, abs_zero]; positivity
+        · set m : ℤ := round ((a : ℝ) / (b : ℝ)); set y : Fin 3 → ℤ := m • sm.b₁ + sm.b₂
+          have hbR_ne : (b : ℝ) ≠ 0 := by exact_mod_cast hb0
+          have hy_eq : castVec y = (1 / (b : ℝ)) • castVec v + ((m : ℝ) - (a : ℝ) / (b : ℝ)) • castVec sm.b₁ := by
+            ext i
+            have hi : (v i : ℝ) = (a : ℝ) * (sm.b₁ i : ℝ) + (b : ℝ) * (sm.b₂ i : ℝ) := by
+              have := congr_fun hv_eq i; simp only [Pi.add_apply, Pi.smul_apply, smul_eq_mul] at this; exact_mod_cast this
+            simp only [y, castVec, Pi.add_apply, Pi.smul_apply, smul_eq_mul, Int.cast_add, Int.cast_mul]
+            rw [hi]; field_simp [hbR_ne] <;> ring
+          have htri := bodyNorm_add_le (θ₁ := θ₁) (θ₂ := θ₂) hM' hη ((1 / (b : ℝ)) • castVec v) (((m : ℝ) - (a : ℝ) / (b : ℝ)) • castVec sm.b₁)
+          rw [← hy_eq, bodyNorm_smul hM' hη, bodyNorm_smul hM' hη, sm.hb₁_norm] at htri
+          have ht1 : |1 / (b : ℝ)| * bodyNorm θ₁ θ₂ M' η (castVec v) ≤ 1 / |(b : ℝ)| := by
+            rw [abs_div, abs_one]; exact (mul_le_mul_of_nonneg_left hnorm (by positivity)).trans_eq (mul_one _)
+          have ht2 : |(m : ℝ) - (a : ℝ) / (b : ℝ)| * sm.lam1 ≤ (1 / 2) * sm.lam1 :=
+            mul_le_mul_of_nonneg_right (by rw [abs_sub_comm]; exact abs_sub_round _) hlam1_pos.le
+          have hhalf : sm.lam2 / 2 ≤ 1 / |(b : ℝ)| := by linarith [sm.hmin₂ y (hcoords.2.2.2.2 m), sm.hlam_ord.1]
+          have hbmul : |(b : ℝ)| * sm.lam2 ≤ 2 := by
+            have hmul := (le_div_iff₀ (abs_pos.mpr hbR_ne)).mp hhalf
+            have heq : (sm.lam2 / 2) * |(b : ℝ)| = (|(b : ℝ)| * sm.lam2) / 2 := by ring
+            linarith
+          exact (le_div_iff₀ hlam2_pos).mpr hbmul
+      have hb_int : |b| ≤ (K₂ : ℤ) := by
+        rw [← Int.natCast_natAbs]; exact_mod_cast (Nat.le_floor_iff (by positivity)).mpr (by rwa [int_natAbs_cast_real])
+      exact Finset.mem_Icc.mpr (abs_le.mp hb_int)
+    have hfiber : ∀ b ∈ bRange, ((bodyLatticePts θ₁ θ₂ M' η).filter (fun v => (Binv *ᵥ v) 1 = b)).card ≤ K₁ + 1 := fun b _ => by
+      set F := (bodyLatticePts θ₁ θ₂ M' η).filter (fun v => (Binv *ᵥ v) 1 = b)
+      by_cases hFne : F.Nonempty
+      · obtain ⟨v₀, hv₀, hv₀_min⟩ := Set.exists_min_image (F : Set (Fin 3 → ℤ)) (fun v => (Binv *ᵥ v) 0) F.finite_toSet hFne
+        set a₀ := (Binv *ᵥ v₀) 0
+        have hv₀_mem := (Finset.mem_filter.mp hv₀).1; have hv₀_b := (Finset.mem_filter.mp hv₀).2
+        rw [← Finset.card_range (K₁ + 1)]
+        refine Finset.card_le_card_of_injOn (fun v => ((Binv *ᵥ v) 0 - a₀).toNat) (fun v hv => ?_) (fun v₁ hv₁ v₂ hv₂ heq => ?_)
+        · rw [Finset.mem_coe, Finset.mem_range]
+          have hv_mem := (Finset.mem_filter.mp hv).1; have hv_b := (Finset.mem_filter.mp hv).2
+          have hsub_eq : v - v₀ = ((Binv *ᵥ v) 0 - a₀) • sm.b₁ := by
+            conv_lhs => rw [hrep_of_mem v hv_mem, hrep_of_mem v₀ hv₀_mem, hv_b, hv₀_b]
+            ext i; simp [a₀]; ring
+          have hdiff_nn : 0 ≤ (Binv *ᵥ v) 0 - a₀ := sub_nonneg.mpr (hv₀_min v hv)
+          have htri := bodyNorm_sub_le (θ₁ := θ₁) (θ₂ := θ₂) hM' hη (castVec v) (castVec v₀)
+          rw [← castVec_sub, hsub_eq, castVec_smul, bodyNorm_smul hM' hη, sm.hb₁_norm,
+            abs_of_nonneg (by exact_mod_cast hdiff_nn)] at htri
+          have hle_K1 : ((Binv *ᵥ v) 0 - a₀).toNat ≤ K₁ := (Nat.le_floor_iff (by positivity)).mpr (by
+            rw [show ((((Binv *ᵥ v) 0 - a₀).toNat : ℕ) : ℝ) = (((Binv *ᵥ v) 0 - a₀ : ℤ) : ℝ) by
+              rw [← Int.cast_natCast, Int.toNat_of_nonneg hdiff_nn]]
+            exact (le_div_iff₀ hlam1_pos).mpr (by linarith [(mem_bodyLatticePts hM' hη v).mp hv_mem, (mem_bodyLatticePts hM' hη v₀).mp hv₀_mem]))
+          dsimp only; omega
+        · have hnn1 : 0 ≤ (Binv *ᵥ v₁) 0 - a₀ := sub_nonneg.mpr (hv₀_min v₁ hv₁)
+          have hnn2 : 0 ≤ (Binv *ᵥ v₂) 0 - a₀ := sub_nonneg.mpr (hv₀_min v₂ hv₂)
+          have ha_eq : (Binv *ᵥ v₁) 0 = (Binv *ᵥ v₂) 0 := by
+            have h2 : ((((Binv *ᵥ v₁) 0 - a₀).toNat : ℕ) : ℤ) = ((((Binv *ᵥ v₂) 0 - a₀).toNat : ℕ) : ℤ) := by exact_mod_cast heq
+            rw [Int.toNat_of_nonneg hnn1, Int.toNat_of_nonneg hnn2] at h2; omega
+          rw [hrep_of_mem v₁ (Finset.mem_filter.mp hv₁).1, hrep_of_mem v₂ (Finset.mem_filter.mp hv₂).1,
+            ha_eq, (Finset.mem_filter.mp hv₁).2, (Finset.mem_filter.mp hv₂).2]
+      · rw [Finset.not_nonempty_iff_eq_empty.mp hFne, Finset.card_empty]; exact Nat.zero_le _
+    have hcard_nat : (bodyLatticePts θ₁ θ₂ M' η).card ≤ (2 * K₂ + 1) * (K₁ + 1) := by
+      calc (bodyLatticePts θ₁ θ₂ M' η).card = ∑ b ∈ bRange, ((bodyLatticePts θ₁ θ₂ M' η).filter (fun v => (Binv *ᵥ v) 1 = b)).card := by
+            have hfib := (Finset.sum_fiberwise_of_maps_to hmaps (fun _ => (1 : ℕ))).symm
+            simp only [Finset.sum_const, smul_eq_mul, mul_one] at hfib
+            exact hfib
+        _ ≤ ∑ _b ∈ bRange, (K₁ + 1) := Finset.sum_le_sum hfiber
+        _ = (2 * K₂ + 1) * (K₁ + 1) := by
+            rw [Finset.sum_const, smul_eq_mul]; dsimp only [bRange]; rw [Int.card_Icc]; congr 1; omega
+    have hfl2 : (K₂ : ℝ) ≤ 2 / sm.lam2 := Nat.floor_le (by positivity)
+    have hfl1 : (K₁ : ℝ) ≤ 2 / sm.lam1 := Nat.floor_le (by positivity)
+    have h5 : 2 * (K₂ : ℝ) + 1 ≤ 5 / sm.lam2 := by
+      have h12 : 1 ≤ 1 / sm.lam2 := (one_le_div hlam2_pos).mpr h2
+      have heq : 2 * (2 / sm.lam2) + 1 / sm.lam2 = 5 / sm.lam2 := by ring
+      linarith
+    have h3' : (K₁ : ℝ) + 1 ≤ 3 / sm.lam1 := by
+      have h11 : 1 ≤ 1 / sm.lam1 := (one_le_div hlam1_pos).mpr h1
+      have heq : 2 / sm.lam1 + 1 / sm.lam1 = 3 / sm.lam1 := by ring
+      linarith
+    calc N ≤ (2 * (K₂ : ℝ) + 1) * ((K₁ : ℝ) + 1) := by dsimp only [N]; exact_mod_cast hcard_nat
+      _ ≤ (5 / sm.lam2) * (3 / sm.lam1) := mul_le_mul h5 h3' (by positivity) (by positivity)
+      _ = 15 / (sm.lam1 * sm.lam2) := by ring
+  · intro h3
+    have h1 : sm.lam1 ≤ 1 := le_trans (le_trans sm.hlam_ord.1 sm.hlam_ord.2) h3
+    have h2 : sm.lam2 ≤ 1 := le_trans sm.hlam_ord.2 h3
+    set BR := (Int.castRingHom ℝ).mapMatrix B; set BRinv := (Int.castRingHom ℝ).mapMatrix Binv
+    have hRmul1 : BR * BRinv = 1 := by dsimp only [BR, BRinv]; rw [← map_mul, hcoords.1.1, map_one]
+    have hRmul2 : BRinv * BR = 1 := by dsimp only [BR, BRinv]; rw [← map_mul, hcoords.1.2, map_one]
+    have hBRdet : |BR.det| = 1 := by
+      dsimp only [BR]; rw [← (Int.castRingHom ℝ).map_det B]; change |(B.det : ℝ)| = 1
+      have hB : |B.det| = 1 := by dsimp only [B]; rw [Matrix.det_transpose]; exact sm.hdet
+      simpa [Int.cast_abs] using (by exact_mod_cast hB : ((|B.det| : ℤ) : ℝ) = 1)
+    set Q₀ : Set (Fin 3 → ℝ) := Set.univ.pi (fun _ : Fin 3 => Set.Ico (-1 / 2 : ℝ) (1 / 2))
+    have hQ₀_vol : volume Q₀ = 1 := by
+      dsimp only [Q₀]
+      rw [Real.volume_pi_Ico (a := fun _ : Fin 3 => (-1 / 2 : ℝ)) (b := fun _ : Fin 3 => (1 / 2 : ℝ)), Fin.prod_univ_three]
+      norm_num
+    set P₀ : Set (Fin 3 → ℝ) := (Matrix.toLin' BRinv) ⁻¹' Q₀
+    have hP₀_meas : MeasurableSet P₀ :=
+      (MeasurableSet.univ_pi fun _ => measurableSet_Ico).preimage (LinearMap.continuous_of_finiteDimensional _).measurable
+    have hP₀_eq : P₀ = (Matrix.toLin' BR) '' Q₀ := by
+      ext y; simp only [P₀, Set.mem_preimage, Set.mem_image, Matrix.toLin'_apply]; constructor
+      · exact fun hy => ⟨BRinv *ᵥ y, hy, by rw [Matrix.mulVec_mulVec, hRmul1, Matrix.one_mulVec]⟩
+      · rintro ⟨t, ht, rfl⟩; rwa [Matrix.mulVec_mulVec, hRmul2, Matrix.one_mulVec]
+    have hP₀_vol : volume P₀ = 1 := by
+      rw [hP₀_eq, Measure.addHaar_image_linearMap volume (Matrix.toLin' BR) Q₀,
+        LinearMap.det_toLin', hBRdet, ENNReal.ofReal_one, hQ₀_vol, one_mul]
+    set T : (Fin 3 → ℤ) → Set (Fin 3 → ℝ) := fun x => (fun y => -castVec x + y) ⁻¹' P₀
+    have hT_meas : ∀ x, MeasurableSet (T x) := fun x => hP₀_meas.preimage (continuous_const_add (-castVec x)).measurable
+    have hT_vol : ∀ x, volume (T x) = 1 := fun x => by
+      dsimp only [T]; rw [MeasureTheory.measure_preimage_add volume (-castVec x) P₀, hP₀_vol]
+    have hT_disj : Set.PairwiseDisjoint (bodyLatticePts θ₁ θ₂ M' η : Set (Fin 3 → ℤ)) T := fun x₁ _ x₂ _ hne => by
+      dsimp only [Function.onFun]; rw [Set.disjoint_left]; intro y hy₁ hy₂
+      simp only [T, P₀, Q₀, Set.mem_preimage, Matrix.toLin'_apply, Set.mem_univ_pi] at hy₁ hy₂
+      have hdiff_t : BRinv *ᵥ (-castVec x₂ + y) - BRinv *ᵥ (-castVec x₁ + y) = castVec (Binv *ᵥ (x₁ - x₂)) := by
+        rw [castVec_mulVec, castVec_sub]; change _ = BRinv *ᵥ (castVec x₁ - castVec x₂)
+        rw [← Matrix.mulVec_sub]; congr 1; ext i; simp; ring
+      have hzero : Binv *ᵥ (x₁ - x₂) = 0 := by
+        ext i; have hi1 := hy₁ i; have hi2 := hy₂ i
+        have hlt1 : |((Binv *ᵥ (x₁ - x₂)) i : ℝ)| < 1 := by
+          rw [show ((Binv *ᵥ (x₁ - x₂)) i : ℝ) = (BRinv *ᵥ (-castVec x₂ + y)) i - (BRinv *ᵥ (-castVec x₁ + y)) i from
+            (congr_fun hdiff_t i).symm, abs_lt]
+          exact ⟨by linarith [hi1.1, hi1.2, hi2.1, hi2.2], by linarith [hi1.1, hi1.2, hi2.1, hi2.2]⟩
+        by_contra hnz; linarith [int_one_le_abs_real hnz]
+      exact hne (sub_eq_zero.mp (by
+        calc x₁ - x₂ = (B * Binv) *ᵥ (x₁ - x₂) := by rw [hcoords.1.1, Matrix.one_mulVec]
+          _ = B *ᵥ (Binv *ᵥ (x₁ - x₂)) := (Matrix.mulVec_mulVec _ _ _).symm
+          _ = 0 := by rw [hzero, Matrix.mulVec_zero]))
+    set Kbig : Set (Fin 3 → ℝ) := {y | bodyNorm θ₁ θ₂ M' η y ≤ 11 / 4}
+    have hUnion_sub : (⋃ x ∈ bodyLatticePts θ₁ θ₂ M' η, T x) ⊆ Kbig := fun y hy => by
+      simp only [Set.mem_iUnion, exists_prop] at hy; obtain ⟨x, hx, hyT⟩ := hy
+      have hyP : -castVec x + y ∈ (Matrix.toLin' BR) '' Q₀ := by rw [← hP₀_eq]; exact Set.mem_preimage.mp hyT
+      obtain ⟨t, ht, hpt⟩ := hyP
+      have hy_eq : y = castVec x + BR *ᵥ t := by
+        ext i
+        have hi : (-castVec x + y) i = (BR *ᵥ t) i := congr_fun (by simpa [Matrix.toLin'_apply] using hpt.symm) i
+        simp only [Pi.add_apply, Pi.neg_apply] at hi ⊢; linarith
+      have hBRt : BR *ᵥ t = t 0 • castVec sm.b₁ + t 1 • castVec sm.b₂ + t 2 • castVec sm.b₃ := by
+        have hBRc : ∀ j : Fin 3, (fun i => BR i j) = castVec (fun i => B i j) := fun j => by
+          ext i; simp [BR, castVec, RingHom.mapMatrix]
+        rw [mulVec_fin3_eq_sum BR t, hBRc 0, hBRc 1, hBRc 2,
+          show (fun i => B i 0) = sm.b₁ by ext i; simp only [B, Matrix.transpose_apply, Matrix.of_apply, vec3_val_zero],
+          show (fun i => B i 1) = sm.b₂ by ext i; simp only [B, Matrix.transpose_apply, Matrix.of_apply, vec3_val_one],
+          show (fun i => B i 2) = sm.b₃ by ext i; simp only [B, Matrix.transpose_apply, Matrix.of_apply, vec3_val_two]]
+      have ht_abs : ∀ i : Fin 3, |t i| ≤ 1 / 2 := fun i =>
+        abs_le.mpr ⟨by linarith [(ht i (Set.mem_univ i)).1], (ht i (Set.mem_univ i)).2.le⟩
+      have hpt_norm : bodyNorm θ₁ θ₂ M' η (BR *ᵥ t) ≤ 7 / 4 := by
+        rw [hBRt]
+        have hs1 := bodyNorm_add_le (θ₁ := θ₁) (θ₂ := θ₂) hM' hη (t 0 • castVec sm.b₁ + t 1 • castVec sm.b₂) (t 2 • castVec sm.b₃)
+        have hs2 := bodyNorm_add_le (θ₁ := θ₁) (θ₂ := θ₂) hM' hη (t 0 • castVec sm.b₁) (t 1 • castVec sm.b₂)
+        rw [bodyNorm_smul hM' hη] at hs1
+        rw [bodyNorm_smul hM' hη, bodyNorm_smul hM' hη, sm.hb₁_norm, sm.hb₂_norm] at hs2
+        have h0' : |t 0| * sm.lam1 ≤ 1 / 2 := by nlinarith [ht_abs 0, abs_nonneg (t 0)]
+        have h1' : |t 1| * sm.lam2 ≤ 1 / 2 := by nlinarith [ht_abs 1, abs_nonneg (t 1)]
+        have h2' : |t 2| * bodyNorm θ₁ θ₂ M' η (castVec sm.b₃) ≤ 3 / 4 := by
+          nlinarith [ht_abs 2, abs_nonneg (t 2), bodyNorm_nonneg (θ₁ := θ₁) (θ₂ := θ₂) hM' hη (castVec sm.b₃), sm.hb₃_norm]
+        linarith
+      change bodyNorm θ₁ θ₂ M' η y ≤ 11 / 4; rw [hy_eq]
+      linarith [bodyNorm_add_le (θ₁ := θ₁) (θ₂ := θ₂) hM' hη (castVec x) (BR *ᵥ t), (mem_bodyLatticePts hM' hη x).mp hx]
+    set S_shear : Matrix (Fin 3) (Fin 3) ℝ := !![1, 0, 0; 0, 1, 0; θ₁, -θ₂, -1]
+    have hS_det : S_shear.det = -1 := by
+      rw [Matrix.det_fin_three]
+      simp only [S_shear, Matrix.of_apply, vec3_val_zero, vec3_val_one, vec3_val_two]; ring
+    have hS_inv : S_shear * S_shear = 1 := by
+      ext i j; fin_cases i <;> fin_cases j <;>
+        (simp only [S_shear, Matrix.mul_apply, Fin.sum_univ_three, Matrix.of_apply,
+          vec3_val_zero, vec3_val_one, vec3_val_two]; simp [Matrix.one_apply]; try ring)
+    set aBox : Fin 3 → ℝ := ![-(11 / 4 * M'), -(11 / 4 * M'), -(11 / 4 * η)]
+    set bBox : Fin 3 → ℝ := ![11 / 4 * M', 11 / 4 * M', 11 / 4 * η]
+    have hKbig_eq : Kbig = (Matrix.toLin' S_shear) '' Set.Icc aBox bBox := by
+      ext y; simp only [Kbig, Set.mem_setOf_eq, Set.mem_image, Matrix.toLin'_apply]; constructor
+      · intro hy; have hb := (bodyNorm_le_iff hM' hη y).mp hy
+        have hS0 : (S_shear *ᵥ y) 0 = y 0 := by
+          simp only [S_shear, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+            vec3_val_zero, vec3_val_one, vec3_val_two]; ring
+        have hS1 : (S_shear *ᵥ y) 1 = y 1 := by
+          simp only [S_shear, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+            vec3_val_zero, vec3_val_one, vec3_val_two]; ring
+        have hS2 : (S_shear *ᵥ y) 2 = y 0 * θ₁ - y 1 * θ₂ - y 2 := by
+          simp only [S_shear, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+            vec3_val_zero, vec3_val_one, vec3_val_two]; ring
+        refine ⟨S_shear *ᵥ y, ?_, by rw [Matrix.mulVec_mulVec, hS_inv, Matrix.one_mulVec]⟩
+        constructor <;> intro i <;> fin_cases i
+        · change aBox 0 ≤ (S_shear *ᵥ y) 0; rw [hS0]; simp only [aBox, vec3_val_zero]; exact (abs_le.mp hb.1).1
+        · change aBox 1 ≤ (S_shear *ᵥ y) 1; rw [hS1]; simp only [aBox, vec3_val_one]; exact (abs_le.mp hb.2.1).1
+        · change aBox 2 ≤ (S_shear *ᵥ y) 2; rw [hS2]; simp only [aBox, vec3_val_two]; exact (abs_le.mp hb.2.2).1
+        · change (S_shear *ᵥ y) 0 ≤ bBox 0; rw [hS0]; simp only [bBox, vec3_val_zero]; exact (abs_le.mp hb.1).2
+        · change (S_shear *ᵥ y) 1 ≤ bBox 1; rw [hS1]; simp only [bBox, vec3_val_one]; exact (abs_le.mp hb.2.1).2
+        · change (S_shear *ᵥ y) 2 ≤ bBox 2; rw [hS2]; simp only [bBox, vec3_val_two]; exact (abs_le.mp hb.2.2).2
+      · rintro ⟨z, hz, rfl⟩; rw [bodyNorm_le_iff hM' hη]
+        have h0l := hz.1 0; have h0h := hz.2 0; have h1l := hz.1 1; have h1h := hz.2 1
+        have h2l := hz.1 2; have h2h := hz.2 2
+        simp only [aBox, bBox, vec3_val_zero, vec3_val_one, vec3_val_two] at h0l h0h h1l h1h h2l h2h
+        have hz0 : (S_shear *ᵥ z) 0 = z 0 := by
+          simp only [S_shear, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+            vec3_val_zero, vec3_val_one, vec3_val_two]; ring
+        have hz1 : (S_shear *ᵥ z) 1 = z 1 := by
+          simp only [S_shear, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+            vec3_val_zero, vec3_val_one, vec3_val_two]; ring
+        have hz2 : z 0 * θ₁ - z 1 * θ₂ - (S_shear *ᵥ z) 2 = z 2 := by
+          simp only [S_shear, Matrix.mulVec, dotProduct, Fin.sum_univ_three, Matrix.of_apply,
+            vec3_val_zero, vec3_val_one, vec3_val_two]; ring
+        rw [hz0, hz1, hz2]
+        exact ⟨abs_le.mpr ⟨h0l, h0h⟩, abs_le.mpr ⟨h1l, h1h⟩, abs_le.mpr ⟨h2l, h2h⟩⟩
+    have hKbig_vol : volume Kbig = ENNReal.ofReal ((11 / 4 : ℝ) ^ 3 * (8 * M' ^ 2 * η)) := by
+      rw [hKbig_eq, Measure.addHaar_image_linearMap volume (Matrix.toLin' S_shear) (Set.Icc aBox bBox),
+        LinearMap.det_toLin', hS_det, abs_neg, abs_one, ENNReal.ofReal_one, one_mul,
+        Real.volume_Icc_pi, Fin.prod_univ_three]
+      simp only [aBox, bBox, vec3_val_zero, vec3_val_one, vec3_val_two]
+      rw [← ENNReal.ofReal_mul (by linarith), ← ENNReal.ofReal_mul (mul_nonneg (by linarith) (by linarith))]
+      congr 1; ring
+    have hvol_le : ENNReal.ofReal N ≤ ENNReal.ofReal ((11 / 4 : ℝ) ^ 3 * (8 * M' ^ 2 * η)) :=
+      calc ENNReal.ofReal N = ∑ x ∈ bodyLatticePts θ₁ θ₂ M' η, volume (T x) := by
+            dsimp only [N]; rw [ENNReal.ofReal_natCast]; simp [hT_vol]
+        _ = volume (⋃ x ∈ bodyLatticePts θ₁ θ₂ M' η, T x) := (MeasureTheory.measure_biUnion_finset hT_disj (fun x _ => hT_meas x)).symm
+        _ ≤ volume Kbig := MeasureTheory.measure_mono hUnion_sub
+        _ = ENNReal.ofReal ((11 / 4 : ℝ) ^ 3 * (8 * M' ^ 2 * η)) := hKbig_vol
+    exact (ENNReal.ofReal_le_ofReal_iff (by positivity)).mp hvol_le
+
+/-- Explicit non-vacuity witness for `AdmissibleSelector`, `KernelDecay3`, `SuccessiveMinima3D`,
+    `lemma1_farey_arc_packing`, and `lemma2_four_case_count` on all valid `(R, Q, D)`. -/
+theorem nonvacuity_selector_kernel_and_minima {R Q D : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) :
+    ∃ (sel : AdmissibleSelector R Q) (K : ℝ → ℂ),
+      KernelDecay3 D 1 K ∧ ‖K 0‖ = D ∧
+      (∀ q₁ q₂, Nonempty (SuccessiveMinima3D (sel.θ q₁) (sel.θ q₂) 1 (2 / D))) := by
+  refine ⟨⟨fun _ => 1, fun _ => 0, fun q _ => by simp, fun q hq => by
+      have hqB := (mem_QShell (by linarith)).mp hq
+      have hqpos : (0 : ℝ) < (q : ℝ) := by linarith
+      have hQpos : 0 < Q := by linarith
+      rw [abs_zero]; positivity⟩,
+    fun x => ((D / (1 + D * torusDist x) ^ 3 : ℝ) : ℂ), ?_, ?_, ?_⟩
+  · intro x
+    have hnn : 0 ≤ D / (1 + D * torusDist x) ^ 3 :=
+      div_nonneg (by linarith) (pow_nonneg (by linarith [mul_nonneg (by linarith : 0 ≤ D) (torusDist_nonneg x)]) 3)
+    rw [Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg hnn, one_mul]
+  · have htd0 : torusDist 0 = 0 := by unfold torusDist; simp
+    dsimp only
+    rw [htd0, mul_zero, add_zero, one_pow, div_one, Complex.norm_real, Real.norm_eq_abs, abs_of_pos (by linarith)]
+  · intro q₁ q₂; exact lemma2_exists_successive_minima (by norm_num) (by positivity)
+
+end
+
+end AgyT2T3Unconditional18

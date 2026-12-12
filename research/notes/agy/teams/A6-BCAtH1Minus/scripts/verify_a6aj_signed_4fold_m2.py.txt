@@ -1,0 +1,658 @@
+"""
+Verification & Mertens-compliant finite-Q probe for A6aj:
+Signed 4-Fold Off-Diagonal Tr(G_{C,off}^2) on Dense W~C Light-Host M2 (1,1/2,1/2,0) & C3 (1,3/8,5/8,0)
+fused with A3ae 1-Branch Vaughan(mu) and A6ac Thm 4.2 Rank-Trace Dichotomy.
+
+Modules:
+  1. Exact fractions.Fraction verification of all exponents, margins, and theorem assertions.
+  2. Exact integer/machine-precision verification of:
+       (a) A3ae 1-Branch Vaughan(mu) identity on [D, 2D) (max_err == 0),
+       (b) CRT factorization identity for G^w_{q,q'} ((q,q')=1),
+       (c) Exact CRT-00 == D_m (m_1 = m_2) identity.
+  3. Mertens-compliant finite-Q signed 4-fold Gram & collision probe (Q in {32, 48, 64})
+     comparing 5 selectors + Vaughan(mu) branch breakdown (NO asymptotic extrapolation!).
+"""
+
+from fractions import Fraction
+import math
+import cmath
+import random
+import time
+
+t0 = time.time()
+
+
+def assert_eq(a, b, msg=""):
+    assert a == b, f"ASSERT_EQ FAILED: {a} != {b} ({msg})"
+
+
+def assert_lt(a, b, msg=""):
+    assert a < b, f"ASSERT_LT FAILED: {a} >= {b} ({msg})"
+
+
+def assert_le(a, b, msg=""):
+    assert a <= b, f"ASSERT_LE FAILED: {a} > {b} ({msg})"
+
+
+# =============================================================================
+# MODULE 1: EXACT RATIONAL (fractions.Fraction) EXPONENT VERIFICATION
+# =============================================================================
+print("=" * 78)
+print("MODULE 1: EXACT RATIONAL EXPONENT & THEOREM VERIFICATION")
+print("=" * 78)
+
+# 1.1 Strict delta_V < 1/12 parameters for M2 and C3 (k = 0, x = 2)
+M2 = (Fraction(1), Fraction(1, 2), Fraction(1, 2))   # (sigma, ell, m)
+C3 = (Fraction(1), Fraction(3, 8), Fraction(5, 8))   # (sigma, ell, m)
+
+for name, (sig, ell, m) in [("M2", M2), ("C3", C3)]:
+    b = sig + ell
+    x = b + m
+    assert_eq(x, Fraction(2), f"{name} x=2")
+    # Strict delta_V < 1/12 (A6ae Sec 1.1): sigma > 2/3, b > 4/3, m < 2/3
+    assert_lt(Fraction(2, 3), sig, f"{name} sigma > 2/3")
+    assert_lt(Fraction(4, 3), b, f"{name} b > 4/3")
+    assert_lt(m, Fraction(2, 3), f"{name} m < 2/3")
+    # A6ae Thm 1.1 uncentered margin Delta_unc at k=0: 7/2 - 2*(m+ell)
+    delta_unc = Fraction(7, 2) - 2 * (m + ell)
+    assert_eq(delta_unc, Fraction(3, 2), f"{name} Delta_unc = 3/2")
+    # Case B identically zero: 4D >= R (sigma >= 1)
+    assert_le(Fraction(1), sig, f"{name} F_B === 0")
+    # A6ac Thm 4.2 Rank-Trace Dichotomy: (Tr G^0)^2 / A at VRFW ceiling B*Q^2
+    # Ratio to B^2: Q^{4 - m}
+    m1_eq_m2_floor = Fraction(4) - m
+    target_theta = Fraction(7, 2)
+    # Pointwise Case-C D_m^C <= (Q * D^2) * (B * Q^2) = B^2 * Q^{3 + 2*sig - b}
+    # Check: (Q * Q^{2*sig}) * (Q^b * Q^2) / Q^{2*b} = Q^{3 + 2*sig - b}
+    dm_casec = Fraction(3) + 2 * sig - b
+    print(f"  [{name}] (sig,ell,m)=({sig},{ell},{m}), b={b}, Delta_unc={delta_unc}, "
+          f"m1=m2 floor=B^2 Q^{m1_eq_m2_floor} (vs target 7/2: gap={m1_eq_m2_floor - target_theta}), "
+          f"Case-C D_m=B^2 Q^{dm_casec}")
+
+# Exact check of A6ac Thm 4.2 dichotomy:
+assert_eq(Fraction(4) - M2[2], Fraction(7, 2), "M2 m1=m2 floor hits exact 7/2 wall")
+assert_eq(Fraction(4) - C3[2], Fraction(27, 8), "C3 m1=m2 floor is 1/8 BELOW 7/2")
+assert_eq(Fraction(3) + 2 * M2[0] - (M2[0] + M2[1]), Fraction(7, 2), "M2 Case-C D_m ties 7/2")
+assert_eq(Fraction(3) + 2 * C3[0] - (C3[0] + C3[1]), Fraction(29, 8), "C3 Case-C D_m = 29/8")
+
+# 1.2 Theorem 1: 1-Branch Vaughan(mu) Unconditional & Smooth Case-B/C Bounds on M2 and C3
+print("\n  [Theorem 1] 1-Branch Vaughan(mu) Trace & Tr(G^2) Bounds on M2 & C3:")
+
+
+def vaughan_bounds(sig, ell, m, ell0):
+    """
+    Returns exact Q-exponents for Tr(G_{(sig1,sig2,ell0)}) under:
+      - fused_uncond_tr: max(3, 4 + ell - 2*ell0)
+          [ZERO GRH, literal sharp cutoffs! Fuses our L1*ACT-C Case-C bound
+           (which fixes the D_eff < L_0 regime where pointwise |F_C| ~ L_0 > D_eff!)
+           with A3ak Thm 2.1 unconditional Case-B bound Q^3!]
+      - raw_uncond_tr: max(3, 4 - ell0, 4 + ell - 2*ell0)  [without Case B/C split]
+      - vrfw_tr: b + 2
+      - target_tr: b + 7/4   (= sqrt(T_HS))
+    """
+    b = sig + ell
+    fused_uncond_tr = max(Fraction(3), Fraction(4) + ell - 2 * ell0)
+    raw_uncond_tr = max(Fraction(3), Fraction(4) - ell0, Fraction(4) + ell - 2 * ell0)
+    vrfw_tr = b + Fraction(2)
+    target_tr = b + Fraction(7, 4)
+    best_tr = min(fused_uncond_tr, vrfw_tr)
+    theta_sq = 2 * (best_tr - b)
+    return {
+        "fused_uncond_tr": fused_uncond_tr,
+        "raw_uncond_tr": raw_uncond_tr,
+        "best_tr": best_tr,
+        "vrfw_tr": vrfw_tr,
+        "target_tr": target_tr,
+        "theta_sq": theta_sq,
+    }
+
+
+# Check M2 and C3 across a dense rational grid of ell0 in [0, 1]
+for ell0_num in range(0, 33):
+    ell0 = Fraction(ell0_num, 32)
+    res_m2 = vaughan_bounds(*M2, ell0)
+    res_c3 = vaughan_bounds(*C3, ell0)
+    if ell0 > Fraction(1, 2):
+        assert_lt(res_m2["fused_uncond_tr"], res_m2["vrfw_tr"], f"M2 fused uncond beats VRFW at ell0={ell0}")
+        assert_lt(res_m2["theta_sq"], Fraction(4), f"M2 beats theta=4 at ell0={ell0}")
+        assert_lt(res_c3["fused_uncond_tr"], res_c3["vrfw_tr"], f"C3 fused uncond beats VRFW at ell0={ell0}")
+        assert_lt(res_c3["theta_sq"], Fraction(4), f"C3 beats theta=4 at ell0={ell0}")
+    if ell0 > Fraction(5, 8):
+        assert_lt(res_m2["fused_uncond_tr"], res_m2["target_tr"], f"M2 fused uncond closes DC-BC* at ell0={ell0}")
+        assert_lt(res_c3["fused_uncond_tr"], res_c3["target_tr"], f"C3 fused uncond closes DC-BC* at ell0={ell0}")
+
+# Print headline checkpoints for M2 and C3
+for name, blk in [("M2", M2), ("C3", C3)]:
+    print(f"    {name} checkpoints (VRFW Tr={blk[0]+blk[1]+2}, Target Tr={blk[0]+blk[1]+Fraction(7,4)}):")
+    for ell0 in [Fraction(0), Fraction(1, 2), Fraction(9, 16), Fraction(5, 8),
+                 Fraction(3, 4), Fraction(7, 8), Fraction(1)]:
+        r = vaughan_bounds(*blk, ell0)
+        print(f"      ell0={str(ell0):>5}: fused_uncond_Tr={str(r['fused_uncond_tr']):>5}, "
+              f"raw_uncond_Tr={str(r['raw_uncond_tr']):>5}, best_Tr={str(r['best_tr']):>5} "
+              f"=> theta={str(r['theta_sq']):>5}")
+
+# Area fractions in [0, 1/2]^2 (total area = 1/4):
+# ell0 = 1 - sig1 - sig2 > c <=> sig1 + sig2 < 1 - c
+def square_area_frac(c):
+    """Fraction of [0, 1/2]^2 where sig1 + sig2 < 1 - c (i.e., ell0 > c)."""
+    t = Fraction(1) - c
+    if t <= 0:
+        return Fraction(0)
+    if t >= 1:
+        return Fraction(1)
+    if t <= Fraction(1, 2):
+        area = t * t / 2
+    else:
+        u = Fraction(1) - t
+        area = Fraction(1, 4) - u * u / 2
+    return area / Fraction(1, 4)
+
+
+assert_eq(square_area_frac(Fraction(1, 2)), Fraction(1, 2), "Area(ell0 > 1/2) = 1/2")
+assert_eq(square_area_frac(Fraction(3, 4)), Fraction(1, 8), "Area(ell0 > 3/4) = 1/8")
+assert_eq(square_area_frac(Fraction(5, 8)), Fraction(9, 32), "Area(ell0 > 5/8) = 9/32")
+assert_eq(square_area_frac(Fraction(7, 8)), Fraction(1, 32), "Area(ell0 > 7/8) = 1/32")
+print(f"    [PASS] Square area fractions verified: ell0>1/2: 1/2, ell0>5/8: 9/32, ell0>3/4: 1/8, ell0>7/8: 1/32")
+
+# Verify exact tie at ell0 = 5/8 on BOTH M2 and C3:
+r_m2_58 = vaughan_bounds(*M2, Fraction(5, 8))
+assert_eq(r_m2_58["best_tr"], Fraction(13, 4), "M2 fused uncond trace ties sqrt(T_HS)=13/4 at ell0=5/8")
+assert_eq(r_m2_58["theta_sq"], Fraction(7, 2), "M2 fused uncond theta ties 7/2 at ell0=5/8")
+r_c3_58 = vaughan_bounds(*C3, Fraction(5, 8))
+assert_eq(r_c3_58["best_tr"], Fraction(25, 8), "C3 fused uncond trace ties sqrt(T_HS)=25/8 at ell0=5/8")
+assert_eq(r_c3_58["theta_sq"], Fraction(7, 2), "C3 fused uncond theta ties 7/2 at ell0=5/8")
+
+# Verify A4ah Thm 5 vs A6ac Thm 4.2 vs A2ab Thm 2.3 cross-check:
+# On M2 Grouping (a) (A=Q, B=Q): (Tr G^0)^2/(3A) = B^2 Q^3 << B^2 Q^{7/2};
+#   A4ah Thm 5 (III) ||E_beta||_op << Q^{5/2-16*eta0} forces E_2(mu_Q) << Q^{5/2-16*eta0} (beyond GRH 5/2!).
+# On M2 Grouping (b) (A=Q^{1/2}, B=Q^{3/2}): ||R_beta||_op^2 << Q^{13/2-16*eta0}/Q^3 = Q^{7/2-16*eta0} = D^2 B Q^{-16*eta0}
+#   which forces BOTH A6ac Thm 4.2 Tr(G^0) << B Q^{2-8*eta0} AND breaking A6h Thm 2.2 E_2(mu_Q * psi_{Q^{1/2}}) << Q^{7/2-16*eta0}!
+assert_eq(Fraction(13, 2) - Fraction(3), Fraction(7, 2), "A4ah Thm 5(III) on M2(b) forces E_2(mu_Q*psi) << Q^{7/2 - 16eta0}")
+# A4ah Thm 2 small-lag closure |N| <= Q^{5/4 - a}: M2(b) a=1/2 => Q^{3/4}; C3 a=5/8 => Q^{5/8}
+assert_eq(Fraction(5, 4) - M2[2], Fraction(3, 4), "A4ah Thm 2 small-lag closure on M2(b) = Q^{3/4}")
+assert_eq(Fraction(5, 4) - C3[2], Fraction(5, 8), "A4ah Thm 2 small-lag closure on C3 = Q^{5/8}")
+
+# Verify red-team catch: N^nat(beta_sub) = L_0 L' => H_0 = A*N^nat/Q = Q^{ell0} > 1 for ell0 > 0
+for name, (sig, ell, m) in [("M2", M2), ("C3", C3)]:
+    assert_eq(m + ell - Fraction(1), Fraction(0), f"{name} m+ell-1 = 0 so H_0 = Q^ell0")
+
+# 1.3 Theorem 2: Exact CRT Factorization & Unconditional D_r <= B^2 Q^3 Closure
+print("\n  [Theorem 2] Exact CRT Factorization & D_r Closure:")
+for name, (sig, ell, m) in [("M2", M2), ("C3", C3)]:
+    b = sig + ell
+    # H_qq' = Q^2 / A = Q^b = B
+    h_exp = Fraction(2) - m
+    assert_eq(h_exp, b, f"{name} H_qq' = B")
+    # Naive CS in r: A * (H_qq'/Q) * B = Q^{m + b - 1 + b} = B * Q
+    cs_entry = m + (h_exp - 1) + b
+    assert_eq(cs_entry, b + 1, f"{name} naive CS recovers B*Q")
+    # Random-phase cancellation in r: A * sqrt(H_qq' * (B/Q)^2) = A * B^{3/2} / Q = B * Q^{m/2}
+    rand_entry = m + Fraction(3, 2) * b - 1
+    assert_eq(rand_entry, b + m / 2, f"{name} random |G_qq'| = sqrt(A)*B")
+    rand_frob_theta = 2 + m  # Q^2 * (A B^2) / B^2 = Q^{2+m}
+    assert_lt(rand_frob_theta, Fraction(7, 2), f"{name} random Frobenius << B^2 Q^{7/2}")
+    # Unconditional D_r bound: Q^2 * A^2 * (L')^2 * B^2 / Q / B^2 = Q^{1 + 2*(m + ell)} = Q^3
+    dr_theta = Fraction(1) + 2 * (m + ell)
+    assert_eq(dr_theta, Fraction(3), f"{name} sum D_r <= B^2 Q^3")
+    print(f"    [{name}] H_qq'=Q^{h_exp}, CS=B*Q, rand |G|=B*Q^{m/2} (Frob B^2 Q^{rand_frob_theta}), "
+          f"uncond D_r <= B^2 Q^{dr_theta} (margin +1/2 vs 7/2)")
+
+# 1.4 Theorem 3: Medium-Host A6z Thm 3 Upgrade & A6p Kill of SYNC-n X2
+print("\n  [Theorem 3] Medium-Host A6z Upgrade & A6p Kill of SYNC-n X2:")
+# At M2, Pareto (R_0, K_tilde) = (Q^{4/3}, Q^{1/3}):
+# A6z Thm 3 with explicit M: D * sqrt(B) * sqrt(K_tilde * M * A * R_0)
+# Exponent of Q (excluding M^{1/2}): 1 + 3/4 + (1/3 + 1/2 + 4/3)/2 = 7/4 + 13/12 = 17/6
+a6z_m2_base = Fraction(1) + Fraction(3, 4) + (Fraction(1, 3) + Fraction(1, 2) + Fraction(4, 3)) / 2
+assert_eq(a6z_m2_base, Fraction(17, 6), "M2 A6z explicit-M base = 17/6")
+vrfw_m2_base = Fraction(5, 2)  # B*Q = Q^{5/2}
+# Crossover M: 17/6 + m_exp/2 < 5/2 + m_exp <=> m_exp > 2*(17/6 - 5/2) = 2/3
+m_cross_m2 = 2 * (a6z_m2_base - vrfw_m2_base)
+assert_eq(m_cross_m2, Fraction(2, 3), "M2 medium-host crossover M = Q^{2/3}")
+# At M = M_0^sharp = Q^{5/6}:
+# H_M * (B Q^{4/3}) * (Q^{17/6} M^{1/2}) / B^2 = Q^{5/3 - 5/6 + 4/3 + 17/6 + 5/12 - 3/2} = Q^{47/12}
+theta_med_56 = Fraction(5, 3) - Fraction(5, 6) + Fraction(4, 3) + Fraction(17, 6) + Fraction(5, 12) - Fraction(3, 2)
+assert_eq(theta_med_56, Fraction(47, 12), "M2 saving at M=Q^{5/6} gives theta=47/12 (saves 1/12!)")
+# C3 crossover at (Q^{4/3}, Q^{1/3}):
+a6z_c3_base = Fraction(1) + Fraction(11, 16) + (Fraction(1, 3) + Fraction(5, 8) + Fraction(4, 3)) / 2
+assert_eq(a6z_c3_base, Fraction(17, 6), "C3 A6z explicit-M base = 17/6")
+vrfw_c3_base = Fraction(19, 8)
+m_cross_c3 = 2 * (a6z_c3_base - vrfw_c3_base)
+assert_eq(m_cross_c3, Fraction(11, 12), "C3 crossover M = Q^{11/12} > 5/6")
+# A6p Case-C kill of SYNC-n X2 on M2:
+# |F_C| <= D = Q => |F_C|^2 <= Q^2 = B * Q^{1/2} => H <= Q^{1/2} (kills X2's H = Q^{3/4} by Q^{-1/4} in H, Q^{-1/8} in |F|!)
+h_max_m2 = 2 * M2[0] - (M2[0] + M2[1])
+assert_eq(h_max_m2, Fraction(1, 2), "A6p forces H <= Q^{1/2} on M2")
+assert_eq(Fraction(3) + h_max_m2, Fraction(7, 2), "X3 Pairing I <= B^2 Q^{7/2} on M2!")
+h_max_c3 = 2 * C3[0] - (C3[0] + C3[1])
+assert_eq(h_max_c3, Fraction(5, 8), "A6p forces H <= Q^{5/8} on C3")
+assert_eq(Fraction(3) + h_max_c3, Fraction(29, 8), "X3 Pairing I <= B^2 Q^{29/8} on C3")
+# A6n Thm 2.1 convolved with psi_{L'}: |F| <= D^{3/4} = Q^{3/4}
+for name, (sig, ell, m) in [("M2", M2), ("C3", C3)]:
+    b = sig + ell
+    tr_a6n_conv = Fraction(1) + m + Fraction(3, 2) * sig  # Q * A * D^{3/2}
+    theta_a6n_conv = 2 * (tr_a6n_conv - b)
+    assert_le(theta_a6n_conv, Fraction(7, 2), f"{name} A6n*psi collapses <= 7/2")
+    print(f"    [{name}] A6n*psi_L' Tr=Q^{tr_a6n_conv}, Frob <= B^2 Q^{theta_a6n_conv}")
+print(f"    [PASS] M2 medium-host M in (Q^{m_cross_m2}, Q^{5/6}] beats 4 down to theta={theta_med_56}; "
+      f"A6p kills SYNC-n X2 on M2 (H <= Q^{h_max_m2} => E[Tr(G_C^2)] <= B^2 Q^{7/2})!")
+
+
+# =============================================================================
+# MODULE 2: EXACT IDENTITY VERIFICATION (Vaughan(mu), CRT, CRT-00 == D_m)
+# =============================================================================
+print("\n" + "=" * 78)
+print("MODULE 2: EXACT INTEGER & MACHINE-PRECISION IDENTITY VERIFICATION")
+print("=" * 78)
+
+
+def compute_mobius(N):
+    mu = [0] * (N + 1)
+    mu[1] = 1
+    is_prime = [True] * (N + 1)
+    primes = []
+    for i in range(2, N + 1):
+        if is_prime[i]:
+            primes.append(i)
+            mu[i] = -1
+        for p in primes:
+            if i * p > N:
+                break
+            is_prime[i * p] = False
+            if i % p == 0:
+                mu[i * p] = 0
+                break
+            else:
+                mu[i * p] = -mu[i]
+    return mu
+
+
+# 2.1 Exact 1-Branch Vaughan(mu) identity on [D, 2D)
+MU_MAX = 4096
+mu = compute_mobius(MU_MAX)
+for D in [32, 64, 256, 1024]:
+    W = 1 << ((2 * D - 1).bit_length() + 1) // 2
+    # Actually A3ae sets W = 2^{ceil(1/2 log2(2D))} - 1/2, so integer cutoff is W_int = 2^{ceil(1/2 log2(2D))} - 1
+    k_pow = math.ceil(0.5 * math.log2(2 * D))
+    W_int = (1 << k_pow) - 1
+    assert (W_int + 1) ** 2 >= 2 * D and W_int < D
+    conv = [0] * (2 * D)
+    for d1 in range(1, W_int + 1):
+        m1 = mu[d1]
+        if m1 == 0:
+            continue
+        for d2 in range(1, W_int + 1):
+            m2 = mu[d2]
+            if m2 == 0:
+                continue
+            prod = d1 * d2
+            if prod >= 2 * D:
+                break
+            val = -m1 * m2
+            start = ((D + prod - 1) // prod) * prod
+            for n in range(start, 2 * D, prod):
+                conv[n] += val
+    max_err = max(abs(mu[d] - conv[d]) for d in range(D, 2 * D))
+    assert_eq(max_err, 0, f"1-Branch Vaughan(mu) max_err at D={D}")
+print("  [PASS] 2.1: 1-Branch Vaughan(mu) identity exact (max_err == 0) for D in {32,64,256,1024}!")
+
+
+# 2.2 Exact CRT factorization identity & CRT-00 == D_m identity
+def gauss_w0(x):
+    """Smooth Gaussian window centered at 1.5, effectively supported on [0.5, 2.5]."""
+    return math.exp(-8.0 * (x - 1.5) ** 2)
+
+
+def gauss_w0_hat(xi):
+    """Exact Fourier transform int_{-infty}^{infty} w0(x) e(-x*xi) dx."""
+    # w0(x) = exp(-8 (x - 1.5)^2)
+    # FT: sqrt(pi/8) * exp(-2*pi*i*1.5*xi) * exp(-(pi*xi)^2 / 8)
+    return math.sqrt(math.pi / 8.0) * cmath.exp(-2j * math.pi * 1.5 * xi) * math.exp(-(math.pi * xi) ** 2 / 8.0)
+
+
+def modinv(a, m):
+    return pow(a, -1, m)
+
+
+# Test CRT identity on coprime pairs (q, q') at Q = 32 (M2: D=32, L'=6, A=6, B=192)
+Q_test = 32
+A_test = 6
+D_test = 32
+Lp_test = 6
+B_lo = D_test * Lp_test
+B_hi = 4 * B_lo
+beta_test = [0.0] * (B_hi + 1)
+for d in range(D_test, 2 * D_test):
+    if mu[d] == 0:
+        continue
+    for l in range(Lp_test, 2 * Lp_test):
+        n = d * l
+        w_l = math.exp(-4.0 * (l / Lp_test - 1.5) ** 2)
+        beta_test[n] += mu[d] * w_l
+
+# Precompute F(theta) helper
+def eval_F(theta, beta):
+    s = 0j
+    for n, bn in enumerate(beta):
+        if bn != 0.0:
+            s += bn * cmath.exp(2j * math.pi * n * theta)
+    return s
+
+
+# Pick coprime pairs in (16, 32]
+coprime_pairs = [(17, 19), (19, 23), (23, 29), (25, 27), (29, 31)]
+max_crt_err = 0.0
+for q, qp in coprime_pairs:
+    aq = (q // 3) | 1
+    while math.gcd(aq, q) != 1:
+        aq += 1
+    aqp = (qp // 2) | 1
+    while math.gcd(aqp, qp) != 1:
+        aqp += 1
+    # Direct m-sum (wide enough for Gaussian support)
+    G_direct = 0j
+    for m in range(-20, 4 * A_test + 20):
+        wm = gauss_w0(m / A_test)
+        if wm < 1e-17:
+            continue
+        G_direct += wm * eval_F(m * aq / q, beta_test) * eval_F(m * aqp / qp, beta_test).conjugate()
+    # CRT factored r-sum:
+    # S_q(u) = sum_{b == u (mod q)} beta_b
+    Sq = [0.0] * q
+    Sqp = [0.0] * qp
+    for n, bn in enumerate(beta_test):
+        if bn != 0.0:
+            Sq[n % q] += bn
+            Sqp[n % qp] += bn
+    inv_aq_qp = modinv((aq * qp) % q, q)
+    inv_aqp_q = modinv((aqp * q) % qp, qp)
+    H_r = int(math.ceil(8.0 * q * qp / A_test))
+    G_crt = 0j
+    for r in range(-H_r, H_r + 1):
+        wh = gauss_w0_hat(-A_test * r / (q * qp))
+        if abs(wh) < 1e-17:
+            continue
+        u = (r * inv_aq_qp) % q
+        v = (-r * inv_aqp_q) % qp
+        G_crt += A_test * wh * Sq[u] * Sqp[v]
+    rel_err = abs(G_direct - G_crt) / max(1.0, abs(G_direct))
+    max_crt_err = max(max_crt_err, rel_err)
+
+assert max_crt_err < 1e-11, f"CRT identity failed: {max_crt_err}"
+print(f"  [PASS] 2.2: Exact CRT factorization identity verified on 5 coprime pairs: max_rel_err = {max_crt_err:.3e} < 1e-11!")
+
+# 2.3 Verify exact CRT-00 == D_m (m_1 = m_2) identity on (q, q') = (19, 23)
+q, qp = 19, 23
+aq, aqp = 7, 11
+# Direct m_1 = m_2 term: sum_m w0(m/A)^2 |F(m a_q / q)|^2 |F(m a_{q'}/q')|^2
+Dm_pair = 0.0
+for m in range(-10, 4 * A_test + 10):
+    wm = gauss_w0(m / A_test)
+    if wm < 1e-16:
+        continue
+    Dm_pair += (wm ** 2) * (abs(eval_F(m * aq / q, beta_test)) ** 2) * (abs(eval_F(m * aqp / qp, beta_test)) ** 2)
+
+# CRT-00 term: A^2 * sum_{h} (sum_{r1} wh(-A r1/(qq')) conj(wh(-A(r1+h)/(qq')))) * mu_q(h inv_aq_qp) * conj(mu_qp(-h inv_aqp_q))
+Sq = [0.0] * q
+Sqp = [0.0] * qp
+for n, bn in enumerate(beta_test):
+    if bn != 0.0:
+        Sq[n % q] += bn
+        Sqp[n % qp] += bn
+mu_q = [sum(Sq[u] * Sq[(u + d) % q] for u in range(q)) / q for d in range(q)]
+mu_qp = [sum(Sqp[v] * Sqp[(v + d) % qp] for v in range(qp)) / qp for d in range(qp)]
+inv_aq_qp = modinv((aq * qp) % q, q)
+inv_aqp_q = modinv((aqp * q) % qp, qp)
+
+# By Poisson summation, sum_{r1 in Z} wh(-A r1 / L) conj(wh(-A(r1+h)/L))
+# = (L/A) * int |w0(x)|^2 e(A h x / L) dx = (L/A) * sqrt(pi/16) * exp(2pi i * 1.5 * A h / L) * exp(-(pi A h / L)^2 / 16)
+L_qq = q * qp
+H_h = int(math.ceil(8.0 * L_qq / A_test))
+crt00 = 0j
+for h in range(-H_h, H_h + 1):
+    xi = A_test * h / L_qq
+    wt = (L_qq / A_test) * math.sqrt(math.pi / 16.0) * cmath.exp(2j * math.pi * 1.5 * xi) * math.exp(-(math.pi * xi) ** 2 / 16.0)
+    if abs(wt) < 1e-16:
+        continue
+    dq = (h * inv_aq_qp) % q
+    dqp = (-h * inv_aqp_q) % qp
+    crt00 += (A_test ** 2) * wt * mu_q[dq] * mu_qp[dqp]
+
+crt00_err = abs(Dm_pair - crt00.real) / max(1.0, abs(Dm_pair))
+assert crt00_err < 1e-11 and abs(crt00.imag) / max(1.0, abs(Dm_pair)) < 1e-11, f"CRT-00 != D_m: {crt00_err}"
+print(f"  [PASS] 2.3: Exact CRT-00 == D_m (m_1=m_2) identity verified: rel_err = {crt00_err:.3e} < 1e-11!")
+
+
+# =============================================================================
+# MODULE 3: MERTENS-COMPLIANT FINITE-Q SIGNED 4-FOLD GRAM PROBE (M2 & C3)
+# =============================================================================
+print("\n" + "=" * 78)
+print("MODULE 3: MERTENS-COMPLIANT FINITE-Q SIGNED 4-FOLD GRAM PROBE (M2 & C3)")
+print("  [MERTENS RULE: Finite Q in {32, 48, 64}, log Y in [6.93, 8.32];")
+print("   structural sanity check ONLY — ZERO asymptotic extrapolation!]")
+print("=" * 78)
+
+
+def build_selectors(Q, rng):
+    """Build 5 selectors on Q_1 = (Q/2, Q]: heavy (a=1), random, golden, multi-host, out-of-shell r0~Q^{5/4}."""
+    Qs = list(range(Q // 2 + 1, Q + 1))
+    phi = (math.sqrt(5.0) - 1.0) / 2.0
+
+    # 1. Heavy host a_q = 1
+    sel_heavy = {q: 1 for q in Qs}
+
+    # 2. Random coprime a_q
+    sel_rand = {}
+    for q in Qs:
+        units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+        sel_rand[q] = rng.choice(units)
+
+    # 3. Golden irrational (Bohr-free!): a_q / q closest to phi with (a_q, q) = 1
+    sel_golden = {}
+    for q in Qs:
+        target = int(round(q * phi))
+        best = None
+        for d in range(q):
+            for cand in (target + d, target - d):
+                if 1 <= cand < q and math.gcd(cand, q) == 1:
+                    best = cand
+                    break
+            if best is not None:
+                break
+        sel_golden[q] = best
+
+    # 4. Multi-host r_j ~ Q^{1/2}: partition Qs into ~sqrt(Q) groups with small prime hosts
+    primes_half = [p for p in range(max(3, int(0.7 * Q ** 0.5)), int(2.0 * Q ** 0.5) + 5)
+                   if all(p % d != 0 for d in range(2, int(p ** 0.5) + 1))]
+    sel_multi = {}
+    for idx, q in enumerate(Qs):
+        r = primes_half[idx % len(primes_half)]
+        if math.gcd(q, r) == 1:
+            # b*q == 1 (mod r) => a_q = (b*q - 1)//r, (a_q, q) = 1
+            b = modinv(q % r, r)
+            aq = (b * q - 1) // r
+            if aq == 0:
+                aq = (b * q - 1 + r * q) // r
+            aq = aq % q
+            if math.gcd(aq, q) != 1:
+                aq = 1
+        else:
+            aq = 1
+        sel_multi[q] = aq
+
+    # 5. Out-of-shell prime host r0 ~ Q^{5/4}: a_q == inv(r0) (mod q) (approx a_q/q ~ k/r0)
+    r0 = int(round(Q ** 1.25))
+    while any(r0 % d == 0 for d in range(2, int(r0 ** 0.5) + 1)):
+        r0 += 1
+    sel_oos = {}
+    for q in Qs:
+        if math.gcd(r0, q) == 1:
+            sel_oos[q] = modinv(r0 % q, q)
+        else:
+            sel_oos[q] = 1
+
+    return [
+        ("heavy(a=1)", sel_heavy),
+        ("random", sel_rand),
+        ("golden(phi)", sel_golden),
+        ("multi_host", sel_multi),
+        (f"oos(r0={r0})", sel_oos),
+    ]
+
+
+def probe_block(block_name, Q, L_exp, A_exp, rng):
+    D = Q
+    Lp = max(2, int(round(Q ** L_exp)))
+    A = max(2, int(round(Q ** A_exp)))
+    B = D * Lp
+    Qs = list(range(Q // 2 + 1, Q + 1))
+    ms = list(range(A, 2 * A))
+    # Build beta = mu_D * psi_{L'} on [D, 2D) * [L', 2L')
+    beta = {}
+    for d in range(D, 2 * D):
+        md = mu[d]
+        if md == 0:
+            continue
+        for l in range(Lp, 2 * Lp):
+            n = d * l
+            beta[n] = beta.get(n, 0.0) + md * math.sin(math.pi * (l - Lp + 0.5) / Lp) ** 2
+
+    # Precompute centered mean M_q(m) = E_{a in U_q} F(m a / q) using Ramanujan sums?
+    # For small Q <= 64, fast direct FFT / table per q:
+    # For each q, compute F(c/q) for all c in [0, q) using S_q(u)
+    F_table = {}
+    M_table = {}
+    for q in Qs:
+        Sq = [0.0] * q
+        for n, bn in beta.items():
+            Sq[n % q] += bn
+        # Direct DFT of length q (q <= 64 -> tiny!)
+        Fq = [0j] * q
+        units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+        for c in range(q):
+            s = 0j
+            for u, val in enumerate(Sq):
+                if val != 0.0:
+                    s += val * cmath.exp(2j * math.pi * (u * c % q) / q)
+            Fq[c] = s
+        F_table[q] = Fq
+        # M_q(m) = average of F(m a / q) over a in U_q
+        Mq = {}
+        for m in ms:
+            Mq[m] = sum(Fq[(m * a) % q] for a in units) / len(units)
+        M_table[q] = Mq
+
+    selectors = build_selectors(Q, rng)
+    print(f"\n  --- {block_name} at Q={Q} (log Y={2*math.log(Q):.2f}): D={D}, L'={Lp}, A={A}, B={B}, |Q_1|={len(Qs)} ---")
+    print(f"  {'Selector':<15} | {'Tr(G^0)':>10} | {'Tr((G0_off)^2)':>14} | {'D_m (m1=m2)':>12} | {'O_m (m1!=m2)':>12} | {'Tr_off/(Tr)^2':>13} | {'C_coll':>7}")
+    for sname, sel in selectors:
+        # Build V^0 matrix (len(Qs) x len(ms))
+        Nq = len(Qs)
+        Nm = len(ms)
+        V0 = [[F_table[q][(m * sel[q]) % q] - M_table[q][m] for m in ms] for q in Qs]
+        # Compute Tr(G^0), D_m, Tr((G^0)^2), Tr((G^0_diag)^2)
+        Cmm = [sum(abs(V0[i][j]) ** 2 for i in range(Nq)) for j in range(Nm)]
+        tr_G0 = sum(Cmm)
+        Dm = sum(c * c for c in Cmm)
+        # Dual computation of Tr((G^0)^2) = sum_{j1,j2} |sum_i V0[i][j1] conj(V0[i][j2])|^2
+        tr_G0_sq = Dm
+        for j1 in range(Nm):
+            for j2 in range(j1 + 1, Nm):
+                c12 = sum(V0[i][j1] * V0[i][j2].conjugate() for i in range(Nq))
+                tr_G0_sq += 2.0 * (abs(c12) ** 2)
+        Om = tr_G0_sq - Dm
+        # Diagonal sum_q (G^0_{qq})^2
+        diag_sq = sum((sum(abs(V0[i][j]) ** 2 for j in range(Nm))) ** 2 for i in range(Nq))
+        tr_off_sq = max(0.0, tr_G0_sq - diag_sq)
+        ratio = tr_off_sq / (tr_G0 ** 2) if tr_G0 > 0 else 0.0
+        # Exact 1/B-cell collision count C_coll^all (off-diagonal q1 != q2)
+        buckets = {}
+        for i, q in enumerate(Qs):
+            for m in ms:
+                cell = int(math.floor(((m * sel[q]) % q) / q * B))
+                buckets[cell] = buckets.get(cell, 0) + 1
+        # Total pairs in same cell minus same-q pairs (distinct m give distinct cells since A < q)
+        c_coll = sum(v * (v - 1) for v in buckets.values())
+        print(f"  {sname:<15} | {tr_G0:10.1f} | {tr_off_sq:14.1f} | {Dm:12.1f} | {Om:12.1f} | {ratio:13.4f} | {c_coll:7d}")
+
+
+rng = random.Random(20261211)
+for Q in [32, 48, 64]:
+    probe_block("M2 (1,1/2,1/2)", Q, 0.5, 0.5, rng)
+    probe_block("C3 (1,3/8,5/8)", Q, 0.375, 0.625, rng)
+
+# 3.2 Finite-Q Vaughan(mu) Branch Decomposition Probe at M2 (Q=48, D=48, W_int=15)
+print("\n  --- Vaughan(mu) Branch Gram Probe at M2 (Q=48, D=48, L'=7, A=7, W_int=15, random selector) ---")
+Q_v = 48
+D_v = 48
+Lp_v = 7
+A_v = 7
+W_v = 15  # 2^ceil(0.5*log2(96)) - 1 = 16 - 1 = 15
+Qs_v = list(range(Q_v // 2 + 1, Q_v + 1))
+ms_v = list(range(A_v, 2 * A_v))
+sel_v = build_selectors(Q_v, random.Random(42))[1][1]  # random selector
+
+# Split 1-Branch Vaughan(mu) into 3 regimes of l0 = d/(d1*d2):
+#   Core 1 (l0 = 1, i.e., ell_0 = 0),
+#   Mid/Core 2 (1 < l0 <= sqrt(D)),
+#   Upper Smooth (l0 > sqrt(D), i.e., ell_0 > 1/2)
+branches = {"Core1 (l0=1)": {}, "Mid (1<l0<=7)": {}, "Upper (l0>7)": {}, "Full mu_D": {}}
+for d in range(D_v, 2 * D_v):
+    if mu[d] != 0:
+        branches["Full mu_D"][d] = mu[d]
+for d1 in range(1, W_v + 1):
+    if mu[d1] == 0:
+        continue
+    for d2 in range(1, W_v + 1):
+        if mu[d2] == 0:
+            continue
+        p = d1 * d2
+        if p >= 2 * D_v:
+            break
+        val = -mu[d1] * mu[d2]
+        start = ((D_v + p - 1) // p) * p
+        for d in range(start, 2 * D_v, p):
+            l0 = d // p
+            key = "Core1 (l0=1)" if l0 == 1 else ("Mid (1<l0<=7)" if l0 <= 7 else "Upper (l0>7)")
+            branches[key][d] = branches[key].get(d, 0) + val
+
+# Verify exact pointwise sum of 3 branches == Full mu_D
+for d in range(D_v, 2 * D_v):
+    s = (branches["Core1 (l0=1)"].get(d, 0) +
+         branches["Mid (1<l0<=7)"].get(d, 0) +
+         branches["Upper (l0>7)"].get(d, 0))
+    assert_eq(s, mu[d], f"Branch sum != mu[{d}]")
+
+for bname, d_map in branches.items():
+    beta_b = {}
+    for d, coeff in d_map.items():
+        if coeff == 0:
+            continue
+        for l in range(Lp_v, 2 * Lp_v):
+            n = d * l
+            beta_b[n] = beta_b.get(n, 0.0) + coeff * math.sin(math.pi * (l - Lp_v + 0.5) / Lp_v) ** 2
+    V0 = []
+    for q in Qs_v:
+        Sq = [0.0] * q
+        for n, bn in beta_b.items():
+            Sq[n % q] += bn
+        units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+        Fq = [sum(Sq[u] * cmath.exp(2j * math.pi * (u * c % q) / q) for u in range(q) if Sq[u] != 0.0) for c in range(q)]
+        row = []
+        for m in ms_v:
+            mq = sum(Fq[(m * a) % q] for a in units) / len(units)
+            row.append(Fq[(m * sel_v[q]) % q] - mq)
+        V0.append(row)
+    tr_b = sum(abs(V0[i][j]) ** 2 for i in range(len(Qs_v)) for j in range(len(ms_v)))
+    # Frobenius norm squared
+    frob_sq = 0.0
+    for j1 in range(len(ms_v)):
+        for j2 in range(len(ms_v)):
+            c12 = sum(V0[i][j1] * V0[i][j2].conjugate() for i in range(len(Qs_v)))
+            frob_sq += abs(c12) ** 2
+    print(f"    {bname:<16} | ||d_coeff||_1={sum(abs(v) for v in d_map.values()):5d} | "
+          f"Tr(G^0)={tr_b:10.1f} | ||G^0||_F^2={frob_sq:14.1f} | ||V^0||_S4={frob_sq**0.25:8.2f}")
+
+elapsed = time.time() - t0
+print("\n" + "=" * 78)
+print(f"ALL ASSERTIONS PASSED (exit 0) in {elapsed:.3f}s")
+print("=" * 78)

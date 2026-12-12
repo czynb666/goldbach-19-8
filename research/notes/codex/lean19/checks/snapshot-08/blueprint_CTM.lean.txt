@@ -1,0 +1,828 @@
+import Mathlib
+import New.Reduction.OneSidedBound
+
+/-!
+# CT-M part2, Lemma 1.0 (S0): the smoothed binary circle identity
+
+Setting (ideas/CTM-theorem-part2.md:5-7): `Y = 4X`, `ψ` a cutoff with `ψ = 1` on `(-∞, 1/2]`
+and `ψ = 0` on `[1, ∞)`, `S_ψ(α) = Σ_m Λ(m) ψ(m/Y) e(mα)`.  For `X < n ≤ 2X`,
+`∫₀¹ S_ψ(α)² e(-nα) dα = R(n) = Σ_{m+m'=n} Λ(m)Λ(m')` exactly.
+
+The orthogonality part follows TernaryGoldbach/CircleMethod.lean (calr3), Mathlib only.
+No smoothness of `ψ` is needed: only the two plateau conditions.
+-/
+
+open Complex MeasureTheory intervalIntegral Finset
+
+namespace CTMLean
+
+/-- The additive character `e(t) = exp(2πit)`. -/
+noncomputable def e (t : ℝ) : ℂ := Complex.exp (2 * Real.pi * I * t)
+
+theorem e_add (s t : ℝ) : e (s + t) = e s * e t := by
+  simp only [e, ofReal_add, mul_add, Complex.exp_add]
+
+theorem e_zero : e 0 = 1 := by simp [e]
+
+theorem continuous_e : Continuous e := by
+  unfold e; fun_prop
+
+/-- Orthogonality of additive characters on `[0, 1]`. -/
+theorem integral_e_int (k : ℤ) :
+    ∫ α in (0:ℝ)..1, e (k * α) = if k = 0 then 1 else 0 := by
+  split_ifs with hk
+  · subst hk; simp [e_zero]
+  · have hc : (2 * Real.pi * I * k : ℂ) ≠ 0 := by
+      have : (k : ℂ) ≠ 0 := by exact_mod_cast hk
+      have hpi : (Real.pi : ℂ) ≠ 0 := by exact_mod_cast Real.pi_ne_zero
+      simp [hpi, I_ne_zero, this]
+    have : (fun α : ℝ => e (k * α)) = fun α : ℝ => Complex.exp ((2 * Real.pi * I * k) * α) := by
+      funext α; simp only [e]; push_cast; ring_nf
+    rw [this, integral_exp_mul_complex hc]
+    have h1 : Complex.exp (2 * Real.pi * I * k * ((1:ℝ):ℂ)) = 1 := by
+      rw [← Complex.exp_int_mul_two_pi_mul_I k]; push_cast; ring_nf
+    simp only [ofReal_one, mul_one] at h1
+    simp [h1]
+
+theorem integral_const_mul_e_int (z : ℂ) (k : ℤ) :
+    ∫ α in (0:ℝ)..1, z * e (k * α) = if k = 0 then z else 0 := by
+  rw [intervalIntegral.integral_const_mul, integral_e_int]
+  split_ifs <;> simp
+
+theorem intervalIntegrable_const_mul_e (z : ℂ) (k : ℤ) :
+    IntervalIntegrable (fun α : ℝ => z * e (k * α)) volume 0 1 :=
+  (continuous_const.mul (continuous_e.comp (continuous_const.mul continuous_id))).intervalIntegrable _ _
+
+theorem integral_sum_e {ι : Type*} (s : Finset ι) (z : ι → ℂ) (k : ι → ℤ) :
+    ∫ α in (0:ℝ)..1, ∑ i ∈ s, z i * e (k i * α) = ∑ i ∈ s, if k i = 0 then z i else 0 := by
+  rw [intervalIntegral.integral_finsetSum fun i _ => intervalIntegrable_const_mul_e (z i) (k i)]
+  exact sum_congr rfl fun i _ => integral_const_mul_e_int _ _
+
+/-- Binary circle identity for a finite exponential sum `Σ_{m<N} c(m) e(mα)`. -/
+theorem circle_identity2 (N n : ℕ) (c : ℕ → ℂ) :
+    ∫ α in (0:ℝ)..1, (∑ m ∈ range N, c m * e (m * α)) ^ 2 * e (-(n * α)) =
+      ∑ m ∈ range N, ∑ m' ∈ range N, if m + m' = n then c m * c m' else 0 := by
+  set R := range N
+  have flat : ∀ α : ℝ, (∑ m ∈ R, c m * e (m * α)) ^ 2 * e (-(n * α)) =
+      ∑ t ∈ R ×ˢ R, c t.1 * c t.2 * e (((t.1 + t.2 : ℕ) - n : ℤ) * α) := by
+    intro α
+    rw [sq, sum_mul_sum, sum_mul, sum_product]
+    refine sum_congr rfl fun m _ => ?_
+    rw [sum_mul]
+    refine sum_congr rfl fun m' _ => ?_
+    have h : (((m + m' : ℕ) - n : ℤ) : ℝ) * α = m * α + m' * α + -(n * α) := by
+      push_cast; ring
+    rw [h, e_add, e_add]
+    ring
+  simp_rw [flat]
+  rw [integral_sum_e, sum_product]
+  refine sum_congr rfl fun m _ => sum_congr rfl fun m' _ => ?_
+  simp only [sub_eq_zero, Nat.cast_inj]
+
+/-- The double sum over `m, m' < N` with `m + m' = n` is the convolution, when `n < N`. -/
+theorem double_sum_conv (N n : ℕ) (hn : n < N) (c : ℕ → ℂ) :
+    (∑ m ∈ range N, ∑ m' ∈ range N, if m + m' = n then c m * c m' else 0) =
+      ∑ m ∈ range (n + 1), c m * c (n - m) := by
+  have inner : ∀ m ∈ range N, (∑ m' ∈ range N, if m + m' = n then c m * c m' else 0) =
+      if m ≤ n then c m * c (n - m) else 0 := by
+    intro m _
+    by_cases hm : m ≤ n
+    · rw [if_pos hm, Finset.sum_eq_single (n - m)]
+      · rw [if_pos (by omega)]
+      · intro b _ hb
+        rw [if_neg (by omega)]
+      · intro h
+        exfalso; apply h; rw [Finset.mem_range]; omega
+    · rw [if_neg hm]
+      apply Finset.sum_eq_zero
+      intro b _
+      rw [if_neg (by omega)]
+  rw [Finset.sum_congr rfl inner, ← Finset.sum_filter]
+  apply Finset.sum_congr _ (fun _ _ => rfl)
+  ext m
+  simp only [Finset.mem_filter, Finset.mem_range]
+  omega
+
+/-- Plateau conditions of the CT-M cutoff `ψ` (part2:6); smoothness is not needed here. -/
+def IsCutoff (ψ : ℝ → ℝ) : Prop :=
+  (∀ x : ℝ, x ≤ 1 / 2 → ψ x = 1) ∧ (∀ x : ℝ, 1 ≤ x → ψ x = 0)
+
+/-- Coefficients `Λ(m) ψ(m/Y)` of the smoothed prime sum. -/
+noncomputable def spsiCoeff (ψ : ℝ → ℝ) (Y : ℕ) (m : ℕ) : ℂ :=
+  ((ArithmeticFunction.vonMangoldt m : ℝ) : ℂ) * ((ψ ((m : ℝ) / (Y : ℝ)) : ℝ) : ℂ)
+
+/-- `S_ψ(α) = Σ_m Λ(m) ψ(m/Y) e(mα)`.  The sum is cut at `m < Y`; for a cutoff (`ψ = 0` on
+`[1, ∞)`) the omitted terms vanish, so this is the full series. -/
+noncomputable def Spsi (ψ : ℝ → ℝ) (Y : ℕ) (α : ℝ) : ℂ :=
+  ∑ m ∈ range Y, spsiCoeff ψ Y m * e (m * α)
+
+/-- `R(n) = Σ_{m+m'=n} Λ(m)Λ(m')`. -/
+noncomputable def Rlam (n : ℕ) : ℝ :=
+  ∑ m ∈ range (n + 1), ArithmeticFunction.vonMangoldt m * ArithmeticFunction.vonMangoldt (n - m)
+
+theorem cutoff_eq_one (ψ : ℝ → ℝ) (hψ : IsCutoff ψ) (X k : ℕ) (hX : 0 < X) (hk : k ≤ 2 * X) :
+    ψ ((k : ℝ) / ((4 * X : ℕ) : ℝ)) = 1 := by
+  apply hψ.1
+  have hY : (0 : ℝ) < ((4 * X : ℕ) : ℝ) := by exact_mod_cast (by omega : 0 < 4 * X)
+  rw [div_le_iff₀ hY]
+  have hk' : (k : ℝ) ≤ 2 * (X : ℝ) := by exact_mod_cast hk
+  push_cast
+  linarith
+
+/-- **CT-M Lemma 1.0 (S0).**  With `Y = 4X` and `X < n ≤ 2X`,
+`∫₀¹ S_ψ(α)² e(-nα) dα = R(n)`, exactly. -/
+theorem circle_identity_smooth (ψ : ℝ → ℝ) (hψ : IsCutoff ψ) (X n : ℕ)
+    (hXn : X < n) (hn : n ≤ 2 * X) :
+    ∫ α in (0:ℝ)..1, Spsi ψ (4 * X) α ^ 2 * e (-(n * α)) = ((Rlam n : ℝ) : ℂ) := by
+  unfold Spsi
+  rw [circle_identity2 (4 * X) n (spsiCoeff ψ (4 * X)), double_sum_conv (4 * X) n (by omega)]
+  unfold Rlam
+  rw [Complex.ofReal_sum]
+  refine Finset.sum_congr rfl fun m hm => ?_
+  rw [Finset.mem_range] at hm
+  have hX : 0 < X := by omega
+  have h1 := cutoff_eq_one ψ hψ X m hX (by omega)
+  have h2 := cutoff_eq_one ψ hψ X (n - m) hX (by omega)
+  simp only [spsiCoeff, h1, h2, Complex.ofReal_one, mul_one, Complex.ofReal_mul]
+
+end CTMLean
+
+/-!
+# Blueprint of CT-M (ideas/CTM-theorem.md §0, smoothed version, Y = 4X)
+
+Interface layer for formalising the chain
+`GRH ∧ leaf ⇒ ∫₀¹ |D|⁴ ≪ Y^{5/2-δ_M+ε}` (parts 2–5) `⇒ (M)` (part2 Lemma 1.1).
+GRH is a theorem on the platform (`New.grh`), so it is not a hypothesis below.
+Holes (skeleton): `BCLeaf` (definition body), `reduction_1_1`, `ctm_D4`.
+Everything above this section (the circle identity, Lemma 1.0 (S0)) is closed.
+-/
+
+namespace CTMLean
+
+/-- GRH for Dirichlet L-functions, available unconditionally (lsernau/grh-lean). -/
+theorem grh_available : DirichletLNonvanishingRightOfHalf := New.grh
+
+/-- The CT-M cutoff (part2:6): smooth, values in `[0,1]`, non-increasing, plateaus. -/
+def IsSmoothCutoff (ψ : ℝ → ℝ) : Prop :=
+  (∀ k : ℕ, ContDiff ℝ k ψ) ∧ Antitone ψ ∧ (∀ x : ℝ, 0 ≤ ψ x ∧ ψ x ≤ 1) ∧ IsCutoff ψ
+
+/-- Goldbach singular series `𝔖(n)` (§0.1): `0` for odd `n`; for even `n` it is
+`2 ∏_{p>2} (1 - (p-1)^{-2}) ∏_{p ∣ n, p>2} (p-1)/(p-2)`, written as one product over
+primes (for `p ∣ n` the two factors combine to `p/(p-1)`). -/
+noncomputable def singSeries (n : ℕ) : ℝ :=
+  if Even n then
+    2 * ∏' p : Nat.Primes,
+      (if (p : ℕ) = 2 then 1
+       else if (p : ℕ) ∣ n then (p : ℝ) / ((p : ℝ) - 1) else 1 - 1 / ((p : ℝ) - 1) ^ 2)
+  else 0
+
+/-- **(M)** at exponent `δ`: `Σ_{X<n≤2X} (R(n) - n𝔖(n))² ≪_ε X^{5/2-δ+ε}`. -/
+def MeanSquareBound (δ : ℝ) : Prop :=
+  ∀ ε : ℝ, 0 < ε → ∃ C : ℝ, ∃ X₀ : ℕ, ∀ X : ℕ, X₀ ≤ X →
+    ∑ n ∈ Finset.Ioc X (2 * X), (Rlam n - (n : ℝ) * singSeries n) ^ 2 ≤
+      C * (X : ℝ) ^ (5 / 2 - δ + ε)
+
+/-- `T_ψ(β) = Σ_{m ≥ 1} ψ(m/Y) e(mβ)` (finite for a cutoff). -/
+noncomputable def Tpsi (ψ : ℝ → ℝ) (Y : ℕ) (β : ℝ) : ℂ :=
+  ∑ m ∈ Finset.Ico 1 Y, ((ψ ((m : ℝ) / (Y : ℝ)) : ℝ) : ℂ) * e (m * β)
+
+/-- Admissible arc centres for `α`: reduced `a/q`, `q ≤ Q`, `0 ≤ a ≤ q`,
+`|α - a/q| ≤ 1/(q(Q+1))`.  Non-empty for `α ∈ [0,1]` by Dirichlet. -/
+noncomputable def arcCentres (Q : ℕ) (α : ℝ) : Finset (ℕ × ℕ) := by
+  classical
+  exact ((Finset.range (Q + 1)) ×ˢ (Finset.Icc 1 Q)).filter
+    (fun p => p.1 ≤ p.2 ∧ Nat.Coprime p.1 p.2 ∧
+      |α - (p.1 : ℝ) / (p.2 : ℝ)| ≤ 1 / ((p.2 : ℝ) * ((Q : ℝ) + 1)))
+
+/-- The arc centre of `α`: the admissible `(a, q)` with least `q`, then least `a`.
+The cells `{α : arcCentre Q α = (a,q)}` are disjoint and lie in `𝔐(a,q)` with
+`Δ_q = 1/(q(Q+1)) < 1/(q√Y)` when `Q = ⌊√Y⌋`, which is all Lemma 1.1 uses of `𝔉(a,q)`. -/
+noncomputable def arcCentre (Q : ℕ) (α : ℝ) : ℕ × ℕ :=
+  if h : (arcCentres Q α).Nonempty then
+    (Finset.exists_min_image (arcCentres Q α) (fun p => p.2 * (Q + 1) + p.1) h).choose
+  else (0, 1)
+
+/-- Major-arc model `M(α) = μ(q) φ(q)⁻¹ T_ψ(α - a/q)` on the cell of `a/q` (part2 Lemma 1.1). -/
+noncomputable def majorPart (ψ : ℝ → ℝ) (Y Q : ℕ) (α : ℝ) : ℂ :=
+  ((ArithmeticFunction.moebius (arcCentre Q α).2 : ℤ) : ℂ) /
+      (((arcCentre Q α).2.totient : ℕ) : ℂ) *
+    Tpsi ψ Y (α - ((arcCentre Q α).1 : ℝ) / ((arcCentre Q α).2 : ℝ))
+
+/-- `D = S_ψ - M`, Farey order `Q = ⌊√Y⌋`. -/
+noncomputable def Dpsi (ψ : ℝ → ℝ) (Y : ℕ) (α : ℝ) : ℂ :=
+  Spsi ψ Y α - majorPart ψ Y (Nat.sqrt Y) α
+
+/-- `∫₀¹ |D|⁴ ≪_ε Y^{5/2-δ+ε}`; integrability is part of the statement so the bound is
+not vacuous. -/
+def D4Bound (ψ : ℝ → ℝ) (δ : ℝ) : Prop :=
+  ∀ ε : ℝ, 0 < ε → ∃ C : ℝ, ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+    IntervalIntegrable (fun α : ℝ => ‖Dpsi ψ Y α‖ ^ 4) volume 0 1 ∧
+      ∫ α in (0:ℝ)..1, ‖Dpsi ψ Y α‖ ^ 4 ≤ C * (Y : ℝ) ^ (5 / 2 - δ + ε)
+
+/-- Parameters of CT-M with the constraints of §0.2. -/
+structure CTMParams where
+  c₁ : ℝ
+  δBC : ℝ
+  η₀ : ℝ
+  δV : ℝ
+  hδV : 0 < δV ∧ δV < 1 / 12
+  hc₁ : 0 < c₁ ∧ c₁ < 1 / 2
+  hδBC : 0 < δBC ∧ δBC ≤ 1 / 2
+  hη₀ : 0 < η₀ ∧ η₀ < min c₁ (3 * δBC / 2) / 8
+
+/-- `δ' = min(c₁, 3δ_BC/2)`. -/
+noncomputable def CTMParams.δ' (P : CTMParams) : ℝ := min P.c₁ (3 * P.δBC / 2)
+
+/-- `δ_M = min(δ'/2 - 4η₀, 2δ_V)`. -/
+noncomputable def CTMParams.δM (P : CTMParams) : ℝ := min (P.δ' / 2 - 4 * P.η₀) (2 * P.δV)
+
+theorem CTMParams.δM_pos (P : CTMParams) : 0 < P.δM := by
+  unfold CTMParams.δM CTMParams.δ'
+  have h1 := P.hη₀
+  have h2 := P.hδV
+  apply lt_min
+  · linarith [h1.2]
+  · linarith [h2.1]
+
+theorem CTMParams.δM_le_half (P : CTMParams) : P.δM ≤ 1 / 2 := by
+  have h := min_le_right (P.δ' / 2 - 4 * P.η₀) (2 * P.δV)
+  have h2 := P.hδV
+  unfold CTMParams.δM
+  linarith [h2.2]
+
+/-- **Leaf** `(BC*)^avg_band(c₁, δ_BC)`, CTM-theorem.md §0.3(f) (or its weaker form
+MAXLS⁰, §0.3(g)).  Skeleton: the body needs the V=1 Vaughan blocks (§5), grouping B12-G,
+the Gram entries `G^w_{qq'}` (§0.3(c)) and the set `𝒢*_K` (§0.3(d)). -/
+def BCLeaf (c₁ δBC η₀ δV : ℝ) : Prop := sorry
+
+/-! ## Part2 Lemma 1.1 — analytic plumbing (LEAN2)
+
+Measurability of `D` (the arc centre is piecewise constant), boundedness, Bessel on `[0,1]`,
+`S² = M² + 2MD + D²`, `(a+b+c)² ≤ 3Σ`, and absorption of `log`-powers.  The two genuinely
+arithmetic inputs, Lemma E.1 and the GRH cross term, are the `sorry` sub-lemmas
+`lemmaE1` and `lemma11_cross_grh` below. -/
+
+theorem norm_e (t : ℝ) : ‖e t‖ = 1 := by
+  have h : (2 * Real.pi * I * t : ℂ) = ((2 * Real.pi * t : ℝ) : ℂ) * I := by push_cast; ring
+  unfold e
+  rw [h, Complex.norm_exp_ofReal_mul_I]
+
+theorem conj_e (t : ℝ) : starRingEnd ℂ (e t) = e (-t) := by
+  unfold e
+  rw [← Complex.exp_conj]
+  congr 1
+  simp only [map_mul, map_ofNat, Complex.conj_ofReal, Complex.conj_I]
+  push_cast
+  ring
+
+theorem norm_sum_e_le {ι : Type*} (s : Finset ι) (c : ι → ℂ) (f : ι → ℝ) :
+    ‖∑ i ∈ s, c i * e (f i)‖ ≤ ∑ i ∈ s, ‖c i‖ := by
+  refine (norm_sum_le _ _).trans (Finset.sum_le_sum fun i _ => ?_)
+  rw [norm_mul, norm_e, mul_one]
+
+/-! ### Measurability of the arc centre -/
+
+/-- The finite box searched by `arcCentres`. -/
+def arcBox (Q : ℕ) : Finset (ℕ × ℕ) := (Finset.range (Q + 1)) ×ˢ (Finset.Icc 1 Q)
+
+/-- `arcCentre` as a function of the admissible set. -/
+noncomputable def arcPick (Q : ℕ) (s : Finset (ℕ × ℕ)) : ℕ × ℕ :=
+  if h : s.Nonempty then
+    (Finset.exists_min_image s (fun p => p.2 * (Q + 1) + p.1) h).choose
+  else (0, 1)
+
+theorem arcCentre_eq_pick (Q : ℕ) (α : ℝ) : arcCentre Q α = arcPick Q (arcCentres Q α) := rfl
+
+theorem mem_arcCentres (Q : ℕ) (α : ℝ) (p : ℕ × ℕ) :
+    p ∈ arcCentres Q α ↔ p ∈ arcBox Q ∧ (p.1 ≤ p.2 ∧ Nat.Coprime p.1 p.2 ∧
+      |α - (p.1 : ℝ) / (p.2 : ℝ)| ≤ 1 / ((p.2 : ℝ) * ((Q : ℝ) + 1))) := by
+  unfold arcCentres arcBox
+  exact Finset.mem_filter
+
+theorem arcCentres_subset (Q : ℕ) (α : ℝ) : arcCentres Q α ⊆ arcBox Q :=
+  fun p hp => ((mem_arcCentres Q α p).1 hp).1
+
+theorem measurableSet_mem_arcCentres (Q : ℕ) (p : ℕ × ℕ) :
+    MeasurableSet {α : ℝ | p ∈ arcCentres Q α} := by
+  have hc : MeasurableSet {α : ℝ | |α - (p.1 : ℝ) / (p.2 : ℝ)| ≤ 1 / ((p.2 : ℝ) * ((Q : ℝ) + 1))} :=
+    measurableSet_le (continuous_abs.comp (continuous_id.sub continuous_const)).measurable
+      measurable_const
+  have : {α : ℝ | p ∈ arcCentres Q α} =
+      {_α : ℝ | p ∈ arcBox Q ∧ p.1 ≤ p.2 ∧ Nat.Coprime p.1 p.2} ∩
+        {α : ℝ | |α - (p.1 : ℝ) / (p.2 : ℝ)| ≤ 1 / ((p.2 : ℝ) * ((Q : ℝ) + 1))} := by
+    ext α
+    simp only [Set.mem_setOf_eq, Set.mem_inter_iff, mem_arcCentres]
+    tauto
+  rw [this]
+  exact (MeasurableSet.const _).inter hc
+
+theorem measurableSet_arcCentres_eq (Q : ℕ) (s : Finset (ℕ × ℕ)) :
+    MeasurableSet {α : ℝ | arcCentres Q α = s} := by
+  have : {α : ℝ | arcCentres Q α = s} =
+      ⋂ p ∈ arcBox Q ∪ s, {α : ℝ | p ∈ arcCentres Q α ↔ p ∈ s} := by
+    ext α
+    simp only [Set.mem_setOf_eq, Set.mem_iInter]
+    constructor
+    · rintro h p _
+      rw [h]
+    · intro h
+      ext p
+      by_cases hp : p ∈ arcBox Q ∪ s
+      · exact h p hp
+      · have h1 : p ∉ arcCentres Q α := fun h' =>
+          hp (Finset.mem_union_left _ (arcCentres_subset Q α h'))
+        have h2 : p ∉ s := fun h' => hp (Finset.mem_union_right _ h')
+        exact iff_of_false h1 h2
+  rw [this]
+  refine Finset.measurableSet_biInter _ fun p _ => ?_
+  by_cases hs : p ∈ s
+  · simp only [hs, iff_true]
+    exact measurableSet_mem_arcCentres Q p
+  · simp only [hs, iff_false]
+    exact (measurableSet_mem_arcCentres Q p).compl
+
+theorem measurable_arcCentre (Q : ℕ) : Measurable (arcCentre Q) := by
+  refine measurable_to_countable' fun x => ?_
+  have : arcCentre Q ⁻¹' {x} =
+      ⋃ s : Finset (ℕ × ℕ), ({α : ℝ | arcCentres Q α = s} ∩ {_α : ℝ | arcPick Q s = x}) := by
+    ext α
+    simp only [Set.mem_preimage, Set.mem_singleton_iff, Set.mem_iUnion, Set.mem_inter_iff,
+      Set.mem_setOf_eq]
+    constructor
+    · intro h
+      exact ⟨arcCentres Q α, rfl, h⟩
+    · rintro ⟨s, hs, hx⟩
+      rw [arcCentre_eq_pick, hs]
+      exact hx
+  rw [this]
+  exact MeasurableSet.iUnion fun s => (measurableSet_arcCentres_eq Q s).inter (MeasurableSet.const _)
+
+/-! ### `S`, `T`, `M`, `D` are bounded and measurable -/
+
+theorem continuous_Spsi (ψ : ℝ → ℝ) (Y : ℕ) : Continuous (Spsi ψ Y) := by
+  unfold Spsi
+  exact continuous_finset_sum _ fun m _ =>
+    continuous_const.mul (continuous_e.comp (continuous_const.mul continuous_id))
+
+theorem continuous_Tpsi (ψ : ℝ → ℝ) (Y : ℕ) : Continuous (Tpsi ψ Y) := by
+  unfold Tpsi
+  exact continuous_finset_sum _ fun m _ =>
+    continuous_const.mul (continuous_e.comp (continuous_const.mul continuous_id))
+
+/-- `M` on the cell of `p = (a, q)`. -/
+noncomputable def majorAt (ψ : ℝ → ℝ) (Y : ℕ) (p : ℕ × ℕ) (α : ℝ) : ℂ :=
+  ((ArithmeticFunction.moebius p.2 : ℤ) : ℂ) / ((p.2.totient : ℕ) : ℂ) *
+    Tpsi ψ Y (α - (p.1 : ℝ) / (p.2 : ℝ))
+
+theorem majorPart_eq (ψ : ℝ → ℝ) (Y Q : ℕ) :
+    majorPart ψ Y Q = fun α => majorAt ψ Y (arcCentre Q α) α := rfl
+
+theorem continuous_majorAt (ψ : ℝ → ℝ) (Y : ℕ) (p : ℕ × ℕ) : Continuous (majorAt ψ Y p) := by
+  unfold majorAt
+  exact continuous_const.mul ((continuous_Tpsi ψ Y).comp (continuous_id.sub continuous_const))
+
+theorem measurable_majorPart (ψ : ℝ → ℝ) (Y Q : ℕ) : Measurable (majorPart ψ Y Q) := by
+  have hF : Measurable fun z : ℝ × (ℕ × ℕ) => majorAt ψ Y z.2 z.1 :=
+    measurable_from_prod_countable_left fun p => (continuous_majorAt ψ Y p).measurable
+  rw [majorPart_eq]
+  exact hF.comp (measurable_id.prodMk (measurable_arcCentre Q))
+
+theorem norm_moebius_div_totient_le (q : ℕ) :
+    ‖((ArithmeticFunction.moebius q : ℤ) : ℂ) / ((q.totient : ℕ) : ℂ)‖ ≤ 1 := by
+  rw [norm_div]
+  have h1 : ‖((ArithmeticFunction.moebius q : ℤ) : ℂ)‖ ≤ 1 := by
+    rw [Complex.norm_intCast]
+    exact_mod_cast ArithmeticFunction.abs_moebius_le_one
+  rcases Nat.eq_zero_or_pos q.totient with h | h
+  · simp [h]
+  · have h2 : (1 : ℝ) ≤ ‖((q.totient : ℕ) : ℂ)‖ := by
+      rw [Complex.norm_natCast]
+      exact_mod_cast h
+    exact (div_le_one (by linarith)).2 (h1.trans h2)
+
+theorem norm_majorPart_le (ψ : ℝ → ℝ) (Y Q : ℕ) (α : ℝ) :
+    ‖majorPart ψ Y Q α‖ ≤ ∑ m ∈ Finset.Ico 1 Y, ‖((ψ ((m : ℝ) / (Y : ℝ)) : ℝ) : ℂ)‖ := by
+  unfold majorPart
+  rw [norm_mul]
+  have h1 := norm_moebius_div_totient_le (arcCentre Q α).2
+  have h2 : ‖Tpsi ψ Y (α - ((arcCentre Q α).1 : ℝ) / ((arcCentre Q α).2 : ℝ))‖ ≤
+      ∑ m ∈ Finset.Ico 1 Y, ‖((ψ ((m : ℝ) / (Y : ℝ)) : ℝ) : ℂ)‖ := by
+    unfold Tpsi
+    exact norm_sum_e_le _ _ _
+  calc _ ≤ 1 * ∑ m ∈ Finset.Ico 1 Y, ‖((ψ ((m : ℝ) / (Y : ℝ)) : ℝ) : ℂ)‖ :=
+        mul_le_mul h1 h2 (norm_nonneg _) zero_le_one
+    _ = _ := one_mul _
+
+/-- Bounded and (Borel) measurable on `ℝ`. -/
+def BddMeas (f : ℝ → ℂ) : Prop := Measurable f ∧ ∃ K : ℝ, ∀ α, ‖f α‖ ≤ K
+
+theorem BddMeas.mul {f g : ℝ → ℂ} (hf : BddMeas f) (hg : BddMeas g) :
+    BddMeas (fun α => f α * g α) := by
+  obtain ⟨hfm, K, hK⟩ := hf
+  obtain ⟨hgm, L, hL⟩ := hg
+  refine ⟨hfm.mul hgm, K * L, fun α => ?_⟩
+  rw [norm_mul]
+  exact mul_le_mul (hK α) (hL α) (norm_nonneg _) ((norm_nonneg _).trans (hK α))
+
+theorem BddMeas.sq {f : ℝ → ℂ} (hf : BddMeas f) : BddMeas (fun α => f α ^ 2) := by
+  simpa only [sq] using hf.mul hf
+
+theorem BddMeas.sub {f g : ℝ → ℂ} (hf : BddMeas f) (hg : BddMeas g) :
+    BddMeas (fun α => f α - g α) := by
+  obtain ⟨hfm, K, hK⟩ := hf
+  obtain ⟨hgm, L, hL⟩ := hg
+  exact ⟨hfm.sub hgm, K + L, fun α => (norm_sub_le _ _).trans (add_le_add (hK α) (hL α))⟩
+
+theorem BddMeas.intervalIntegrable {f : ℝ → ℂ} (hf : BddMeas f) :
+    IntervalIntegrable f volume 0 1 := by
+  obtain ⟨hfm, K, hK⟩ := hf
+  exact (continuous_const.intervalIntegrable 0 1 :
+    IntervalIntegrable (fun _ : ℝ => K) volume 0 1).mono_fun' hfm.aestronglyMeasurable
+      (Filter.Eventually.of_forall hK)
+
+theorem BddMeas.normSq_intervalIntegrable {f : ℝ → ℂ} (hf : BddMeas f) :
+    IntervalIntegrable (fun α => ‖f α‖ ^ 2) volume 0 1 := by
+  obtain ⟨hfm, K, hK⟩ := hf
+  refine (continuous_const.intervalIntegrable 0 1 :
+    IntervalIntegrable (fun _ : ℝ => K ^ 2) volume 0 1).mono_fun'
+      (hfm.norm.pow_const 2).aestronglyMeasurable (Filter.Eventually.of_forall fun α => ?_)
+  rw [Real.norm_of_nonneg (sq_nonneg _)]
+  exact pow_le_pow_left₀ (norm_nonneg _) (hK α) 2
+
+theorem bddMeas_e_neg (n : ℕ) : BddMeas (fun α : ℝ => e (-(n * α))) :=
+  ⟨(continuous_e.comp (continuous_const.mul continuous_id).neg).measurable, 1,
+    fun _ => (norm_e _).le⟩
+
+theorem bddMeas_Spsi (ψ : ℝ → ℝ) (Y : ℕ) : BddMeas (Spsi ψ Y) :=
+  ⟨(continuous_Spsi ψ Y).measurable, ∑ m ∈ Finset.range Y, ‖spsiCoeff ψ Y m‖, fun α => by
+    unfold Spsi
+    exact norm_sum_e_le _ _ _⟩
+
+theorem bddMeas_majorPart (ψ : ℝ → ℝ) (Y Q : ℕ) : BddMeas (majorPart ψ Y Q) :=
+  ⟨measurable_majorPart ψ Y Q, _, norm_majorPart_le ψ Y Q⟩
+
+/-- **`D` is measurable and bounded** (hence in every `L^p[0,1]`). -/
+theorem bddMeas_Dpsi (ψ : ℝ → ℝ) (Y : ℕ) : BddMeas (Dpsi ψ Y) :=
+  (bddMeas_Spsi ψ Y).sub (bddMeas_majorPart ψ Y (Nat.sqrt Y))
+
+/-! ### Bessel's inequality on `[0,1]` -/
+
+/-- `n`-th Fourier coefficient on `[0,1]`. -/
+noncomputable def fcoef (g : ℝ → ℂ) (n : ℕ) : ℂ := ∫ α in (0:ℝ)..1, g α * e (-((n : ℝ) * α))
+
+/-- Trigonometric polynomial `Σ_{n∈T} c_n e(nα)`. -/
+noncomputable def trigP (T : Finset ℕ) (c : ℕ → ℂ) (α : ℝ) : ℂ := ∑ n ∈ T, c n * e ((n : ℝ) * α)
+
+theorem continuous_trigP (T : Finset ℕ) (c : ℕ → ℂ) : Continuous (trigP T c) := by
+  unfold trigP
+  exact continuous_finset_sum T fun n _ =>
+    continuous_const.mul (continuous_e.comp (continuous_const.mul continuous_id))
+
+theorem integral_re_01 {f : ℝ → ℂ} (hf : IntervalIntegrable f volume 0 1) :
+    ∫ α in (0:ℝ)..1, (f α).re = (∫ α in (0:ℝ)..1, f α).re := by
+  rw [intervalIntegral.integral_of_le zero_le_one, intervalIntegral.integral_of_le zero_le_one]
+  exact integral_re hf.1
+
+/-- **Bessel's inequality** for `L¹ ∩ L²` functions on `[0,1]`. -/
+theorem bessel_01 {g : ℝ → ℂ} (hg : IntervalIntegrable g volume 0 1)
+    (hg2 : IntervalIntegrable (fun α => ‖g α‖ ^ 2) volume 0 1) (T : Finset ℕ) :
+    ∑ n ∈ T, ‖∫ α in (0:ℝ)..1, g α * e (-((n : ℝ) * α))‖ ^ 2 ≤ ∫ α in (0:ℝ)..1, ‖g α‖ ^ 2 := by
+  change ∑ n ∈ T, ‖fcoef g n‖ ^ 2 ≤ _
+  set c := fcoef g with hc
+  set P := trigP T c with hP
+  have hPc : Continuous P := continuous_trigP T c
+  have hge : ∀ n : ℕ, IntervalIntegrable (fun α => g α * e (-((n : ℝ) * α))) volume 0 1 :=
+    fun n => hg.mul_continuousOn
+      (continuous_e.comp (continuous_const.mul continuous_id).neg).continuousOn
+  have hgP : IntervalIntegrable (fun α => g α * starRingEnd ℂ (P α)) volume 0 1 :=
+    hg.mul_continuousOn (Complex.continuous_conj.comp hPc).continuousOn
+  have hP2i : IntervalIntegrable (fun α => ‖P α‖ ^ 2) volume 0 1 :=
+    (hPc.norm.pow 2).intervalIntegrable 0 1
+  have hcross_int : IntervalIntegrable (fun α => (g α * starRingEnd ℂ (P α)).re) volume 0 1 :=
+    ⟨hgP.1.re, hgP.2.re⟩
+  -- ∫ g · conj P = Σ conj(c_n) c_n
+  have hcross : ∫ α in (0:ℝ)..1, g α * starRingEnd ℂ (P α) =
+      ∑ n ∈ T, starRingEnd ℂ (c n) * c n := by
+    have hrew : ∀ α, g α * starRingEnd ℂ (P α) =
+        ∑ n ∈ T, starRingEnd ℂ (c n) * (g α * e (-((n : ℝ) * α))) := by
+      intro α
+      rw [hP, trigP, map_sum, Finset.mul_sum]
+      refine Finset.sum_congr rfl fun n _ => ?_
+      rw [map_mul, conj_e]
+      ring
+    simp_rw [hrew]
+    rw [intervalIntegral.integral_finsetSum fun n _ => (hge n).const_mul _]
+    refine Finset.sum_congr rfl fun n _ => ?_
+    exact intervalIntegral.integral_const_mul _ _
+  -- ∫ ‖P‖² = Σ ‖c_n‖²
+  have hP2 : ∫ α in (0:ℝ)..1, ‖P α‖ ^ 2 = ∑ n ∈ T, ‖c n‖ ^ 2 := by
+    have hrew : ∀ α : ℝ, ((‖P α‖ ^ 2 : ℝ) : ℂ) = ∑ t ∈ T ×ˢ T,
+        c t.1 * starRingEnd ℂ (c t.2) * e ((((t.1 : ℤ) - (t.2 : ℤ) : ℤ) : ℝ) * α) := by
+      intro α
+      have hsq : ((‖P α‖ ^ 2 : ℝ) : ℂ) = P α * starRingEnd ℂ (P α) := by
+        rw [Complex.mul_conj, Complex.normSq_eq_norm_sq]
+      rw [hsq, hP, trigP, map_sum, Finset.sum_mul_sum, Finset.sum_product]
+      refine Finset.sum_congr rfl fun n₁ _ => Finset.sum_congr rfl fun n₂ _ => ?_
+      rw [map_mul, conj_e]
+      have h : ((((n₁ : ℤ) - (n₂ : ℤ) : ℤ)) : ℝ) * α = (n₁ : ℝ) * α + -((n₂ : ℝ) * α) := by
+        push_cast; ring
+      rw [h, e_add]
+      ring
+    have hC : ∫ α in (0:ℝ)..1, ((‖P α‖ ^ 2 : ℝ) : ℂ) = ∑ n ∈ T, ((‖c n‖ ^ 2 : ℝ) : ℂ) := by
+      simp_rw [hrew]
+      rw [integral_sum_e, Finset.sum_product]
+      refine Finset.sum_congr rfl fun n₁ hn₁ => ?_
+      simp only [sub_eq_zero, Nat.cast_inj]
+      rw [Finset.sum_ite_eq, if_pos hn₁, Complex.mul_conj, Complex.normSq_eq_norm_sq]
+    rw [intervalIntegral.integral_ofReal, ← Complex.ofReal_sum] at hC
+    exact_mod_cast hC
+  -- ‖g - P‖² = ‖g‖² - 2 Re(g conj P) + ‖P‖²
+  have hexp : ∀ α, ‖g α - P α‖ ^ 2 =
+      ‖g α‖ ^ 2 - 2 * (g α * starRingEnd ℂ (P α)).re + ‖P α‖ ^ 2 := by
+    intro α
+    have h1 : ((‖g α - P α‖ ^ 2 : ℝ) : ℂ) = (g α - P α) * starRingEnd ℂ (g α - P α) := by
+      rw [Complex.mul_conj, Complex.normSq_eq_norm_sq, Complex.ofReal_pow]
+    have h2 : ((‖g α‖ ^ 2 : ℝ) : ℂ) = g α * starRingEnd ℂ (g α) := by
+      rw [Complex.mul_conj, Complex.normSq_eq_norm_sq, Complex.ofReal_pow]
+    have h3 : ((‖P α‖ ^ 2 : ℝ) : ℂ) = P α * starRingEnd ℂ (P α) := by
+      rw [Complex.mul_conj, Complex.normSq_eq_norm_sq, Complex.ofReal_pow]
+    have h4 : (g α - P α) * starRingEnd ℂ (g α - P α) =
+        g α * starRingEnd ℂ (g α) - (g α * starRingEnd ℂ (P α) +
+          starRingEnd ℂ (g α * starRingEnd ℂ (P α))) + P α * starRingEnd ℂ (P α) := by
+      simp only [map_sub, map_mul, RingHomCompTriple.comp_apply, RingHom.id_apply]; ring
+    have hre := congrArg Complex.re (h1.trans h4)
+    rw [Complex.ofReal_re, Complex.add_re, Complex.sub_re, ← h2, ← h3, Complex.ofReal_re,
+      Complex.ofReal_re, Complex.add_re, Complex.conj_re] at hre
+    linarith
+  have hnonneg : 0 ≤ ∫ α in (0:ℝ)..1, ‖g α - P α‖ ^ 2 :=
+    intervalIntegral.integral_nonneg zero_le_one fun _ _ => sq_nonneg _
+  simp_rw [hexp] at hnonneg
+  rw [intervalIntegral.integral_add (hg2.sub (hcross_int.const_mul 2)) hP2i,
+    intervalIntegral.integral_sub hg2 (hcross_int.const_mul 2), intervalIntegral.integral_const_mul,
+    integral_re_01 hgP, hcross, hP2] at hnonneg
+  have hre : (∑ n ∈ T, starRingEnd ℂ (c n) * c n).re = ∑ n ∈ T, ‖c n‖ ^ 2 := by
+    rw [Complex.re_sum]
+    refine Finset.sum_congr rfl fun n _ => ?_
+    rw [mul_comm, Complex.mul_conj, Complex.normSq_eq_norm_sq, Complex.ofReal_re]
+  rw [hre] at hnonneg
+  linarith
+
+/-! ### Algebra and log absorption -/
+
+/-- `S² = M² + 2MD + D²` integrated against `e(-nα)`. -/
+theorem split_integral (ψ : ℝ → ℝ) (Y n : ℕ) :
+    ∫ α in (0:ℝ)..1, Spsi ψ Y α ^ 2 * e (-(n * α)) =
+      (∫ α in (0:ℝ)..1, majorPart ψ Y (Nat.sqrt Y) α ^ 2 * e (-(n * α))) +
+      2 * (∫ α in (0:ℝ)..1, majorPart ψ Y (Nat.sqrt Y) α * Dpsi ψ Y α * e (-(n * α))) +
+      ∫ α in (0:ℝ)..1, Dpsi ψ Y α ^ 2 * e (-(n * α)) := by
+  have hM := bddMeas_majorPart ψ Y (Nat.sqrt Y)
+  have hD := bddMeas_Dpsi ψ Y
+  have hE := bddMeas_e_neg n
+  have hA := (hM.sq.mul hE).intervalIntegrable
+  have hB := ((hM.mul hD).mul hE).intervalIntegrable
+  have hC := (hD.sq.mul hE).intervalIntegrable
+  have hpt : ∀ α : ℝ, Spsi ψ Y α ^ 2 * e (-(n * α)) =
+      majorPart ψ Y (Nat.sqrt Y) α ^ 2 * e (-(n * α)) +
+      2 * (majorPart ψ Y (Nat.sqrt Y) α * Dpsi ψ Y α * e (-(n * α))) +
+      Dpsi ψ Y α ^ 2 * e (-(n * α)) := by
+    intro α
+    have h : Spsi ψ Y α = majorPart ψ Y (Nat.sqrt Y) α + Dpsi ψ Y α := by
+      unfold Dpsi; ring
+    rw [h]; ring
+  simp_rw [hpt]
+  rw [intervalIntegral.integral_add (hA.add (hB.const_mul 2)) hC,
+    intervalIntegral.integral_add hA (hB.const_mul 2), intervalIntegral.integral_const_mul]
+
+/-- `(r - s)² ≤ 3‖A - s‖² + 12‖B‖² + 3‖C‖²` when `r = A + 2B + C`. -/
+theorem sq_sub_le_three (r s : ℝ) (A B Cc : ℂ) (h : (r : ℂ) = A + 2 * B + Cc) :
+    (r - s) ^ 2 ≤ 3 * ‖A - (s : ℂ)‖ ^ 2 + 12 * ‖B‖ ^ 2 + 3 * ‖Cc‖ ^ 2 := by
+  have key : ((r - s : ℝ) : ℂ) = (A - s) + (B + B) + Cc := by
+    rw [Complex.ofReal_sub, h]; ring
+  have hn : (r - s) ^ 2 = ‖((r - s : ℝ) : ℂ)‖ ^ 2 := by
+    rw [Complex.norm_real, Real.norm_eq_abs, sq_abs]
+  rw [hn, key]
+  have h1 : ‖(A - s) + (B + B) + Cc‖ ≤ ‖A - s‖ + (‖B‖ + ‖B‖) + ‖Cc‖ :=
+    (norm_add_le _ _).trans (add_le_add ((norm_add_le _ _).trans
+      (add_le_add le_rfl (norm_add_le _ _))) le_rfl)
+  have h0 : 0 ≤ ‖(A - s) + (B + B) + Cc‖ := norm_nonneg _
+  have h2 := mul_self_le_mul_self h0 h1
+  nlinarith [sq_nonneg (‖A - s‖ - 2 * ‖B‖), sq_nonneg (‖A - s‖ - ‖Cc‖),
+    sq_nonneg (2 * ‖B‖ - ‖Cc‖)]
+
+theorem log_pow_le_rpow (k : ℕ) {ε : ℝ} (hε : 0 < ε) :
+    ∃ Z : ℝ, ∀ Y : ℝ, Z ≤ Y → Real.log Y ^ k ≤ Y ^ ε := by
+  have h := isLittleO_log_rpow_rpow_atTop (k : ℝ) hε
+  obtain ⟨Z, hZ⟩ := Filter.eventually_atTop.1 (h.bound one_pos)
+  refine ⟨max Z 1, fun Y hY => ?_⟩
+  have h1 := hZ Y (le_trans (le_max_left _ _) hY)
+  have hY1 : 1 ≤ Y := le_trans (le_max_right _ _) hY
+  have hlog : 0 ≤ Real.log Y := Real.log_nonneg hY1
+  rw [Real.norm_of_nonneg (Real.rpow_nonneg hlog _),
+    Real.norm_of_nonneg (Real.rpow_nonneg (by linarith) _), one_mul, Real.rpow_natCast] at h1
+  exact h1
+
+theorem absorb_log (C : ℝ) {Y ε σ : ℝ} (k : ℕ) (hY : 1 ≤ Y) (hlog : Real.log Y ^ k ≤ Y ^ ε)
+    (hσ : 2 + ε ≤ σ) : C * Y ^ 2 * Real.log Y ^ k ≤ |C| * Y ^ σ := by
+  have hL : 0 ≤ Real.log Y ^ k := pow_nonneg (Real.log_nonneg hY) k
+  have hY0 : 0 < Y := by linarith
+  have h1 : C * Y ^ 2 * Real.log Y ^ k ≤ |C| * Y ^ 2 * Real.log Y ^ k :=
+    mul_le_mul_of_nonneg_right (mul_le_mul_of_nonneg_right (le_abs_self C) (sq_nonneg Y)) hL
+  have h2 : |C| * Y ^ 2 * Real.log Y ^ k ≤ |C| * Y ^ 2 * Y ^ ε :=
+    mul_le_mul_of_nonneg_left hlog (by positivity)
+  have h3 : Y ^ 2 * Y ^ ε = Y ^ (2 + ε) := by rw [Real.rpow_add hY0, Real.rpow_two]
+  have h4 : Y ^ (2 + ε) ≤ Y ^ σ := Real.rpow_le_rpow_of_exponent_le hY hσ
+  calc C * Y ^ 2 * Real.log Y ^ k ≤ |C| * Y ^ 2 * Y ^ ε := h1.trans h2
+    _ = |C| * Y ^ (2 + ε) := by rw [mul_assoc, h3]
+    _ ≤ |C| * Y ^ σ := mul_le_mul_of_nonneg_left h4 (abs_nonneg C)
+
+/-! ### The two arithmetic inputs (holes, exact statements) -/
+
+/-- **Lemma E.1** (part2 Lemma 1.1 step 4; appendix E.1.2; unconditional).  With `Y = 4X`,
+`Q = ⌊√Y⌋`: `Σ_{X<n≤2X} |∫₀¹ M² e(-nα) dα - n𝔖(n)|² ≪ Y² L³ (log log Y)² ≤ Y² L⁴`.
+(Proof in the notes: `E₁ = -ĝ(n)` by Bessel, `E₂` singular-series tail `≪ τ(n) loglog Y / Q`,
+`E₃ ≪ τ(n)` for `n` vs `n-1`.) -/
+theorem lemmaE1 (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ) :
+    ∃ C : ℝ, ∃ X₀ : ℕ, ∀ X : ℕ, X₀ ≤ X →
+      ∑ n ∈ Finset.Ioc X (2 * X),
+        ‖(∫ α in (0:ℝ)..1, majorPart ψ (4 * X) (Nat.sqrt (4 * X)) α ^ 2 * e (-(n * α))) -
+          (((n : ℝ) * singSeries n : ℝ) : ℂ)‖ ^ 2 ≤
+        C * ((4 * X : ℕ) : ℝ) ^ 2 * Real.log ((4 * X : ℕ) : ℝ) ^ 4 := sorry
+
+/-- **GRH cross term** (part2 Lemma 1.1 step 3; appendix E.3.1 #5).  Under GRH
+(`grh_available`), via Theorem B3′ (`|W_χ(β)| ≪ √Y (1+Y|β|)^{1/2} L²`) and Plancherel in `a`:
+`∫₀¹ |M|² |D|² ≪ Y² L⁶`. -/
+theorem lemma11_cross_grh (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ) :
+    ∃ C : ℝ, ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+      ∫ α in (0:ℝ)..1, ‖majorPart ψ Y (Nat.sqrt Y) α‖ ^ 2 * ‖Dpsi ψ Y α‖ ^ 2 ≤
+        C * (Y : ℝ) ^ 2 * Real.log (Y : ℝ) ^ 6 := sorry
+
+/-- **Part2 Lemma 1.1** (GRH, used via `grh_available`):
+`∫₀¹|D|⁴ ≪ Y^{5/2-δ}` ⇒ (M) at `δ` (the `Y²L⁶` cross and main-term errors are absorbed
+since `δ ≤ 1/2`).  Inputs: `circle_identity_smooth`, Bessel, Theorem B3′, Lemma E.1. -/
+theorem reduction_1_1 (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ) (δ : ℝ) (hδ : δ ≤ 1 / 2)
+    (hD : D4Bound ψ δ) : MeanSquareBound δ := by
+  obtain ⟨C₁, X₁, hE1⟩ := lemmaE1 ψ hψ
+  obtain ⟨C₂, Y₂, hX2⟩ := lemma11_cross_grh ψ hψ
+  intro ε hε
+  obtain ⟨C₃, Y₃, hD4⟩ := hD ε hε
+  obtain ⟨Z₄, hZ₄⟩ := log_pow_le_rpow 4 hε
+  obtain ⟨Z₆, hZ₆⟩ := log_pow_le_rpow 6 hε
+  have h2σ : 2 + ε ≤ 5 / 2 - δ + ε := by linarith
+  refine ⟨3 * (|C₁| + 4 * |C₂| + |C₃|) * (4 : ℝ) ^ (5 / 2 - δ + ε),
+    X₁ + Y₂ + Y₃ + ⌈Z₄⌉₊ + ⌈Z₆⌉₊ + 1, fun X hX => ?_⟩
+  have hX1 : X₁ ≤ X := by omega
+  have hY2 : Y₂ ≤ 4 * X := by omega
+  have hY3 : Y₃ ≤ 4 * X := by omega
+  have hYR : (1 : ℝ) ≤ ((4 * X : ℕ) : ℝ) := by exact_mod_cast (by omega : 1 ≤ 4 * X)
+  have hZ4 : Z₄ ≤ ((4 * X : ℕ) : ℝ) :=
+    (Nat.le_ceil Z₄).trans (by exact_mod_cast (by omega : ⌈Z₄⌉₊ ≤ 4 * X))
+  have hZ6 : Z₆ ≤ ((4 * X : ℕ) : ℝ) :=
+    (Nat.le_ceil Z₆).trans (by exact_mod_cast (by omega : ⌈Z₆⌉₊ ≤ 4 * X))
+  -- pointwise: (R(n) - n𝔖(n))² ≤ 3‖A_n - n𝔖(n)‖² + 12‖B_n‖² + 3‖C_n‖²
+  have hpt : ∀ n ∈ Finset.Ioc X (2 * X), (Rlam n - (n : ℝ) * singSeries n) ^ 2 ≤
+      3 * ‖(∫ α in (0:ℝ)..1, majorPart ψ (4 * X) (Nat.sqrt (4 * X)) α ^ 2 * e (-(n * α))) -
+          (((n : ℝ) * singSeries n : ℝ) : ℂ)‖ ^ 2 +
+        12 * ‖∫ α in (0:ℝ)..1,
+          majorPart ψ (4 * X) (Nat.sqrt (4 * X)) α * Dpsi ψ (4 * X) α * e (-(n * α))‖ ^ 2 +
+        3 * ‖∫ α in (0:ℝ)..1, Dpsi ψ (4 * X) α ^ 2 * e (-(n * α))‖ ^ 2 := by
+    intro n hn
+    rw [Finset.mem_Ioc] at hn
+    have hR := circle_identity_smooth ψ hψ.2.2.2 X n hn.1 hn.2
+    exact sq_sub_le_three _ _ _ _ _ (hR.symm.trans (split_integral ψ (4 * X) n))
+  have hsum := Finset.sum_le_sum hpt
+  rw [Finset.sum_add_distrib, Finset.sum_add_distrib, ← Finset.mul_sum, ← Finset.mul_sum,
+    ← Finset.mul_sum] at hsum
+  -- the three sums
+  have hT1 := hE1 X hX1
+  have hT2 : ∑ n ∈ Finset.Ioc X (2 * X), ‖∫ α in (0:ℝ)..1,
+        majorPart ψ (4 * X) (Nat.sqrt (4 * X)) α * Dpsi ψ (4 * X) α * e (-(n * α))‖ ^ 2 ≤
+      C₂ * ((4 * X : ℕ) : ℝ) ^ 2 * Real.log ((4 * X : ℕ) : ℝ) ^ 6 := by
+    have hg := (bddMeas_majorPart ψ (4 * X) (Nat.sqrt (4 * X))).mul (bddMeas_Dpsi ψ (4 * X))
+    refine (bessel_01 hg.intervalIntegrable hg.normSq_intervalIntegrable _).trans ?_
+    refine Eq.trans_le ?_ (hX2 (4 * X) hY2)
+    refine intervalIntegral.integral_congr fun α _ => ?_
+    simp only [norm_mul, mul_pow]
+  have hT3 : ∑ n ∈ Finset.Ioc X (2 * X), ‖∫ α in (0:ℝ)..1, Dpsi ψ (4 * X) α ^ 2 * e (-(n * α))‖ ^ 2 ≤
+      C₃ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - δ + ε) := by
+    have hg := (bddMeas_Dpsi ψ (4 * X)).sq
+    refine (bessel_01 hg.intervalIntegrable hg.normSq_intervalIntegrable _).trans ?_
+    refine Eq.trans_le ?_ (hD4 (4 * X) hY3).2
+    refine intervalIntegral.integral_congr fun α _ => ?_
+    simp only [norm_pow]
+    ring
+  have h1 := absorb_log C₁ 4 hYR (hZ₄ _ hZ4) h2σ
+  have h2 := absorb_log C₂ 6 hYR (hZ₆ _ hZ6) h2σ
+  have h3 : C₃ * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - δ + ε) ≤ |C₃| * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - δ + ε) :=
+    mul_le_mul_of_nonneg_right (le_abs_self C₃) (Real.rpow_nonneg (by linarith) _)
+  have hYσ : ((4 * X : ℕ) : ℝ) ^ (5 / 2 - δ + ε) = (4 : ℝ) ^ (5 / 2 - δ + ε) * (X : ℝ) ^ (5 / 2 - δ + ε) := by
+    push_cast
+    exact Real.mul_rpow (by norm_num) (Nat.cast_nonneg X)
+  have hfin : 3 * (|C₁| + 4 * |C₂| + |C₃|) * (4 : ℝ) ^ (5 / 2 - δ + ε) * (X : ℝ) ^ (5 / 2 - δ + ε) =
+      3 * (|C₁| + 4 * |C₂| + |C₃|) * ((4 * X : ℕ) : ℝ) ^ (5 / 2 - δ + ε) := by
+    rw [hYσ]; ring
+  rw [hfin]
+  linarith
+
+/-! ## Sub-lemma tree for `ctm_D4` (statements only, LEAN2)
+
+Numbering follows ideas/CTM-theorem-part2..5.md; assembly is part5 §9.
+`Q = ⌊√Y⌋`, `Δ_q = 1/(q√Y)`, `D_{a/q}(β) = S(a/q+β) - μ(q)φ(q)⁻¹T(β)` (appendix E.1.1). -/
+
+/-- `D_{a/q}(β) = S(a/q+β) - μ(q)φ(q)⁻¹ T(β)`. -/
+noncomputable def Dloc (ψ : ℝ → ℝ) (Y a q : ℕ) (β : ℝ) : ℂ :=
+  Spsi ψ Y ((a : ℝ) / (q : ℝ) + β) -
+    ((ArithmeticFunction.moebius q : ℤ) : ℂ) / ((q.totient : ℕ) : ℂ) * Tpsi ψ Y β
+
+/-- `Δ_q = 1/(q√Y)`, half-width of `𝔐(a,q)` (contains the Lean cell radius `1/(q(Q+1))`). -/
+noncomputable def arcRad (Y q : ℕ) : ℝ := 1 / ((q : ℝ) * Real.sqrt (Y : ℝ))
+
+/-- Reduced fractions `a/q ∈ [0,1]`. -/
+def redRes (q : ℕ) : Finset ℕ := (Finset.range (q + 1)).filter (fun a => Nat.Coprime a q)
+
+/-- Shell moment `Σ_{(a,q)=1} ∫_{|β|≤Δ_q} |D_{a/q}(β)|^k`. -/
+noncomputable def shellMoment (ψ : ℝ → ℝ) (Y q k : ℕ) : ℝ :=
+  ∑ a ∈ redRes q, ∫ β in (-arcRad Y q)..(arcRad Y q), ‖Dloc ψ Y a q β‖ ^ k
+
+/-- Band `𝒬_K = ℤ ∩ (Q_K/2, Q_K]`, `Q_K = Q/K` (CTM-theorem.md §0.2 table). -/
+noncomputable def bandSet (Y K : ℕ) : Finset ℕ := by
+  classical
+  exact (Finset.Icc 1 (Nat.sqrt Y)).filter (fun q =>
+    (Nat.sqrt Y : ℝ) / (K : ℝ) / 2 < (q : ℝ) ∧ (q : ℝ) ≤ (Nat.sqrt Y : ℝ) / (K : ℝ))
+
+/-- **Part2 Lemma 2.1 (i)** (GRH): `sup_{(a,q)=1, |β|≤Δ_q} |D_{a/q}(β)|² ≪ Y^{3/2} L⁴`, all `q ≤ Q`. -/
+theorem lemma21_i (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ) :
+    ∃ C : ℝ, ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y → ∀ q ∈ Finset.Icc 1 (Nat.sqrt Y), ∀ a ∈ redRes q,
+      ∀ β : ℝ, |β| ≤ arcRad Y q →
+        ‖Dloc ψ Y a q β‖ ^ 2 ≤ C * (Y : ℝ) ^ (3 / 2 : ℝ) * Real.log (Y : ℝ) ^ 4 := sorry
+
+/-- **Part2 Lemma 2.1 (ii)** (GRH): `Σ_{(a,q)=1} ∫_{|β|≤Δ_q} |D_{a/q}|² ≪ √Y L²`. -/
+theorem lemma21_ii (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ) :
+    ∃ C : ℝ, ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y → ∀ q ∈ Finset.Icc 1 (Nat.sqrt Y),
+      shellMoment ψ Y q 2 ≤ C * Real.sqrt (Y : ℝ) * Real.log (Y : ℝ) ^ 2 := sorry
+
+/-- **Part2 Lemma 2.1 (iii)** (= (i)·(ii)): `Σ_{(a,q)=1} ∫_{|β|≤Δ_q} |D_{a/q}|⁴ ≪ Y² L⁶`. -/
+theorem lemma21_iii (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ) :
+    ∃ C : ℝ, ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y → ∀ q ∈ Finset.Icc 1 (Nat.sqrt Y),
+      shellMoment ψ Y q 4 ≤ C * (Y : ℝ) ^ 2 * Real.log (Y : ℝ) ^ 6 := sorry
+
+/-- **Part2 Lemma 2.2, Farey split**: `∫₀¹|D|⁴ ≤ Σ_{q≤Q} Σ_{(a,q)=1} ∫_{|β|≤Δ_q}|D_{a/q}|⁴`
+(the cells of `arcCentre` lie in `𝔐(a,q)`; integrability of `|D|⁴` is `bddMeas_Dpsi`). -/
+theorem lemma22_farey (ψ : ℝ → ℝ) (Y : ℕ) (hY : 1 ≤ Y) :
+    ∫ α in (0:ℝ)..1, ‖Dpsi ψ Y α‖ ^ 4 ≤
+      ∑ q ∈ Finset.Icc 1 (Nat.sqrt Y), shellMoment ψ Y q 4 := sorry
+
+/-- **Part2 Lemma 2.2, low shells** (GRH; Lemma 2.1(iii) summed dyadically):
+`Σ_{q ≤ Y^{1/2-δ_M}} shellMoment 4 ≪ Y^{5/2-δ_M} L⁷`. -/
+theorem lemma22_low (P : CTMParams) (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ) :
+    ∃ C : ℝ, ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y →
+      ∑ q ∈ (Finset.Icc 1 (Nat.sqrt Y)).filter
+          (fun q => (q : ℝ) ≤ (Y : ℝ) ^ ((1 : ℝ) / 2 - P.δM)), shellMoment ψ Y q 4 ≤
+        C * (Y : ℝ) ^ ((5 : ℝ) / 2 - P.δM) * Real.log (Y : ℝ) ^ 7 := sorry
+
+/-- **Part2 Lemma 2.2, band cover**: every `q ∈ (Y^{1/2-δ_M}, Q]` lies in some `𝒬_K`,
+`K = 2^i ≤ 2Y^{δ_M}`. -/
+theorem lemma22_band_cover (P : CTMParams) (Y : ℕ) (hY : 1 ≤ Y) (q : ℕ)
+    (hq : q ∈ Finset.Icc 1 (Nat.sqrt Y)) (hlow : (Y : ℝ) ^ ((1 : ℝ) / 2 - P.δM) < q) :
+    ∃ i : ℕ, ((2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ P.δM) ∧ q ∈ bandSet Y (2 ^ i) := sorry
+
+/-- **Part5 §9 step 2 (band shell, per `K`)**: GRH ∧ leaf ⇒ for every dyadic `K ≤ 2Y^{δ_M}`,
+`Σ_{q∈𝒬_K} Σ_a ∫|D|⁴ ≪ Y^{5/2-δ_M+ε}`.  Inputs (not yet stated in Lean, need the Vaughan
+block objects of part3 §5): part3 Lemmas 5.1χ/5.2′/5.3/5.4/5.4χ (blocks, B12-G grouping),
+part3 Cor. 6.2′ (Type I), part4 §7.1–7.4 (IC, B12-1′, diagonal, Prop 3.1⁺♮), part5 §7.5–7.7
+(P31X-1, 𝒢*_K, BC-P′, Frobenius, Theorem B12-A — the only place the leaf enters), part5 §8
+Lemma 8.1 (main term). -/
+theorem part5_band_shell (P : CTMParams) (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ)
+    (hLeaf : BCLeaf P.c₁ P.δBC P.η₀ P.δV) :
+    ∀ ε : ℝ, 0 < ε → ∃ C : ℝ, ∃ Y₀ : ℕ, ∀ Y : ℕ, Y₀ ≤ Y → ∀ i : ℕ,
+      (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ P.δM →
+        ∑ q ∈ bandSet Y (2 ^ i), shellMoment ψ Y q 4 ≤ C * (Y : ℝ) ^ ((5 : ℝ) / 2 - P.δM + ε) :=
+  sorry
+
+/-- **Parts 2–5 of CT-M**: GRH ∧ leaf ⇒ `∫₀¹ |D|⁴ ≪_ε Y^{5/2-δ_M+ε}`
+(shell decomposition, low shells R1, band shells B12-1/2, Vaughan V=1, B12-G, Type I,
+Prop 3.1⁺♮, B12-A). -/
+theorem ctm_D4 (P : CTMParams) (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ)
+    (hLeaf : BCLeaf P.c₁ P.δBC P.η₀ P.δV) : D4Bound ψ P.δM := sorry
+
+/-- **Theorem CT-M** (§0.1): GRH ∧ leaf ⇒ (M) at `δ_M`. Closed modulo the two holes above. -/
+theorem ctm (P : CTMParams) (ψ : ℝ → ℝ) (hψ : IsSmoothCutoff ψ)
+    (hLeaf : BCLeaf P.c₁ P.δBC P.η₀ P.δV) : MeanSquareBound P.δM :=
+  reduction_1_1 ψ hψ P.δM P.δM_le_half (ctm_D4 P ψ hψ hLeaf)
+
+end CTMLean
+
+
+#print CTMLean.IsSmoothCutoff
+#print CTMLean.D4Bound
+#print CTMLean.MeanSquareBound
+#print axioms CTMLean.BCLeaf
+#check CTMLean.lemmaE1
+#print axioms CTMLean.lemmaE1
+#check CTMLean.lemma11_cross_grh
+#print axioms CTMLean.lemma11_cross_grh
+#check CTMLean.reduction_1_1
+#print axioms CTMLean.reduction_1_1
+#check CTMLean.ctm_D4
+#print axioms CTMLean.ctm_D4
+#check CTMLean.ctm
+#print axioms CTMLean.ctm

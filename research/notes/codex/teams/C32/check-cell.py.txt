@@ -1,0 +1,124 @@
+"""Exact cell, Haar mean, common modulus and budget checks for cell-average.md."""
+from fractions import Fraction as F
+from math import gcd, ceil, floor
+from random import Random
+rng=Random(32244)
+
+def residuecheck():
+    # Exact 1-D integration for each i,j and every target lift.
+    # The test includes d,c,u sharing prime factors.
+    n=same=wrong=0
+    for q0 in [65,70,81,96]:
+        a=next(a for a in range(q0//3,q0) if gcd(a,q0)==1)
+        alpha=F(a,q0)
+        for d,c in [(1,1),(2,1),(2,2),(3,1),(6,2),(6,3),(6,6)]:
+            for u in [1,2,3,5,6]:
+                N=113
+                for _ in range(8):
+                    i0,j0=[rng.randrange(2,8) for t in range(2)]
+                    I=[i0+u*t for t in range(rng.randrange(1,5))]
+                    J=[j0+u*t for t in range(rng.randrange(1,4))]
+                    left=F(rng.randrange(-13,11),7)
+                    right=left+F(rng.randrange(1,9),11)
+                    total=F(0)
+                    for i in I:
+                        for j in J:
+                            y=d*i*alpha+left/N
+                            z=d*i*alpha+right/N
+                            step=d*j
+                            piece=F(0)
+                            # Intersection of [0,1] with every lift of this cell.
+                            for l in range(ceil(-z/c),floor((step-y)/c)+1):
+                                lo=max(y+c*l,0)
+                                hi=min(z+c*l,step)
+                                if lo<hi: piece+=(hi-lo)/step
+                            assert piece==(right-left)/(N*c)
+                            total+=piece
+                    assert total==len(I)*len(J)*(right-left)/(N*c)
+                    wrong+=total!=len(I)*len(J)*(right-left)/N
+                    same+=gcd(u,c)>1
+                    n+=1
+    print("exact Haar cells",n,same,wrong)
+
+def discrepancy():
+    # Cubes of side 1/M up to the two integer half steps.
+    n=shifted=nonprimitive=0
+    maximum=F(0)
+    U=360
+    for _ in range(80):
+        q0=rng.choice([495,574,605,634])
+        q=rng.choice([462,551,640,715])
+        def unit(q):
+            a=rng.randrange(1,q)
+            while gcd(a,q)!=1:a=(a+1)%q
+            return a
+        alpha=F(unit(q0),q0)
+        drift=rng.choice([0,1,-1])*F(1,720*q)
+        x=F(unit(q),q)+drift
+        N=11
+        def norm(t):
+            return abs(t-round(t))
+        # Shortest l-infinity dual, with p=0 included.
+        h=F(U)
+        p=1
+        while F(p,N)<h:
+            h=min(h,max(F(p,N),U*norm(p*x),U*norm(p*alpha)))
+            p+=1
+        for d,c,u in [(1,1,1),(2,1,3),(3,3,3),(4,2,2),(6,2,5),(6,3,2)]:
+            for M in [4,6,9]:
+                n1=max(1,U//(M*d*u))
+                x0=3+rng.randrange(1,7)
+                y0=1+rng.randrange(1,7)
+                a,b=F(1,M),F(2,M)
+                I=[x0+u*t for t in range(n1)]
+                J=[y0+u*t for t in range(n1)]
+                total=0
+                # Sum half-open [a,b) by rows with exact rational residues.
+                R=(-d*alpha/c).denominator*(d*x/c).denominator*N*M*c
+                lo=int(R*a/(N*c))
+                hi=int(R*b/(N*c))
+                s=[int(-d*i*alpha/c*R)%R for i in I]
+                for j in J:
+                    y=int(d*j*x/c*R)%R
+                    total+=sum(lo<=(si+y)%R<hi for si in s)
+                expected=F(n1*n1,N*c*M)
+                # Relative discrepancy times shortest length times min side.
+                ratio=abs(1-F(total)/expected)*h*min(F(n1*d*u,U),1/F(M))/(d*u)
+                maximum=max(ratio,maximum)
+                n+=1
+                shifted+=drift!=0
+                nonprimitive+=gcd(c,u)>1
+    assert maximum<10
+    print("dual grid",n,shifted,nonprimitive,float(maximum))
+
+def powers():
+    n=0
+    hard=soft=F(100)
+    for z in range(101):
+        gamma=F(2076+z,3072)
+        k=1-gamma
+        e=F(5*z,3072)
+        v=3*gamma-1
+        for a in [0,1,2,3]:
+            S=F(a,3072)
+            for D in [F(0),e/8,e/6,e/5,e/4,e/3]:
+                for C in [F(0),D/2,D]:
+                    for l in [F(0),-e/8,-e/6,-e/10,-S]:
+                        J=min(-l/2,S/2)
+                        Z=e+6*l+4*J+2*C-5*D
+                        if Z<0 or l<-F(1,32): continue
+                        M=v+J+2*l+C-2*D
+                        for T in [M,M-Z/4,M-Z/2]:
+                            H=(k+F(3,8)+2*(v-T))/3
+                            bound=l+H-D+T-M
+                            hard=min(hard,bound)
+                            if T==M:soft=min(soft,bound)
+                            assert H<1+gamma
+                            price=4*(-F(1,512)+2-gamma+T)+4+F(1,512)+6*(k+H)-8-F(3,8)
+                            assert price==8+F(189,512)
+                            n+=1
+    assert hard==F(899,4608) and soft==F(1411,6912), (hard,soft)
+    print("prices",n,hard,soft,hard-F(99,512),soft-F(13,64))
+residuecheck()
+discrepancy()
+powers()

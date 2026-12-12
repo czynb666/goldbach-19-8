@@ -1,0 +1,148 @@
+"""Small arithmetic checks for BILINEAR-HEIGHT and AFFINE-DIVISORS §6."""
+from cmath import exp
+from collections import Counter
+from fractions import Fraction as F
+from itertools import permutations
+from math import gcd, tau
+from random import Random
+from check_spacing import cell, prime, nint
+
+
+def mu(n):
+    ans=1
+    for p in range(2,n+1):
+        if n%p==0:
+            ans=-ans
+            n//=p
+            if n%p==0:
+                return 0
+    return ans
+
+
+def phase(a,m):
+    return exp(1j*tau*(a%m)/m)
+
+
+def ramanujan(m,j):
+    return sum(s*mu(m//s) for s in range(1,m+1) if m%s==j%s==0)
+
+
+def fourier(out):
+    rng=Random(3531)
+    for d in range(1,85):
+        R=[k for k in range(d) if gcd(k,d)==1]
+        for h in [-2*d-7,0,1,5,d+1]:
+            for l in range(-35,36):
+                left=sum(phase((h-l)*a,d) for a in R)
+                assert abs(left-ramanujan(d,l-h))<2e-10
+                out['Ramanujan']+=1
+        y,z=rng.randrange(13),13
+        H={k:rng.uniform(-1,1)+1j*rng.uniform(-1,1) for k in range(-12,13)}
+        for h in (-8,0,5):
+            left=sum(phase(h*a,d)*sum(H[l]*phase((d*y-z*a)*l,d*z) for l in H) for a in R)
+            main=sum(H[l]*ramanujan(d,l-h)*phase(y*l,z) for l in {0,h})
+            right=sum(H[l]*ramanujan(d,l-h)*phase(y*l,z) for l in H if l not in {0,h})
+            assert abs(left-main-right)<2e-9
+            out['main terms']+=1
+    for p,t,r in permutations([2,3,5,7,11,13],3):
+        m=p*t
+        for h in (0,1,-7,29,r):
+            assert ramanujan(m*r,m*h)==(p-1)*(t-1)*ramanujan(r,h)
+            out['product']+=1
+
+
+def geometry(out):
+    rng=Random(3532)
+    for S in (4,5,6,7,8):
+        A=S*S
+        P=[p for p in range(A,2*A) if prime(p)]
+        for it in range(260):
+            v=rng.randrange(A*A//2,A*A)
+            b=rng.randrange(1,v)
+            if gcd(b,v)>1:continue
+            x=F(b,v)+F((-1)**it,4*v*A*A)
+            X=x.numerator
+            V=x.denominator
+            labels={}
+            for p in P:
+                a,q=cell(A, int((p*x%1)*A**3))
+                m=a+q*nint(p*X*q-a*V,V*q)
+                if q<S**3//3 or m%p==0:continue
+                assert gcd(m,q*p)==1
+                labels[p]=q,m
+            for p,t in permutations(labels,2):
+                q,m=labels[p]
+                w,b1=labels[t]
+                if q%t==0 or w%p==0:continue
+                n=t*m
+                n1=p*b1
+                u=pow(n,-1,q)
+                a1=pow(n1,-1,w)
+                D=q*n1-n*w
+                assert D and gcd(D,p*t)==1
+                J,J1=(w+u*D)//q,(q-a1*D)//w
+                assert J*q==w+u*D and J1*w==q-a1*D
+                assert (J*J1-1)%D==0
+                assert F(u,q)==F(J,D)-F(w,q*D)
+                assert F(a1,w)==-F(J1,D)+F(q,w*D)
+                out['two labels']+=1
+                out['noncoprime denominators']+=gcd(q,w)>1
+                out['self divisor']+=not q%p
+                if out['two labels']%16==0:
+                    # Read the whole sheared lattice in (27) in both coordinate systems.
+                    delta=q*p*t*X-n*V
+                    L=min(d*V+A*A*abs(d*p*t*X-V*nint(d*p*t*X,V))
+                          for d in range(1,2*A+2))
+                    DUAL=min(q*V*abs(d)+A*A*abs(h*V+d*delta)
+                             for h in range(-8*S,8*S+1)
+                             for d in range(-2*A+(u*h+2*A)%q,2*A+1,q) if d or h)
+                    assert DUAL==q*L
+                    out['lattice']+=1
+                for r in P:
+                    if r in (p,t):continue
+                    K=p*t*r
+                    k=nint(K*X,V)
+                    if abs(K*X-V*k)*A>V or gcd(k,K)>1:continue
+                    E=r*n-k*q
+                    E1=r*n1-k*w
+                    L=(r-u*E)//q
+                    assert r==L*q+u*E and gcd(L,E)==1
+                    assert k==L*n-E*((1-n*u)//q)
+                    assert E1==J*E+D*L and q*E1-w*E==r*D
+                    out['three primes']+=1
+                    out['nonunit E']+=gcd(D,E)>1
+                    # Actual, possibly shifted CRT representation in AFFINE-DIVISORS §6.
+                    aa,bb=p*q//v,t*w//v
+                    j=rng.randrange(-10,11)
+                    l=rng.randrange(1,15)
+                    if gcd(j,l)>1:continue
+                    k0=((aa*t*w-bb*p*q)*pow(p*t,-1,abs(D)))%abs(D)
+                    C0=(bb*p*q-aa*t*w+k0*p*t)//D
+                    C=l*C0-j*p*t
+                    k2=l*k0-j*D
+                    assert C*D==l*(bb*p*q-aa*t*w)+k2*p*t
+                    assert (C*m-l*aa)%p==(C*b1-l*bb)%t==(C+j*p*t)%l==0
+                    out['affine']+=1
+
+
+def powers(out):
+    for i in range(401):
+        for j in range(i+1):
+            lam,rho=F(i,400),F(j,400)
+            if 3*lam+11*rho>=1:continue
+            eta=(1-3*lam-11*rho)/7
+            L=lam+eta+2*rho
+            first=F(2,9)-rho-4*L/9
+            second=F(1,4)-5*rho/4-3*L/4
+            assert 3*L+5*rho<1
+            assert second==eta and first-second==(1+24*rho+11*lam)/63
+            assert lam+6*eta+4*rho<=F(6,7)
+            out['exponents']+=1
+
+
+if __name__=='__main__':
+    out=Counter()
+    fourier(out)
+    powers(out)
+    geometry(out)
+    print(dict(out))

@@ -1,0 +1,972 @@
+"""
+Independent Vaughan-specialist red-team cross-check of A4j Theorem 1.1
+(Original V=1 Four-Line Boundary Elimination).
+
+Gates verified (100% deterministic: exact fractions.Fraction + literal integer
+pointwise tests on ALL n in [1, 5000]):
+  Gate 1: Pointwise identity (1.4) (HB-first sharp, dyadic-block expanded,
+          unsplit sharp dyadic-half-integer Lambda, and smooth-eta0 Lambda),
+          plus Catch 1A (U = 2^a - 1/2 interval gap) and Catch 5B (S_top
+          HB re-summation != Lambda on [M_0, 16 M_0)).
+  Gate 2: Exact Fraction check of D <= Q^{3/2}, Paid-T2 wall u_K^max = 11/8+k/2
+          breach in Choice B (unpaid 2-var mu_D * log_{N1} witness), SYNC-l S7
+          Theorem A'' breach at sigma >= 29/20 = 1.450 (refuting A4j:191), and
+          shell-adaptive safe window k > k_safe.
+  Gate 3: Exact Fraction check of S_bot 5.1chi / (b1)-(b3) / (G') / (G) across
+          all k in [0, 1/4], including V10 = 5/12 + 14/9 delta_V verification.
+  Gate 4: Exact Fraction 3D & 4D residual polytope volumes & vertex audit:
+          Original V=1 vs A3 Paid-T2 UV=2Y vs A4j Choice A vs A4j Choice B
+          (delta_V = 3/40 and delta_V = 1/16), plus A4j Table 1.4(2) S9 audit.
+  Gate 5: Exact Fraction check of A3j prime-power & squarefree stripping on
+          pure-Lambda_M S_top.
+"""
+
+from fractions import Fraction
+import math
+import time
+
+
+# ---------------------------------------------------------------------------
+# Helpers: exact arithmetic functions & smooth bump cutoffs
+# ---------------------------------------------------------------------------
+
+def sieve_arith(N):
+    """Compute exact mu[0..N] and Lambda[0..N] (float log p)."""
+    mu = [0] * (N + 1)
+    lam = [0.0] * (N + 1)
+    is_prime = [True] * (N + 1)
+    mu[1] = 1
+    primes = []
+    for i in range(2, N + 1):
+        if is_prime[i]:
+            primes.append(i)
+            mu[i] = -1
+            # prime powers
+            pk = i
+            lp = math.log(i)
+            while pk <= N:
+                lam[pk] = lp
+                pk *= i
+        for p in primes:
+            ip = i * p
+            if ip > N:
+                break
+            is_prime[ip] = False
+            if i % p == 0:
+                mu[ip] = 0
+                break
+            else:
+                mu[ip] = -mu[i]
+    return mu, lam
+
+
+def smooth_inc(t):
+    """C^infty monotone increasing on R: 0 on (-inf, 1/2], 1 on [1, inf)."""
+    if t <= 0.5:
+        return 0.0
+    if t >= 1.0:
+        return 1.0
+    u = 2.0 * (t - 0.5)  # in (0, 1)
+    a = math.exp(-1.0 / u)
+    b = math.exp(-1.0 / (1.0 - u))
+    return a / (a + b)
+
+
+def smooth_dec(t):
+    """C^infty monotone decreasing on R: 1 on (-inf, 1/2], 0 on [1, inf)."""
+    return 1.0 - smooth_inc(t)
+
+
+def dyadic_scales_up_to(X):
+    """Return list of powers of 2: [1, 2, 4, ...] <= X."""
+    res = []
+    p = 1
+    while p <= X:
+        res.append(p)
+        p *= 2
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Gate 1: Literal pointwise identity verification on ALL n in [1, 5000]
+# ---------------------------------------------------------------------------
+
+def run_gate1():
+    print("=" * 78)
+    print("GATE 1: Pointwise Arithmetic Identity & Zero-Overlap / Seam Audit")
+    print("=" * 78)
+    NMAX = 5000
+    mu, lam = sieve_arith(NMAX)
+
+    # Precompute divisors up to NMAX for fast exact convolution
+    divs = [[] for _ in range(NMAX + 1)]
+    for d in range(1, NMAX + 1):
+        for m in range(d, NMAX + 1, d):
+            divs[m].append(d)
+
+    # --- Test 1A & 1B: A4j Eq. (1.4) HB(k=2)-indexed split + dyadic (D,L') ---
+    # Test multiple (Y, L0, M0) configurations up to Y = 5000
+    configs = [
+        # (Y, L0, M0_val)
+        (1000, 12.0, 5.0),
+        (2500, 18.0, 9.0),
+        (5000, 22.0, 12.0),
+        (5000, 22.0, 32.0),
+        (5000, 22.0, 1.0),   # extreme M0 = 1 (all S_top)
+        (5000, 22.0, 176.0), # extreme M0 = 8*L0 (all S_bot)
+    ]
+
+    for (Y, L0, M0) in configs:
+        # Patched U selection: 2^a in (Y/(8L0), Y/(4L0)], U = 2^a - 1/2
+        W = Y / (4.0 * L0)
+        a_exp = int(math.floor(math.log2(W)))
+        assert a_exp >= 2
+        pow2a = 1 << a_exp
+        assert pow2a > Y / (8.0 * L0) and pow2a <= Y / (4.0 * L0)
+        U = pow2a - 0.5
+        z = math.sqrt(16.0 * L0)
+        z_int = int(math.floor(z))
+        lim_M = 8.0 * L0
+        assert z_int * z_int >= int(Y / pow2a)  # ensure m < Y/2^a <= z^2
+        # Check exact HB(k=2) on 1..m_max where m_max = floor(Y / pow2a)
+        m_max_needed = Y // pow2a
+        assert m_max_needed < 8.0 * L0 < 16.0 * L0
+
+        # Build HB(k=2) dyadic pieces G_vecM(m) on m in [1, Y]
+        # Only need M = M1*M2*N1*N2 < 8*L0; note m in [M, 16M) can exceed 8*L0!
+        M_scales_z = dyadic_scales_up_to(z_int)
+        N_scales_lim = dyadic_scales_up_to(int(math.ceil(lim_M)))
+
+        # Compute G_bot(m) = sum_{M < M0} c_M G_M(m) and G_top(m) = sum_{M0 <= M < 8L0} c_M G_M(m)
+        # Also verify individually per dyadic block on one config (Y=1000)
+        G_bot = [0.0] * (Y + 1)
+        G_top = [0.0] * (Y + 1)
+
+        # 2-var pieces: +2 * mu_{M1} * log_{N1}
+        for M1 in M_scales_z:
+            m1_hi = min(2 * M1 - 1, z_int)
+            for N1 in N_scales_lim:
+                M_prod = M1 * N1
+                if M_prod >= lim_M:
+                    continue
+                target = G_bot if M_prod < M0 else G_top
+                n1_hi = 2 * N1 - 1
+                for m1 in range(M1, m1_hi + 1):
+                    mu_m1 = mu[m1]
+                    if mu_m1 == 0:
+                        continue
+                    c_val = 2.0 * mu_m1
+                    max_n1 = min(n1_hi, Y // m1)
+                    for n1 in range(N1, max_n1 + 1):
+                        target[m1 * n1] += c_val * math.log(n1)
+
+        # 4-var pieces: -1 * mu_{M1} * mu_{M2} * log_{N1} * 1_{N2}
+        # Precompute mu_conv[M1][M2] on products <= Y
+        for M1 in M_scales_z:
+            m1_hi = min(2 * M1 - 1, z_int)
+            for M2 in M_scales_z:
+                if M1 * M2 >= lim_M:
+                    continue
+                m2_hi = min(2 * M2 - 1, z_int)
+                # sparse dict of m1*m2 -> coeff
+                prod12 = {}
+                for m1 in range(M1, m1_hi + 1):
+                    if mu[m1] == 0:
+                        continue
+                    for m2 in range(M2, m2_hi + 1):
+                        if mu[m2] == 0:
+                            continue
+                        p12 = m1 * m2
+                        if p12 <= Y:
+                            prod12[p12] = prod12.get(p12, 0) + mu[m1] * mu[m2]
+                for N1 in N_scales_lim:
+                    if M1 * M2 * N1 >= lim_M:
+                        continue
+                    n1_hi = 2 * N1 - 1
+                    for N2 in N_scales_lim:
+                        M_prod = M1 * M2 * N1 * N2
+                        if M_prod >= lim_M:
+                            continue
+                        target = G_bot if M_prod < M0 else G_top
+                        n2_hi = 2 * N2 - 1
+                        # sum over p12, n1, n2
+                        for p12, c12 in prod12.items():
+                            if c12 == 0:
+                                continue
+                            lim12 = Y // p12
+                            max_n1 = min(n1_hi, lim12 // N2)
+                            for n1 in range(N1, max_n1 + 1):
+                                if n1 == 1:
+                                    continue
+                                val1 = -c12 * math.log(n1)
+                                p121 = p12 * n1
+                                max_n2 = min(n2_hi, Y // p121)
+                                for n2 in range(N2, max_n2 + 1):
+                                    target[p121 * n2] += val1
+
+        # Now compute b_bot(k) = -chi(k/U) * sum_{d|k, d<=U} mu(d) and b_top(k) = sum_{d|k, d>U} mu(d)
+        b_bot = [0.0] * (Y + 1)
+        b_top = [0.0] * (Y + 1)
+        for k in range(1, Y + 1):
+            s_le = 0
+            s_gt = 0
+            for d in divs[k]:
+                if d <= U:
+                    s_le += mu[d]
+                else:
+                    s_gt += mu[d]
+            b_bot[k] = -smooth_inc(k / U) * s_le
+            b_top[k] = float(s_gt)
+
+        # Check Lemma 5.1chi pointwise for all k in [1, Y]
+        max_51chi_err = max(abs(b_bot[k] - b_top[k]) for k in range(1, Y + 1))
+        assert max_51chi_err == 0.0, f"5.1chi error {max_51chi_err}"
+
+        # Compute T_I0(n), S_bot(n), S_top(n) for ALL n in [1, Y]
+        max_err = 0.0
+        max_err_n = 0
+        for n in range(1, Y + 1):
+            psi_val = smooth_dec(n / Y)
+            lhs = lam[n] * psi_val
+            ti0 = 0.0
+            s_bot = 0.0
+            s_top = 0.0
+            for m in divs[n]:
+                k = n // m
+                if m <= U:
+                    ti0 += mu[m] * math.log(k)
+                if G_bot[m] != 0.0:
+                    s_bot += G_bot[m] * b_bot[k]  # already includes minus sign
+                if G_top[m] != 0.0:
+                    s_top += G_top[m] * b_top[k]
+            rhs = (ti0 + s_bot + s_top) * psi_val
+            err = abs(lhs - rhs)
+            if err > max_err:
+                max_err = err
+                max_err_n = n
+        assert max_err < 1e-11, f"Eq (1.4) failed at n={max_err_n}: err={max_err}"
+        print(f"  [Test 1A PASS] Y={Y}, L0={L0}, U={U}, M0={M0}: "
+              f"max |LHS - RHS| over 1..{Y} = {max_err:.3e}")
+
+    # --- Test 1B: Full dyadic (D, L') block expansion check on Y=1000 ---
+    Y = 1000
+    L0 = 12.0
+    W = Y / (4.0 * L0)
+    pow2a = 1 << int(math.floor(math.log2(W)))
+    U = pow2a - 0.5
+    M0 = 5.0
+    # Recompute via explicit triple dyadic sums over (D, L', m) to check zero overlap
+    # Use unsplit sharp dyadic-half-integer M0_sharp = 2^3 - 0.5 = 7.5 AND smooth eta0
+    M0_sharp = 7.5  # exact dyadic boundary [1..7] vs [8..Y]
+    S_bot_dyad = [0.0] * (Y + 1)
+    S_top_dyad = [0.0] * (Y + 1)
+    D_bot_scales = dyadic_scales_up_to(pow2a - 1)
+    D_top_scales = [D for D in dyadic_scales_up_to(Y) if D >= pow2a]
+    L_scales = dyadic_scales_up_to(Y)
+    M_bot_scales = dyadic_scales_up_to(7)
+    M_top_scales = [M for M in dyadic_scales_up_to(Y) if M >= 8]
+
+    for D in D_bot_scales:
+        for L in L_scales:
+            if D * L > Y:
+                continue
+            for M in M_bot_scales:
+                if D * L * M > Y:
+                    continue
+                for d in range(D, min(2 * D, pow2a)):
+                    if mu[d] == 0:
+                        continue
+                    for l in range(L, min(2 * L, Y // d + 1)):
+                        dl = d * l
+                        ch = smooth_inc(dl / U)
+                        if ch == 0.0:
+                            continue
+                        w_dl = -mu[d] * ch
+                        for m in range(M, min(2 * M, 8, Y // dl + 1)):
+                            if lam[m] != 0.0:
+                                S_bot_dyad[dl * m] += w_dl * lam[m]
+
+    for D in D_top_scales:
+        for L in L_scales:
+            if D * L > Y:
+                continue
+            for M in M_top_scales:
+                if D * L * M > Y:
+                    continue
+                for d in range(D, min(2 * D, Y + 1)):
+                    if mu[d] == 0:
+                        continue
+                    for l in range(L, min(2 * L, Y // d + 1)):
+                        dl = d * l
+                        for m in range(M, min(2 * M, Y // dl + 1)):
+                            if lam[m] != 0.0:
+                                S_top_dyad[dl * m] += mu[d] * lam[m]
+
+    max_err_dyad = 0.0
+    for n in range(1, Y + 1):
+        ti0 = sum(mu[d] * math.log(n // d) for d in divs[n] if d <= U)
+        rhs = ti0 + S_bot_dyad[n] + S_top_dyad[n]
+        err = abs(lam[n] - rhs)
+        if err > max_err_dyad:
+            max_err_dyad = err
+    assert max_err_dyad < 1e-11
+    print(f"  [Test 1B PASS] Full dyadic (D, L', M) unsplit sharp M0={M0_sharp}, Y={Y}: "
+          f"max |Lambda(n) - RHS(n)| = {max_err_dyad:.3e} (literal 0 overlap/drop)")
+
+    # --- Test 1C: Smooth-eta0(m/M0) version on ALL n in [1, 5000] ---
+    Y = 5000
+    U = 63.5
+    M0_sm = 40.0
+    max_err_sm = 0.0
+    for n in range(1, Y + 1):
+        psi_val = smooth_dec(n / Y)
+        ti0 = 0.0
+        s_bot = 0.0
+        s_top = 0.0
+        for m in divs[n]:
+            k = n // m
+            if m <= U:
+                ti0 += mu[m] * math.log(k)
+            if lam[m] != 0.0:
+                w = smooth_dec(m / M0_sm)
+                # b_bot(k) = -chi(k/U) * sum_{d|k, d<=U} mu(d)
+                s_le = sum(mu[d] for d in divs[k] if d <= U)
+                s_gt = sum(mu[d] for d in divs[k] if d > U)
+                s_bot += lam[m] * w * (-smooth_inc(k / U) * s_le)
+                s_top += lam[m] * (1.0 - w) * s_gt
+        err = abs((lam[n] - (ti0 + s_bot + s_top)) * psi_val)
+        if err > max_err_sm:
+            max_err_sm = err
+    assert max_err_sm < 1e-11
+    print(f"  [Test 1C PASS] Smooth-eta0(m/M0) version Y=5000, U=63.5, M0=40: "
+          f"max err = {max_err_sm:.3e}")
+
+    # --- Test 1D: Catch 1A (A4j:123 U = 2^a - 1/2 in (W/2, W] gap!) ---
+    witnesses_gap = []
+    for a_test in [3, 10, 20]:
+        W_bad = (1 << a_test) - 0.6  # inside (2^a - 1, 2^a - 0.5)
+        lo = W_bad / 2.0
+        # check if ANY integer a satisfies lo < 2^a - 0.5 <= W_bad
+        found = any(lo < ((1 << k) - 0.5) <= W_bad for k in range(1, a_test + 3))
+        assert not found
+        # Check patched version: 2^a in (W/2, W], U = 2^a - 0.5
+        a_patch = int(math.floor(math.log2(W_bad)))
+        assert (1 << a_patch) > lo and (1 << a_patch) <= W_bad
+        witnesses_gap.append((a_test, W_bad, a_patch))
+    print(f"  [Test 1D CATCH 1A CONFIRMED] A4j:123 U=2^a-1/2 in (W/2, W] has NO solution "
+          f"when W in (2^a-1, 2^a-1/2): witnesses a={ [w[0] for w in witnesses_gap] }; "
+          f"patched via 2^a in (W/2, W].")
+
+    # --- Test 1E: Catch 5B (Re-summing HB pieces M >= M0 != Lambda(m)!) ---
+    # Take z = 10, M0 = 16, check m = 24 (composite, Lambda(24) = 0!)
+    # 24 = 3 * 8 (2-var: M1=2, N1=8 -> M=16 >= M0) vs 24 = 2 * 12 (M1=2, N1=8 -> M=16),
+    # 24 = 1 * 24 (M1=1, N1=16 -> M=16); 4-var: 24 = 2*3*2*2 (M=2*2*2*2=16), 24 = 2*3*4*1 (M=16),
+    # 24 = 2*1*3*4 (M1=2,M2=1,N1=2,N2=4 -> M=16), 24 = 1*1*3*8 (M=16), 24 = 3*1*2*4 (M=16),
+    # 24 = 1*1*6*4 (M1=1,M2=1,N1=4,N2=4 -> M=16), 24 = 3*2*2*2 (M=16), etc.
+    # Let's explicitly compute sum_{M >= M0} c_M G_M(m) for m in [16, 60] at z=10, M0=16!
+    z_t = 10
+    M0_t = 16
+    Msz = dyadic_scales_up_to(z_t)
+    Nsz = dyadic_scales_up_to(64)
+    G_top_t = [0.0] * 65
+    for M1 in Msz:
+        for N1 in Nsz:
+            if M1 * N1 >= M0_t:
+                for m1 in range(M1, min(2 * M1, z_t + 1)):
+                    if mu[m1] == 0:
+                        continue
+                    for n1 in range(N1, 2 * N1):
+                        if m1 * n1 <= 64:
+                            G_top_t[m1 * n1] += 2.0 * mu[m1] * math.log(n1)
+    for M1 in Msz:
+        for M2 in Msz:
+            for N1 in Nsz:
+                for N2 in Nsz:
+                    if M1 * M2 * N1 * N2 >= M0_t:
+                        for m1 in range(M1, min(2 * M1, z_t + 1)):
+                            if mu[m1] == 0:
+                                continue
+                            for m2 in range(M2, min(2 * M2, z_t + 1)):
+                                if mu[m2] == 0:
+                                    continue
+                                for n1 in range(N1, 2 * N1):
+                                    if n1 == 1:
+                                        continue
+                                    for n2 in range(N2, 2 * N2):
+                                        p = m1 * m2 * n1 * n2
+                                        if p <= 64:
+                                            G_top_t[p] -= mu[m1] * mu[m2] * math.log(n1)
+    # Find composite m in [16, 64] where G_top_t[m] != Lambda(m) = 0
+    bad_comp = [(m, G_top_t[m], lam[m]) for m in range(16, 65)
+                if abs(G_top_t[m] - lam[m]) > 1e-9]
+    assert len(bad_comp) > 0
+    w_m, w_g, w_l = bad_comp[0]
+    print(f"  [Test 1E CATCH 5B CONFIRMED] Re-summing HB pieces M>=M0={M0_t} (z={z_t}) "
+          f"does NOT recover Lambda(m): {len(bad_comp)}/49 integers in [16,64] fail! "
+          f"First witness: m={w_m} (Lambda={w_l:.4f}, sum_HB={w_g:.4f}).")
+
+
+# ---------------------------------------------------------------------------
+# Gate 2 & Gate 3: Exact Fraction Checks (D <= Q^{3/2}, Paid-T2, S7 A'', 5.1chi)
+# ---------------------------------------------------------------------------
+
+def x_low_exact(k):
+    """Exact eta_0=0+ lower x-floor x_low(k) from B3+B4 (A3d:84)."""
+    if k <= Fraction(1, 20):
+        return Fraction(19, 10)
+    elif k <= Fraction(1, 16):
+        return Fraction(7, 4) + 3 * k
+    else:
+        return (Fraction(23, 1) + 4 * k) / 12
+
+
+def ell_thresh_exact(x, k):
+    """Exact eta_0=0+ physical Type I threshold l_thresh(x, k) (A3b/A3d)."""
+    if x >= 2 - k:
+        return Fraction(3, 2) * x - Fraction(19, 8) - k / 2
+    elif x >= 2 - 2 * k:
+        return x - Fraction(11, 8) - k
+    else:
+        return Fraction(3, 2) * x - Fraction(19, 8)
+
+
+def run_gate2_and_gate3():
+    print("\n" + "=" * 78)
+    print("GATE 2 & GATE 3: Exact Fraction Audit (Paid-T2, Q^{3/2}, S7 A'', 5.1chi)")
+    print("=" * 78)
+
+    cases = [
+        ("A4j Choice A (dV=3/40, m0=0.640)", Fraction(3, 40), Fraction(640, 1000)),
+        ("A4j Choice B (dV=3/40, m0=0.549)", Fraction(3, 40), Fraction(549, 1000)),
+        ("A4j Choice B lim (dV=3/40, m0=11/20)", Fraction(3, 40), Fraction(11, 20)),
+        ("A4j Choice B' (dV=3/40, m0=0.533)", Fraction(3, 40), Fraction(533, 1000)),
+        ("A4j Choice B (dV=1/16, m0=21/40-1e-3)", Fraction(1, 16), Fraction(524, 1000)),
+        ("A4j Choice B lim (dV=1/16, m0=21/40)", Fraction(1, 16), Fraction(21, 40)),
+    ]
+
+    for name, dV, m0 in cases:
+        u = Fraction(3, 2) - 2 * dV
+        sig_min = u
+        sig_max = 2 - m0
+        ell_max = 2 - u - m0
+        margin_32 = Fraction(3, 2) - sig_max
+        # Paid-T2 wall u_K^max = 11/8 + k/2 -> breach when 2 - m0 > 11/8 + k/2
+        # i.e., k < 2*(sig_max - 11/8)
+        k_breach = max(Fraction(0), 2 * (sig_max - Fraction(11, 8)))
+        # Type I / WP-TI cost of unpaid 2-var mu_D * log_{N1} at k=0, sigma=sig_max, m=m0, ell=0:
+        E_ti_k0 = 2 * sig_max + 2
+        excess_k0 = E_ti_k0 - Fraction(19, 4)
+        # S7 Theorem A'' requires v_eff = (3/2 - sigma)/2 > 1/40 <=> sigma < 29/20 = 1.45
+        s7_breach = sig_max >= Fraction(29, 20)
+        # Boundary x_max in S_bot:
+        x_bdry_max = u + m0
+        bdry_paid_Gprime = x_bdry_max <= Fraction(19, 10)
+        print(f"  [{name}]")
+        print(f"    u={u} ({float(u):.4f}), S_top sigma in [{float(sig_min):.4f}, {float(sig_max):.4f}], "
+              f"ell_new <= {float(ell_max):.4f}")
+        print(f"    Q^(3/2) margin: +{margin_32} (+{float(margin_32):.4f}) -> "
+              f"{'SAFE < 3/2' if margin_32 > 0 else 'VIOLATED!'}")
+        print(f"    Paid-T2 wall (11/8+k/2): breach on k in [0, {k_breach} = {float(k_breach):.4f}); "
+              f"k=0 2-var mu_D*log_N1 I4 = Q^{E_ti_k0} ({float(E_ti_k0):.4f}, excess {float(excess_k0):+.4f})")
+        print(f"    SYNC-l S7 A'' (sigma < 29/20=1.45): {'BREACHED!' if s7_breach else 'SAFE'}")
+        print(f"    S_bot bdry x_max = {x_bdry_max} ({float(x_bdry_max):.4f}) -> "
+              f"(G') clears 100% bdry? {bdry_paid_Gprime}")
+
+    # Verify Incompatibility Theorem (dV in [1/16, 1/12)):
+    # Full bdry elimination requires m0 < 19/10 - u => sig_max = 2 - m0 > u + 1/10 > 43/30 > 11/8!
+    assert Fraction(4, 3) + Fraction(1, 10) == Fraction(43, 30)
+    assert Fraction(43, 30) > Fraction(11, 8)
+    print(f"\n  [GATE 2 THEOREM] For ALL dV in [1/16, 1/12), u > 4/3 => full-U Choice B forces")
+    print(f"    sig_max > u + 1/10 > 43/30 = {float(Fraction(43,30)):.4f} > 11/8 = 1.3750 (Paid-T2 wall at k=0)!")
+
+    # Verify Shell-Adaptive Safe Window: 5/8 - k/2 < x_low(k) - u
+    # For k >= 1/16, x_low(k) = (23 + 4k)/12.
+    # Solve (23 + 4k)/12 - u = 5/8 - k/2  <=>  (4/12 + 1/2) k = 5/8 + u - 23/12
+    # <=> (5/6) k = u - 31/24  <=>  k = (6/5)*(u - 31/24)
+    for label, dV in [("dV=3/40 (u=27/20)", Fraction(3, 40)), ("dV=1/16 (u=11/8)", Fraction(1, 16))]:
+        u = Fraction(3, 2) - 2 * dV
+        k_safe = Fraction(6, 5) * (u - Fraction(31, 24))
+        assert k_safe >= Fraction(1, 16)
+        assert x_low_exact(k_safe) - u == Fraction(5, 8) - k_safe / 2
+        print(f"  [SHELL-ADAPTIVE SAFE WINDOW] {label}: k > {k_safe} = {float(k_safe):.4f} "
+              f"(r < {float(1 - k_safe):.4f}) allows BOTH 100% bdry elimination AND sig_max <= u_K^max!")
+
+    # Gate 3: Verify V10 exact formula m0 = 5/12 + 14/9 dV for original (G)
+    for dV in [Fraction(1, 16), Fraction(3, 40), Fraction(2, 25)]:
+        u = Fraction(3, 2) - 2 * dV
+        m0_G = Fraction(5, 12) + Fraction(14, 9) * dV
+        x_v = u + m0_G
+        # At k=0, B2 boundary: ell = 3/2 x - 19/8
+        ell_v = Fraction(3, 2) * x_v - Fraction(19, 8)
+        sig_v = u - ell_v
+        G2_val = 3 * x_v - Fraction(19, 4) - sig_v
+        assert G2_val == 0, f"V10 check failed: {G2_val}"
+        # Check (G') main pole margin sigma - |x/2 - r| on all S_bot bdry blocks
+        sig_b3_min = u - Fraction(5, 8)
+        # worst |x/2 - r| for x in [4/3, 19/10], r in [3/4, 1]: 1 - 2/3 = 1/3
+        pole_margin = sig_b3_min - Fraction(1, 3)
+        assert pole_margin > Fraction(3, 8)
+        print(f"  [GATE 3 PASS] dV={dV}: V10 m0_G={m0_G} ({float(m0_G):.4f}) has exact G2={G2_val}; "
+              f"(G') main-pole margin >= {pole_margin} ({float(pole_margin):.4f}) > 0")
+
+
+# ---------------------------------------------------------------------------
+# Gate 4: Exact Fraction 3D & 4D Residual Polytope Volume & Vertex Engine
+# ---------------------------------------------------------------------------
+
+def exact_poly_area_2d_S_bot(x, k, u, m0):
+    """
+    Exact Fraction 2D area in (sigma, m) of S_bot non-boundary residual at fixed (x, k):
+      sigma <= u,  sigma + ell >= u,  0 <= m <= m0,  0 <= ell <= ell_thresh(x, k),
+      sigma + m + ell = x.
+    Change variables to (t, ell) where t = (2 - u) - m, y = 2 - x:
+      sigma = u + t - ell - y.
+      sigma <= u        <=> t <= ell + y
+      sigma + ell >= u  <=> t >= y
+      m <= m0           <=> t >= (2 - u) - m0 =: t_min_m0
+      m >= 0            <=> t <= 2 - u
+      sigma >= 0        <=> t >= ell + y - u  (redundant since ell <= 5/8, u >= 4/3)
+    Split by 5.3(a) (sigma >= 1+k <=> t - ell >= 1 + k - u + y) vs 5.3(b) (sigma < 1+k).
+    Returns (total_area, area_53a, area_53b).
+    """
+    Lmax = ell_thresh_exact(x, k)
+    if Lmax <= 0:
+        return Fraction(0), Fraction(0), Fraction(0)
+    y = 2 - x
+    t_lo = max(y, (2 - u) - m0)
+    t_hi_max = min(2 - u, Lmax + y)
+    if t_hi_max <= t_lo:
+        return Fraction(0), Fraction(0), Fraction(0)
+
+    # For each t in [t_lo, t_hi_max], ell runs in [max(0, t - y), Lmax].
+    # Since t >= t_lo >= y, t - y >= 0 always!
+    # So ell in [t - y, Lmax], width = Lmax - (t - y) = (Lmax + y) - t.
+    # 5.3(a) condition: sigma >= 1 + k <=> u + t - ell - y >= 1 + k
+    #   <=> ell <= t - y + (u - 1 - k).
+    # Let c_a := u - 1 - k > 0 (since u >= 4/3 > 5/4 >= 1+k).
+    # Then for given t:
+    #   5.3(a): ell in [t - y, min(Lmax, t - y + c_a)]
+    #   5.3(b): ell in [max(t - y, t - y + c_a), Lmax] = [t - y + c_a, Lmax] (when t - y + c_a < Lmax).
+    c_a = u - 1 - k
+    assert c_a > 0
+
+    def integrate_linear(a, b, slope, intercept):
+        """Integrate (slope*t + intercept) dt from a to b."""
+        if b <= a:
+            return Fraction(0)
+        return slope * (b * b - a * a) / 2 + intercept * (b - a)
+
+    # Total: int_{t_lo}^{t_hi_max} ((Lmax + y) - t) dt
+    tot = integrate_linear(t_lo, t_hi_max, Fraction(-1), Lmax + y)
+
+    # 5.3(b): t - y + c_a <= Lmax <=> t <= Lmax + y - c_a =: t_split
+    t_split = min(t_hi_max, Lmax + y - c_a)
+    if t_split > t_lo:
+        # width = Lmax - (t - y + c_a) = (Lmax + y - c_a) - t
+        area_b = integrate_linear(t_lo, t_split, Fraction(-1), Lmax + y - c_a)
+    else:
+        area_b = Fraction(0)
+    area_a = tot - area_b
+    assert area_a >= 0 and area_b >= 0
+    return tot, area_a, area_b
+
+
+def exact_poly_area_2d_S_top(x, k, u, m0):
+    """
+    Exact Fraction 2D area in (sigma, m) of S_top residual at fixed (x, k):
+      sigma >= u, m >= m0, ell >= 0, ell <= ell_thresh(x, k), sigma + m + ell = x.
+    Since sigma >= u >= 4/3 > 5/4 >= 1+k, 100% of S_top is 5.3(a)!
+    In variables s' = sigma - u >= 0, m' = m - m0 >= 0:
+      ell = (x - u - m0) - s' - m' in [0, Lmax].
+      Let S := x - u - m0. If S <= 0, area = 0.
+      Otherwise s' + m' in [max(0, S - Lmax), S].
+      Area = S^2/2 - max(0, S - Lmax)^2/2.
+    """
+    Lmax = ell_thresh_exact(x, k)
+    S = x - u - m0
+    if S <= 0 or Lmax <= 0:
+        return Fraction(0)
+    lo = max(Fraction(0), S - Lmax)
+    return (S * S - lo * lo) / 2
+
+
+def exact_poly_area_2d_UV2Y(x, k, u_K):
+    """
+    Exact Fraction 2D area of UV=2Y (u_K + v_K = 2, v_K >= Lmax(2,k)) at fixed (x, k):
+      t = v_K - m in [0, Lmax + y], ell in [max(0, t - y), Lmax].
+      5.3(b): sigma = u_K + t - ell - y < 1 + k <=> ell > t - y + (u_K - 1 - k).
+    """
+    Lmax = ell_thresh_exact(x, k)
+    if Lmax <= 0:
+        return Fraction(0), Fraction(0), Fraction(0)
+    y = 2 - x
+    c_a = u_K - 1 - k
+    assert c_a > 0
+
+    # Integrate over t in [0, y] (where ell in [0, Lmax]) and t in [y, Lmax + y] (where ell in [t-y, Lmax])
+    # Part 1: t in [0, y], ell in [0, Lmax]: total = y * Lmax
+    #   5.3(b) needs ell > max(0, t - y + c_a)
+    #   Note t - y + c_a in [c_a - y, c_a]. Since c_a >= 1/8 and y <= 1/10, c_a - y > 0!
+    #   Wait: check if c_a - y >= 0:
+    def int_max_width(a, b, const_val):
+        """Integrate max(0, const_val - t) dt over [a, b]."""
+        hi = min(b, const_val)
+        if hi <= a:
+            return Fraction(0)
+        return const_val * (hi - a) - (hi * hi - a * a) / 2
+
+    tot1 = y * Lmax
+    # In Part 1 (t in [0, y]): ell_b_lo = max(0, t - y + c_a)
+    # Split at t0 = y - c_a
+    t0 = y - c_a
+    area_b1 = Fraction(0)
+    # Sub-interval [0, min(y, max(0, t0))]: ell_b_lo = 0 -> width = Lmax
+    if t0 > 0:
+        hi0 = min(y, t0)
+        area_b1 += hi0 * Lmax
+    # Sub-interval [max(0, t0), y]: ell_b_lo = t - y + c_a -> width = max(0, Lmax + y - c_a - t)
+    lo1 = max(Fraction(0), t0)
+    if lo1 < y:
+        area_b1 += int_max_width(lo1, y, Lmax + y - c_a)
+
+    # Part 2: t in [y, Lmax + y], ell in [t - y, Lmax]: total = Lmax^2 / 2
+    tot2 = Lmax * Lmax / 2
+    # 5.3(b): ell in [t - y + c_a, Lmax], width = max(0, Lmax + y - c_a - t)
+    area_b2 = int_max_width(y, Lmax + y, Lmax + y - c_a)
+
+    tot = tot1 + tot2
+    area_b = area_b1 + area_b2
+    area_a = tot - area_b
+    assert area_a >= 0 and area_b >= 0
+    return tot, area_a, area_b
+
+
+def simpson_exact_1d(f, a, b):
+    """Exact Simpson integration for piecewise polynomial of degree <= 3 on [a, b]."""
+    if b <= a:
+        return Fraction(0)
+    mid = (a + b) / 2
+    return (b - a) * (f(a) + 4 * f(mid) + f(b)) / 6
+
+
+def integrate_piecewise_poly_1d(f, a, b, breakpoints):
+    """Exact integration of piecewise polynomial (deg <= 3) given all breakpoints."""
+    pts = sorted(set([a, b] + [p for p in breakpoints if a < p < b]))
+    total = Fraction(0)
+    for i in range(len(pts) - 1):
+        total += simpson_exact_1d(f, pts[i], pts[i + 1])
+    return total
+
+
+def vol_3d_exact(mode, k, dV=Fraction(3, 40), m0=None):
+    """
+    Exact Fraction 3D volume at fixed k in [0, 1/4] (eta_0 = 0+).
+    mode in {'V1_nonbdry', 'UV2Y_stat', 'UV2Y_adapt', 'A4j'}.
+    Returns (tot, v_a, v_b, v_top) (v_top=0 except for A4j).
+    """
+    x0 = x_low_exact(k)
+    x1 = Fraction(2)
+    if x0 >= x1:
+        return Fraction(0), Fraction(0), Fraction(0), Fraction(0)
+
+    u = Fraction(3, 2) - 2 * dV
+    # Collect all possible x-breakpoints where any piecewise linear kink occurs:
+    # 1) ell_thresh kinks: x = 2 - k, x = 2 - 2k
+    # 2) t_lo = max(2-x, 2-u-m0) kink: 2 - x = 2 - u - m0 <=> x = u + m0
+    # 3) 5.3(a)/(b) kinks: Lmax + y - c_a = t_lo or y or 0, etc.
+    # For safety, compute exact critical x points for each linear formula!
+    bps = [Fraction(2) - k, Fraction(2) - 2 * k]
+    if m0 is not None:
+        bps.append(u + m0)
+    # Solve Lmax(x) + (2-x) - c_a = 0, (2-x), (2-u-m0), etc.
+    u_eff = u if mode in ('V1_nonbdry', 'A4j') else (Fraction(11, 8) if mode == 'UV2Y_stat' else Fraction(11, 8) + k / 2)
+    c_a = u_eff - 1 - k
+    # Branch 1 (x >= 2-k): Lmax = 3/2 x - 19/8 - k/2
+    #   Lmax + 2 - x - c_a = 1/2 x - 3/8 - k/2 - c_a
+    #   Equal to 0: x = 3/4 + k + 2 c_a
+    #   Equal to 2-x: 3/2 x = 19/8 + k/2 + c_a => x = (19/8 + k/2 + c_a)*2/3
+    #   Equal to 2-u-m0: 1/2 x = 3/8 + k/2 + c_a + (2-u-m0)
+    bps.extend([
+        Fraction(3, 4) + k + 2 * c_a,
+        (Fraction(19, 8) + k / 2 + c_a) * Fraction(2, 3),
+        2 - c_a,  # t0 = y - c_a = 0 <=> y = c_a <=> x = 2 - c_a
+    ])
+    if m0 is not None:
+        bps.extend([
+            2 * (Fraction(3, 8) + k / 2 + c_a + (2 - u - m0)),
+            # S - Lmax = 0 in S_top: x - u - m0 = 3/2 x - 19/8 - k/2 => x = 19/4 + k - 2(u+m0)
+            Fraction(19, 4) + k - 2 * (u + m0),
+            # Branch 2: Lmax = x - 11/8 - k -> Lmax - c_a = x - 11/8 - k - c_a = 0
+            Fraction(11, 8) + k + c_a,
+            # Branch 3: Lmax = 3/2 x - 19/8
+            Fraction(3, 4) + 2 * c_a,
+            (Fraction(19, 8) + c_a) * Fraction(2, 3),
+            2 * (Fraction(3, 8) + c_a + (2 - u - m0)),
+        ])
+    else:
+        bps.extend([
+            Fraction(11, 8) + k + c_a,
+            Fraction(3, 4) + 2 * c_a,
+            (Fraction(19, 8) + c_a) * Fraction(2, 3),
+        ])
+
+    def eval_x(x):
+        if mode == 'V1_nonbdry':
+            t, a, b = exact_poly_area_2d_S_bot(x, k, u, 2 - u)
+            return (t, a, b, Fraction(0))
+        elif mode == 'UV2Y_stat':
+            t, a, b = exact_poly_area_2d_UV2Y(x, k, Fraction(11, 8))
+            return (t, a, b, Fraction(0))
+        elif mode == 'UV2Y_adapt':
+            t, a, b = exact_poly_area_2d_UV2Y(x, k, Fraction(11, 8) + k / 2)
+            return (t, a, b, Fraction(0))
+        elif mode == 'A4j':
+            tb, ab, bb = exact_poly_area_2d_S_bot(x, k, u, m0)
+            tt = exact_poly_area_2d_S_top(x, k, u, m0)
+            return (tb + tt, ab + tt, bb, tt)
+
+    res = []
+    for idx in range(4):
+        val = integrate_piecewise_poly_1d(lambda x, i=idx: eval_x(x)[i], x0, x1, bps)
+        res.append(val)
+    return tuple(res)
+
+
+def vol_4d_exact(mode, dV=Fraction(3, 40), m0=None):
+    """
+    Exact Fraction 4D volume over k in [0, 1/4] (piecewise degree <= 3 in k!).
+    Note: degree in x is <= 2, so after integrating x, degree in k is <= 3 -> Simpson exact!
+    """
+    # Collect all possible k-breakpoints (x_low kinks + where x-breakpoints cross x_low or 2)
+    u = Fraction(3, 2) - 2 * dV
+    k_bps = [
+        Fraction(0), Fraction(1, 20), Fraction(1, 16), Fraction(1, 10),
+        Fraction(1, 8), Fraction(3, 16), Fraction(1, 4),
+    ]
+    # Add ALL exact algebraic k-breakpoints for A4j:
+    if m0 is not None:
+        um = u + m0
+        # x_low(k) = um:
+        k_bps.append((um - Fraction(7, 4)) / 3)
+        k_bps.append(3 * um - Fraction(23, 4))
+        # 2 - k = um and 2 - 2k = um:
+        k_bps.append(2 - um)
+        k_bps.append((2 - um) / 2)
+        # Lmax + y - c_a = 2 - um at x = 2, 2-k, 2-2k, x_low(k):
+        # At x=2: 5/8 - k/2 - (u - 1 - k) = 2 - um => k/2 = 3/8 - m0
+        k_bps.append(Fraction(3, 4) - 2 * m0)
+        # At x=x_low=(23+4k)/12: 1/2 + 2 - (23+4k)/12 - (u - 1 - k) = 2 - um => 8k/12 = 5/12 - m0
+        k_bps.append((Fraction(5, 12) - m0) * Fraction(3, 2))
+        # At x=19/10 (branch 3): 19/40 + 1/10 - (u-1-k) = 2 - um => k = 17/40 - m0
+        k_bps.append(Fraction(17, 40) - m0)
+        # At x=19/10 (branch 2): 19/10 - 11/8 - k + 1/10 - (u-1-k) = 2 - um (const)
+        # At x=7/4+3k (branch 1/2/3):
+        # branch 3: 3/2(7/4+3k)-19/8 + 1/4-3k - (u-1-k) = 2-um => 5k/2 = 1/2 - m0
+        k_bps.append((Fraction(1, 2) - m0) * Fraction(2, 5))
+        # 2 - x_low = c_a (for UV2Y/V1):
+        # 1/10 = u - 1 - k => k = u - 11/10
+        k_bps.append(u - Fraction(11, 10))
+        # Also where x_crit crosses x_low(k) or 2-k or 2-2k:
+        # 3/4 + k + 2(u-1-k) = 2u - 5/4 - k = um => k = u - m0 - 5/4
+        k_bps.append(u - m0 - Fraction(5, 4))
+        # 2*(3/8 + k/2 + u - 1 - k + 2 - um) = 11/4 - k - 2*m0 = 2 - k (const), = 2 - 2k => k = 2*m0 - 3/4
+        k_bps.append(2 * m0 - Fraction(3, 4))
+        # 11/4 - k - 2*m0 = (23+4k)/12 => 33 - 12k - 24m0 = 23 + 4k => 16k = 10 - 24m0
+        k_bps.append((Fraction(10) - 24 * m0) / 16)
+        # 11/4 - k - 2*m0 = 7/4 + 3k => 4k = 1 - 2m0
+        k_bps.append((Fraction(1) - 2 * m0) / 4)
+        # 11/4 - k - 2*m0 = 19/10 => k = 17/20 - 2m0
+        k_bps.append(Fraction(17, 20) - 2 * m0)
+        # Branch 3: 2*(3/8 + u - 1 - k + 2 - um) = 11/4 - 2k - 2m0 = 2-2k (const), = 19/10 => k = 17/40 - m0
+        # = 7/4 + 3k => 5k = 1 - 2m0
+        k_bps.append((Fraction(1) - 2 * m0) / 5)
+
+    k_bps = sorted(set(k for k in k_bps if Fraction(0) <= k <= Fraction(1, 4)))
+
+    # Double-check exactness by comparing k_bps vs midpoint-refined grid (must be IDENTICAL!)
+    def integrate_on_grid(grid):
+        totals = [Fraction(0)] * 4
+        for i in range(len(grid) - 1):
+            a, b = grid[i], grid[i + 1]
+            va = vol_3d_exact(mode, a, dV, m0)
+            vm = vol_3d_exact(mode, (a + b) / 2, dV, m0)
+            vb = vol_3d_exact(mode, b, dV, m0)
+            for idx in range(4):
+                totals[idx] += (b - a) * (va[idx] + 4 * vm[idx] + vb[idx]) / 6
+        return tuple(totals)
+
+    r1 = integrate_on_grid(k_bps)
+    # Refine EVERY interval by midpoint and assert EXACT Fraction equality!
+    refined = []
+    for i in range(len(k_bps) - 1):
+        refined.append(k_bps[i])
+        refined.append((k_bps[i] + k_bps[i + 1]) / 2)
+    refined.append(k_bps[-1])
+    r2 = integrate_on_grid(refined)
+    assert r1 == r2, f"Grid mismatch for {mode}: {r1} != {r2}"
+    return r1
+
+
+def run_gate4_and_gate5():
+    print("\n" + "=" * 78)
+    print("GATE 4: Exact Fraction 3D & 4D Polytope Comparison & S9 Audit")
+    print("=" * 78)
+
+    # Cross-check against A3d published exact Fraction benchmarks!
+    v_v1 = vol_4d_exact('V1_nonbdry', Fraction(1, 16))
+    v_uv_s = vol_4d_exact('UV2Y_stat')
+    v_uv_a = vol_4d_exact('UV2Y_adapt')
+    assert v_v1[0] == Fraction(17599, 10240000), f"V1 mismatch: {v_v1[0]}"
+    assert v_uv_s[0] == Fraction(79243, 40960000), f"UV2Y_stat mismatch: {v_uv_s[0]}"
+    assert v_uv_a[0] == Fraction(79243, 40960000), f"UV2Y_adapt mismatch: {v_uv_a[0]}"
+    assert v_uv_s[2] == Fraction(27817, 61440000), f"UV2Y_stat 5.3b mismatch: {v_uv_s[2]}"
+    assert v_uv_a[2] == Fraction(54011, 163840000), f"UV2Y_adapt 5.3b mismatch: {v_uv_a[2]}"
+    print("  [BENCHMARK ASSERTION PASS] Exact match to ALL 5 A3d Fraction 4D volumes!")
+
+    # Now compute A4j schemes:
+    v_v1_075 = vol_4d_exact('V1_nonbdry', Fraction(3, 40))
+    v_a4j_B_075 = vol_4d_exact('A4j', Fraction(3, 40), Fraction(11, 20))
+    v_a4j_A_075 = vol_4d_exact('A4j', Fraction(3, 40), Fraction(16, 25))
+    v_a4j_B_16 = vol_4d_exact('A4j', Fraction(1, 16), Fraction(21, 40))
+
+    print("\n  4D Residual Volumes (eta_0 = 0+, k in [0, 1/4]):")
+    rows = [
+        ("V=1 non-bdry (dV=3/40)", v_v1_075),
+        ("A3 UV=2Y static (eta=0)", v_uv_s),
+        ("A3 UV=2Y Paid-T2 adapt", v_uv_a),
+        ("A4j Choice A (dV=.075, m0=.64)*", v_a4j_A_075),
+        ("A4j Choice B (dV=.075, m0=.55)", v_a4j_B_075),
+        ("A4j Choice B (dV=1/16, m0=.525)", v_a4j_B_16),
+    ]
+    print(f"  {'Scheme':<34} {'Total 4D':>12} {'5.3(a)':>12} {'5.3(b)':>12} {'S_top':>12} {'5.3(b)%':>8}")
+    for label, (vt, va, vb, vtop) in rows:
+        pct_b = 100.0 * float(vb) / float(vt)
+        print(f"  {label:<34} {float(vt):12.8f} {float(va):12.8f} {float(vb):12.8f} {float(vtop):12.8f} {pct_b:7.2f}%")
+    print("  (*Note: Choice A still retains unpaid S_bot 3D boundary blocks for m in [0.55, 0.64)!)")
+
+    print(f"\n  Exact Fractions for A4j Choice B (dV=3/40, m0=11/20):")
+    print(f"    Total = {v_a4j_B_075[0]}  (vs V=1 nonbdry {v_v1_075[0]}, ratio {float(v_a4j_B_075[0]/v_v1_075[0]):.4f})")
+    print(f"    5.3(a)= {v_a4j_B_075[1]}  (of which S_top = {v_a4j_B_075[3]} = {float(v_a4j_B_075[3]):.8f})")
+    print(f"    5.3(b)= {v_a4j_B_075[2]}  (vs A3 adapt 5.3(b) {v_uv_a[2]}, ratio {float(v_a4j_B_075[2]/v_uv_a[2]):.4f})")
+
+    print(f"\n  Exact Fractions for A4j Choice B (dV=1/16, m0=21/40):")
+    print(f"    Total = {v_a4j_B_16[0]}  (ratio to UV=2Y: {float(v_a4j_B_16[0]/v_uv_a[0]):.4f})")
+    print(f"    5.3(a)= {v_a4j_B_16[1]}  (S_top = {v_a4j_B_16[3]})")
+    print(f"    5.3(b)= {v_a4j_B_16[2]}  (ratio to A3 adapt 5.3(b): {float(v_a4j_B_16[2]/v_uv_a[2]):.4f})")
+
+    # Cross-check k=0 hand calculation for A4j Choice B (dV=3/40, m0=11/20):
+    v0_B = vol_3d_exact('A4j', Fraction(0), Fraction(3, 40), Fraction(11, 20))
+    assert v0_B[3] == Fraction(1, 6000), f"S_top k=0 mismatch: {v0_B[3]}"
+    assert v0_B[0] == Fraction(487, 32000) - Fraction(13, 4800) + Fraction(1, 6000)
+    print(f"\n  [k=0 HAND-CALC PASS] A4j Choice B (dV=.075, m0=.55): "
+          f"3D tot={v0_B[0]} ({float(v0_B[0]):.8f}), S_top={v0_B[3]} ({float(v0_B[3]):.8f})")
+
+    # Exact 3D volume of V=1 boundary polytope (sigma+ell=u) vs A4j Choice A retained boundary (m <= 0.64):
+    # Boundary has 3 coords (ell, m, k) with x = u + m in [x_low(k), 2], 0 <= ell <= ell_thresh(x, k).
+    def vol_3d_bdry(dV, m_cap):
+        u = Fraction(3, 2) - 2 * dV
+        def area_k(k):
+            x0 = x_low_exact(k)
+            x1 = min(Fraction(2), u + m_cap)
+            if x1 <= x0:
+                return Fraction(0)
+            bps = [Fraction(2) - k, Fraction(2) - 2 * k]
+            return integrate_piecewise_poly_1d(lambda x: ell_thresh_exact(x, k), x0, x1, bps)
+        um = u + m_cap
+        k_bps = [Fraction(0), Fraction(1, 20), Fraction(1, 16), Fraction(1, 4),
+                 (um - Fraction(7, 4)) / 3, 3 * um - Fraction(23, 4),
+                 2 - um, (2 - um) / 2]
+        k_bps = sorted(set(k for k in k_bps if Fraction(0) <= k <= Fraction(1, 4)))
+        def int_g(g):
+            return sum((g[i+1]-g[i])*(area_k(g[i])+4*area_k((g[i]+g[i+1])/2)+area_k(g[i+1]))/6
+                       for i in range(len(g)-1))
+        r1 = int_g(k_bps)
+        ref = sorted(set(k_bps + [(k_bps[i]+k_bps[i+1])/2 for i in range(len(k_bps)-1)]))
+        assert r1 == int_g(ref)
+        return r1
+
+    vb_full = vol_3d_bdry(Fraction(3, 40), Fraction(13, 20))
+    vb_A = vol_3d_bdry(Fraction(3, 40), Fraction(16, 25))
+    vb_B = vol_3d_bdry(Fraction(3, 40), Fraction(11, 20))
+    assert vb_full == Fraction(2449, 384000), f"Bdry full mismatch: {vb_full}"
+    assert vb_B == 0
+    print(f"  [BDRY 3D VOL CHECK] Full V=1 bdry = {vb_full} ({float(vb_full):.8f}); "
+          f"Choice A (m0=.64) STILL retains {vb_A} ({100.0*float(vb_A/vb_full):.2f}% of bdry!); "
+          f"Choice B (m0=.55) retains {vb_B} (0.00%!).")
+
+    # Verify exact 4D vertices of S_top (dV=3/40, u=27/20, m0=11/20, so u+m0=19/10):
+    # S_top: sigma >= 27/20, m >= 11/20, ell >= 0, x = sigma+m+ell in [x_low(k), 2], k in [0, 1/4].
+    # At k=0: x_low=19/10=u+m0 -> single apex (27/20, 11/20, 0, 0) + triangle at x=2:
+    #   (29/20, 11/20, 0, 0), (27/20, 13/20, 0, 0), (27/20, 11/20, 1/10, 0)
+    # At k=1/20: same apex (27/20, 11/20, 0, 1/20) + same 3 vertices at x=2!
+    # At k=1/16: x_low=31/16 -> truncated simplex (x - 19/10 = 3/80 at x_low, 1/10 at x=2): 6 vertices
+    # At k=1/4: x_low=2 -> x=2 triangle: (29/20, 11/20, 0, 1/4), (27/20, 13/20, 0, 1/4), (27/20, 11/20, 1/10, 1/4)
+    # Check S_top exact k=0 2D face of unpaid 2-var mu_D*log_N1 (ell=0, sigma in [11/8, 29/20], m in [11/20, 5/8], x <= 2):
+    area_t2hi_k0_075 = (Fraction(29, 20) - Fraction(11, 8)) ** 2 / 2
+    area_t2hi_k0_16  = (Fraction(59, 40) - Fraction(11, 8)) ** 2 / 2
+    assert area_t2hi_k0_075 == Fraction(9, 3200)
+    assert area_t2hi_k0_16  == Fraction(1, 200)
+    print(f"  [HIDDEN T2^hi FACE k=0 (ell=0, sigma>11/8)] dV=.075: area={area_t2hi_k0_075} ({float(area_t2hi_k0_075):.6f}); "
+          f"dV=1/16: area={area_t2hi_k0_16} ({float(area_t2hi_k0_16):.6f}) [vs A5i point C area=1/40=0.025000]")
+
+    # Verify A4j Table 1.4(2) S9 numbers & S7 A'' side-condition check
+    print("\n  A4j Table 1.4(2) SYNC-l S9 Exact Cross-Check (r=1):")
+    s9_pts = [
+        ("OpenBox low x", Fraction(76, 1000), Fraction(1348, 1000), Fraction(1988, 1000)),
+        ("OpenBox mid",   Fraction(75, 1000), Fraction(1350, 1000), Fraction(1993, 1000)),
+        ("OpenBox hi x",  Fraction(74, 1000), Fraction(1352, 1000), Fraction(1997, 1000)),
+        ("Full top std",  Fraction(75, 1000), Fraction(1350, 1000), Fraction(2, 1)),
+        ("Worst corner",  Fraction(76, 1000), Fraction(1348, 1000), Fraction(2, 1)),
+        ("Choice B top!", Fraction(75, 1000), Fraction(1451, 1000), Fraction(2, 1)),
+    ]
+    for lbl, v, sig, x in s9_pts:
+        T = 1 + sig - x
+        eta_need = x - Fraction(7, 4)
+        H4 = Fraction(3, 4) * T
+        e4_max = 3 * T - 4 * eta_need
+        H3 = Fraction(2, 3) * T
+        App = Fraction(5, 9) * T
+        s_min = T - eta_need
+        v_eff = (Fraction(3, 2) - sig) / 2
+        S8 = min(Fraction(2, 3) * v_eff, T / 13)
+        # S7 A'' side condition at e=0: (t)/9 < 2 v_eff where t = sig - 1
+        s7_lhs = (sig - 1) / 9
+        s7_rhs = 2 * v_eff
+        s7_ok = s7_lhs < s7_rhs
+        print(f"    {lbl:<14}: T={float(T):.4f} H4={float(H4):.4f} e4_max={float(e4_max):+.4f} "
+              f"A''={float(App):.4f} s_min={float(s_min):.4f} S8={float(S8):.5f} "
+              f"S7_valid={s7_ok} ({float(s7_lhs):.4f} < {float(s7_rhs):.4f})")
+
+    # Gate 5: Exact Fraction check of A3j prime-power & squarefree stripping on pure-Lambda_M S_top
+    print("\n" + "=" * 78)
+    print("GATE 5: Prime Powers, p|q, p|d Stripping on Pure-Lambda_M S_top (A3j Lens)")
+    print("=" * 78)
+    for lbl, m0 in [("Choice A (m0=0.640)", Fraction(640, 1000)),
+                    ("Choice B dV=.075 (m0=0.549)", Fraction(549, 1000)),
+                    ("Choice B dV=1/16 (m0=0.524)", Fraction(524, 1000))]:
+        assert m0 > Fraction(5, 12)  # PP-3 valid globally (A3j P2.1)
+        E_pp3 = Fraction(5, 1) - m0          # 5/2 x - m <= 5 - m0
+        E_pq  = Fraction(5, 1) - 2 * m0      # 2-atom GRH + Parseval
+        E_pd  = Fraction(5, 1) - 2 * m0      # S1-GRH + Parseval (m > 1/8)
+        E_pd_corr = Fraction(6, 1) - 6 * m0  # full-circle L^4 for p|d' corr
+        assert E_pp3 < Fraction(19, 4)
+        assert E_pq < Fraction(19, 4)
+        assert E_pd < Fraction(19, 4)
+        assert E_pd_corr < Fraction(19, 4)
+        print(f"  [GATE 5 PASS] {lbl}: PP-3={float(E_pp3):.4f} (margin +{float(Fraction(19,4)-E_pp3):.4f}), "
+              f"p|q={float(E_pq):.4f}, p|d={float(E_pd):.4f}, p|d' corr={float(E_pd_corr):.4f} (all << 4.75)")
+
+
+def main():
+    t0 = time.time()
+    run_gate1()
+    run_gate2_and_gate3()
+    run_gate4_and_gate5()
+    dt = time.time() - t0
+    print("\n" + "=" * 78)
+    print(f"ALL ASSERTIONS PASSED in {dt:.3f}s")
+    print("=" * 78)
+
+
+if __name__ == "__main__":
+    main()

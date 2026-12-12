@@ -1,0 +1,411 @@
+"""
+A2aj-Core2VoronoiAndCore1CharPhaseSign Verification & Exact 4-Char Phase Probe.
+Run with: python3 verify_a2aj.py
+Strictly Mertens-compliant: finite-Q numerics record exact Q, prime range, log Y,
+and are used ONLY for structural/identity/ratio diagnostics, never as asymptotic proof.
+"""
+import math
+import cmath
+import time
+from fractions import Fraction
+
+
+def mobius_sieve(n: int):
+    mu = [0] * (n + 1)
+    mu[1] = 1
+    primes = []
+    is_comp = [False] * (n + 1)
+    for i in range(2, n + 1):
+        if not is_comp[i]:
+            primes.append(i)
+            mu[i] = -1
+        for p in primes:
+            if i * p > n:
+                break
+            is_comp[i * p] = True
+            if i % p == 0:
+                mu[i * p] = 0
+                break
+            else:
+                mu[i * p] = -mu[i]
+    return mu
+
+
+def is_prime(n: int) -> bool:
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+
+
+def primitive_root(p: int) -> int:
+    phi = p - 1
+    facs = []
+    tmp = phi
+    d = 2
+    while d * d <= tmp:
+        if tmp % d == 0:
+            facs.append(d)
+            while tmp % d == 0:
+                tmp //= d
+        d += 1
+    if tmp > 1:
+        facs.append(tmp)
+    for g in range(2, p):
+        if all(pow(g, phi // f, p) != 1 for f in facs):
+            return g
+    raise RuntimeError(f"No primitive root for {p}")
+
+
+def smooth_bump(x: float) -> float:
+    """Smooth Gaussian window centered at 1.5 with sigma=0.22 (covers [1,2] well;
+    at x<=0, exp(-0.5*(1.5/0.22)^2) ~ 8e-11 for high-precision exact Poisson)."""
+    return math.exp(-0.5 * ((x - 1.5) / 0.22) ** 2)
+
+
+def smooth_bump_hat(xi: float) -> complex:
+    """Exact Fourier transform int_{-infty}^{infty} smooth_bump(x) e(-x xi) dx."""
+    sigma = 0.22
+    mu0 = 1.5
+    return math.sqrt(2.0 * math.pi) * sigma * math.exp(-2.0 * (math.pi * sigma * xi) ** 2) * cmath.exp(-2j * math.pi * mu0 * xi)
+
+
+def part1_exact_fractions():
+    print("=" * 72)
+    print("PART 1: EXACT FRACTION VERIFICATION OF MODULE 1 (2D PHASE DIAGRAM & VORONOI FLOOR)")
+    print("=" * 72)
+
+    # 1A. Verify unsplit c centering-annihilation bound E_2^0(c; s0) <= Q^{11/4 + s0}
+    # vs A2v2 Thm 1.1(2) bound min(3+s0, 15/4-s0 [s0<=1/2] / 11/4+s0 [s0>=1/2])
+    print("\n[1A] Unsplit c: Centering-Annihilation vs A2v2 Thm 1.1(2) across s0 in [0, 3/4]:")
+    for s0 in [Fraction(0), Fraction(1, 4), Fraction(3, 8), Fraction(1, 2), Fraction(5, 8), Fraction(3, 4)]:
+        a2v2_b1 = Fraction(3) + s0
+        a2v2_b2 = (Fraction(15, 4) - s0) if s0 <= Fraction(1, 2) else (Fraction(11, 4) + s0)
+        a2v2_old = min(a2v2_b1, a2v2_b2)
+        new_bound = Fraction(11, 4) + s0
+        assert new_bound <= a2v2_old
+        if s0 == Fraction(3, 8):
+            assert a2v2_old == Fraction(27, 8) and new_bound == Fraction(25, 8)
+            assert a2v2_old - new_bound == Fraction(1, 4)
+        if s0 < Fraction(1, 2):
+            assert new_bound < Fraction(13, 4)
+        if s0 < Fraction(3, 4):
+            assert new_bound < Fraction(7, 2)
+        print(f"  s0={str(s0):>4s}: A2v2_old={str(a2v2_old):>5s} ({float(a2v2_old):.4f}) -> New={str(new_bound):>5s} ({float(new_bound):.4f})  "
+              f"[beats M2(13/4): {new_bound < Fraction(13, 4)}, beats G-slope(7/2): {new_bound < Fraction(7, 2)}]")
+
+    # 1B. Full 2D (s0, ell0) phase diagram for split c_{sigma1,sigma2,ell0}
+    # Centered sup: min(1, 3/2 - ell0) + 3/4 -> max(3/4, min(1, 3/2 - ell0))
+    # Shell E_2^0(s0, ell0) = 3/4 + s0 + 2 * max(3/4, min(1, 3/2 - ell0))
+    # Global 0-GRH (A1aj Thm 1.2 match, nu = 1 - ell0): max(3, 9/2 - 2*ell0)
+    print("\n[1B] Full 2D (s0, ell0) Phase Diagram: E_2^0(s0, ell0) = 3/4 + s0 + 2*max(3/4, min(1, 3/2-ell0)):")
+    for ell0 in [Fraction(0), Fraction(1, 4), Fraction(3, 8), Fraction(1, 2), Fraction(9, 16), Fraction(5, 8), Fraction(3, 4), Fraction(1)]:
+        sup_exp = max(Fraction(3, 4), min(Fraction(1), Fraction(3, 2) - ell0))
+        glob_0grh = Fraction(3, 2) + 2 * sup_exp
+        nu = Fraction(1) - ell0
+        if ell0 >= Fraction(1, 2):
+            assert glob_0grh == max(Fraction(3), Fraction(5, 2) + 2 * nu)
+        e_s12 = Fraction(3, 4) + Fraction(1, 2) + 2 * sup_exp
+        e_s58 = Fraction(3, 4) + Fraction(5, 8) + 2 * sup_exp
+        e_s34 = Fraction(3, 4) + Fraction(3, 4) + 2 * sup_exp
+        # Compare tau_2-Voronoi / A1k Thm B floor at s0=3/4: M*sqrt(K) = 5/4 - ell0/2
+        vor_sup = Fraction(5, 4) - ell0 / 2
+        vor_e2 = Fraction(3, 2) + 2 * vor_sup
+        assert vor_sup >= sup_exp  # Centered Type I ALWAYS dominates A1k Thm B!
+        print(f"  ell0={str(ell0):>4s} (nu={str(nu):>4s}): sup={str(sup_exp):>4s} | E2(s0=1/2)={str(e_s12):>5s}, E2(5/8)={str(e_s58):>5s}, "
+              f"E2(3/4)={str(e_s34):>5s} | 0-GRH={str(glob_0grh):>5s} | A1k-ThmB sup={str(vor_sup):>5s} (E2={str(vor_e2):>5s})")
+
+    # 1C. Verify Core 1 vs A1aj AP portal exponents
+    print("\n[1C] Core 1 Full 2D Lattice vs A1aj Thm 1.3 Pure AP Portal Exact Exponent Table:")
+    # Full 2D lattice: diag=5/2, baseline=3, unsigned_4char=13/4, C_q(psi): unsigned=2, phys=15/8, M2=7/4, diag=13/8
+    # Pure AP: diag=2, baseline=9/4, unsigned_4char=11/4, C_q_AP(psi): unsigned=7/4, phys=3/2, diag=11/8
+    assert Fraction(13, 4) - Fraction(3) == Fraction(1, 4)  # unsigned gap Core1 full
+    assert Fraction(11, 4) - Fraction(9, 4) == Fraction(1, 2)  # unsigned gap AP portal (2x larger!)
+    # Check max delta_c from AP portal: Delta_AP <= 1/4 => delta_c = Delta_AP/7 <= 1/28 < 1/4 (cannot reach M2)
+    assert Fraction(1, 4) / 7 == Fraction(1, 28) < Fraction(1, 4)
+    print("  All exact Fraction assertions PASSED!")
+
+
+def part2_centering_annihilation_check():
+    print("\n" + "=" * 72)
+    print("PART 2: MACHINE-PRECISION TEST OF CENTERING-ANNIHILATION LEMMA (q|s CANCEL)")
+    print("=" * 72)
+    Q = 256
+    mu = mobius_sieve(2 * Q)
+    L = int(round(Q ** 0.5))  # 16
+    U = Q * L  # 4096
+    # Test composite & prime q spanning s0 ~ 3/8 (q=8,12), 1/2 (q=16,24), 5/8 (q=32,37), 3/4 (q=60,67)
+    for q in [12, 16, 24, 37, 60]:
+        gamma = 0.7 / (q * (Q ** 0.75))  # near arc edge
+        units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+        # Compute f_full(a), f_{q|d}(a), f_{q!|d}(a)
+        f_full = {}
+        f_div = {}
+        f_ndiv = {}
+        for a in units:
+            theta = a / q + gamma
+            s_div = 0j
+            s_ndiv = 0j
+            for d in range(Q, 2 * Q):
+                if mu[d] == 0:
+                    continue
+                # Geometric sum F_{L}(d*theta) = sum_{l=L}^{2L-1} e(d*l*theta)
+                x = d * theta
+                x_frac = x - math.floor(x)
+                if abs(x_frac) < 1e-13 or abs(1.0 - x_frac) < 1e-13:
+                    Fl = float(L)
+                else:
+                    r = cmath.exp(2j * math.pi * x)
+                    Fl = (r ** L) * (1.0 - r ** L) / (1.0 - r)
+                term = mu[d] * Fl
+                if d % q == 0:
+                    s_div += term
+                else:
+                    s_ndiv += term
+            f_div[a] = s_div
+            f_ndiv[a] = s_ndiv
+            f_full[a] = s_div + s_ndiv
+        mean_full = sum(f_full.values()) / len(units)
+        mean_ndiv = sum(f_ndiv.values()) / len(units)
+        max_cancel_err = max(abs((f_full[a] - mean_full) - (f_ndiv[a] - mean_ndiv)) for a in units)
+        max_D0 = max(abs(f_full[a] - mean_full) for a in units)
+        max_raw = max(abs(f_full[a]) for a in units)
+        assert max_cancel_err < 1e-10
+        print(f"  q={q:>2d} (s0={math.log(q)/math.log(Q):.3f}, phi={len(units):>2d}): "
+              f"q|d cancel err={max_cancel_err:.2e} | max|raw|/Q={max_raw/Q:.3f} | max|D0|/Q={max_D0/Q:.3f} (U/(qQ)={U/(q*Q):.2f})")
+
+
+def run_char_probe_for_Q(Q: int, tau_twist: float = 0.0):
+    """Exact 4-character convolution probe for Core 1, Core 2, and A1aj AP Core 1 on prime q in [Q^{3/4}, 2*Q^{3/4})."""
+    L = Q ** 0.5
+    D_max = int(math.ceil(2.5 * L))
+    mu = mobius_sieve(max(D_max + 5, 100))
+
+    q_lo = int(math.ceil(Q ** 0.75))
+    q_hi = int(math.floor(2.0 * (Q ** 0.75)))
+    primes_q = [q for q in range(q_lo, q_hi + 1) if is_prime(q)]
+
+    # Literal dyadic interval d in [ceil(L), floor(2L)) for M_{Q^{1/2}}(chi)
+    d_lo = int(math.ceil(L))
+    d_hi = int(math.floor(2.0 * L)) - 1
+    l_max = int(math.ceil(3.5 * L))
+    mu = mobius_sieve(max(l_max + 5, 100))
+    w_l = [smooth_bump(l / L) for l in range(l_max + 1)]
+    w_mu = [
+        (mu[d] * cmath.exp(-1j * tau_twist * math.log(d)) if d_lo <= d <= d_hi else 0j)
+        for d in range(l_max + 1)
+    ]
+    n_sqfree_d = sum(1 for d in range(d_lo, d_hi + 1) if mu[d] != 0)
+
+    totals = {}
+    for name in ["Core1", "Core2", "AP_Core1"]:
+        totals[name] = {
+            "M4": 0.0,
+            "D4_pair": 0.0,
+            "D4_real": 0.0,
+            "U4": 0.0,
+            "U4_off": 0.0,
+            "C_psi_rms_sq": 0.0,
+            "C_psi_abs_rms_sq": 0.0,
+            "n_psi": 0,
+            "max_parseval_err": 0.0,
+            "max_comp_err": 0.0,
+        }
+
+    for q in primes_q:
+        m = q - 1
+        g = primitive_root(q)
+        # Discrete log table: dlog[x] = k such that g^k = x mod q
+        dlog = [-1] * q
+        cur = 1
+        for k in range(m):
+            dlog[cur] = k
+            cur = (cur * g) % q
+
+        # Precompute roots of unity e^{2pi i k / m}
+        zeta_m = [cmath.exp(2j * math.pi * k / m) for k in range(m)]
+        # Additive characters e(x/q)
+        e_q = [cmath.exp(2j * math.pi * x / q) for x in range(q)]
+
+        # Aggregate values by discrete log index (0..m-1) for fast O(q^2) DFT over U_q
+        # Wait: chi_k(x) = zeta_m[(k * dlog[x]) % m]
+        # Let A_mu[j] = sum_{d: dlog[d%q]==j} w_mu[d], A_L[j] = sum_{l: dlog[l%q]==j} w_l[l]
+        A_mu = [0j] * m
+        A_L = [0j] * m
+        for n in range(1, l_max + 1):
+            r = n % q
+            if r == 0:
+                continue
+            j = dlog[r]
+            A_mu[j] += w_mu[n]
+            A_L[j] += w_l[n]
+
+        # Dual H_{Q^{1/4}}: r in [-R_cut, R_cut], weight smooth_bump_hat(-L*r/q)
+        # At xi = L*r/q, exp(-2*(pi*0.16*xi)^2) < 1e-18 when |xi| > 10 => |r| <= 10*q/L
+        R_cut = int(math.ceil(12.0 * q / L)) + 2
+        A_H = [0j] * m
+        for r in range(-R_cut, R_cut + 1):
+            rm = r % q
+            if rm == 0:
+                continue
+            j = dlog[rm]
+            A_H[j] += smooth_bump_hat(-L * r / q)
+
+        # Compute M(chi_k), L(chi_k), H(chi_k) and tau(chi_k) for k = 1..m-1
+        M_chi = [0j] * m
+        L_chi = [0j] * m
+        H_chi = [0j] * m
+        tau_bar = [0j] * m
+
+        # Precompute e(g^j / q)
+        eg = [0j] * m
+        cur = 1
+        for j in range(m):
+            eg[j] = e_q[cur]
+            cur = (cur * g) % q
+
+        for k in range(1, m):
+            sm = 0j
+            sl = 0j
+            sh = 0j
+            st = 0j
+            for j in range(m):
+                w = zeta_m[(k * j) % m]
+                wbar = w.conjugate()
+                sm += A_mu[j] * w
+                sl += A_L[j] * w
+                sh += A_H[j] * w
+                st += eg[j] * wbar  # tau(bar chi_k) = sum_x bar chi_k(x) e(x/q)
+            M_chi[k] = sm
+            L_chi[k] = sl
+            H_chi[k] = sh
+            tau_bar[k] = st
+
+        # Check exact zero-Gauss-sum completion: tau(bar chi_k) L(chi_k) == L * H(bar chi_k)
+        # Note bar chi_k = chi_{m - k}
+        max_comp_err = 0.0
+        for k in range(1, m):
+            lhs = tau_bar[k] * L_chi[k]
+            rhs = L * H_chi[m - k]
+            err = abs(lhs - rhs) / max(1.0, abs(rhs))
+            if err > max_comp_err:
+                max_comp_err = err
+        totals["Core1"]["max_comp_err"] = max(totals["Core1"]["max_comp_err"], max_comp_err)
+
+        # Construct F_k for Core1, Core2, AP_Core1
+        # Core1: F(chi) = M(bar chi)^2 H(chi)
+        # Core2: F(chi) = M(bar chi) L(bar chi) H(chi)
+        # AP_Core1: F(chi) = M(chi)^2
+        F_map = {
+            "Core1": [0j] + [M_chi[m - k] * M_chi[m - k] * H_chi[k] for k in range(1, m)],
+            "Core2": [0j] + [M_chi[m - k] * L_chi[m - k] * H_chi[k] for k in range(1, m)],
+            "AP_Core1": [0j] + [M_chi[k] * M_chi[k] for k in range(1, m)],
+        }
+
+        for name, F in F_map.items():
+            # 1. Exact convolution C_q(psi_s) = sum_{k1+k2=s mod m, k1,k2 != 0} F[k1]*F[k2]
+            C_signed = [0j] * m
+            C_abs = [0.0] * m
+            F_abs = [abs(z) for z in F]
+            for k1 in range(1, m):
+                f1 = F[k1]
+                a1 = F_abs[k1]
+                for k2 in range(1, m):
+                    s = (k1 + k2) % m
+                    C_signed[s] += f1 * F[k2]
+                    C_abs[s] += a1 * F_abs[k2]
+
+            inv_m3 = 1.0 / (m ** 3)
+            M4_q = inv_m3 * sum((abs(c) ** 2) for c in C_signed)
+            U4_q = inv_m3 * sum((c ** 2) for c in C_abs)
+
+            # Verify 4-fold Parseval against physical N_q^0(b) = (1/m) sum_{k=1}^{m-1} F[k] chi_k(b)
+            phys_4 = 0.0
+            for j in range(m):  # b = g^j
+                val = 0j
+                for k in range(1, m):
+                    val += F[k] * zeta_m[(k * j) % m]
+                val /= m
+                phys_4 += (abs(val) ** 4)
+            p_err = abs(M4_q - phys_4) / max(1e-12, M4_q)
+            totals[name]["max_parseval_err"] = max(totals[name]["max_parseval_err"], p_err)
+
+            # Diagonal pairings:
+            # S2 = sum_{k=1}^{m-1} |F[k]|^2, S4 = sum_{k=1}^{m-1} |F[k]|^4
+            # Pair diagonal (chi1=chi3,chi2=chi4 OR chi1=chi4,chi2=chi3): (2*S2^2 - S4)/m^3
+            # Third pairing (chi1*chi2=chi0, chi3*chi4=chi0): |C_signed[0]|^2 / m^3
+            # Careful overlap of 3rd pairing with 1st/2nd:
+            # chi1=chi3 and chi1*chi2=chi0 => chi2=bar chi1, chi4=bar chi1 => sum_k |F[k]|^2 |F[m-k]|^2
+            # chi1=chi4 and chi1*chi2=chi0 => chi2=bar chi1, chi3=bar chi1 => sum_k F[k]^2 bar(F[m-k])^2?
+            # Actually exact inclusion-exclusion for real-Gaussian diag (all 3 pairings):
+            # Simply use D4_pair = (2*S2^2 - S4)/m^3 (complex Gaussian) and D4_real = (2*S2^2 + |C_signed[0]|^2 - 2*S2_ov)/m^3
+            S2 = sum(a * a for a in F_abs)
+            S4 = sum(a ** 4 for a in F_abs)
+            D4_pair_q = (2.0 * S2 * S2 - S4) * inv_m3
+            # Overlap between pairing (1=3,2=4) and (12=0,34=0) is sum_k |F[k]|^2 |F[m-k]|^2
+            ov1 = sum((F_abs[k] ** 2) * (F_abs[m - k] ** 2) for k in range(1, m))
+            ov2 = sum((F[k] * F[m - k]).real * (F[m - k].conjugate() * F[k].conjugate()).real for k in range(1, m))
+            # Even cleaner: exact 3rd pairing is |C_signed[0]|^2/m^3; for real case C_signed[0] = S2,
+            # and the 3-way Gaussian baseline is 3*S2^2/m^3 - O(S4/m^3). Record BOTH D4_pair and D4_real_3 = (2*S2^2 + abs(C_signed[0])**2 - 2*ov1)/m^3
+            D4_real_q = (2.0 * S2 * S2 + (abs(C_signed[0]) ** 2) - 2.0 * ov1) * inv_m3
+
+            # Off-diagonal unsigned: U4 - D4_pair (and minus 3rd pairing abs)
+            U4_off_q = U4_q - (2.0 * S2 * S2 + (C_abs[0] ** 2) - 2.0 * ov1) * inv_m3
+
+            t = totals[name]
+            t["M4"] += M4_q
+            t["D4_pair"] += D4_pair_q
+            t["D4_real"] += D4_real_q
+            t["U4"] += U4_q
+            t["U4_off"] += max(0.0, U4_off_q)
+            t["C_psi_rms_sq"] += sum((abs(C_signed[s]) ** 2) for s in range(1, m))
+            t["C_psi_abs_rms_sq"] += sum((C_abs[s] ** 2) for s in range(1, m))
+            t["n_psi"] += (m - 1)
+
+    return primes_q, n_sqfree_d, totals
+
+
+def part3_four_char_probe():
+    print("\n" + "=" * 72)
+    print("PART 3: EXACT 4-CHARACTER CONVOLUTION PHASE CANCELLATION PROBE (MERTENS-COMPLIANT)")
+    print("=" * 72)
+    for tau_twist in [0.0, 1.7]:
+        label = "UNTWISTED (tau'=0, real N_q^0 -> 3 Gaussian pairings)" if tau_twist == 0.0 else "TWISTED (tau'=1.7, complex N_q^0 -> 2 Gaussian pairings)"
+        print(f"\n--- {label} ---")
+        for Q in [40, 64, 96, 144, 256]:
+            logY = 2.0 * math.log(Q)
+            primes_q, n_sqf, totals = run_char_probe_for_Q(Q, tau_twist=tau_twist)
+            assert totals["Core1"]["max_comp_err"] < 1e-8
+            print(f"\nQ={Q} (log Y = {logY:.3f}, #sqfree d in [L,2L)={n_sqf}, primes q in [{primes_q[0]}, {primes_q[-1]}], count={len(primes_q)}, "
+                  f"comp_err={totals['Core1']['max_comp_err']:.2e}):")
+            for name in ["Core1", "Core2", "AP_Core1"]:
+                t = totals[name]
+                assert t["max_parseval_err"] < 1e-11
+                M4 = t["M4"]
+                D_ref = t["D4_real"] if tau_twist == 0.0 else t["D4_pair"]
+                O4 = M4 - D_ref
+                U4 = t["U4"]
+                U4_off = t["U4_off"]
+                rms_signed = math.sqrt(t["C_psi_rms_sq"] / t["n_psi"])
+                rms_abs = math.sqrt(t["C_psi_abs_rms_sq"] / t["n_psi"])
+                c_ratio = rms_signed / rms_abs
+                mean_phi = sum(p - 1 for p in primes_q) / len(primes_q)
+                rand_ratio = 1.0 / math.sqrt(mean_phi)
+                print(f"  {name:>8s}: M4={M4:10.3e} | D4={D_ref:10.3e} | U4={U4:10.3e} | "
+                      f"M4/D4={M4/D_ref:.4f} | O4/D4={O4/D_ref:+.4f} | M4/U4={M4/U4:.5f} | "
+                      f"|O4|/U4_off={abs(O4)/max(1e-30, U4_off):.5f} | "
+                      f"RMS|C_psi|/RMS_abs={c_ratio:.4f} (1/sqrt(phi)={rand_ratio:.4f}) | pars_err={t['max_parseval_err']:.1e}")
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    part1_exact_fractions()
+    part2_centering_annihilation_check()
+    part3_four_char_probe()
+    print(f"\nALL CHECKS PASSED in {time.time() - t0:.3f}s.")

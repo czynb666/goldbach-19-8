@@ -1,0 +1,342 @@
+import Mathlib
+import Conjectures.Goldbach.AlpogeWangRamanujanSumDivisorPhaseIdentity
+
+/-!
+# TOP Unit-Mean Ramanujan Expansion `M_q(m)` and 4th-Moment Minkowski Reduction
+
+Formalizes:
+1. `unit_mean_surjective_hom_eq`: equal-fiber averaging for any surjective monoid
+   homomorphism `φ : G →* H` between finite groups.
+2. `top_unit_mean_eq_divisor_sum`: `top-r0-unit-centering.md` (5)-(7):
+   for arbitrary (composite or prime) `q ≥ 1`, `m : ℕ`, `g = gcd q m`, `r = q / g`:
+   `M_q(m) := (φ q)⁻¹ ∑_{a ∈ U_q} F(m a / q) = (φ r)⁻¹ ∑_{d ∣ r} d μ(r/d) ∑_{n ∈ I, d ∣ n} b_n`.
+3. `fourth_moment_minkowski_reduction`: finite-sum L⁴ triangle (Minkowski) reduction
+   `((∑ i, ‖∑ j, f j i‖ ^ 4) ^ (1/4)) ≤ ∑ j, (∑ i, ‖f j i‖ ^ 4) ^ (1/4)` / `L⁴` polylog-block
+   control `(∑ i, ‖∑_{j ∈ J} f j i‖ ^ 4) ≤ (#J : ℝ) ^ 3 * ∑ j ∈ J, ∑ i, ‖f j i‖ ^ 4`
+   (`one-eighth-physical-type-i.md:52`, `CTM-theorem-part5.md:58`).
+-/
+
+open Complex Finset
+
+namespace BCleafTop
+
+/-- Additive character `e(x) = exp(2πix)`. -/
+noncomputable def eChar (x : ℝ) : ℂ :=
+  Complex.exp (((2 * Real.pi * x : ℝ) : ℂ) * Complex.I)
+
+theorem eChar_add (x y : ℝ) : eChar (x + y) = eChar x * eChar y := by
+  unfold eChar
+  rw [← Complex.exp_add]
+  congr 1
+  push_cast
+  ring
+
+theorem eChar_int (k : ℤ) : eChar (k : ℝ) = 1 := by
+  unfold eChar
+  have h : (((2 * Real.pi * (k : ℝ) : ℝ) : ℂ) * Complex.I) =
+      (k : ℂ) * (2 * (Real.pi : ℂ) * Complex.I) := by
+    push_cast
+    ring
+  rw [h, Complex.exp_int_mul_two_pi_mul_I]
+
+/-- Surjective homomorphism `φ : G →* H` between finite groups has constant fiber sums:
+`|H| * ∑_{u : G} f (φ u) = |G| * ∑_{v : H} f v`. -/
+theorem sum_comp_surjective_hom {G H : Type*} [Group G] [Group H] [Fintype G] [Fintype H]
+    [DecidableEq H] (φ : G →* H) (hsurj : Function.Surjective φ) (f : H → ℂ) :
+    (Fintype.card H : ℂ) * ∑ u : G, f (φ u) = (Fintype.card G : ℂ) * ∑ v : H, f v := by
+  classical
+  have hfiber_card : ∀ v : H,
+      ((Finset.univ : Finset G).filter (fun u => φ u = v)).card =
+        ((Finset.univ : Finset G).filter (fun u => φ u = 1)).card := by
+    intro v
+    obtain ⟨u₀, hu₀⟩ := hsurj v
+    refine Finset.card_bij (fun u _ => u * u₀⁻¹) ?_ ?_ ?_
+    · intro u hu
+      simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hu ⊢
+      rw [map_mul, map_inv, hu, hu₀, mul_inv_cancel]
+    · intro u₁ _ u₂ _ h
+      exact mul_right_cancel h
+    · intro w hw
+      simp only [Finset.mem_filter, Finset.mem_univ, true_and] at hw
+      refine ⟨w * u₀, ?_, by simp⟩
+      simp only [Finset.mem_filter, Finset.mem_univ, true_and]
+      rw [map_mul, hw, hu₀, one_mul]
+  let K : ℕ := ((Finset.univ : Finset G).filter (fun u => φ u = 1)).card
+  have hsum_G : ∑ u : G, f (φ u) = (K : ℂ) * ∑ v : H, f v := by
+    have hsplit : ∑ u : G, f (φ u) =
+        ∑ v : H, ∑ u ∈ (Finset.univ : Finset G).filter (fun u => φ u = v), f (φ u) := by
+      rw [← Finset.sum_fiberwise (Finset.univ : Finset G) φ (fun u => f (φ u))]
+    rw [hsplit]
+    have hterm : ∀ v : H,
+        (∑ u ∈ (Finset.univ : Finset G).filter (fun u => φ u = v), f (φ u)) = (K : ℂ) * f v := by
+      intro v
+      have hcongr : (∑ u ∈ (Finset.univ : Finset G).filter (fun u => φ u = v), f (φ u)) =
+          ∑ _u ∈ (Finset.univ : Finset G).filter (fun u => φ u = v), f v := by
+        refine Finset.sum_congr rfl fun u hu => ?_
+        rw [(Finset.mem_filter.mp hu).2]
+      rw [hcongr, Finset.sum_const, hfiber_card v, nsmul_eq_mul]
+    simp_rw [hterm, ← Finset.mul_sum]
+  have hcard_G : (Fintype.card G : ℂ) = (K : ℂ) * (Fintype.card H : ℂ) := by
+    have h1 : Fintype.card G = ∑ v : H, ((Finset.univ : Finset G).filter (fun u => φ u = v)).card := by
+      have h := Finset.card_eq_sum_card_fiberwise (s := (Finset.univ : Finset G))
+        (t := (Finset.univ : Finset H)) (f := φ) (fun u _ => Finset.mem_univ (φ u))
+      simpa using h
+    have h2 : (∑ v : H, ((Finset.univ : Finset G).filter (fun u => φ u = v)).card) =
+        K * Fintype.card H := by
+      simp_rw [hfiber_card]
+      rw [Finset.sum_const, Finset.card_univ, smul_eq_mul, mul_comm]
+    exact_mod_cast (h1.trans h2)
+  rw [hsum_G, hcard_G]
+  ring
+
+/-- `ZMod.unitsMap` gives equal unit-group averages:
+for `r ∣ q` (`q ≥ 1`), averaging `g : (ZMod r)ˣ → ℂ` over `(ZMod q)ˣ` equals averaging over `(ZMod r)ˣ`. -/
+theorem zmod_unit_average_pullback {q r : ℕ} [NeZero q] [NeZero r] (hrq : r ∣ q)
+    (g : (ZMod r)ˣ → ℂ) :
+    (∑ u : (ZMod q)ˣ, g (ZMod.unitsMap hrq u)) / (q.totient : ℂ) =
+      (∑ v : (ZMod r)ˣ, g v) / (r.totient : ℂ) := by
+  have hsurj : Function.Surjective (ZMod.unitsMap hrq) := ZMod.unitsMap_surjective hrq
+  have hhom := sum_comp_surjective_hom (ZMod.unitsMap hrq) hsurj g
+  rw [ZMod.card_units_eq_totient q, ZMod.card_units_eq_totient r] at hhom
+  have hq_pos : 0 < q.totient := Nat.totient_pos.mpr (NeZero.pos q)
+  have hr_pos : 0 < r.totient := Nat.totient_pos.mpr (NeZero.pos r)
+  have hq_ne : (q.totient : ℂ) ≠ 0 := by exact_mod_cast hq_pos.ne'
+  have hr_ne : (r.totient : ℂ) ≠ 0 := by exact_mod_cast hr_pos.ne'
+  rw [div_eq_div_iff hq_ne hr_ne]
+  calc (∑ u : (ZMod q)ˣ, g (ZMod.unitsMap hrq u)) * (r.totient : ℂ)
+      = (r.totient : ℂ) * ∑ u : (ZMod q)ˣ, g (ZMod.unitsMap hrq u) := by ring
+    _ = (q.totient : ℂ) * ∑ v : (ZMod r)ˣ, g v := hhom
+    _ = (∑ v : (ZMod r)ˣ, g v) * (q.totient : ℂ) := by ring
+
+/-- Reduced residue Finset `U_q = {a ∈ [0, q) : a.Coprime q}`. -/
+def unitSet (q : ℕ) : Finset ℕ :=
+  (Finset.range q).filter (fun a => a.Coprime q)
+
+theorem sum_unitSet_eq_sum_zmod_units (q : ℕ) [NeZero q] (f : ZMod q → ℂ) :
+    ∑ a ∈ unitSet q, f (a : ZMod q) = ∑ u : (ZMod q)ˣ, f (u : ZMod q) := by
+  classical
+  have hq_pos : 0 < q := NeZero.pos q
+  refine Finset.sum_bij (fun a ha =>
+      ZMod.unitOfCoprime a ((Finset.mem_filter.mp ha).2)) ?_ ?_ ?_ ?_
+  · intro _ _
+    exact Finset.mem_univ _
+  · intro a₁ ha₁ a₂ ha₂ heq
+    have h1 := Finset.mem_filter.mp ha₁
+    have h2 := Finset.mem_filter.mp ha₂
+    have h1lt : a₁ < q := Finset.mem_range.mp h1.1
+    have h2lt : a₂ < q := Finset.mem_range.mp h2.1
+    have hcast : (a₁ : ZMod q) = (a₂ : ZMod q) := by
+      have h := congrArg (fun u : (ZMod q)ˣ => (u : ZMod q)) heq
+      simpa [ZMod.coe_unitOfCoprime] using h
+    have hval := congrArg ZMod.val hcast
+    rwa [ZMod.val_natCast_of_lt h1lt, ZMod.val_natCast_of_lt h2lt] at hval
+  · intro u _
+    have hval_lt : (u : ZMod q).val < q := ZMod.val_lt (u : ZMod q)
+    have hcop : ((u : ZMod q).val).Coprime q := by
+      rw [← ZMod.isUnit_iff_coprime, ZMod.natCast_zmod_val]
+      exact u.isUnit
+    refine ⟨(u : ZMod q).val, Finset.mem_filter.mpr ⟨Finset.mem_range.mpr hval_lt, hcop⟩, ?_⟩
+    ext
+    simp [ZMod.coe_unitOfCoprime]
+  · intro a ha
+    simp [ZMod.coe_unitOfCoprime]
+
+/-- Scaling by a coprime residue permutes `(ZMod r)ˣ`. -/
+theorem sum_zmod_units_mul_left {r : ℕ} [NeZero r] (c : (ZMod r)ˣ) (g : (ZMod r)ˣ → ℂ) :
+    ∑ v : (ZMod r)ˣ, g (c * v) = ∑ v : (ZMod r)ˣ, g v := by
+  refine Fintype.sum_equiv (Equiv.mulLeft c) _ _ fun v => rfl
+
+/-- Divisor-sum formula for Ramanujan sum via `AlpogeWangRamanujanSumDivisorPhaseIdentity`. -/
+theorem ramanujan_divisor_formula (r n : ℕ) (hr : 1 ≤ r) :
+    ∑ b ∈ unitSet r, eChar ((b : ℝ) * (n : ℝ) / (r : ℝ)) =
+      ∑ d ∈ r.divisors, if d ∣ n then (d : ℂ) * (ArithmeticFunction.moebius (r / d) : ℂ) else 0 := by
+  have hid := Conjectures.Goldbach.AlpogeWangRamanujanSumDivisorPhaseIdentity r (n : ℤ) hr
+  dsimp only at hid
+  simp only [Int.cast_natCast] at hid
+  have hunit : ∑ b ∈ unitSet r, eChar ((b : ℝ) * (n : ℝ) / (r : ℝ)) =
+      ∑ b ∈ (Finset.range r).filter (Nat.Coprime · r),
+        Complex.exp (((2 * Real.pi * ((b : ℝ) * (n : ℝ) / (r : ℝ)) : ℝ) : ℂ) * Complex.I) := by
+    unfold unitSet eChar
+    refine Finset.sum_congr (by ext b; simp [Nat.coprime_comm]) fun b _ => rfl
+  rw [hunit, ← hid]
+  simp only [Int.natAbs_natCast]
+  have hsub : (r.gcd n).divisors = r.divisors.filter (fun d => d ∣ n) := by
+    ext d
+    simp only [Nat.mem_divisors, Finset.mem_filter]
+    constructor
+    · rintro ⟨hd, -⟩
+      have hd' := Nat.dvd_gcd_iff.mp hd
+      exact ⟨⟨hd'.1, by omega⟩, hd'.2⟩
+    · rintro ⟨⟨hdr, -⟩, hdn⟩
+      have hg : 0 < r.gcd n := Nat.pos_of_dvd_of_pos (Nat.gcd_dvd_left r n) hr
+      exact ⟨Nat.dvd_gcd_iff.mpr ⟨hdr, hdn⟩, hg.ne'⟩
+  rw [hsub, Finset.sum_filter]
+
+/-- Equality in `ZMod r` implies equality of additive characters `e(a * n / r)`. -/
+theorem eChar_div_eq_of_zmod_eq (r : ℕ) (hr : 0 < r) (a b n : ℕ)
+    (hab : (a : ZMod r) = (b : ZMod r)) :
+    eChar ((a : ℝ) * (n : ℝ) / (r : ℝ)) = eChar ((b : ℝ) * (n : ℝ) / (r : ℝ)) := by
+  have : NeZero r := ⟨hr.ne'⟩
+  have hdvd : (r : ℤ) ∣ (b : ℤ) - (a : ℤ) := by
+    have hZ : ((a : ℤ) : ZMod r) = ((b : ℤ) : ZMod r) := by simpa using hab
+    exact (ZMod.intCast_eq_intCast_iff_dvd_sub a b r).1 hZ
+  obtain ⟨t, ht⟩ := hdvd
+  have hrR : (r : ℝ) ≠ 0 := by exact_mod_cast hr.ne'
+  have hsub : (b : ℝ) - (a : ℝ) = (r : ℝ) * (t : ℝ) := by exact_mod_cast ht
+  have harg : (a : ℝ) * (n : ℝ) / (r : ℝ) =
+      (b : ℝ) * (n : ℝ) / (r : ℝ) + (((-t * (n : ℤ) : ℤ) : ℝ)) := by
+    have ha : (a : ℝ) = (b : ℝ) - (r : ℝ) * (t : ℝ) := by linarith
+    rw [ha]
+    push_cast
+    field_simp [hrR]
+    ring
+  rw [harg, eChar_add, eChar_int, mul_one]
+
+/-- Helper for rewriting `∑ v : (ZMod r)ˣ, ∑ n ∈ I, b n * e((v : ZMod r).val * n / r)` back to `unitSet r`. -/
+theorem sum_zmod_units_phase_eq (r : ℕ) [NeZero r] (I : Finset ℕ) (b : ℕ → ℂ) :
+    (∑ v : (ZMod r)ˣ, ∑ n ∈ I, b n * eChar (((v : ZMod r).val : ℝ) * (n : ℝ) / (r : ℝ))) =
+      ∑ b_val ∈ unitSet r, ∑ n ∈ I, b n * eChar ((b_val : ℝ) * (n : ℝ) / (r : ℝ)) := by
+  symm
+  have h1 : (∑ b_val ∈ unitSet r, ∑ n ∈ I, b n * eChar ((b_val : ℝ) * (n : ℝ) / (r : ℝ))) =
+      ∑ b_val ∈ unitSet r,
+        ∑ n ∈ I, b n * eChar ((((b_val : ZMod r)).val : ℝ) * (n : ℝ) / (r : ℝ)) := by
+    refine Finset.sum_congr rfl fun b_val hb => ?_
+    have hb_lt : b_val < r := Finset.mem_range.mp (Finset.mem_filter.mp hb).1
+    refine Finset.sum_congr rfl fun n _ => ?_
+    rw [ZMod.val_natCast_of_lt hb_lt]
+  rw [h1]
+  exact sum_unitSet_eq_sum_zmod_units r (fun z => ∑ n ∈ I, b n * eChar ((z.val : ℝ) * (n : ℝ) / (r : ℝ)))
+
+/-- **TOP Unit-Mean Ramanujan Expansion Identity** (`top-r0-unit-centering.md` (5)-(7)):
+For `q ≥ 1`, `m : ℕ`, `g = gcd q m`, `r = q / g`, any finite support `I : Finset ℕ` and
+sequence `b : ℕ → ℂ`, let `F(θ) = ∑_{n ∈ I} b n * e(n θ)` and `M_q(m) = (φ q)⁻¹ ∑_{a ∈ U_q} F(m a / q)`.
+Then `M_q(m) = (φ r)⁻¹ ∑_{d ∣ r} d μ(r/d) ∑_{n ∈ I, d ∣ n} b n`. -/
+theorem top_Mq_eq_ramanujan_divisor_sum (q m : ℕ) (hq : 1 ≤ q)
+    (I : Finset ℕ) (b : ℕ → ℂ) :
+    let g := Nat.gcd q m
+    let r := q / g
+    (∑ a ∈ unitSet q, ∑ n ∈ I, b n * eChar ((m : ℝ) * (a : ℝ) * (n : ℝ) / (q : ℝ))) /
+        (q.totient : ℂ) =
+      (∑ d ∈ r.divisors, (d : ℂ) * (ArithmeticFunction.moebius (r / d) : ℂ) *
+        ∑ n ∈ I with d ∣ n, b n) / (r.totient : ℂ) := by
+  classical
+  intro g r
+  have : NeZero q := ⟨by omega⟩
+  have hg_dvd_q : g ∣ q := Nat.gcd_dvd_left q m
+  have hg_dvd_m : g ∣ m := Nat.gcd_dvd_right q m
+  have hg_pos : 0 < g := Nat.pos_of_dvd_of_pos hg_dvd_q hq
+  have hrq : r ∣ q := Nat.div_dvd_of_dvd hg_dvd_q
+  have hr_pos : 0 < r := Nat.div_pos (Nat.le_of_dvd hq hg_dvd_q) hg_pos
+  have : NeZero r := ⟨hr_pos.ne'⟩
+  have hmul_qr : g * r = q := Nat.mul_div_cancel' hg_dvd_q
+  have hmul_mg : g * (m / g) = m := Nat.mul_div_cancel' hg_dvd_m
+  have hcop_mr : (m / g).Coprime r := by
+    have hcop_g := Nat.coprime_div_gcd_div_gcd hg_pos
+    simpa [g, r, Nat.gcd_comm] using hcop_g.symm
+  let c_unit : (ZMod r)ˣ := ZMod.unitOfCoprime (m / g) hcop_mr
+  let F_r : (ZMod r)ˣ → ℂ := fun v =>
+    ∑ n ∈ I, b n * eChar (((v : ZMod r).val : ℝ) * (n : ℝ) / (r : ℝ))
+  have hunit_q :
+      (∑ a ∈ unitSet q, ∑ n ∈ I, b n * eChar ((m : ℝ) * (a : ℝ) * (n : ℝ) / (q : ℝ))) =
+        ∑ u : (ZMod q)ˣ, F_r (c_unit * ZMod.unitsMap hrq u) := by
+    have hcast_eq : ∀ a ∈ unitSet q,
+        (∑ n ∈ I, b n * eChar ((m : ℝ) * (a : ℝ) * (n : ℝ) / (q : ℝ))) =
+          ∑ n ∈ I, b n * eChar (((((m / g : ℕ) : ZMod r) * ZMod.castHom hrq (ZMod r) (a : ZMod q)).val : ℝ) *
+            (n : ℝ) / (r : ℝ)) := by
+      intro a _
+      refine Finset.sum_congr rfl fun n _ => ?_
+      congr 1
+      have hqr_mul : (m : ℝ) * (a : ℝ) * (n : ℝ) / (q : ℝ) =
+          (((m / g * a : ℕ) : ℝ)) * (n : ℝ) / (r : ℝ) := by
+        have hrR : (r : ℝ) ≠ 0 := by exact_mod_cast hr_pos.ne'
+        have hgR : (g : ℝ) ≠ 0 := by exact_mod_cast hg_pos.ne'
+        have hqrR : (q : ℝ) = (g : ℝ) * (r : ℝ) := by exact_mod_cast hmul_qr.symm
+        have hmgR : (m : ℝ) = (g : ℝ) * ((m / g : ℕ) : ℝ) := by exact_mod_cast hmul_mg.symm
+        rw [hqrR, hmgR]
+        push_cast
+        field_simp [hrR, hgR]
+      rw [hqr_mul]
+      refine eChar_div_eq_of_zmod_eq r hr_pos (m / g * a)
+        (((m / g : ℕ) : ZMod r) * ZMod.castHom hrq (ZMod r) (a : ZMod q)).val n ?_
+      rw [ZMod.natCast_zmod_val, Nat.cast_mul, map_natCast]
+    have hunit_eq : ∀ u : (ZMod q)ˣ,
+        (∑ n ∈ I, b n * eChar (((((m / g : ℕ) : ZMod r) * ZMod.castHom hrq (ZMod r) (u : ZMod q)).val : ℝ) *
+            (n : ℝ) / (r : ℝ))) = F_r (c_unit * ZMod.unitsMap hrq u) := by
+      intro u
+      have hval_u : ((c_unit * ZMod.unitsMap hrq u : (ZMod r)ˣ) : ZMod r) =
+          ((m / g : ℕ) : ZMod r) * ZMod.castHom hrq (ZMod r) (u : ZMod q) := by
+        simp [c_unit, ZMod.unitsMap_def, ZMod.coe_unitOfCoprime]
+      dsimp only [F_r]
+      rw [hval_u]
+    rw [Finset.sum_congr rfl hcast_eq,
+      sum_unitSet_eq_sum_zmod_units q (fun z =>
+        ∑ n ∈ I, b n * eChar (((((m / g : ℕ) : ZMod r) * ZMod.castHom hrq (ZMod r) z).val : ℝ) *
+          (n : ℝ) / (r : ℝ)))]
+    exact Finset.sum_congr rfl fun u _ => hunit_eq u
+  rw [hunit_q, zmod_unit_average_pullback hrq (fun v => F_r (c_unit * v)),
+    sum_zmod_units_mul_left c_unit F_r]
+  have hF_r_sum : (∑ v : (ZMod r)ˣ, F_r v) =
+      ∑ b_val ∈ unitSet r, ∑ n ∈ I, b n * eChar ((b_val : ℝ) * (n : ℝ) / (r : ℝ)) :=
+    sum_zmod_units_phase_eq r I b
+  rw [hF_r_sum]
+  have hswap1 :
+      (∑ b_val ∈ unitSet r, ∑ n ∈ I, b n * eChar ((b_val : ℝ) * (n : ℝ) / (r : ℝ))) =
+      ∑ n ∈ I, b n * ∑ b_val ∈ unitSet r, eChar ((b_val : ℝ) * (n : ℝ) / (r : ℝ)) := by
+    rw [Finset.sum_comm]
+    refine Finset.sum_congr rfl fun n _ => ?_
+    rw [← Finset.mul_sum]
+  rw [hswap1]
+  have hinner :
+      (∑ n ∈ I, b n * ∑ b_val ∈ unitSet r, eChar ((b_val : ℝ) * (n : ℝ) / (r : ℝ))) =
+      ∑ n ∈ I, b n * (∑ d ∈ r.divisors,
+        if d ∣ n then (d : ℂ) * (ArithmeticFunction.moebius (r / d) : ℂ) else 0) := by
+    refine Finset.sum_congr rfl fun n _ => ?_
+    rw [ramanujan_divisor_formula r n hr_pos]
+  rw [hinner]
+  have hpt : ∀ n ∈ I, b n * (∑ d ∈ r.divisors,
+      if d ∣ n then (d : ℂ) * (ArithmeticFunction.moebius (r / d) : ℂ) else 0) =
+      ∑ d ∈ r.divisors, if d ∣ n then
+        (d : ℂ) * (ArithmeticFunction.moebius (r / d) : ℂ) * b n else 0 := by
+    intro n _
+    rw [Finset.mul_sum]
+    refine Finset.sum_congr rfl fun d _ => ?_
+    split_ifs <;> ring
+  rw [Finset.sum_congr rfl hpt, Finset.sum_comm]
+  congr 1
+  refine Finset.sum_congr rfl fun d _ => ?_
+  rw [← Finset.sum_filter, Finset.mul_sum]
+
+/-- Finite-sum L⁴ Hölder/Minkowski reduction across `J` sub-pieces (`|∑_{j ∈ J} f j i|⁴ ≤ (#J)³ ∑_{j ∈ J} |f j i|⁴`),
+used to absorb `O(L^C)` blocks or prime-power / HB cross terms (`one-eighth-physical-type-i.md:52`,
+`CTM-theorem-part5.md:58`). -/
+theorem fourth_moment_minkowski_reduction {ι κ : Type*} (I : Finset ι) (J : Finset κ)
+    (f : κ → ι → ℂ) :
+    ∑ i ∈ I, ‖∑ j ∈ J, f j i‖ ^ 4 ≤
+      (J.card : ℝ) ^ 3 * ∑ j ∈ J, ∑ i ∈ I, ‖f j i‖ ^ 4 := by
+  have hpt : ∀ i ∈ I, ‖∑ j ∈ J, f j i‖ ^ 4 ≤ (J.card : ℝ) ^ 3 * ∑ j ∈ J, ‖f j i‖ ^ 4 := by
+    intro i _
+    have hnorm : ‖∑ j ∈ J, f j i‖ ^ 4 ≤ (∑ j ∈ J, ‖f j i‖) ^ 4 :=
+      pow_le_pow_left₀ (norm_nonneg _) (norm_sum_le J (fun j => f j i)) 4
+    have hcs1 : (∑ j ∈ J, ‖f j i‖) ^ 2 ≤ (J.card : ℝ) * ∑ j ∈ J, ‖f j i‖ ^ 2 :=
+      sq_sum_le_card_mul_sum_sq
+    have hcs2 : (∑ j ∈ J, ‖f j i‖ ^ 2) ^ 2 ≤ (J.card : ℝ) * ∑ j ∈ J, (‖f j i‖ ^ 2) ^ 2 :=
+      sq_sum_le_card_mul_sum_sq
+    have hpow4 : (∑ j ∈ J, ‖f j i‖) ^ 4 = ((∑ j ∈ J, ‖f j i‖) ^ 2) ^ 2 := by ring
+    have hpow4_rhs : ∑ j ∈ J, (‖f j i‖ ^ 2) ^ 2 = ∑ j ∈ J, ‖f j i‖ ^ 4 :=
+      Finset.sum_congr rfl fun j _ => by ring
+    have hsum4 : (∑ j ∈ J, ‖f j i‖) ^ 4 ≤ (J.card : ℝ) ^ 3 * ∑ j ∈ J, ‖f j i‖ ^ 4 := by
+      rw [hpow4]
+      calc ((∑ j ∈ J, ‖f j i‖) ^ 2) ^ 2
+          ≤ ((J.card : ℝ) * ∑ j ∈ J, ‖f j i‖ ^ 2) ^ 2 :=
+            pow_le_pow_left₀ (sq_nonneg _) hcs1 2
+        _ = (J.card : ℝ) ^ 2 * (∑ j ∈ J, ‖f j i‖ ^ 2) ^ 2 := by ring
+        _ ≤ (J.card : ℝ) ^ 2 * ((J.card : ℝ) * ∑ j ∈ J, (‖f j i‖ ^ 2) ^ 2) :=
+            mul_le_mul_of_nonneg_left hcs2 (sq_nonneg _)
+        _ = (J.card : ℝ) ^ 3 * ∑ j ∈ J, ‖f j i‖ ^ 4 := by rw [hpow4_rhs]; ring
+    exact hnorm.trans hsum4
+  calc ∑ i ∈ I, ‖∑ j ∈ J, f j i‖ ^ 4
+      ≤ ∑ i ∈ I, ((J.card : ℝ) ^ 3 * ∑ j ∈ J, ‖f j i‖ ^ 4) := Finset.sum_le_sum hpt
+    _ = (J.card : ℝ) ^ 3 * ∑ i ∈ I, ∑ j ∈ J, ‖f j i‖ ^ 4 := by rw [← Finset.mul_sum]
+    _ = (J.card : ℝ) ^ 3 * ∑ j ∈ J, ∑ i ∈ I, ‖f j i‖ ^ 4 := by rw [Finset.sum_comm]
+
+end BCleafTop

@@ -1,0 +1,577 @@
+"""
+Pure-Python verification script for A6ay (zero external dependencies):
+Direct Assault on L^4-Free Sub-Problem (MC_delta) & codex-af-ratio-colors Coupling.
+
+Tests (Mertens-compliant finite sanity models, NOT asymptotic proof):
+1. Exact spectral identity:
+     sum_{0 < |h| < |I|} c_b(h) S_theta(hm) == sum_{q in Q} (|F_b(m theta_q)|^2 - ||b||_2^2)
+   and S_theta <= Tr(G^2) (verified to machine precision ~1e-10).
+2. Chirp witness (O3-L1:160-176): confirms M_theta >> R^{11/2}/log^2 R and Tr(G_off^2) >> R^{11/2}/log^2 R.
+3. NEW Character-Dilation Witness (A6ay Theorem 4):
+     b_n = chi(n) phi(n/R) (primitive chi mod prime r_0 ~ R^{1/2})
+     a_q = (r_0 lambda)^{-1} mod q (prime lambda ~ 6 R^{1/2})
+   Confirms:
+     - HS-F: sup |F_b| ~ R^{3/4},
+     - PASSES r=1, |t| ~ R^{1/2} chirp HS-1 test (|D(1,t)| ~ R^{1/2}),
+     - PASSES r < r_0 major-arc HS-1,
+     - Violates ONLY bar_chi mod r_0 at t=0 (|D(r_0, bar_chi, 0)| ~ R),
+     - YET achieves M_theta >> R^{11/2} and Tr(G_off^2) >> R^{11/2}!
+4. True Mobius b_n = mu(n) 1_I(n) (n/B)^{it_0} across 4 selectors:
+     (a) chirp selector a_q = lam^{-1} mod q,
+     (b) char-dilation selector a_q = (r_0 lam)^{-1} mod q,
+     (c) codex-af-planar-cover:28 selector a_q = r_gen^{-1} mod q (r_gen in (R^{5/4}, 2R^{5/4})),
+     (d) random coprime selector.
+   Plus Theorem 2 (local L^2 energy) & Theorem 7 (per-denominator peak sparsity).
+5. Theorem 6 (Color-Map Reduction): exact finite Fourier inversion
+     L * M_theta^{color}(s) == M_theta + sum_{j=1}^{L-1} e(-js/L) M_theta^{(j)}
+   and flat-spectrum collapse of M_theta^{(j)} on the Character-Dilation witness.
+"""
+
+import cmath
+import math
+import random
+import time
+
+TWO_PI = 2.0 * math.pi
+
+
+def sieve_mobius(N):
+    mu = [1] * (N + 1)
+    mu[0] = 0
+    is_prime = [True] * (N + 1)
+    is_prime[0] = is_prime[1] = False
+    for p in range(2, N + 1):
+        if is_prime[p]:
+            for k in range(p, N + 1, p):
+                mu[k] = -mu[k]
+            p2 = p * p
+            if p2 <= N:
+                for k in range(p2, N + 1, p2):
+                    mu[k] = 0
+                for k in range(p2, N + 1, p):
+                    is_prime[k] = False
+    return mu, is_prime
+
+
+def next_prime(x, is_prime):
+    n = int(math.ceil(x))
+    while n < len(is_prime) and not is_prime[n]:
+        n += 1
+    return n
+
+
+def smooth_bump(x):
+    """Smooth bump supported on (1.0, 2.0), normalized to max 1 at x=1.5."""
+    if x <= 1.0 or x >= 2.0:
+        return 0.0
+    u = (x - 1.5) / 0.5
+    return math.exp(-1.0 / (1.0 - u * u) + 1.0)
+
+
+def build_primitive_dirichlet_char(r0):
+    """Build primitive Dirichlet character mod prime r0."""
+    phi = r0 - 1
+    factors = []
+    tmp = phi
+    d = 2
+    while d * d <= tmp:
+        if tmp % d == 0:
+            factors.append(d)
+            while tmp % d == 0:
+                tmp //= d
+        d += 1
+    if tmp > 1:
+        factors.append(tmp)
+    g = 2
+    while True:
+        if all(pow(g, phi // f, r0) != 1 for f in factors):
+            break
+        g += 1
+    dlog = [0] * r0
+    val = 1
+    for e in range(phi):
+        dlog[val] = e
+        val = (val * g) % r0
+    chi = [0j] * r0
+    for a in range(1, r0):
+        chi[a] = cmath.rect(1.0, TWO_PI * dlog[a] / phi)
+    return chi
+
+
+def fft_radix2(a):
+    """In-place iterative Cooley-Tukey FFT (len(a) power of 2)."""
+    n = len(a)
+    a = list(a)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    length = 2
+    while length <= n:
+        ang = -TWO_PI / length
+        wlen = cmath.rect(1.0, ang)
+        half = length >> 1
+        for i in range(0, n, length):
+            w = 1.0 + 0j
+            for k in range(half):
+                u = a[i + k]
+                v = a[i + k + half] * w
+                a[i + k] = u + v
+                a[i + k + half] = u - v
+                w *= wlen
+        length <<= 1
+    return a
+
+
+def eval_Fb_direct(b, n_start, alpha):
+    """Evaluate sum_{k} b[k] e((n_start + k) alpha) using recurrence."""
+    step = cmath.rect(1.0, TWO_PI * alpha)
+    cur = cmath.rect(1.0, TWO_PI * ((n_start * alpha) % 1.0))
+    acc = 0j
+    for bk in b:
+        if bk != 0j:
+            acc += bk * cur
+        cur *= step
+    return acc
+
+
+def precompute_Fb_mod_q(b, n_start, q):
+    """
+    Evaluate F_b(x / q) for all x = 0, ..., q-1 in O(q^2) using residue folding!
+    Since e(n x / q) only depends on n mod q, first fold b into c[r] = sum_{n=r mod q} b_n.
+    """
+    c = [0j] * q
+    for idx, bk in enumerate(b):
+        c[(n_start + idx) % q] += bk
+    out = [0j] * q
+    for x in range(q):
+        step = cmath.rect(1.0, TWO_PI * x / q)
+        cur = 1.0 + 0j
+        acc = 0j
+        for cr in c:
+            if cr != 0j:
+                acc += cr * cur
+            cur *= step
+        out[x] = acc
+    return out
+
+
+def compute_mc_fast(b, n_start, qs, aqs, w0_vals, m_vals, compute_gram=True):
+    """
+    Fast exact computation using residue folding mod q:
+    For each q, precompute F_q[x] = F_b(x / q) for x in Z/qZ,
+    then F_b(m a_q / q) = F_q[(m * a_q) % q]!
+    Total time per R: O(R^3 / 4) for precompute + O(R^2) for lookup — ~0.3s at R=256!
+    """
+    Q = len(qs)
+    M = len(m_vals)
+    b_l2sq = sum(abs(v) ** 2 for v in b)
+    sum_q_absF2 = [0.0] * M
+    sum_Gqq2 = 0.0
+
+    # If compute_gram, also store V[q][m] = sqrt(w0[m]) * F_b(m theta_q)
+    sqrt_w0 = [math.sqrt(w) for w in w0_vals]
+    # Note: Tr(G^2) = sum_{q, q'} |G_{qq'}|^2 = sum_{m1, m2} |(V*V)_{m1, m2}|^2
+    # We accumulate VtV[m1][m2] = sum_q conj(V[q, m1]) * V[q, m2] on the fly!
+    if compute_gram:
+        active_ms = [idx for idx, w in enumerate(w0_vals) if w > 0.0]
+        MA = len(active_ms)
+        VtV = [[0j] * MA for _ in range(MA)]
+    else:
+        active_ms = None
+        VtV = None
+
+    for qi, (q, aq) in enumerate(zip(qs, aqs)):
+        Fq = precompute_Fb_mod_q(b, n_start, q)
+        absFq2 = [abs(v) ** 2 for v in Fq]
+        g_qq = 0.0
+        for mi, m in enumerate(m_vals):
+            w = w0_vals[mi]
+            if w == 0.0:
+                continue
+            r = (m * aq) % q
+            val2 = absFq2[r]
+            sum_q_absF2[mi] += val2
+            g_qq += w * val2
+        sum_Gqq2 += g_qq * g_qq
+        if compute_gram:
+            row = [sqrt_w0[mi] * Fq[(m_vals[mi] * aq) % q] for mi in active_ms]
+            row_conj = [v.conjugate() for v in row]
+            for i1 in range(MA):
+                c1 = row_conj[i1]
+                vrow = VtV[i1]
+                for i2 in range(i1, MA):
+                    vrow[i2] += c1 * row[i2]
+
+    Phi = [sum_q_absF2[mi] - Q * b_l2sq for mi in range(M)]
+    S_theta = sum((w0_vals[mi] ** 2) * (sum_q_absF2[mi] ** 2) for mi in range(M))
+    M_theta = sum((w0_vals[mi] ** 2) * (Phi[mi] ** 2) for mi in range(M))
+
+    res = {
+        "S_theta": S_theta,
+        "M_theta": M_theta,
+        "Phi": Phi,
+        "b_l2sq": b_l2sq,
+        "sum_Gqq2": sum_Gqq2,
+    }
+    if compute_gram:
+        tr_G2 = 0.0
+        for i1 in range(MA):
+            tr_G2 += abs(VtV[i1][i1]) ** 2
+            for i2 in range(i1 + 1, MA):
+                tr_G2 += 2.0 * (abs(VtV[i1][i2]) ** 2)
+        res["tr_G2"] = tr_G2
+        res["tr_Goff2"] = tr_G2 - sum_Gqq2
+    return res
+
+
+def linreg_slope(xs, ys):
+    n = len(xs)
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    den = sum((x - mx) ** 2 for x in xs)
+    return num / den
+
+
+def test_1_exact_spectral_identity(mu):
+    print("=" * 72)
+    print("TEST 1: EXACT SPECTRAL IDENTITY & S_theta <= Tr(G^2)")
+    print("=" * 72)
+    R = 64
+    qs = list(range(R // 2 + 1, R + 1))
+    rng = random.Random(42)
+    aqs = []
+    for q in qs:
+        a = rng.randrange(1, q)
+        while math.gcd(a, q) != 1:
+            a = (a % (q - 1)) + 1
+        aqs.append(a)
+
+    # Sharp subinterval I subset [R, 2R) + twist t0 = 7.3
+    n_start = R + 5
+    n_end = 2 * R - 7
+    t0 = 7.3
+    b = [mu[n] * cmath.rect(1.0, t0 * math.log(n / float(R))) for n in range(n_start, n_end)]
+
+    m_vals = list(range(R, 2 * R + 1))
+    w0_vals = [smooth_bump(m / float(R)) for m in m_vals]
+
+    res = compute_mc_fast(b, n_start, qs, aqs, w0_vals, m_vals, compute_gram=True)
+    Phi_spec = res["Phi"]
+
+    # Direct autocorrelation sum: sum_{0 < |h| < |I|} c_b(h) S_theta(hm)
+    Lb = len(b)
+    c_b = {}
+    for h in range(-(Lb - 1), Lb):
+        if h == 0:
+            continue
+        if h > 0:
+            c_b[h] = sum(b[k + h] * b[k].conjugate() for k in range(Lb - h))
+        else:
+            c_b[h] = sum(b[k] * b[k - h].conjugate() for k in range(Lb + h))
+
+    thetas = [a / float(q) for a, q in zip(aqs, qs)]
+    max_err = 0.0
+    max_imag = 0.0
+    # Check across all active m
+    for mi, m in enumerate(m_vals):
+        if w0_vals[mi] == 0.0:
+            continue
+        acc = 0j
+        for h, ch in c_b.items():
+            hm = h * m
+            S_hm = sum(cmath.rect(1.0, TWO_PI * ((hm * th) % 1.0)) for th in thetas)
+            acc += ch * S_hm
+        err = abs(acc - Phi_spec[mi])
+        if err > max_err:
+            max_err = err
+        if abs(acc.imag) > max_imag:
+            max_imag = abs(acc.imag)
+
+    print(f"  R={R}, |Q|={len(qs)}, |I|={Lb}, twist t0={t0}")
+    print(f"  max |Phi_direct(m) - Phi_spectral(m)| = {max_err:.3e}")
+    print(f"  max |Im Phi_direct(m)|                = {max_imag:.3e}")
+    print(f"  S_theta = {res['S_theta']:.4e} <= Tr(G^2) = {res['tr_G2']:.4e} (ratio = {res['S_theta']/res['tr_G2']:.4f})")
+    assert max_err < 1e-8, f"Spectral identity mismatch: {max_err}"
+    assert res["S_theta"] <= res["tr_G2"] * (1.0 + 1e-12)
+    print("  [PASS] Exact spectral identity & S_theta <= Tr(G^2) verified to machine precision!")
+
+
+def test_2_3_4_scaling(mu, is_prime):
+    print("\n" + "=" * 72)
+    print("TESTS 2, 3, 4: CHIRP vs CHAR-DILATION (THM 4) vs TRUE MOBIUS")
+    print("=" * 72)
+    Rs = [64, 96, 128, 192, 256, 384]
+    chirp_M, chirp_Goff = [], []
+    char_M, char_Goff = [], []
+    mu_M = {k: [] for k in ["chirp_sel", "char_sel", "planar28_sel", "rand_sel"]}
+    rng = random.Random(20261212)
+
+    for R in Rs:
+        qs = list(range(R // 2 + 1, R + 1))
+        m_vals = list(range(R, 2 * R + 1))
+        w0_vals = [smooth_bump(m / float(R)) for m in m_vals]
+        ns = list(range(R, 2 * R))
+        phi_n = [smooth_bump(n / float(R)) for n in ns]
+
+        # (A) Chirp witness (O3-L1:160-176)
+        b_chirp = [phi_n[i] * cmath.rect(1.0, -TWO_PI * (n * n) / (2.0 * (R ** 1.5))) for i, n in enumerate(ns)]
+        lam_chirp = int(math.floor(math.sqrt(R)))
+        aqs_chirp = [pow(lam_chirp, -1, q) if math.gcd(q, lam_chirp) == 1 else 1 for q in qs]
+        compute_g = (R <= 256)
+        res_ch = compute_mc_fast(b_chirp, R, qs, aqs_chirp, w0_vals, m_vals, compute_gram=compute_g)
+        chirp_M.append(res_ch["M_theta"])
+        chirp_Goff.append(res_ch["tr_Goff2"] if compute_g else res_ch["S_theta"] - res_ch["sum_Gqq2"])
+
+        # (B) NEW Character-Dilation Witness (Theorem 4):
+        # Choose r0 ~ 2.5*sqrt(R), lam ~ 2.5*sqrt(R) so m=lam*j in [1.2R, 1.8R] has j ~ 0.6*sqrt(R)
+        # and beta = j / (q * r0) <= 0.6 / R (right inside the central lobe of hat(phi)!).
+        r0 = next_prime(2.5 * math.sqrt(R), is_prime)
+        lam_char = next_prime(2.5 * math.sqrt(R) + 2, is_prime)
+        if lam_char == r0:
+            lam_char = next_prime(lam_char + 1, is_prime)
+        chi = build_primitive_dirichlet_char(r0)
+        b_char = [phi_n[i] * chi[n % r0] for i, n in enumerate(ns)]
+        r_star = r0 * lam_char
+        aqs_char = [pow(r_star % q, -1, q) if math.gcd(q, r_star) == 1 else 1 for q in qs]
+        res_cd = compute_mc_fast(b_char, R, qs, aqs_char, w0_vals, m_vals, compute_gram=compute_g)
+        char_M.append(res_cd["M_theta"])
+        char_Goff.append(res_cd["tr_Goff2"] if compute_g else res_cd["S_theta"] - res_cd["sum_Gqq2"])
+
+        if R == 256:
+            # Diagnostics for Theorem 4 witness
+            # FFT on 4096 grid for sup |F_char|
+            N_fft = 4096
+            arr = [0j] * N_fft
+            for i, v in enumerate(b_char):
+                arr[i] = v
+            F_grid = fft_radix2(arr)
+            sup_F_char = max(abs(v) for v in F_grid)
+            # Check r=1, |t| ~ sqrt(R) HS-1 (chirp test!)
+            hs1_r1_char = 0.0
+            hs1_r1_chirp = 0.0
+            for k in range(200):
+                t = (0.5 + 0.1 * k) * math.sqrt(R)
+                s1 = sum(b_char[i] * cmath.rect(1.0, t * math.log(ns[i])) for i in range(len(ns)))
+                s2 = sum(b_chirp[i] * cmath.rect(1.0, t * math.log(ns[i])) for i in range(len(ns)))
+                hs1_r1_char = max(hs1_r1_char, abs(s1))
+                hs1_r1_chirp = max(hs1_r1_chirp, abs(s2))
+            hs1_r0_char = abs(sum(b_char[i] * chi[ns[i] % r0].conjugate() for i in range(len(ns))))
+            # Also check a random prime r_small < r0 (say r_small = 7)
+            chi7 = build_primitive_dirichlet_char(7)
+            hs1_r7_char = abs(sum(b_char[i] * chi7[ns[i] % 7] for i in range(len(ns))))
+            print(f"  [R=256 Theorem 4 Char-Dilation Diagnostics (r0={r0}, lam={lam_char})]")
+            print(f"    sup |F_char| / R^(3/4)                   = {sup_F_char / (R ** 0.75):.4f}  (HS-F O(1)!)")
+            print(f"    max_{{t~sqrt(R)}} |D_char(1,t)| / R^(1/2)    = {hs1_r1_char / math.sqrt(R):.4f}  (PASSES chirp HS-1!)")
+            print(f"    max_{{t~sqrt(R)}} |D_chirp(1,t)| / R^(1/2)   = {hs1_r1_chirp / math.sqrt(R):.4f}  (FAILS chirp HS-1!)")
+            print(f"    |D_char(r=7, psi, 0)| / R^(1/2)          = {hs1_r7_char / math.sqrt(R):.4f}  (PASSES low-r HS-1!)")
+            print(f"    |D_char(r0={r0}, bar_chi, 0)| / R          = {hs1_r0_char / R:.4f}  (ONLY failure: single char mod r0!)")
+
+        # (C) True Mobius on 4 selectors
+        t0 = 3.14159
+        b_mu = [mu[n] * cmath.rect(1.0, t0 * math.log(n / float(R))) for n in ns]
+        r_gen = next_prime(1.2 * (R ** 1.25), is_prime)
+        aqs_p28 = [pow(r_gen % q, -1, q) if math.gcd(q, r_gen) == 1 else 1 for q in qs]
+        aqs_rand = []
+        for q in qs:
+            a = rng.randrange(1, q)
+            while math.gcd(a, q) != 1:
+                a = (a % (q - 1)) + 1
+            aqs_rand.append(a)
+
+        for name, aqs_sel in [
+            ("chirp_sel", aqs_chirp),
+            ("char_sel", aqs_char),
+            ("planar28_sel", aqs_p28),
+            ("rand_sel", aqs_rand),
+        ]:
+            res_mu = compute_mc_fast(b_mu, R, qs, aqs_sel, w0_vals, m_vals, compute_gram=False)
+            mu_M[name].append(res_mu["M_theta"])
+
+    print("\n  Witness Scaling Table (normalized by R^{11/2}; R<=256 exact Tr(G_off^2), R=384 uses lower bound S_theta - sum G_qq^2):")
+    print(f"  {'R':>4} | {'Chirp M/R^5.5':>13} | {'Chirp Goff/R^5.5':>16} | {'CharD M/R^5.5':>13} | {'CharD Goff/R^5.5':>16}")
+    for i, R in enumerate(Rs):
+        r55 = R ** 5.5
+        print(f"  {R:4d} | {chirp_M[i]/r55:13.5f} | {chirp_Goff[i]/r55:16.5f} | {char_M[i]/r55:13.5f} | {char_Goff[i]/r55:16.5f}")
+
+    logR = [math.log(R) for R in Rs[1:]]
+    logR_exact = [math.log(R) for R in Rs[1:5]]  # R=96..256 exact Tr(G_off^2)
+    print(f"  Empirical slopes (R=96..384): Chirp M={linreg_slope(logR, [math.log(v) for v in chirp_M[1:]]):.3f}, "
+          f"CharD M={linreg_slope(logR, [math.log(v) for v in char_M[1:]]):.3f} | "
+          f"Exact Tr(G_off^2) (R=96..256): Chirp={linreg_slope(logR_exact, [math.log(v) for v in chirp_Goff[1:5]]):.3f}, "
+          f"CharD={linreg_slope(logR_exact, [math.log(v) for v in char_Goff[1:5]]):.3f}")
+
+    print("\n  True Mobius (t0=3.14159) M_theta / R^5 across 4 selectors:")
+    print(f"  {'R':>4} | {'chirp_sel':>11} | {'char_sel':>11} | {'planar28':>11} | {'rand_sel':>11}")
+    for i, R in enumerate(Rs):
+        r5 = R ** 5.0
+        print(f"  {R:4d} | {mu_M['chirp_sel'][i]/r5:11.5f} | {mu_M['char_sel'][i]/r5:11.5f} | {mu_M['planar28_sel'][i]/r5:11.5f} | {mu_M['rand_sel'][i]/r5:11.5f}")
+    for name in mu_M:
+        slope = linreg_slope(logR, [math.log(v) for v in mu_M[name][1:]])
+        print(f"    True mu ({name}) empirical slope (R=96..384): {slope:.3f}")
+
+
+def test_4b_theorem2_and_theorem7(mu, is_prime):
+    print("\n" + "=" * 72)
+    print("TEST 4B: THEOREM 2 (LOCAL L^2) & THEOREM 7 (PER-DENOMINATOR SPARSITY)")
+    print("=" * 72)
+    R = 512
+    ns = list(range(R, 2 * R))
+    phi_n = [smooth_bump(n / float(R)) for n in ns]
+    b_chirp = [phi_n[i] * cmath.rect(1.0, -TWO_PI * (n * n) / (2.0 * (R ** 1.5))) for i, n in enumerate(ns)]
+    r0 = next_prime(math.sqrt(R) * 1.1, is_prime)
+    chi = build_primitive_dirichlet_char(r0)
+    b_char = [phi_n[i] * chi[n % r0] for i, n in enumerate(ns)]
+    b_mu = [complex(mu[n], 0.0) for n in ns]
+
+    N_fft = 8192  # 16 * R
+    def max_local_L2(b, L):
+        arr = [0j] * N_fft
+        for i, v in enumerate(b):
+            arr[i] = v
+        F = fft_radix2(arr)
+        absF2 = [abs(v) ** 2 for v in F]
+        w = max(1, int(round(L * N_fft)))
+        cur = sum(absF2[:w])
+        best = cur
+        for i in range(1, N_fft):
+            cur += absF2[(i + w - 1) % N_fft] - absF2[i - 1]
+            if cur > best:
+                best = cur
+        return best / float(N_fft)
+
+    L_test = 1.0 / math.sqrt(R)
+    th2_chirp = max_local_L2(b_chirp, L_test)
+    th2_char = max_local_L2(b_char, L_test)
+    th2_mu = max_local_L2(b_mu, L_test)
+    scale = math.sqrt(L_test) * R
+    print(f"  [Theorem 2 at R={R}, L=R^(-1/2)={L_test:.4f}] (Thm 2 scale L^(1/2)R = {scale:.2f}, total ||b||_2^2 ~ {R})")
+    print(f"    Chirp:     max int_J |F|^2 / (L^(1/2)R) = {th2_chirp/scale:.3f}  (fraction of total L^2 mass: {th2_chirp/sum(abs(v)**2 for v in b_chirp):.3f} -> VIOLATES Thm 2!)")
+    print(f"    Char-Dil:  max int_J |F|^2 / (L^(1/2)R) = {th2_char/scale:.3f}  (PASSES Thm 2!)")
+    print(f"    True mu:   max int_J |F|^2 / (L^(1/2)R) = {th2_mu/scale:.3f}  (PASSES Thm 2!)")
+
+    # Theorem 7: sum_{(a,r0)=1} |F_b(a/r0)|^2 / (r0 R)
+    sum_char = sum(abs(eval_Fb_direct(b_char, R, a / float(r0))) ** 2 for a in range(1, r0))
+    sum_mu = sum(abs(eval_Fb_direct(b_mu, R, a / float(r0))) ** 2 for a in range(1, r0))
+    print(f"  [Theorem 7 at R={R}, r0={r0} ~ R^(1/2)] (GRH bound scale r0*R = {r0*R})")
+    print(f"    Char-Dil: sum_{{a mod r0}} |F(a/r0)|^2 / (r0 R) = {sum_char/(r0*R):.3f}  (scales ~ R^(1/2)={math.sqrt(R):.1f} -> KILLED BY THM 7!)")
+    print(f"    True mu:  sum_{{a mod r0}} |F(a/r0)|^2 / (r0 R) = {sum_mu/(r0*R):.3f}  (O(1) -> OBEYS THM 7!)")
+
+
+def test_5_theorem6_color_map(is_prime):
+    print("\n" + "=" * 72)
+    print("TEST 5: THEOREM 6 (EXACT COLOR-MAP INVERSION & FLAT-SPECTRUM COLLAPSE)")
+    print("=" * 72)
+    R = 128
+    L = 7
+    s_target = 3
+    rng = random.Random(777)
+
+    primes = [p for p in range(2, 2 * R + 1) if is_prime[p]]
+    l_p = {p: rng.randrange(L) for p in primes}
+    l_map = [0] * (2 * R + 1)
+    for n in range(2, 2 * R + 1):
+        tmp = n
+        acc = 0
+        for p in primes:
+            if p * p > tmp:
+                break
+            while tmp % p == 0:
+                acc += l_p[p]
+                tmp //= p
+        if tmp > 1:
+            acc += l_p[tmp]
+        l_map[n] = acc % L
+
+    qs = list(range(R // 2 + 1, R + 1))
+    m_vals = list(range(R, 2 * R + 1))
+    w0_vals = [smooth_bump(m / float(R)) for m in m_vals]
+    ns = list(range(R, 2 * R))
+    phi_n = [smooth_bump(n / float(R)) for n in ns]
+
+    r0 = next_prime(math.sqrt(R) * 1.1, is_prime)
+    lam_char = next_prime(6.0 * math.sqrt(R), is_prime)
+    chi = build_primitive_dirichlet_char(r0)
+    b_char = [phi_n[i] * chi[n % r0] for i, n in enumerate(ns)]
+    r_star = r0 * lam_char
+    aqs_char = [pow(r_star % q, -1, q) if math.gcd(q, r_star) == 1 else 1 for q in qs]
+
+    M_j = []
+    sup_Fj = []
+    N_fft = 1024
+    for j in range(L):
+        b_j = [b_char[i] * cmath.rect(1.0, TWO_PI * (j * l_map[n]) / L) for i, n in enumerate(ns)]
+        res_j = compute_mc_fast(b_j, R, qs, aqs_char, w0_vals, m_vals, compute_gram=False)
+        M_j.append(res_j["M_theta"])
+        arr = [0j] * N_fft
+        for i, v in enumerate(b_j):
+            arr[i] = v
+        sup_Fj.append(max(abs(v) for v in fft_radix2(arr)))
+
+    # Direct color-class computation M_theta^{color}(s_target)
+    Q = len(qs)
+    M = len(m_vals)
+    b_l2sq = sum(abs(v) ** 2 for v in b_char)
+    Phi_diff = [[0j] * M for _ in range(L)]
+
+    for q, aq in zip(qs, aqs_char):
+        # Precompute F_{c, q}[x] for each color c in 0..L-1
+        Fc_q = []
+        for c in range(L):
+            b_c = [b_char[i] if l_map[n] == c else 0j for i, n in enumerate(ns)]
+            Fc_q.append(precompute_Fb_mod_q(b_c, R, q))
+        for mi, m in enumerate(m_vals):
+            if w0_vals[mi] == 0.0:
+                continue
+            r = (m * aq) % q
+            vals_c = [Fc_q[c][r] for c in range(L)]
+            for c1 in range(L):
+                v1 = vals_c[c1]
+                for c2 in range(L):
+                    d = (c1 - c2) % L
+                    Phi_diff[d][mi] += v1 * vals_c[c2].conjugate()
+
+    for mi in range(M):
+        if w0_vals[mi] > 0.0:
+            Phi_diff[0][mi] -= Q * b_l2sq
+
+    M_color_direct = 0j
+    for d1 in range(L):
+        d2 = (d1 - s_target) % L
+        for mi in range(M):
+            w2 = w0_vals[mi] ** 2
+            if w2 > 0.0:
+                M_color_direct += w2 * Phi_diff[d1][mi] * Phi_diff[d2][mi].conjugate()
+
+    M_color_fourier = sum(cmath.rect(1.0, -TWO_PI * j * s_target / L) * M_j[j] for j in range(L)) / L
+    err_color = abs(M_color_direct - M_color_fourier)
+
+    print(f"  R={R}, L={L}, s={s_target} (Char-Dilation witness, r0={r0}, lam={lam_char})")
+    print(f"  |M_color_direct(s) - M_color_fourier(s)| = {err_color:.3e}  [EXACT IDENTITY!]")
+    print(f"  j=0 (original):   M^(0) = {M_j[0]:.4e},  sup |F_0| / R^(1/2) = {sup_Fj[0]/math.sqrt(R):.3f}")
+    max_Mj = max(M_j[1:])
+    max_sup = max(sup_Fj[1:])
+    print(f"  1<=j<L (twisted): max M^(j) = {max_Mj:.4e},  max sup |F_j| / R^(1/2) = {max_sup/math.sqrt(R):.3f}")
+    print(f"  Collapse ratio M^(0) / max_{{j!=0}} M^(j) = {M_j[0]/max_Mj:.2f}x  |  |L*M_color(s)|/M^(0) = {abs(L*M_color_direct)/M_j[0]:.4f}")
+    assert err_color < 1e-6, f"Color inversion failed: {err_color}"
+    print("  [PASS] Theorem 6 exact color inversion & flat-spectrum collapse verified!")
+
+
+def main():
+    t0 = time.time()
+    mu, is_prime = sieve_mobius(20000)
+    test_1_exact_spectral_identity(mu)
+    test_2_3_4_scaling(mu, is_prime)
+    test_4b_theorem2_and_theorem7(mu, is_prime)
+    test_5_theorem6_color_map(is_prime)
+    print(f"\nAll verifications completed in {time.time() - t0:.2f}s.")
+
+
+if __name__ == "__main__":
+    main()

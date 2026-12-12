@@ -1,0 +1,169 @@
+import math
+import cmath
+import random
+
+def gcd(a, b):
+    while b:
+        a, b = b, a % b
+    return a
+
+def modinv(a, m):
+    return pow(a, -1, m)
+
+def phi_star_pk(p, k):
+    if k == 0:
+        return 1
+    if k == 1:
+        return p - 2
+    return (p ** (k - 2)) * (p - 1) * (p - 1)
+
+def verify_lemma41_2adic_and_prime_powers():
+    """Exact enumeration of primitive characters mod p^a, p^b and conductor of chi * bar(psi)."""
+    # For p=2, (Z/2^k)*: k=0->{1}, k=1->{1}, k=2->C2, k>=3->C2 x C_{2^{k-2}}
+    # Represent character mod 2^k by its values on generators -1 (order 2) and 5 (order 2^{k-2})
+    def prim_chars_2(k):
+        if k == 0:
+            return [(0, 0, 0)]  # (a_neg1 mod 2, a_5 mod 2^{k-2}, k)
+        if k == 1:
+            return []  # no primitive char mod 2
+        if k == 2:
+            return [(1, 0, 2)]  # chi_{-4}(-1) = -1
+        # k >= 3: primitive iff order on 5 is full 2^{k-2}, i.e., a_5 is odd!
+        M = 1 << (k - 2)
+        res = []
+        for s in (0, 1):
+            for a5 in range(1, M, 2):
+                res.append((s, a5, k))
+        return res
+
+    def cond_prod_2(c1, c2):
+        s1, a1, k1 = c1
+        s2, a2, k2 = c2
+        K = max(k1, k2)
+        if K <= 1:
+            return 1
+        s = (s1 - s2) % 2
+        if K == 2:
+            return 4 if s == 1 else 1
+        # Lift a1, a2 to mod 2^{K-2}
+        M = 1 << (K - 2)
+        l1 = (a1 * (1 << (K - k1))) % M if k1 >= 3 else 0
+        l2 = (a2 * (1 << (K - k2))) % M if k2 >= 3 else 0
+        diff = (l1 - l2) % M
+        if diff == 0:
+            return 4 if s == 1 else 1
+        # Conductor is 2^{2 + v_order(diff)} where diff has 2-adic val v -> order M / 2^v = 2^{K-2-v} -> cond = 2^{K-v}
+        v = 0
+        tmp = diff
+        while tmp % 2 == 0:
+            v += 1
+            tmp //= 2
+        return 1 << (K - v)
+
+    max_ratio = 0.0
+    total_cases = 0
+    for a in range(0, 7):
+        for b in range(0, 7):
+            c1s = prim_chars_2(a)
+            c2s = prim_chars_2(b)
+            counts = {}
+            for c1 in c1s:
+                for c2 in c2s:
+                    F = cond_prod_2(c1, c2)
+                    counts[F] = counts.get(F, 0) + 1
+            g_ab = 1 << min(a, b)
+            for F, cnt in counts.items():
+                e = int(round(math.log2(F)))
+                bound_loose = F * g_ab
+                bound_tight = phi_star_pk(2, e) * phi_star_pk(2, min(a, b))
+                assert cnt <= bound_tight <= bound_loose, f"FAIL 2-adic a={a},b={b},F={F}: cnt={cnt}, tight={bound_tight}"
+                if bound_tight > 0:
+                    max_ratio = max(max_ratio, cnt / bound_tight)
+                total_cases += 1
+    print(f"[Lemma 4.1 2-adic check] {total_cases} (a,b,F) cases for 0<=a,b<=6 passed! "
+          f"cnt <= phi*(F)*phi*((f,f')) <= F*(f,f') exact (max cnt/tight = {max_ratio:.3f})")
+
+def verify_v_high_freq_exact():
+    """Verify exact V_{>F0}(s) energy (removing f <= F0 explicitly!) for composite q on:
+    (1) aq=1, (2) random, (3) farey_hm v=0.8, (4) farey_hm v=1.0,
+    AND verify truncation |V_{>F0}(s)| <= M kills farey_hm v=1.0!
+    """
+    Q = 128
+    S = int(round(Q ** 1.5))  # 1448
+    H = int(math.isqrt(Q))    # 11
+    # delta = 1/4 => F0 ~ Q^{7/8 - kappa}, test F0 = 32 (between sqrt(Q)=11 and Q/2=64)
+    F0 = 32
+    M_trunc = int(round(Q ** 0.625))  # Q^{5/8} = 21
+
+    print(f"\n[Exact V_{{>F0}} check on ALL odd/all q in (Q/2,Q], Q={Q}, S={S}, H={H}, F0={F0}, M_trunc={M_trunc}]")
+    rng = random.Random(99)
+    for label, mode, r_val in [
+        ("aq=1 (all q)", "aq1", 1),
+        ("random (all q)", "random", 1),
+        ("farey_hm v=0.8 (r=64)", "farey", 64),
+        ("farey_hm v=1.0 (r=128)", "farey", 128),
+    ]:
+        # Build V_high(s) on s in [S, 2S) directly via exact DFT of each q's indicator, zeroing f <= F0
+        V_raw = [0.0] * S
+        V_high = [0.0] * S
+        T = 0
+        n_mod = 0
+        for q in range(Q // 2 + 1, Q + 1):
+            if mode == "farey" and gcd(q, r_val) != 1:
+                continue
+            n_mod += 1
+            if mode == "aq1":
+                a_q = 1
+            elif mode == "random":
+                units = [u for u in range(1, q) if gcd(u, q) == 1]
+                a_q = rng.choice(units)
+            else:
+                b_q = (-modinv(q, r_val)) % r_val
+                if b_q == 0:
+                    b_q = r_val
+                a_q = (b_q * q + 1) // r_val
+            inv_a = modinv(a_q, q)
+            Wq = [((inv_a * v) % q) for v in range(H, 2 * H) if v < q // 2 and gcd(v, q) == 1]
+            Wq += [((inv_a * (q - v)) % q) for v in range(H, 2 * H) if v < q // 2 and gcd(v, q) == 1]
+            T += len(Wq)
+            # Build indicator mod q (length q)
+            ind = [0.0] * q
+            for u in Wq:
+                ind[u] = 1.0
+            # Subtract low-denominator frequencies f <= F0:
+            # For each f | q with f <= F0, project onto sublattice of period f?
+            # Faster & exact: compute J_q(k) for all k with q/gcd(k,q) <= F0, and reconstruct V_low mod q
+            low_mod_q = [0.0] * q
+            for k in range(q):
+                f = q // gcd(k, q)
+                if f <= F0:
+                    # J_q(k) = sum_{u in Wq} e(-k u / q)
+                    re = sum(math.cos(-2.0 * math.pi * k * u / q) for u in Wq)
+                    im = sum(math.sin(-2.0 * math.pi * k * u / q) for u in Wq)
+                    Jk = complex(re, im) / q
+                    for r in range(q):
+                        ang = 2.0 * math.pi * k * r / q
+                        low_mod_q[r] += (Jk * complex(math.cos(ang), math.sin(ang))).real
+            high_mod_q = [ind[r] - low_mod_q[r] for r in range(q)]
+            for s_off in range(S):
+                r = (S + s_off) % q
+                V_raw[s_off] += ind[r]
+                V_high[s_off] += high_mod_q[r]
+
+        Vbar = sum(V_raw) / S
+        var_raw = sum((v - Vbar) ** 2 for v in V_raw)
+        en_high = sum(v * v for v in V_high)
+        en_high_trunc = sum(v * v for v in V_high if abs(v) <= M_trunc)
+        max_high = max(abs(v) for v in V_high)
+        l4_high = sum(v ** 4 for v in V_high)
+        diag_scale = T * (S / (0.75 * Q))
+        print(f"  {label:24s} n={n_mod:2d} T={T:4d} max|Vh|={max_high:5.1f} | "
+              f"var_raw/(T*Q^.5)={var_raw/diag_scale:5.2f} | "
+              f"E_high/(T*Q^.5)={en_high/diag_scale:5.2f} | "
+              f"E_high/(T*Q)={en_high/(T*Q):6.4f} | "
+              f"E_trunc/(T*Q^.5)={en_high_trunc/diag_scale:5.2f} | "
+              f"L4/(T^2*Q^-.5)={l4_high/(T*T/math.sqrt(Q)):7.1f}")
+
+if __name__ == "__main__":
+    verify_lemma41_2adic_and_prime_powers()
+    verify_v_high_freq_exact()

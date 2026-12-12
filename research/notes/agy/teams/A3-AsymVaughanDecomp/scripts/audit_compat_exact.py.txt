@@ -1,0 +1,297 @@
+"""
+Exact rational verification script for A3e-CTM-CompatAudit (Red-Team Compatibility Audit).
+Verifies all 8 audit items' exact exponents, feasible regions, corner witnesses,
+and sharp vs smooth identity checks (for small finite Y) using fractions.Fraction.
+"""
+from fractions import Fraction
+import math
+
+def sep(title):
+    print("\n" + "=" * 72)
+    print(f" {title}")
+    print("=" * 72)
+
+# ---------------------------------------------------------------------------
+# 1. Exact finite-n verification of Smooth & Sharp Vaughan identities (Item 8)
+# ---------------------------------------------------------------------------
+sep("ITEM 8: Exact Pointwise Identity & n=1, d=1, m=1, l=1, Q-floor Leak")
+
+def mobius(n):
+    if n == 1:
+        return 1
+    mu = 1
+    d = 2
+    temp = n
+    while d * d <= temp:
+        if temp % d == 0:
+            temp //= d
+            if temp % d == 0:
+                return 0
+            mu = -mu
+        d += 1
+    if temp > 1:
+        mu = -mu
+    return mu
+
+def von_mangoldt_exact(n):
+    """Return (is_prime_power, base_p) representing Lambda(n) = log(base_p) if prime power else 0."""
+    if n <= 1:
+        return 0
+    d = 2
+    while d * d <= n:
+        if n % d == 0:
+            while n % d == 0:
+                n //= d
+            return d if n == 1 else 0
+        d += 1
+    return n
+
+def eta_piecewise_linear(x):
+    """Test monotone cutoff: 1 on (-inf, 1/2], 0 on [1, inf), linear on (1/2, 1) (exact rational!)."""
+    x = Fraction(x)
+    if x <= Fraction(1, 2):
+        return Fraction(1)
+    if x >= 1:
+        return Fraction(0)
+    return 2 - 2 * x
+
+def verify_identity(Y, U, V, smooth=True):
+    """Verify exact identity for every n = 1..Y in exact rational/float log arithmetic."""
+    # Check both smooth (UV >= 2Y) and sharp (UV >= Y)
+    max_err = 0.0
+    t4_nonzero_le_Y = []
+    for n in range(1, Y + 1):
+        p = von_mangoldt_exact(n)
+        lhs = math.log(p) if p > 0 else 0.0
+
+        def lamV(m):
+            pm = von_mangoldt_exact(m)
+            if pm == 0:
+                return 0.0
+            if smooth:
+                w = float(eta_piecewise_linear(Fraction(m) / Fraction(V)))
+            else:
+                w = 1.0 if m <= V else 0.0
+            return math.log(pm) * w
+
+        def lamRest(m):
+            pm = von_mangoldt_exact(m)
+            if pm == 0:
+                return 0.0
+            if smooth:
+                w = 1.0 - float(eta_piecewise_linear(Fraction(m) / Fraction(V)))
+            else:
+                w = 1.0 if m > V else 0.0
+            return math.log(pm) * w
+
+        T1 = lamV(n)
+        T2 = 0.0
+        T3 = 0.0
+        T4 = 0.0
+        for d in range(1, n + 1):
+            if n % d != 0:
+                continue
+            mu_d = mobius(d)
+            if mu_d == 0:
+                continue
+            q = n // d
+            if d <= U:
+                T2 += mu_d * math.log(q)
+                # sum_{m | q} lamV(m)
+                s_lv = 0.0
+                for m in range(1, q + 1):
+                    if q % m == 0:
+                        s_lv += lamV(m)
+                T3 -= mu_d * s_lv
+            else:
+                s_lr = 0.0
+                for m in range(1, q + 1):
+                    if q % m == 0:
+                        s_lr += lamRest(m)
+                T4 += mu_d * s_lr
+
+        err = abs(lhs - (T1 + T2 + T3 + T4))
+        if err > max_err:
+            max_err = err
+        if abs(T4) > 1e-12:
+            t4_nonzero_le_Y.append((n, T4))
+    return max_err, t4_nonzero_le_Y
+
+# Exact check for Y = 200:
+# Smooth with exact UV = 2Y: U = 25, V = 16 -> UV = 400 = 2*200
+err_sm, leak_sm = verify_identity(200, Fraction(25), Fraction(16), smooth=True)
+print(f"Smooth Y=200, U=25, V=16 (UV=2Y=400): max_id_err={err_sm:.2e}, T4_nonzero(n<=Y)={leak_sm}")
+
+# Sharp with exact UV = Y: U = 25, V = 8 -> UV = 200 = Y
+err_sh, leak_sh = verify_identity(200, Fraction(25), Fraction(8), smooth=False)
+print(f"Sharp  Y=200, U=25, V=8  (UV=Y=200):  max_id_err={err_sh:.2e}, T4_nonzero(n<=Y)={leak_sh}")
+
+# Floor leak witness! Exact explicit example where Y = 4*X is not a square, Q = floor(sqrt(Y)),
+# and setting UV/2 = Q^2 < Y leaks a genuine non-zero T4(n) with n < Y!
+# Take X = 250499 => Y = 4*X = 1001996, Q = floor(sqrt(Y)) = 1000, Q^2 = 1000000 < Y.
+# Pick U = Q^2 / (101 - 1/100) = 100000000 / 10099 (~9901.9705, exp ~1.3319 => eta ~ 0.0431 in (0.015, 0.08)!),
+# V = 2*Q^2 / U = 20198 / 100 = 201.98 (so UV/2 = Q^2 = 1000000 < Y = 1001996).
+Y_lk = 1001996
+Q_lk = math.isqrt(Y_lk)
+assert Y_lk % 4 == 0 and Q_lk == 1000 and Q_lk**2 < Y_lk
+U_lk = Fraction(100000000, 10099)
+V_lk = Fraction(20198, 100)
+assert U_lk * V_lk == 2 * Q_lk**2
+n_lk = 9902 * 101  # = 1000102 < Y_lk = 1001996!
+assert n_lk < Y_lk
+# Compute T4_raw(n_lk) directly over divisors of 1000102 = 2 * 101 * 4951:
+divs = [1, 2, 101, 202, 4951, 9902, 500051, 1000102]
+t4_val_sm = Fraction(0)
+t4_val_sh = Fraction(0)
+for d in divs:
+    if d > U_lk:
+        q = n_lk // d
+        mu_d = mobius(d)
+        for m in divs:
+            if q % m == 0:
+                pm = von_mangoldt_exact(m)
+                if pm > 0:
+                    w_sm = 1 - eta_piecewise_linear(Fraction(m) / V_lk)
+                    t4_val_sm += mu_d * w_sm  # coefficient of log(pm) (here pm=101 or 2 or 4951)
+                    if m > V_lk / 2:
+                        t4_val_sh += mu_d
+# Specifically d=9902 > U_lk (~9901.97), q=101, m=101 > V_lk/2 (100.99), pm=101 (prime), mu(9902)=mu(2*4951)=+1!
+# Wait: also check d=500051 (mu=-1, q=2, m=2 <= V/2 -> 0) and d=1000102 (mu=-1, q=1 -> 0)!
+print(f"FLOOR-LEAK WITNESS (X=250499, Y={Y_lk}, Q={Q_lk}, UV/2=Q^2={Q_lk**2}<Y):")
+print(f"  U={float(U_lk):.4f} (Q^{math.log(float(U_lk), Q_lk):.4f}, eta={11/8 - math.log(float(U_lk), Q_lk):.4f}), V={float(V_lk):.2f}")
+print(f"  n={n_lk} = 9902 * 101 < Y={Y_lk}, mu(9902)={mobius(9902)}, Lambda(101)=log(101)")
+print(f"  Exact T4_raw(n) / log(101) = {t4_val_sm} = {float(t4_val_sm):.8f} > 0  [GENUINE LEAK!]")
+assert t4_val_sm > 0
+
+# Dyadic half-integer cutoff check: U = 2^a - 1/2, V = 2^b - 1/2 with 2^(a+b) >= 2Y (sharp)
+for a, b, Ytest in [(4, 4, 128), (5, 4, 256), (6, 5, 1024)]:
+    U_d = Fraction(2**a) - Fraction(1, 2)
+    V_d = Fraction(2**b) - Fraction(1, 2)
+    assert U_d * V_d >= Ytest, f"Failed for {a},{b},{Ytest}"
+print("Dyadic half-integer sharp check (2^a-1/2)(2^b-1/2) >= Y when 2^(a+b) >= 2Y, a,b>=2: PASS")
+
+# ---------------------------------------------------------------------------
+# 2. Item 3: Exact Rational Verification of Lemma 7.8 Exponents
+# ---------------------------------------------------------------------------
+sep("ITEM 3: Exact Lemma 7.8 Exponents (Static UV=2Y & Shell-Adaptive)")
+
+# Formula (in base Q, where Y = Q^2, target = 19/4):
+# Step 5 Q-exponent: E_78(x, a, n_nat, k, eta0) = 1 + x + a + n_nat + k + 8*eta0
+# Coarse substitution (a -> 1-k): E_78_coarse(x, n_nat, eta0) = 2 + x + n_nat + 8*eta0
+# At x=2:
+#   Coarse: 4 + n_nat + 8*eta0 <= 19/4  <=>  n_nat + 8*eta0 <= 3/4
+#   Tight:  3 + a + n_nat + k + 8*eta0 <= 19/4  <=>  a + n_nat + k + 8*eta0 <= 7/4
+
+target = Fraction(19, 4)
+
+# Static (b-fixed) without WP-TI: a <= 5/8 + eta, n_nat <= 5/8, k <= 1/4
+# Coarse: 4 + 5/8 + 8*eta0 <= 19/4 <=> 8*eta0 <= 1/8 <=> eta0 <= 1/64
+assert Fraction(4) + Fraction(5, 8) + 8 * Fraction(1, 64) == target
+print("Static (b-fixed) Coarse 7.8: 4 + 5/8 + 8*eta0 <= 19/4  <=>  eta0 <= 1/64 (indep of eta) [EXACT]")
+
+# Static (b-fixed) Tight without WP-TI: at k=1/4, 3 + (5/8+eta) + 5/8 + 1/4 + 8*eta0 = 9/2 + eta + 8*eta0
+# <= 19/4 <=> eta + 8*eta0 <= 1/4
+assert Fraction(3) + Fraction(5, 8) + Fraction(5, 8) + Fraction(1, 4) == Fraction(9, 2)
+assert target - Fraction(9, 2) == Fraction(1, 4)
+print("Static (b-fixed) Tight 7.8 (no WP-TI): 9/2 + eta + 8*eta0 <= 19/4  <=>  eta + 8*eta0 <= 1/4 [EXACT]")
+
+# Static (b-fixed) Tight WITH WP-TI (n_nat <= min(5/8, 5/8 - k/2 + 2*eta0)):
+# At k=1/4: 3 + (5/8+eta) + (5/8 - 1/8 + 2*eta0) + 1/4 + 8*eta0 = 35/8 + eta + 10*eta0
+# <= 19/4 = 38/8 <=> eta + 10*eta0 <= 3/8
+assert Fraction(3) + Fraction(5, 8) + Fraction(4, 8) + Fraction(1, 4) == Fraction(35, 8)
+assert target - Fraction(35, 8) == Fraction(3, 8)
+print("Static (b-fixed) Tight 7.8 (with WP-TI): 35/8 + eta + 10*eta0 <= 19/4  <=>  eta + 10*eta0 <= 3/8 [EXACT]")
+
+# Bad (b-swap) Coarse: n_nat <= 5/8 + eta => 4 + 5/8 + eta + 8*eta0 <= 19/4 <=> eta + 8*eta0 <= 1/8
+assert target - (Fraction(4) + Fraction(5, 8)) == Fraction(1, 8)
+print("BAD (b-swap) Coarse 7.8 (Lambda_V in beta): 37/8 + eta + 8*eta0 <= 19/4  <=>  eta + 8*eta0 <= 1/8 (Y-exp: 9/4 + 1/16 + eta/2 + 4*eta0) [EXACT]")
+
+# Shell-Adaptive (b-fixed) Tight WITH WP-TI:
+# k > 4*eta0: a <= v_K = 5/8 - k/2 + 2*eta0 + eta, n_nat <= 5/8 - k/2 + 2*eta0
+# 3 + (5/8 - k/2 + 2*eta0 + eta) + (5/8 - k/2 + 2*eta0) + k + 8*eta0 = 17/4 + eta + 12*eta0
+# <= 19/4 <=> eta + 12*eta0 <= 1/2!
+assert Fraction(3) + Fraction(5, 8) + Fraction(5, 8) == Fraction(17, 4)
+assert target - Fraction(17, 4) == Fraction(1, 2)
+# Check k <= 4*eta0: a <= 5/8 + eta, n_nat <= 5/8, k <= 4*eta0 => 3 + 5/4 + eta + 4*eta0 + 8*eta0 = 17/4 + eta + 12*eta0!
+# And since eta < 1/8 and eta0 < 1/32, eta + 12*eta0 < 1/8 + 12/32 = 16/32 = 1/2 AUTOMATIC!
+assert Fraction(1, 8) + 12 * Fraction(1, 32) == Fraction(1, 2)
+print("Shell-Adaptive (b-fixed) Tight 7.8: 17/4 + eta + 12*eta0 <= 19/4  <=>  eta + 12*eta0 <= 1/2 (AUTOMATIC for eta<1/8, eta0<1/32!) [EXACT]")
+
+# ---------------------------------------------------------------------------
+# 3. Item 2 & Item 4: Exact Verification of WP-TI Blind Spots, T2 Shell-Adaptive,
+#    and Small-D / Low-X Witnesses
+# ---------------------------------------------------------------------------
+sep("ITEMS 2 & 4: WP-TI Four Branches, Shell-Adaptive T2, and D > L' Check")
+
+def wp_ti_exps(x, k, l_star, eta0):
+    E1 = 2 * x + k + 4 * eta0
+    E2 = 2 * x + 2 - k - 2 * l_star + 4 * eta0
+    E3 = 2 - k + 2 * l_star + 4 * eta0
+    E4 = 4 - 3 * k + 4 * eta0
+    return E1, E2, E3, E4
+
+# Witness for Item 2 small-D / large-L' WP-TI upper failure: D=1 (sigma=0), M=Q^{1/2} (m=1/2), L'=Q^{3/2} (l=3/2), x=2, k=0, eta0=0
+w_exps = wp_ti_exps(Fraction(2), Fraction(0), Fraction(3, 2), Fraction(0))
+print(f"WP-TI upper failure witness (sigma=0, m=1/2, l=3/2, k=0, eta0=0): E1..E4 = {[float(e) for e in w_exps]}, max={float(max(w_exps))} > 4.75")
+assert max(w_exps) > target
+
+# Witness for WP-TI lower blind spot at k=0: l*=5/8, x=2, k=0, eta0=1/128
+w_low = wp_ti_exps(Fraction(2), Fraction(0), Fraction(5, 8), Fraction(1, 128))
+print(f"WP-TI lower blind spot (l*=5/8, k=0, eta0=1/128): E2 = {w_low[1]} = {float(w_low[1]):.6f} > 4.75")
+assert w_low[1] > target
+
+# Shell-adaptive T2: I4(D,M;K) exponent = 2*u_K + 2 - k + 4*eta0
+# Take u_K = 11/8 + k/2 - 2*eta0 - eta:
+for k in [Fraction(0), Fraction(1, 16), Fraction(1, 8), Fraction(1, 4)]:
+    eta0 = Fraction(1, 128)
+    eta = Fraction(1, 40)
+    u_K = Fraction(11, 8) + k / 2 - 2 * eta0 - eta if k > 4 * eta0 else Fraction(11, 8) - eta
+    v_K = 2 - u_K
+    if k > 4 * eta0:
+        t2_exp = 2 * u_K + 2 - k + 4 * eta0
+        assert t2_exp == target - 2 * eta
+    else:
+        t2_exp = 2 * u_K + 2  # unconditional Lemma 6.1
+        assert t2_exp == target - 2 * eta
+    # Residual sigma lower bound after WP-TI (x - l >= 11/8 + k/2 - 2*eta0 for k > 4*eta0)
+    sigma_lb = (Fraction(11, 8) + k / 2 - 2 * eta0) - v_K if k > 4 * eta0 else Fraction(11, 8) - v_K
+    l_ub = Fraction(5, 8) - k / 2 + 2 * eta0 if k > 4 * eta0 else Fraction(5, 8)
+    print(f"  k={str(k):4s}: u_K={float(u_K):.5f}, v_K={float(v_K):.5f}, T2_exp={float(t2_exp):.5f} (<4.75), sigma_min={float(sigma_lb):.5f}, l_max={float(l_ub):.5f}, sigma-l={float(sigma_lb-l_ub):.5f}")
+
+# ---------------------------------------------------------------------------
+# 4. Item 6: Exact Witnesses for TS-G3^0 IS-2 Failure & 3-Step Peeling Limits
+# ---------------------------------------------------------------------------
+sep("ITEM 6: TS-G3^0 IS-2 Counterexample on 5.3(a) & 3-Step Peeling Witnesses")
+
+# In TS-G3^0 with asymptotic density peeling (not moment-matched),
+# IS-2 chi_0 eigenvalue has Q-exponent 2 + l, vs target 15/4 - sigma - k - 4*eta0.
+# Fails iff sigma + l + k + 4*eta0 >= 7/4.
+# Test 1: Merged M3 open box: sigma=1.31, m=0.64, l=0.05, k=0.24
+ob_sigma, ob_m, ob_l, ob_k = Fraction(131, 100), Fraction(64, 100), Fraction(5, 100), Fraction(24, 100)
+assert ob_sigma + ob_m + ob_l == 2
+print(f"Merged M3 open box (sigma=1.31, m=0.64, l=0.05, k=0.24):")
+print(f"  TS-G3^0 (asymp peel) IS-2 sum sigma+l+k = {float(ob_sigma+ob_l+ob_k):.3f} < 1.75 (PASSES open box, margin {float(Fraction(7,4)-(ob_sigma+ob_l+ob_k)):.3f})")
+print(f"  Step 1 (p^j, fixed p^j*l): 3/2*m + 3*l + 5/2*sigma = {float(Fraction(3,2)*ob_m + 3*ob_l + Fraction(5,2)*ob_sigma):.3f} < 4.75 (PASSES)")
+print(f"  Step 2 (p|q): 3*x - 2*m = {float(6 - 2*ob_m):.3f} < 4.75 (PASSES open box since m=.64 > 5/8=.625!)")
+print(f"  Step 3 (p|d): 3*x - 3*m = {float(6 - 3*ob_m):.3f} < 4.75 (PASSES open box; BUT mu(d)=-mu(n) FAILS since l=Q^.05 > 1!)")
+
+# Test 2: General 5.3(a) witness where TS-G3^0 asymptotic peel FAILS IS-2 AND Steps 1-3 ALL FAIL:
+g_sigma, g_m, g_l, g_k = Fraction(130, 100), Fraction(20, 100), Fraction(50, 100), Fraction(0)
+assert g_sigma + g_m + g_l == 2
+assert g_sigma + g_m == Fraction(150, 100) > Fraction(11, 8)  # survives Type I
+assert g_l < Fraction(5, 8)  # survives WP-TI at k=0
+assert g_sigma >= 1 + g_k    # valid 5.3(a)
+print(f"\nGeneral 5.3(a) FAIL witness (sigma=1.30, m=0.20, l=0.50, k=0):")
+print(f"  TS-G3^0 (asymp peel) IS-2: sigma+l+k = {float(g_sigma+g_l+g_k):.3f} > 1.75 (FAILS IS-2 by {float(g_sigma+g_l+g_k - Fraction(7,4)):.3f} -> NEEDS moment-matched polynomial peel!)")
+print(f"  Step 1 (p^j): 3/2*m + 3*l + 5/2*sigma = {float(Fraction(3,2)*g_m + 3*g_l + Fraction(5,2)*g_sigma):.3f} > 4.75 (FAILS)")
+print(f"  Step 2 (p|q): 3*x - 2*m = {float(6 - 2*g_m):.3f} > 4.75 (FAILS)")
+print(f"  Step 3 (p|d): 3*x - 3*m = {float(6 - 3*g_m):.3f} > 4.75 (FAILS)")
+
+# Test 3: CD-chi second term X^3/(D*Z) exponent = 5 - sigma + k < 19/4 <=> sigma - k > 1/4
+# Worst case static UV=2Y: sigma >= 3/4 + k/2 - eta - 2*eta0 => sigma - k >= 3/4 - k/2 - eta - 2*eta0
+# At k=1/4, eta=1/8, eta0=1/32: 3/4 - 1/8 - 1/8 - 1/16 = 7/16 > 1/4!
+cd_margin = Fraction(3, 4) - Fraction(1, 8) - Fraction(1, 8) - Fraction(1, 16) - Fraction(1, 4)
+print(f"\nCD-chi worst-case margin (k=1/4, eta=1/8, eta0=1/32): sigma - k - 1/4 = {cd_margin} = {float(cd_margin):.5f} > 0 [PASS]")
+assert cd_margin > 0
+
+print("\nALL EXACT RATIONAL CHECKS PASSED.")

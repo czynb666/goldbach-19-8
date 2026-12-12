@@ -1,0 +1,79 @@
+# B6c 报告：1/8 混合核心 Lean 4 骨架与 SixStep 模块对齐
+
+- 交付 Lean 文件：`lean/OneEighthBlueprint.lean`
+
+- 静态守卫：`python3 .../scripts/leancheck.py guard .../lean/OneEighthBlueprint.lean` 输出 `guard OK (static rules; no prep json checked)`【实测】
+
+---
+
+## 1. 只读接口对齐核查（`blueprint_CTM.lean` & `SixStepErrorCurvatureGrhUpper.lean`）
+
+| 源模块接口 | 位置 | 本文件对齐定义/定理 | 核查结论 |
+|---|---|---|---|
+| `CTMLean.CTMParams`、`δ'`、`δM`、`δM_pos`、`δM_le_half` | `background/teams/LEAN/blueprint_CTM.lean:223-251` | `OneEighthParams` (`:40`)、`CTMParamsSpec` (`:83`)、`toCTMParamsSpec` (`:94`)、`deltaM_eq_one_eighth_valid` (`:118`) | `OneEighthParams` 自动满足全部 `CTMParams` 约束且证得 `1/8 ≤ capDeltaM < 1/6`、`η₀ < δ'/8`【严】【源码】 |
+| `CTMLean.D4Bound`、`MeanSquareBound`、`reduction_1_1`、`log_pow_le_rpow` | `background/teams/LEAN/blueprint_CTM.lean:180-220,612-724` | `D4BoundAt` (`:1005`)、`MeanSquareBoundAt` (`:1011`)、`log_pow_le_rpow` (`:628`)、`one_eighth_D4_implies_mean_square` (`:1053`) | 将圆法 `D⁴` 界 `Y^{19/8+ε}` 与 `lemmaE1` (`Y²L⁴`)、`lemma11_cross_grh` (`Y²L⁶`) 归约到 `MeanSquareBoundAt MS (1/8)`【严】 |
+| `CTMLean.bandSet`、`shellMoment`、`lemma22_farey`、`lemma22_low`、`part5_band_shell` | `background/teams/LEAN/blueprint_CTM.lean:743-799` | `HybridAssemblySystem` (`:643`)、`OneEighthHybridLeaf` (`:699`)、`hybrid_shell_sum_le` (`:717`) | 忠实镜像 Farey 拆分 + 低壳 `R1` + `O(log Y)` 二进带壳 `K=2^i ≤ 2Y^{1/8}` + 块级 Minkowski 合并【严】 |
+| `SixStepCurvatureBP.CircleL4Hyp`、`coeff_L2_of_H4`、`mean_square_of_H4`、`cond_frozen_of_H4` | `background/teams/L-goldbach-six-step-error-curvature-grh-upper/final/SixStepErrorCurvatureGrhUpper.lean:1259-1263,1949-2143` | `SixStepCircleL4Bound` (`:1017`)、`sixStep_circleL4_implies_one_eighth_D4` (`:1023`)、`one_eighth_hybrid_assembly_to_mean_square` (`:1139`) | `CircleL4Hyp` 对应 `δ_M = 1/2` (`Y²(log Y)⁸`)，严格强于 `1/8` 所需的 `Y^{19/8+ε}`；同时给出 `1/8` 版从 `OneEighthHybridLeaf` 到 `MeanSquareBoundAt` 的端到端桥接【严】【源码】 |
+
+注：`lean/OneEighthBlueprint.lean` 按契约提示自足 `import Mathlib`，构建仅 11 秒（无需首编 `GuthMaynard` / `KcDeviation` 重依赖模块），且严格遵循 `build-check` 静态守卫规则。
+
+---
+
+## 2. 核心定义与参数/块族结构（`lean/OneEighthBlueprint.lean`）
+
+1. **`OneEighthParams` (`:40-53`)**：
+   - 参数：`v ∈ (1/16, 1/12)`、`η₀ ∈ (0, 1/32)`、`c₁ ∈ (0, 1/2)`、`δBC ∈ (0, 1/2]`，并要求 `1/4 + 8 * η₀ ≤ min c₁ (3 * δBC / 2)`。
+   - 由 `eta0_lt_one_32_necessary` (`:108`) 严格证明：只要 `c₁ < 1/2` 且 `1/4 + 8η₀ ≤ δ'`，就必然强制 `η₀ < 1/32`【严】。
+   - 构造两个显式见证：`canonicalOneEighthParams` (`:150`，`v=7/96, η₀=1/64, c₁=3/8, δBC=1/4`，精确达到 `capDeltaM = 1/8`) 与 `strictOneEighthParams` (`:171`，`v=7/96, η₀=1/128, c₁=7/16, δBC=7/24`，严格满足 `1/8 < capDeltaM` 且 `v + 4η₀ ≤ 1/8`)【实测】。
+
+2. **块族谓词 `NonBoundaryBlock` / `BoundaryBlock` 与差集 `D1`–`D4` (`:203-280`)**：
+   - `TypeIIBlockExp` (`:203`) 记录 HB 全拆后的 6 个 `Q`-对数指数 `(σ, ℓ, m₁, m₂, n₁, n₂)`（依 `CTM-theorem-part3.md` §5.2′(b3)）。
+   - `IsValidTypeIIExp v b` (`:230`) 编码非负性、`DL' ≥ U/8` (`3/2 - 2v ≤ σ + ℓ`)、`d ≤ U` (`σ ≤ 3/2 - 2v`)、`L', N₁, N₂ < L₁ = Q^{5/8}`、`m₁, m₂ ≤ 1/4 + v`、`hbTotal ≤ 1/2 + 2v`、`totalX ≤ 2`。
+   - `NonBoundaryBlock P blk` (`:243`)：`IsValidTypeIIExp P.v blk.exp ∧ blk.isBoundary = false`（`DL' ≥ U`, `χ ≡ 1`）。
+   - `BoundaryBlock P blk` (`:247`)：`IsValidTypeIIExp P.v blk.exp ∧ blk.isBoundary = true ∧ blk.exp.σ + blk.exp.ℓ = 3/2 - 2*P.v`（`DL' ∈ [U/8, U)`, `χ(dℓ/U)` 激活）。
+   - 差集谓词 `InD1`, `InD2`, `InD3`, `InD4` (`:267-280`) 对齐 `CMIN.md` §2.4。
+
+3. **析取核心假说 `OneEighthHybridLeaf` (`:699-712`)**：
+   - 对每个尺度 `Y`、每个二进带壳 `K = 2^i ≤ 2 Y^{1/8}` 与每个 Type `(II)` 块 `m`（无论 `NonBoundaryBlock` 或 `BoundaryBlock`），独立允许三选一析取：
+     1. 物理 `I₄` 分支（`≤ C_leaf * Y^{19/8 + ε}`，含 `WP-TI`、三原子物理、短积傅里叶、全圆 Type I 及边界物理 `I₄`）；
+     2. 中心化 `MAXLS⁰_{λ, K}(δ_S(k))` + `B12-A⁰` 分支（`δ_S(k) = maxlsShellExp P.η₀ k`）；
+     3. 未中心化 `(BC*)ᵃᵛᵍ_band` + `B12-A` 分支（带 `v + 2η₀ ≤ 1/8`、`k < k₀` 与边界块 `(T)`-相容分组）。
+
+---
+
+### 3.1 定理汇总（全部 `rc=0`、无 `sorry`、`axioms = [propext, Classical.choice, Quot.sound]`）
+1. `deltaM_eq_one_eighth_valid` (`:118`)：证明 `OneEighthParams` 同时蕴含全部 `CTMParams` 不等式、`1/8 ≤ capDeltaM < 1/6`、Type I 严格余量 `1/8 < 2v`、未中心化 `B12-A` 余量 `1/8 < 1/4 - v`，以及所有保留壳 `k ≤ 1/4` 均满足 `k < k₀ = 1/2 - 2v` 且 `k < 3/4`【实测】。
+2. `wp_ti_threshold_covers_one_eighth` (`:299`) & `wp_ti_covers_D1_D2_at_one_eighth` (`:313`)：证明带 `2η₀` 固定余量的阈值 `WPTIThreshold k η₀ = 5/8 - k/2 + 2η₀` 下，对任意 `x ≤ 2`、满足 `D1` (`ℓ > 1-k`) 或 `D2` (`n₁ > 1-k ∨ n₂ > 1-k`) 的块（且 `ℓ_* < 11/8 + k/2 - 2η₀`），其 `WP-TI` 四项指数 `wpTIMaxExp`（含 `Y^{2η₀} = Q^{4η₀}`）严格 `< 19/4`；且 `wp_ti_nonempty_window_at_one_eighth` (`:362`) 构造了 `BoundaryBlock` 中非空被覆盖见证（`ℓ = 9/16, k = 1/4`）【实测】。
+3. `wp_ti_d3_remainder_empty_at_one_eighth` (`:334`) & `valid_typeII_diff_empty_at_one_eighth` (`:341`)：形式化证明在 `δ_M = 1/8`（`v < 1/12, L₁ = Q^{5/8}`）下 `VRWP` §6 的 `D3` 残部几何区间为空，且 `IsValidTypeIIExp` 域上 `D1, D2, D3, D4` 全部为空（同时 `valid_typeII_sigma_gt_cutoff` `:258` 证得 `D > D₀` 自动成立）【实测】。
+4. `b12_A0_reduction_at_one_eighth` (`:436`) & `b12_A_reduction_at_one_eighth` (`:571`)：严格证明 `MAXLS⁰`（含 `k > 1/4` 跨二进取整边界 `K ∈ (Y^{1/8}, 2Y^{1/8}]` 情形的钳位处理 `maxlsShellExp`）及 `(BC*)`（当 `v + 2η₀ ≤ 1/8`）在 `B12-A⁰` / `B12-A` 下均收敛到 `≤ 2 * Y^{19/8}`【实测】。
+5. `hybrid_shell_sum_le` (`:717`)：由 `OneEighthHybridLeaf P S` 出发，经 `O(log Y)` 二进带壳求和、`(log Y)^18` Minkowski 幂因子、Lemma 8.1 (`K⁷ L¹²`)、Type I 合计及 `log_pow_le_rpow 25` 对数吸收，证得 `totalD4 Y ≤ C * Y^{19/8 + ε}`【实测】。
+6. `sixStep_circleL4_implies_one_eighth_D4` (`:1023`)、`one_eighth_D4_implies_mean_square` (`:1053`)、`one_eighth_hybrid_assembly_to_mean_square` (`:1139`)：完成 `SixStepErrorCurvatureGrhUpper.CircleL4Hyp` (`δ_M = 1/2`) 与 `OneEighthHybridLeaf` (`δ_M = 1/8`) 之间向 `MeanSquareBoundAt MS (1/8)` (`X^{19/8 + ε}`) 的精确对接证明【实测】。
+
+### 3.2 形式化核查出的细微技术注记【严】
+- 在 `CTM-theorem-part5.md:42-44` 中，未中心化 `(BC*)` 路线的 `B12-A` 第二项（来自引理 7.8 `sup|⟨S⟩_q|²` 乘 `T̃_q`）精确指数为 `Y^{9/4 + v + 2η₀ + O(ε)}`（第 42 行统一提取 `Y^{4η₀}` 记为 `Y^{4η₀}(... + Y^{9/4+v})`）。当将 `η₀` 视为可趋于 `0` 的 GRH 参数时，`v < 1/12` 自动给 `9/4 + v < 7/3 < 19/8`；但在固定实参数 `OneEighthParams`（仅限定 `v < 1/12` 与 `η₀ < 1/32`）下，`v + 2η₀` 在角点可逼近 `1/12 + 1/16 = 7/48 > 1/8`。因此 `b12_A_reduction_at_one_eighth` 与 `OneEighthHybridLeaf` 的 `(BC*)` 分支显式保留了 `P.v + 2 * P.η₀ ≤ 1/8` 约束（并由 `strictOneEighthParams_uncentered_margin` `:191` 验证可行），而中心化 `MAXLS⁰` (`B12-A⁰`) 因删去引理 7.8 项而无此额外约束【严】。
+
+---
+
+- 首次检查 `[omitted]`：`rc=1`（`noncomputable` 标记与 `rpow` 改写顺序问题，11s 暴露）。
+- 第二次检查 `[omitted]`：`rc=0`，0 errors，存在 2 条未使用变量 / `<;>` linter 提示。
+- 最终检查 `[omitted]`：`rc=0`，**0 errors、0 warnings、无 `sorry`**，以下全部 20 条定理的 `#print axioms` 输出均为 `[propext, Classical.choice, Quot.sound]`：
+  - `BCleafOneEighthBP.eta0_lt_one_32_necessary`
+  - `BCleafOneEighthBP.deltaM_eq_one_eighth_valid`
+  - `BCleafOneEighthBP.canonical_oneEighthParams_eq`
+  - `BCleafOneEighthBP.strict_oneEighthParams_lt`
+  - `BCleafOneEighthBP.strict_oneEighthParams_uncentered_margin`
+  - `BCleafOneEighthBP.nonBoundary_disjoint_boundary`
+  - `BCleafOneEighthBP.valid_typeII_sigma_gt_cutoff`
+  - `BCleafOneEighthBP.wp_ti_threshold_covers_one_eighth`
+  - `BCleafOneEighthBP.wp_ti_covers_D1_D2_at_one_eighth`
+  - `BCleafOneEighthBP.wp_ti_d3_remainder_empty_at_one_eighth`
+  - `BCleafOneEighthBP.valid_typeII_diff_empty_at_one_eighth`
+  - `BCleafOneEighthBP.wp_ti_nonempty_window_at_one_eighth`
+  - `BCleafOneEighthBP.maxls_shell_exponent_eq_one_eighth`
+  - `BCleafOneEighthBP.b12_A0_reduction_at_one_eighth`
+  - `BCleafOneEighthBP.b12_A_reduction_at_one_eighth`
+  - `BCleafOneEighthBP.log_pow_le_rpow`
+  - `BCleafOneEighthBP.hybrid_shell_sum_le`
+  - `BCleafOneEighthBP.sixStep_circleL4_implies_one_eighth_D4`
+  - `BCleafOneEighthBP.one_eighth_D4_implies_mean_square`
+  - `BCleafOneEighthBP.one_eighth_hybrid_assembly_to_mean_square`

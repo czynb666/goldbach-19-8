@@ -1,0 +1,2205 @@
+import Mathlib
+
+/-!
+# Shell-Adaptive Asymmetric Vaughan Parameters `(U_K, V_K)` (`AgyShellAdaptiveVaughan18`)
+
+Formalizes `A3b-ShellAdaptiveUV.md`, `A3a-UV2Y-ExactChain.md`, `A3e-CTM-CompatAudit.md`, and
+`A3g-Beyond16AndLeanSpec.md` (aligned with `A5i`/`A5n`/`A3k`/`SYNC-m`/`SYNC-n`/`SYNC-o`) with
+zero overlap against `AsymVaughanSweetspot18.lean` and `AsymVaughanIdentity18.lean`.
+- Strictly restricted to the standard paid-`T_2` shell-adaptive regime (`u_K = u_K^max - eta`):
+  super-critical `u_K > u_K^max` is proved to violate GRH+Type I `T_2` (`A5i` RT-11).
+- Explicit leaf-channel separation (`SYNC-m S2/S3`, `SYNC-n`, `SYNC-o S4`, `A5n`, `A3k`):
+  (i) Pkg-II (`MAXLS^0` / centered physical `I_4`, G1-free) reaches `δM < 1/4` and 3x Caliber `(T2)`;
+  (ii) Single-point `WithBC` enforcing `SYNC-m S2` G1 safety (`c1 + 3*δBC < 1`) is strictly capped
+  at `δM < 1/6 - 4*η0 < 1/6`, and at literal `δM = 1/8` forces `h = 2*c1 + 3*δBC > 1` (`¬R0`);
+  (iii) `A6e` dyadic-curve `(DC-BC^0)` avoids G1 and `¬R0` on `δM < 1/4`, with explicit
+  `SYNC-n` disclosure (`(DC-BC^0)` is equivalent to a Hilbert-Schmidt trace bound strictly stronger
+  than `MAXLS^0`) and high-shell qualification `(i)` vacuity (`thr_K ≤ K^2`) above cutoffs `k_vac`.
+-/
+
+namespace AgyShellAdaptiveVaughan18
+
+open ArithmeticFunction
+
+noncomputable section
+
+/-! ## §1. Shell-Adaptive `(U_K, V_K)` Capacity Ceiling & Breaking Static `δ_M < 1/6` -/
+
+/-- Exact GRH + Type I shell-adaptive upper ceiling on `u_K = log_Q U_K` at target exponent `δM` -/
+def uKMax (δM k η₀ : ℝ) : ℝ :=
+  3 / 2 - δM + max (k - 4 * η₀) 0 / 2
+
+/-- Shell-adaptive `u_K = u_K^max - η` (with safety buffer `η > 0`). -/
+def uKAdap (δM k η₀ η : ℝ) : ℝ :=
+  uKMax δM k η₀ - η
+
+/-- Critical matched `v_K = 2 - u_K` (giving `U_K * V_K = 2 * Y` smooth or `Y` sharp). -/
+def vKAdap (δM k η₀ η : ℝ) : ℝ :=
+  2 - uKAdap δM k η₀ η
+
+/-- Combined Parseval / GRH `B12-1'` `L^2(Q_K)` exponent `L_2(x, k, η₀)` on scale `x = log_Q X_λ`. -/
+def L2Exp (x k η₀ : ℝ) : ℝ :=
+  min x (1 - k + max (x - 1) (1 - k) + 4 * η₀)
+
+/-- High-`D` `T_2` fourth-moment exponent `2 * max(σ, 1, x - 1 + k) + L_2(x, k, η₀)` (Theorem 1.1). -/
+def t2HighDExp (x k σ η₀ : ℝ) : ℝ :=
+  2 * max σ (max 1 (x - 1 + k)) + L2Exp x k η₀
+
+/-- Merged GRH + Type I `T_2` exponent at top scale `x = 2` (`A3b` Proposition 1.2) -/
+def t2MergedGRHExp (k σ η₀ : ℝ) : ℝ :=
+  min (2 * σ) 3 + 2 - max (k - 4 * η₀) 0
+
+/-- Critical exponent sum identity `u_K + v_K = 2`. -/
+theorem uKAdap_add_vKAdap_eq_two (δM k η₀ η : ℝ) :
+    uKAdap δM k η₀ η + vKAdap δM k η₀ η = 2 := by
+  unfold vKAdap
+  ring
+
+/-- Exact closed form of `v_K` in terms of `δM, k, η₀, η`. -/
+theorem vKAdap_eq (δM k η₀ η : ℝ) :
+    vKAdap δM k η₀ η = 1 / 2 + δM - max (k - 4 * η₀) 0 / 2 + η := by
+  unfold vKAdap uKAdap uKMax
+  ring
+
+/-- Specialization at `δM = 1/8`: `u_K^max = 11/8 + (k - 4η₀)_+ / 2` -/
+theorem shell_params_at_eighth (k η₀ η : ℝ) :
+    uKMax (1 / 8) k η₀ = 11 / 8 + max (k - 4 * η₀) 0 / 2 ∧
+    uKAdap (1 / 8) k η₀ η = 11 / 8 + max (k - 4 * η₀) 0 / 2 - η ∧
+    vKAdap (1 / 8) k η₀ η = 5 / 8 - max (k - 4 * η₀) 0 / 2 + η := by
+  unfold vKAdap uKAdap uKMax
+  exact ⟨by ring, by ring, by ring⟩
+
+/-- Multiplicative `rpow` identities `Q^{u_K} * (2 * Q^{v_K}) = 2 * Q^2` and -/
+theorem uKAdap_rpow_critical_match {Q : ℝ} (hQ : 0 < Q) (δM k η₀ η : ℝ) :
+    Q ^ uKAdap δM k η₀ η * Q ^ vKAdap δM k η₀ η = Q ^ (2 : ℝ) ∧
+    Q ^ uKAdap δM k η₀ η * (2 * Q ^ vKAdap δM k η₀ η) = 2 * Q ^ (2 : ℝ) := by
+  have h1 : Q ^ uKAdap δM k η₀ η * Q ^ vKAdap δM k η₀ η = Q ^ (2 : ℝ) := by
+    rw [← Real.rpow_add hQ, uKAdap_add_vKAdap_eq_two]
+  refine ⟨h1, ?_⟩
+  calc Q ^ uKAdap δM k η₀ η * (2 * Q ^ vKAdap δM k η₀ η)
+      = 2 * (Q ^ uKAdap δM k η₀ η * Q ^ vKAdap δM k η₀ η) := by ring
+    _ = 2 * Q ^ (2 : ℝ) := by rw [h1]
+
+/-- Universal upper bound `L_2(x, k, η₀) ≤ 2 - k + 4*η₀` for all `x ≤ 2` and `0 ≤ k`. -/
+theorem L2Exp_le_two_sub_k_add_four_eta0 {x k η₀ : ℝ} (hx : x ≤ 2) (hk : 0 ≤ k) :
+    L2Exp x k η₀ ≤ 2 - k + 4 * η₀ := by
+  unfold L2Exp
+  have hmax : max (x - 1) (1 - k) ≤ 1 := max_le (by linarith) (by linarith)
+  have hmin : min x (1 - k + max (x - 1) (1 - k) + 4 * η₀) ≤
+      1 - k + max (x - 1) (1 - k) + 4 * η₀ := min_le_right _ _
+  linarith
+
+/-- Sharp upper bound `L_2(x, k, η₀) ≤ 2 - (k - 4*η₀)_+` for all `x ≤ 2` and `0 ≤ k`. -/
+theorem L2Exp_le_two_sub_posPart {x k η₀ : ℝ} (hx : x ≤ 2) (hk : 0 ≤ k) :
+    L2Exp x k η₀ ≤ 2 - max (k - 4 * η₀) 0 := by
+  have h1 : L2Exp x k η₀ ≤ 2 := le_trans (min_le_left _ _) hx
+  have h2 : L2Exp x k η₀ ≤ 2 - k + 4 * η₀ := L2Exp_le_two_sub_k_add_four_eta0 hx hk
+  rcases le_total (k - 4 * η₀) 0 with hle | hge
+  · rw [max_eq_right hle]; linarith
+  · rw [max_eq_left hge]; linarith
+
+/-- Exact evaluation at top scale `x = 2`: `L_2(2, k, η₀) = 2 - (k - 4*η₀)_+` for `0 ≤ k`. -/
+theorem L2Exp_at_two {k η₀ : ℝ} (hk : 0 ≤ k) :
+    L2Exp 2 k η₀ = 2 - max (k - 4 * η₀) 0 := by
+  unfold L2Exp
+  have hmax : max ((2 : ℝ) - 1) (1 - k) = 1 := by
+    rw [show (2 : ℝ) - 1 = 1 by norm_num, max_eq_left (by linarith)]
+  rw [hmax]
+  rcases le_total (k - 4 * η₀) 0 with hle | hge
+  · rw [max_eq_right hle, min_eq_left (by linarith)]; ring
+  · rw [max_eq_left hge, min_eq_right (by linarith)]; ring
+
+/-- Monotonicity of `L_2(x, k, η₀)` in `x`. -/
+theorem L2Exp_mono_x {x₁ x₂ k η₀ : ℝ} (h : x₁ ≤ x₂) :
+    L2Exp x₁ k η₀ ≤ L2Exp x₂ k η₀ := by
+  unfold L2Exp
+  refine min_le_min h ?_
+  have hmax : max (x₁ - 1) (1 - k) ≤ max (x₂ - 1) (1 - k) :=
+    max_le_max (by linarith) (le_refl _)
+  linarith
+
+/-- Theorem 1.1 (`A3b` (1.4)): On `x ≤ 2`, `0 ≤ k`, whenever `σ ≤ u`, `1 ≤ u`, and `1 + k ≤ u` -/
+theorem t2HighDExp_le_shell_bound {x k σ u η₀ : ℝ}
+    (hx : x ≤ 2) (hk : 0 ≤ k)
+    (hσ : σ ≤ u) (h1u : 1 ≤ u) (h1ku : 1 + k ≤ u) :
+    t2HighDExp x k σ η₀ ≤ 2 * u + 2 - max (k - 4 * η₀) 0 := by
+  unfold t2HighDExp
+  have hsup : max σ (max 1 (x - 1 + k)) ≤ u :=
+    max_le hσ (max_le h1u (by linarith))
+  have hl2 : L2Exp x k η₀ ≤ 2 - max (k - 4 * η₀) 0 :=
+    L2Exp_le_two_sub_posPart hx hk
+  linarith
+
+/-- Exact attainment at top scale `x = 2, σ = u`: `t2HighDExp 2 k u η₀ = 2*u + 2 - (k - 4η₀)_+`. -/
+theorem t2HighDExp_at_top_eq {k u η₀ : ℝ}
+    (hk : 0 ≤ k) (h1u : 1 ≤ u) (h1ku : 1 + k ≤ u) :
+    t2HighDExp 2 k u η₀ = 2 * u + 2 - max (k - 4 * η₀) 0 := by
+  unfold t2HighDExp
+  have hsup : max u (max 1 (2 - 1 + k)) = u :=
+    max_eq_left (max_le h1u (by linarith))
+  rw [hsup, L2Exp_at_two hk]
+  ring
+
+/-- Necessary and sufficient `T_2` budget condition at general `δM` -/
+theorem t2_shell_budget_iff (δM k η₀ η u : ℝ) :
+    (2 * u + 2 - max (k - 4 * η₀) 0 ≤ 5 - 2 * δM - 2 * η ↔ u ≤ uKAdap δM k η₀ η) ∧
+    (2 * u + 2 - max (k - 4 * η₀) 0 < 5 - 2 * δM ↔ u < uKMax δM k η₀) := by
+  unfold uKAdap uKMax
+  exact ⟨⟨fun h => by linarith, fun h => by linarith⟩,
+    ⟨fun h => by linarith, fun h => by linarith⟩⟩
+
+/-- Key algebraic identity: `k - (k - 4η₀)_+ / 2 ≤ k / 2 + 2 * η₀` unconditionally for all `k, η₀`. -/
+theorem shell_shift_sub_half_posPart_le (k η₀ : ℝ) :
+    k - max (k - 4 * η₀) 0 / 2 ≤ k / 2 + 2 * η₀ := by
+  have h : k - 4 * η₀ ≤ max (k - 4 * η₀) 0 := le_max_left _ _
+  linarith
+
+/-- Full-shell high-`D` `T_2` fourth-moment closure for general `δM < 1/4 - η₀` -/
+theorem t2HighDExp_closed_all_shells {δM k x σ η₀ η : ℝ}
+    (hδ0 : 0 ≤ δM) (hk0 : 0 ≤ k) (hk2 : k ≤ 2 * δM) (hη0 : 0 ≤ η₀) (hη : 0 < η)
+    (hwin : 2 * δM + 2 * η₀ + η ≤ 1 / 2)
+    (hx : x ≤ 2) (hσ : σ ≤ uKAdap δM k η₀ η) :
+    1 ≤ uKAdap δM k η₀ η ∧
+    1 + k ≤ uKAdap δM k η₀ η ∧
+    t2HighDExp x k σ η₀ ≤ 5 - 2 * δM - 2 * η ∧
+    t2HighDExp x k σ η₀ < 5 - 2 * δM := by
+  have h1u : 1 ≤ uKAdap δM k η₀ η := by
+    unfold uKAdap uKMax
+    have hpos : 0 ≤ max (k - 4 * η₀) 0 := le_max_right _ _
+    linarith
+  have h1ku : 1 + k ≤ uKAdap δM k η₀ η := by
+    unfold uKAdap uKMax
+    have hsh := shell_shift_sub_half_posPart_le k η₀
+    linarith
+  have hbd := t2HighDExp_le_shell_bound (η₀ := η₀) hx hk0 hσ h1u h1ku
+  have heq : 2 * uKAdap δM k η₀ η + 2 - max (k - 4 * η₀) 0 = 5 - 2 * δM - 2 * η := by
+    unfold uKAdap uKMax; ring
+  exact ⟨h1u, h1ku, by linarith, by linarith⟩
+
+/-- Specialization of `T_2` full-shell closure at `δM = 1/8` -/
+theorem t2HighDExp_lt_nineteen_fourths_at_eighth {k x σ η₀ η : ℝ}
+    (hk0 : 0 ≤ k) (hk14 : k ≤ 1 / 4) (hη0 : 0 ≤ η₀) (hη : 0 < η)
+    (hwin : 2 * η₀ + η ≤ 1 / 4)
+    (hx : x ≤ 2) (hσ : σ ≤ uKAdap (1 / 8) k η₀ η) :
+    t2HighDExp x k σ η₀ ≤ 19 / 4 - 2 * η ∧ t2HighDExp x k σ η₀ < 19 / 4 := by
+  have h := t2HighDExp_closed_all_shells (δM := 1 / 8) (by norm_num) hk0 (by linarith)
+    hη0 hη (by linarith) hx hσ
+  exact ⟨by linarith [h.2.2.1], by linarith [h.2.2.2]⟩
+
+/-- Proposition 1.2 (`A3b` GRH wall unimprovability) -/
+theorem t2MergedGRHExp_wall_iff {k σ η₀ : ℝ} (hk : k < 1 / 4) (hη0 : 0 ≤ η₀) :
+    t2MergedGRHExp k σ η₀ < 19 / 4 ↔ σ < uKMax (1 / 8) k η₀ := by
+  unfold t2MergedGRHExp uKMax
+  have hpos_lt : max (k - 4 * η₀) 0 < 1 / 4 := max_lt (by linarith) (by norm_num)
+  constructor
+  · intro h
+    rcases le_total (2 * σ) 3 with hle | hge
+    · rw [min_eq_left hle] at h; linarith
+    · rw [min_eq_right hge] at h; linarith
+  · intro h
+    have hmin : min (2 * σ) 3 ≤ 2 * σ := min_le_left _ _
+    linarith
+
+/-- Exact crossover at the top shell `k = 1/4, η₀ = 0`: `u_K^max(1/8, 1/4, 0) = 3/2` -/
+theorem t2MergedGRHExp_crossover_at_quarter :
+    uKMax (1 / 8) (1 / 4) 0 = 3 / 2 ∧ t2MergedGRHExp (1 / 4) (3 / 2) 0 = 19 / 4 := by
+  unfold uKMax t2MergedGRHExp
+  rw [max_eq_left (by norm_num), min_eq_left (by norm_num)]
+  norm_num
+
+/-- Static `k`-independent `UV ≥ 2Y` all-shell admissibility on `k ∈ [0, 2*δM]`. -/
+def StaticAllShellAdmissible (δM u v : ℝ) : Prop :=
+  2 ≤ u + v ∧ 2 * u + 2 < 5 - 2 * δM ∧ ∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → v < 1 - k
+
+/-- Shell-adaptive GRH+Type I admissibility at shell `k` -/
+def ShellGRHAdmissible (δM η₀ k u v : ℝ) : Prop :=
+  2 ≤ u + v ∧ 2 * u + 2 - max (k - 4 * η₀) 0 < 5 - 2 * δM ∧ v < 1 - k
+
+/-- Static `UV ≥ 2Y` is feasible across all shells `k ∈ [0, 2*δM]` iff `δM < 1/6`. -/
+theorem staticAllShell_feasible_iff {δM : ℝ} (hδ0 : 0 ≤ δM) :
+    (∃ u v : ℝ, StaticAllShellAdmissible δM u v) ↔ δM < 1 / 6 := by
+  constructor
+  · rintro ⟨u, v, huv, hu, hall⟩
+    have hv : v < 1 - 2 * δM := hall (2 * δM) (by linarith) (le_refl _)
+    linarith
+  · intro hδ
+    let η : ℝ := (1 / 2 - 3 * δM) / 2
+    refine ⟨3 / 2 - δM - η, 1 / 2 + δM + η, by linarith, ?_, fun k _ hk2 => ?_⟩
+    · dsimp only [η]; linarith
+    · dsimp only [η]; linarith
+
+/-- Nonempty open `η`-feasible band across ALL shells `k ∈ [0, 2*δM]` for every `δM < 1/4 - η₀` -/
+theorem shellGRH_open_eta_band {δM η₀ η : ℝ}
+    (hη_pos : 0 < η) (hη_lt : η < 1 / 2 - 2 * δM - 2 * η₀) :
+    ∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM →
+      ShellGRHAdmissible δM η₀ k (uKAdap δM k η₀ η) (vKAdap δM k η₀ η) := by
+  intro k _ hk2
+  unfold ShellGRHAdmissible
+  refine ⟨by rw [uKAdap_add_vKAdap_eq_two], ?_, ?_⟩
+  · have h := (t2_shell_budget_iff δM k η₀ η (uKAdap δM k η₀ η)).2.mpr
+      (by unfold uKAdap; linarith)
+    exact h
+  · rw [vKAdap_eq]
+    have hsh := shell_shift_sub_half_posPart_le k η₀
+    linarith
+
+/-- Exact necessary and sufficient characterization of all-shell GRH+Type I admissibility -/
+theorem shellGRH_feasible_iff {δM η₀ : ℝ} (hδ0 : 0 ≤ δM) (_hη0 : 0 ≤ η₀) :
+    (∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → ∃ u v : ℝ, ShellGRHAdmissible δM η₀ k u v) ↔
+      δM < max (1 / 6) (1 / 4 - η₀) := by
+  constructor
+  · intro hall
+    obtain ⟨u, v, huv, hu, hv⟩ := hall (2 * δM) (by linarith) (le_refl _)
+    rcases le_total (2 * δM - 4 * η₀) 0 with hle | hge
+    · rw [max_eq_right hle] at hu
+      have h16 : δM < 1 / 6 := by linarith
+      exact lt_of_lt_of_le h16 (le_max_left _ _)
+    · rw [max_eq_left hge] at hu
+      have h14 : δM < 1 / 4 - η₀ := by linarith
+      exact lt_of_lt_of_le h14 (le_max_right _ _)
+  · intro hlt
+    rcases lt_max_iff.mp hlt with h16 | h14
+    · intro k hk0 hk2
+      obtain ⟨u, v, huv, hu, hall⟩ := (staticAllShell_feasible_iff hδ0).mpr h16
+      have hpos : 0 ≤ max (k - 4 * η₀) 0 := le_max_right _ _
+      exact ⟨u, v, huv, by linarith, hall k hk0 hk2⟩
+    · intro k hk0 hk2
+      let η : ℝ := (1 / 2 - 2 * δM - 2 * η₀) / 2
+      have hη_pos : 0 < η := by dsimp only [η]; linarith
+      have hη_lt : η < 1 / 2 - 2 * δM - 2 * η₀ := by dsimp only [η]; linarith
+      exact ⟨uKAdap δM k η₀ η, vKAdap δM k η₀ η,
+        shellGRH_open_eta_band hη_pos hη_lt k hk0 hk2⟩
+
+/-- Breaking the Static `1/6` Ceiling Theorem (GRH regime `0 ≤ η₀ ≤ 1/12`) -/
+theorem shellGRH_feasible_iff_quarter {δM η₀ : ℝ} (hδ0 : 0 ≤ δM) (hη0 : 0 ≤ η₀)
+    (hη0_le : η₀ ≤ 1 / 12) :
+    (∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → ∃ u v : ℝ, ShellGRHAdmissible δM η₀ k u v) ↔
+      δM < 1 / 4 - η₀ := by
+  rw [shellGRH_feasible_iff hδ0 hη0, max_eq_right (by linarith)]
+
+/-- Explicit Beyond-`1/6` Witness 1 (`δM = 1/5 ∈ (1/6, 1/4)`, `η₀ = 1/100`, `η = 1/50`) -/
+theorem shell_breaks_one_sixth_at_fifth :
+    (¬ ∃ u v : ℝ, StaticAllShellAdmissible (1 / 5) u v) ∧
+    (∀ k : ℝ, 0 ≤ k → k ≤ 2 / 5 →
+      ShellGRHAdmissible (1 / 5) (1 / 100) k
+        (uKAdap (1 / 5) k (1 / 100) (1 / 50))
+        (vKAdap (1 / 5) k (1 / 100) (1 / 50))) := by
+  refine ⟨?_, ?_⟩
+  · intro hex
+    have h := (staticAllShell_feasible_iff (by norm_num : (0 : ℝ) ≤ 1 / 5)).mp hex
+    norm_num at h
+  · intro k hk0 hk2
+    exact shellGRH_open_eta_band (δM := 1 / 5) (η₀ := 1 / 100) (η := 1 / 50)
+      (by norm_num) (by norm_num) k hk0 (by linarith)
+
+/-- Explicit Beyond-`1/6` Witness 2 (`δM = 3/16 ∈ (1/6, 1/4)`, `η₀ = 1/100`, `η = 1/50` -/
+theorem shell_breaks_one_sixth_at_three_sixteenths :
+    (¬ ∃ u v : ℝ, StaticAllShellAdmissible (3 / 16) u v) ∧
+    (∀ k : ℝ, 0 ≤ k → k ≤ 3 / 8 →
+      ShellGRHAdmissible (3 / 16) (1 / 100) k
+        (uKAdap (3 / 16) k (1 / 100) (1 / 50))
+        (vKAdap (3 / 16) k (1 / 100) (1 / 50))) ∧
+    4 * (3 / 16 : ℝ) + 12 * (1 / 100) + 1 / 50 < 1 ∧
+    2 * (3 / 16 : ℝ) < 1 - 2 * (3 / 16) - 4 * (1 / 100) - 1 / 50 := by
+  refine ⟨?_, ?_, by norm_num, by norm_num⟩
+  · intro hex
+    have h := (staticAllShell_feasible_iff (by norm_num : (0 : ℝ) ≤ 3 / 16)).mp hex
+    norm_num at h
+  · intro k hk0 hk2
+    exact shellGRH_open_eta_band (δM := 3 / 16) (η₀ := 1 / 100) (η := 1 / 50)
+      (by norm_num) (by norm_num) k hk0 (by linarith)
+
+/-- Exact breakthrough right AT the static ceiling `δM = 1/6`: static fails for all `(u, v)` -/
+theorem shell_breaks_one_sixth_at_boundary {η₀ η : ℝ}
+    (hη_pos : 0 < η) (hη_lt : η < 1 / 6 - 2 * η₀) :
+    (¬ ∃ u v : ℝ, StaticAllShellAdmissible (1 / 6) u v) ∧
+    (∀ k : ℝ, 0 ≤ k → k ≤ 1 / 3 →
+      ShellGRHAdmissible (1 / 6) η₀ k
+        (uKAdap (1 / 6) k η₀ η) (vKAdap (1 / 6) k η₀ η)) := by
+  refine ⟨?_, ?_⟩
+  · intro hex
+    have h := (staticAllShell_feasible_iff (by norm_num : (0 : ℝ) ≤ 1 / 6)).mp hex
+    norm_num at h
+  · intro k hk0 hk2
+    exact shellGRH_open_eta_band (δM := 1 / 6) hη_pos (by linarith) k hk0 (by linarith)
+
+/-! ## §2. Rigidity Translation Theorem & `5.3(b)` Cross-Section Area Pinned at `1/32` -/
+
+/-- General-`δM` exact physical Type I threshold `ℓ_phys(δM, x, k, η₀)` from `B2-χ`. -/
+def lPhysGen (δM x k η₀ : ℝ) : ℝ :=
+  (2 * x + L2Exp x k η₀ - (5 - 2 * δM)) / 2
+
+/-- Specialization at `δM = 1/8`: `ℓ_phys(x, k, η₀) = (2*x + L_2(x, k, η₀) - 19/4) / 2`. -/
+def lPhys (x k η₀ : ℝ) : ℝ :=
+  lPhysGen (1 / 8) x k η₀
+
+/-- `WP-TI` (`B1`) threshold `θ_k(x) + 2*η₀ = x - 11/8 - k/2 + 2*η₀`. -/
+def lWPTI (x k η₀ : ℝ) : ℝ :=
+  x - 11 / 8 - k / 2 + 2 * η₀
+
+/-- Sharp shell-dependent `MAXLS⁰` sup threshold `(S)` (`A3b` Proposition 2.1). -/
+def lSupSharp (x k η₀ : ℝ) : ℝ :=
+  x / 2 - 3 / 8 + 2 * η₀ - max 0 (1 - k - x / 2) / 2
+
+/-- Sharp shell-dependent `MAXLS⁰` interval threshold `(I)` (`A3b` Proposition 2.1). -/
+def lIntervalSharp (x k η₀ : ℝ) : ℝ :=
+  x / 2 - 3 / 8 + k / 2 + 2 * η₀ - max 0 (1 - k - x / 2) / 2
+
+/-- Exact value of `lPhysGen` at top scale `x = 2`: `1/2 + δM - (k - 4η₀)_+ / 2`. -/
+theorem lPhysGen_at_two {δM k η₀ : ℝ} (hk : 0 ≤ k) :
+    lPhysGen δM 2 k η₀ = 1 / 2 + δM - max (k - 4 * η₀) 0 / 2 := by
+  unfold lPhysGen
+  rw [L2Exp_at_two hk]
+  ring
+
+/-- Exact value of `lPhys` at `x = 2`: `5/8 - (k - 4η₀)_+ / 2`. -/
+theorem lPhys_at_two {k η₀ : ℝ} (hk : 0 ≤ k) :
+    lPhys 2 k η₀ = 5 / 8 - max (k - 4 * η₀) 0 / 2 := by
+  unfold lPhys
+  rw [lPhysGen_at_two hk]
+  ring
+
+/-- Exact upper bound `lPhys x k η₀ + (2 - x) ≤ lPhys 2 k η₀` for all `x ≤ 2, 0 ≤ k` -/
+theorem lPhys_add_two_sub_x_le {x k η₀ : ℝ} (hx : x ≤ 2) :
+    lPhys x k η₀ + (2 - x) ≤ lPhys 2 k η₀ := by
+  unfold lPhys lPhysGen
+  have hmono := L2Exp_mono_x (k := k) (η₀ := η₀) hx
+  linarith
+
+/-- Exact three-piece formula for `lPhys x k η₀` (`A3b` equation (2.4)). -/
+theorem lPhys_piecewise_eq {x k η₀ : ℝ} (_hk : 0 ≤ k) :
+    (2 - k ≤ x → lPhys x k η₀ = 3 / 2 * x - 19 / 8 - max (k - 4 * η₀) 0 / 2) ∧
+    (2 - 2 * k + 4 * η₀ ≤ x → x ≤ 2 - k →
+      lPhys x k η₀ = x - 11 / 8 - k + 2 * η₀) ∧
+    (x ≤ 2 - 2 * k + 4 * η₀ → x ≤ 2 - k →
+      lPhys x k η₀ = 3 / 2 * x - 19 / 8) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hx
+    unfold lPhys lPhysGen L2Exp
+    have hmax : max (x - 1) (1 - k) = x - 1 := max_eq_left (by linarith)
+    rw [hmax]
+    rcases le_total (k - 4 * η₀) 0 with hle | hge
+    · rw [max_eq_right hle, min_eq_left (by linarith)]; ring
+    · rw [max_eq_left hge, min_eq_right (by linarith)]; ring
+  · intro hlo hhi
+    unfold lPhys lPhysGen L2Exp
+    have hmax : max (x - 1) (1 - k) = 1 - k := max_eq_right (by linarith)
+    rw [hmax, min_eq_right (by linarith)]
+    ring
+  · intro hlo hhi
+    unfold lPhys lPhysGen L2Exp
+    have hmax : max (x - 1) (1 - k) = 1 - k := max_eq_right (by linarith)
+    rw [hmax, min_eq_left (by linarith)]
+    ring
+
+/-- Proposition 2.1(1) (`A3b`): `B2-χ` (`lPhys`) globally dominates `WP-TI` (`B1`) -/
+theorem lPhys_dominates_B1_S_I {x k η₀ : ℝ} (hx : x ≤ 2) (hk : 0 ≤ k) (hη0 : 0 ≤ η₀) :
+    lPhys x k η₀ ≤ lWPTI x k η₀ ∧
+    lPhys x k η₀ ≤ lSupSharp x k η₀ ∧
+    lPhys x k η₀ ≤ lIntervalSharp x k η₀ := by
+  have h1 : lPhys x k η₀ ≤ lWPTI x k η₀ := by
+    unfold lPhys lPhysGen lWPTI
+    have hl := L2Exp_le_two_sub_k_add_four_eta0 (η₀ := η₀) hx hk
+    linarith
+  have h2 : lPhys x k η₀ ≤ lSupSharp x k η₀ := by
+    unfold lPhys lPhysGen lSupSharp
+    have hlx : L2Exp x k η₀ ≤ x := min_le_left _ _
+    rcases le_total 0 (1 - k - x / 2) with hge | hle
+    · rw [max_eq_right hge]; linarith
+    · rw [max_eq_left hle]; linarith
+  have h3 : lPhys x k η₀ ≤ lIntervalSharp x k η₀ := by
+    have hsi : lSupSharp x k η₀ ≤ lIntervalSharp x k η₀ := by
+      unfold lSupSharp lIntervalSharp; linarith
+    exact le_trans h2 hsi
+  exact ⟨h1, h2, h3⟩
+
+/-- Fixed-`(x, k)` residual polytope slice in `(σ, m, ℓ)` along critical line `v = 2 - u`. -/
+def ResidualSlice (x k η₀ u : ℝ) : Set (ℝ × ℝ × ℝ) :=
+  {p | 0 ≤ p.1 ∧ 0 ≤ p.2.1 ∧ 0 ≤ p.2.2 ∧
+       p.1 + p.2.1 + p.2.2 = x ∧
+       p.1 ≤ u ∧ p.2.1 ≤ 2 - u ∧ p.2.2 ≤ lPhys x k η₀}
+
+/-- Parameter-free canonical slice in `(m', ℓ)` coordinates (`m' = 2 - u - m`), independent of `u`. -/
+def CanonicalSlice (x k η₀ : ℝ) : Set (ℝ × ℝ) :=
+  {q | 0 ≤ q.2 ∧ q.2 ≤ lPhys x k η₀ ∧ 0 ≤ q.1 ∧ q.1 ≤ q.2 + (2 - x)}
+
+/-- `5.3(a)` part (`σ ≥ 1 + k`) of the residual slice. -/
+def ResidualSlice53a (x k η₀ u : ℝ) : Set (ℝ × ℝ × ℝ) :=
+  {p | p ∈ ResidualSlice x k η₀ u ∧ 1 + k ≤ p.1}
+
+/-- `5.3(b)` part (`σ < 1 + k`) of the residual slice. -/
+def ResidualSlice53b (x k η₀ u : ℝ) : Set (ℝ × ℝ × ℝ) :=
+  {p | p ∈ ResidualSlice x k η₀ u ∧ p.1 < 1 + k}
+
+/-- Theorem 2.2 (Canonical Coordinate Chart Bijection) -/
+def residualSliceEquivCanonical {x k η₀ u : ℝ}
+    (hx : x ≤ 2) (hu_lo : lPhys 2 k η₀ ≤ u) (hu_hi : lPhys 2 k η₀ ≤ 2 - u) :
+    ↥(ResidualSlice x k η₀ u) ≃ ↥(CanonicalSlice x k η₀) where
+  toFun p :=
+    ⟨(2 - u - p.1.2.1, p.1.2.2), by
+      have hp := p.2
+      change 0 ≤ p.1.2.2 ∧ p.1.2.2 ≤ lPhys x k η₀ ∧
+        0 ≤ 2 - u - p.1.2.1 ∧ 2 - u - p.1.2.1 ≤ p.1.2.2 + (2 - x)
+      exact ⟨hp.2.2.1, hp.2.2.2.2.2.2, by linarith [hp.2.2.2.2.2.1],
+        by linarith [hp.2.2.2.1, hp.2.2.2.2.1]⟩⟩
+  invFun q :=
+    ⟨(u - 2 + x + q.1.1 - q.1.2, 2 - u - q.1.1, q.1.2), by
+      have hq := q.2
+      have hl : lPhys x k η₀ + (2 - x) ≤ lPhys 2 k η₀ := lPhys_add_two_sub_x_le hx
+      change 0 ≤ u - 2 + x + q.1.1 - q.1.2 ∧
+        0 ≤ 2 - u - q.1.1 ∧ 0 ≤ q.1.2 ∧
+        (u - 2 + x + q.1.1 - q.1.2) + (2 - u - q.1.1) + q.1.2 = x ∧
+        u - 2 + x + q.1.1 - q.1.2 ≤ u ∧
+        2 - u - q.1.1 ≤ 2 - u ∧ q.1.2 ≤ lPhys x k η₀
+      exact ⟨by linarith [hq.2.1, hq.2.2.1],
+        by linarith [hq.2.1, hq.2.2.2],
+        hq.1, by ring,
+        by linarith [hq.2.2.2],
+        by linarith [hq.2.2.1],
+        hq.2.1⟩⟩
+  left_inv p := by
+    apply Subtype.ext
+    apply Prod.ext
+    · dsimp only
+      linarith [p.2.2.2.2.1]
+    · apply Prod.ext
+      · dsimp only; ring
+      · rfl
+  right_inv q := by
+    apply Subtype.ext
+    apply Prod.ext
+    · dsimp only; ring
+    · rfl
+
+/-- Theorem 2.2 (General Rigid-Shift Bijection) -/
+def residualSliceRigidShiftEquiv {x k η₀ u₁ u₂ : ℝ}
+    (hx : x ≤ 2)
+    (hu₁_lo : lPhys 2 k η₀ ≤ u₁) (hu₁_hi : lPhys 2 k η₀ ≤ 2 - u₁)
+    (hu₂_lo : lPhys 2 k η₀ ≤ u₂) (hu₂_hi : lPhys 2 k η₀ ≤ 2 - u₂) :
+    ↥(ResidualSlice x k η₀ u₁) ≃ ↥(ResidualSlice x k η₀ u₂) where
+  toFun p :=
+    ⟨(p.1.1 + (u₂ - u₁), p.1.2.1 - (u₂ - u₁), p.1.2.2), by
+      have hp := p.2
+      have hl : lPhys x k η₀ + (2 - x) ≤ lPhys 2 k η₀ := lPhys_add_two_sub_x_le hx
+      change 0 ≤ p.1.1 + (u₂ - u₁) ∧ 0 ≤ p.1.2.1 - (u₂ - u₁) ∧ 0 ≤ p.1.2.2 ∧
+        (p.1.1 + (u₂ - u₁)) + (p.1.2.1 - (u₂ - u₁)) + p.1.2.2 = x ∧
+        p.1.1 + (u₂ - u₁) ≤ u₂ ∧ p.1.2.1 - (u₂ - u₁) ≤ 2 - u₂ ∧ p.1.2.2 ≤ lPhys x k η₀
+      exact ⟨by linarith [hp.2.2.2.1, hp.2.2.2.2.2.1, hp.2.2.2.2.2.2],
+        by linarith [hp.2.2.2.1, hp.2.2.2.2.1, hp.2.2.2.2.2.2],
+        hp.2.2.1,
+        by linarith [hp.2.2.2.1],
+        by linarith [hp.2.2.2.2.1],
+        by linarith [hp.2.2.2.2.2.1],
+        hp.2.2.2.2.2.2⟩⟩
+  invFun p :=
+    ⟨(p.1.1 - (u₂ - u₁), p.1.2.1 + (u₂ - u₁), p.1.2.2), by
+      have hp := p.2
+      have hl : lPhys x k η₀ + (2 - x) ≤ lPhys 2 k η₀ := lPhys_add_two_sub_x_le hx
+      change 0 ≤ p.1.1 - (u₂ - u₁) ∧ 0 ≤ p.1.2.1 + (u₂ - u₁) ∧ 0 ≤ p.1.2.2 ∧
+        (p.1.1 - (u₂ - u₁)) + (p.1.2.1 + (u₂ - u₁)) + p.1.2.2 = x ∧
+        p.1.1 - (u₂ - u₁) ≤ u₁ ∧ p.1.2.1 + (u₂ - u₁) ≤ 2 - u₁ ∧ p.1.2.2 ≤ lPhys x k η₀
+      exact ⟨by linarith [hp.2.2.2.1, hp.2.2.2.2.2.1, hp.2.2.2.2.2.2],
+        by linarith [hp.2.2.2.1, hp.2.2.2.2.1, hp.2.2.2.2.2.2],
+        hp.2.2.1,
+        by linarith [hp.2.2.2.1],
+        by linarith [hp.2.2.2.2.1],
+        by linarith [hp.2.2.2.2.2.1],
+        hp.2.2.2.2.2.2⟩⟩
+  left_inv p := by
+    apply Subtype.ext
+    apply Prod.ext
+    · dsimp only; ring
+    · apply Prod.ext
+      · dsimp only; ring
+      · rfl
+  right_inv p := by
+    apply Subtype.ext
+    apply Prod.ext
+    · dsimp only; ring
+    · apply Prod.ext
+      · dsimp only; ring
+      · rfl
+
+/-- Exact static-to-shell-adaptive rigid shift bijection with `Δ = (k - 4η₀)_+ / 2` -/
+def staticToAdaptiveRigidShiftEquiv {x k η₀ η : ℝ}
+    (hx : x ≤ 2) (hk : 0 ≤ k) (hη0 : 0 ≤ η) (hη_le : η ≤ 3 / 4) :
+    ↥(ResidualSlice x k η₀ (11 / 8 - η)) ≃ ↥(ResidualSlice x k η₀ (uKAdap (1 / 8) k η₀ η)) :=
+  residualSliceRigidShiftEquiv hx
+    (by rw [lPhys_at_two hk]; have : 0 ≤ max (k - 4 * η₀) 0 := le_max_right _ _; linarith)
+    (by rw [lPhys_at_two hk]; have : 0 ≤ max (k - 4 * η₀) 0 := le_max_right _ _; linarith)
+    (by rw [lPhys_at_two hk, (shell_params_at_eighth k η₀ η).2.1]
+        have : 0 ≤ max (k - 4 * η₀) 0 := le_max_right _ _; linarith)
+    (by rw [lPhys_at_two hk, (shell_params_at_eighth k η₀ η).2.1]; linarith)
+
+/-- The rigid shift vector from static `11/8 - η` to shell-adaptive `uKAdap (1/8) k η₀ η` -/
+theorem staticToAdaptiveRigidShift_formula {x k η₀ η : ℝ}
+    (hx : x ≤ 2) (hk : 0 ≤ k) (hη0 : 0 ≤ η) (hη_le : η ≤ 3 / 4)
+    (p : ↥(ResidualSlice x k η₀ (11 / 8 - η))) :
+    (staticToAdaptiveRigidShiftEquiv hx hk hη0 hη_le p).1 =
+      (p.1.1 + max (k - 4 * η₀) 0 / 2, p.1.2.1 - max (k - 4 * η₀) 0 / 2, p.1.2.2) := by
+  have hΔ : uKAdap (1 / 8) k η₀ η - (11 / 8 - η) = max (k - 4 * η₀) 0 / 2 := by
+    rw [(shell_params_at_eighth k η₀ η).2.1]; ring
+  change (p.1.1 + (uKAdap (1 / 8) k η₀ η - (11 / 8 - η)),
+    p.1.2.1 - (uKAdap (1 / 8) k η₀ η - (11 / 8 - η)), p.1.2.2) = _
+  rw [hΔ]
+
+/-- Genuine Lebesgue `intervalIntegral` area of a right-triangular cross-section -/
+theorem integral_sub_left_eq_half_sq (a b : ℝ) :
+    ∫ ℓ in a..b, (ℓ - a) = (b - a) ^ 2 / 2 := by
+  rw [intervalIntegral.integral_sub intervalIntegral.intervalIntegrable_id
+    intervalIntegrable_const, integral_id, intervalIntegral.integral_const, smul_eq_mul]
+  ring
+
+/-- Total `x = 2` cross-section area `∫ ℓ in 0..L, ℓ = L^2 / 2` (invariant under `u`). -/
+def totalSliceAreaAtTwo (k η₀ : ℝ) : ℝ :=
+  (lPhys 2 k η₀) ^ 2 / 2
+
+/-- Static `5.3(b)` cross-section area at `x = 2` (for `v_st = 5/8 + η`, `k ≥ 4η₀`). -/
+def area53bStaticAtTwo (k η₀ η : ℝ) : ℝ :=
+  (1 / 4 + k - max (k - 4 * η₀) 0 / 2 + η) ^ 2 / 2
+
+/-- Shell-adaptive `5.3(b)` cross-section area at `x = 2` (for `v_K = 5/8 - (k-4η₀)_+/2 + η`). -/
+def area53bAdapAtTwo (k η₀ η : ℝ) : ℝ :=
+  (1 / 4 + k - max (k - 4 * η₀) 0 + η) ^ 2 / 2
+
+/-- Genuine `intervalIntegral` evaluation of the `x = 2` total cross-section area -/
+theorem cross_section_areas_eq_intervalIntegral {k η₀ η : ℝ}
+    (hk : 0 ≤ k) (hk14 : k ≤ 1 / 4) (hη₀ : 0 ≤ η₀) (hη : 0 ≤ η) :
+    (0 ≤ lPhys 2 k η₀ ∧
+      1 - k - (5 / 8 + η) ≤ lPhys 2 k η₀ ∧
+      1 - k - vKAdap (1 / 8) k η₀ η ≤ lPhys 2 k η₀) ∧
+    (∫ ℓ in (0 : ℝ)..(lPhys 2 k η₀), (ℓ - 0)) = totalSliceAreaAtTwo k η₀ ∧
+    (∫ ℓ in (1 - k - (5 / 8 + η))..(lPhys 2 k η₀), (ℓ - (1 - k - (5 / 8 + η)))) =
+      area53bStaticAtTwo k η₀ η ∧
+    (∫ ℓ in (1 - k - vKAdap (1 / 8) k η₀ η)..(lPhys 2 k η₀),
+      (ℓ - (1 - k - vKAdap (1 / 8) k η₀ η))) = area53bAdapAtTwo k η₀ η := by
+  have hmax_le : max (k - 4 * η₀) 0 ≤ k := max_le (by linarith) hk
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · rw [lPhys_at_two hk, (shell_params_at_eighth k η₀ η).2.2]
+    exact ⟨by linarith, by linarith, by linarith⟩
+  · rw [integral_sub_left_eq_half_sq]; unfold totalSliceAreaAtTwo; ring
+  · rw [integral_sub_left_eq_half_sq, lPhys_at_two hk]; unfold area53bStaticAtTwo; ring
+  · rw [integral_sub_left_eq_half_sq, lPhys_at_two hk, (shell_params_at_eighth k η₀ η).2.2]
+    unfold area53bAdapAtTwo; ring
+
+/-- Exact `5.3(b)` cross-section area pinning (`1/32` vs static `9/128`, net reduction `5/9 > 0.555`). -/
+theorem area53b_pinned_const_and_reduction :
+    (∀ k : ℝ, 0 ≤ k → area53bStaticAtTwo k 0 0 = (1 / 4 + k / 2) ^ 2 / 2) ∧
+    area53bStaticAtTwo (1 / 4) 0 0 = 9 / 128 ∧
+    (∀ k : ℝ, 0 ≤ k → k ≤ 1 / 4 → area53bAdapAtTwo k 0 0 = 1 / 32) ∧
+    (∀ k η₀ η : ℝ, 4 * η₀ ≤ k → area53bAdapAtTwo k η₀ η = (1 / 4 + 4 * η₀ + η) ^ 2 / 2) ∧
+    (1 - area53bAdapAtTwo (1 / 4) 0 0 / area53bStaticAtTwo (1 / 4) 0 0 = 5 / 9 ∧
+      (555 / 1000 : ℝ) < 5 / 9) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro k hk
+    unfold area53bStaticAtTwo
+    rw [show k - 4 * (0 : ℝ) = k by ring, max_eq_left hk]
+    ring
+  · unfold area53bStaticAtTwo
+    rw [max_eq_left (by norm_num)]
+    norm_num
+  · intro k hk _
+    unfold area53bAdapAtTwo
+    rw [show k - 4 * (0 : ℝ) = k by ring, max_eq_left hk]
+    norm_num
+  · intro k η₀ η h4
+    unfold area53bAdapAtTwo
+    rw [max_eq_left (by linarith)]
+    ring
+  · unfold area53bAdapAtTwo area53bStaticAtTwo
+    rw [max_eq_left (by norm_num)]
+    norm_num
+
+/-- Universal `σ_min` jump for general `δM` -/
+theorem sigma_min_shell_adaptive_gen {δM x k σ m ℓ η₀ η : ℝ}
+    (hx : x ≤ 2) (hk : 0 ≤ k)
+    (hsum : σ + m + ℓ = x)
+    (hm : m ≤ vKAdap δM k η₀ η) (hℓ : ℓ ≤ lPhysGen δM x k η₀) :
+    1 - 2 * δM + max (k - 4 * η₀) 0 - η ≤ σ ∧
+    1 - 2 * δM - 4 * η₀ - η ≤ σ - k := by
+  have hl2 : L2Exp x k η₀ ≤ 2 - max (k - 4 * η₀) 0 := L2Exp_le_two_sub_posPart hx hk
+  have hv := vKAdap_eq δM k η₀ η
+  unfold lPhysGen at hℓ
+  have h1 : 1 - 2 * δM + max (k - 4 * η₀) 0 - η ≤ σ := by linarith
+  have hmax : k - 4 * η₀ ≤ max (k - 4 * η₀) 0 := le_max_left _ _
+  exact ⟨h1, by linarith⟩
+
+/-- Specialization of `σ_min` jump at `δM = 1/8` -/
+theorem sigma_min_shell_adaptive_eighth {x k σ m ℓ η₀ η : ℝ}
+    (hx : x ≤ 2) (hk : 0 ≤ k)
+    (hsum : σ + m + ℓ = x)
+    (hm : m ≤ vKAdap (1 / 8) k η₀ η) (hℓ : ℓ ≤ lPhys x k η₀) :
+    3 / 4 + max (k - 4 * η₀) 0 - η ≤ σ ∧
+    (η < 1 / 12 → 2 / 3 < σ) := by
+  have h := (sigma_min_shell_adaptive_gen (δM := 1 / 8) hx hk hsum hm hℓ).1
+  have hpos : 0 ≤ max (k - 4 * η₀) 0 := le_max_right _ _
+  exact ⟨by linarith, fun hη => by linarith⟩
+
+/-- `D > Q_K` (`σ_min > 1 - k`) onset shifts from `k > 1/6` (static `3/4 + k/2`) -/
+theorem d_gt_QK_onset_comparison (k : ℝ) :
+    (1 - k < 3 / 4 + k / 2 ↔ 1 / 6 < k) ∧
+    (1 - k < 3 / 4 + k ↔ 1 / 8 < k) :=
+  ⟨⟨fun h => by linarith, fun h => by linarith⟩,
+   ⟨fun h => by linarith, fun h => by linarith⟩⟩
+
+/-- Exact doubling of `(N1)(N2)` margin and `5.3(b)` `A_min^(b)` at `k = 1/4` (`1/8 -> 1/4`). -/
+theorem n1_n2_margin_and_Amin_doubling_at_quarter {η₀ η : ℝ} (h4 : 4 * η₀ ≤ 1 / 4) (hη : 0 ≤ η) :
+    ((1 - (1 / 4 : ℝ)) - (5 / 8 + η) = 1 / 8 - η) ∧
+    ((1 - (1 / 4 : ℝ)) - vKAdap (1 / 8) (1 / 4) η₀ η = 1 / 4 - 2 * η₀ - η) ∧
+    (∀ σ m ℓ : ℝ, σ + m + ℓ = 2 → σ < 1 + 1 / 4 →
+      m ≤ vKAdap (1 / 8) (1 / 4) η₀ η → ℓ ≤ lPhys 2 (1 / 4) η₀ →
+      1 / 4 - 2 * η₀ < m ∧ 1 / 4 - 2 * η₀ - η < ℓ ∧ 1 / 4 - 2 * η₀ - η < min m ℓ) ∧
+    ((1 - (1 / 4 : ℝ)) - vKAdap (1 / 8) (1 / 4) 0 0 =
+      2 * ((1 - (1 / 4 : ℝ)) - (5 / 8 + (0 : ℝ)))) := by
+  have hv_q : vKAdap (1 / 8) (1 / 4) η₀ η = 1 / 2 + 2 * η₀ + η := by
+    rw [(shell_params_at_eighth (1 / 4) η₀ η).2.2, max_eq_left (by linarith)]
+    ring
+  have hl_q : lPhys 2 (1 / 4) η₀ = 1 / 2 + 2 * η₀ := by
+    rw [lPhys_at_two (by norm_num), max_eq_left (by linarith)]
+    ring
+  refine ⟨by ring, by rw [hv_q]; ring, ?_, ?_⟩
+  · intro σ m ℓ hsum hσ hm hℓ
+    rw [hv_q] at hm
+    rw [hl_q] at hℓ
+    have hm_gt : 1 / 4 - 2 * η₀ < m := by linarith
+    have hℓ_gt : 1 / 4 - 2 * η₀ - η < ℓ := by linarith
+    exact ⟨hm_gt, hℓ_gt, lt_min (by linarith) hℓ_gt⟩
+  · rw [(shell_params_at_eighth (1 / 4) 0 0).2.2, max_eq_left (by norm_num)]
+    norm_num
+
+/-! ## §3. Exact `Lemma 7.8` Collapse (`17/4 + 12*η₀ + η`, Net Margin `1/2 - 12*η₀ - η`) -/
+
+/-- Exact un-discarded `Lemma 7.8` fourth-moment exponent (base `Q`, `A3b` (4.1)) -/
+def lemma78ExactExp (x k a nNat η₀ : ℝ) : ℝ :=
+  1 + k + x + (a + nNat) + 8 * η₀
+
+/-- Shell-effective `δ_{V,K}^{eff} = (v_K - 1/2) / 2` in `WithBC` blackbox compatibility (`A3b` (4.2)). -/
+def deltaVKEff (k η₀ η : ℝ) : ℝ :=
+  (vKAdap (1 / 8) k η₀ η - 1 / 2) / 2
+
+/-- Blackbox `Lemma 7.8` exponent (`A3b` (4.3)): discards `A / Q_K` (`a = 1 - k`) and takes `nNat = v_K`. -/
+def lemma78BlackboxExp (k η₀ η : ℝ) : ℝ :=
+  9 / 2 + 2 * deltaVKEff k η₀ η + 8 * η₀
+
+/-- Exact static `5.3(b)` `Lemma 7.8` exponent (`m = 5/8 + η`, `ℓ = lPhys 2 k η₀`) for comparison. -/
+def lemma78StaticExactExp (k η₀ η : ℝ) : ℝ :=
+  lemma78ExactExp 2 k (5 / 8 + η) (lPhys 2 k η₀) η₀
+
+/-- Exact identities for `deltaVKEff` and `lemma78BlackboxExp`, plus agreement with -/
+theorem lemma78Blackbox_identities (k η₀ η : ℝ) :
+    deltaVKEff k η₀ η = 1 / 16 - max (k - 4 * η₀) 0 / 4 + η / 2 ∧
+    lemma78BlackboxExp k η₀ η = 37 / 8 - max (k - 4 * η₀) 0 / 2 + η + 8 * η₀ ∧
+    lemma78BlackboxExp k η₀ η = lemma78ExactExp 2 k (1 - k) (vKAdap (1 / 8) k η₀ η) η₀ ∧
+    (lemma78BlackboxExp k η₀ η ≤ 19 / 4 ↔ η + 8 * η₀ ≤ 1 / 8 + max (k - 4 * η₀) 0 / 2) ∧
+    (4 * η₀ ≤ 1 / 4 →
+      lemma78BlackboxExp (1 / 4) η₀ η = 9 / 2 + 10 * η₀ + η ∧
+      (lemma78BlackboxExp (1 / 4) η₀ η ≤ 19 / 4 ↔ η + 10 * η₀ ≤ 1 / 4)) := by
+  have hv := (shell_params_at_eighth k η₀ η).2.2
+  have h1 : deltaVKEff k η₀ η = 1 / 16 - max (k - 4 * η₀) 0 / 4 + η / 2 := by
+    unfold deltaVKEff; rw [hv]; ring
+  have h2 : lemma78BlackboxExp k η₀ η = 37 / 8 - max (k - 4 * η₀) 0 / 2 + η + 8 * η₀ := by
+    unfold lemma78BlackboxExp; rw [h1]; ring
+  have h3 : lemma78BlackboxExp k η₀ η = lemma78ExactExp 2 k (1 - k) (vKAdap (1 / 8) k η₀ η) η₀ := by
+    unfold lemma78ExactExp; rw [h2, hv]; ring
+  refine ⟨h1, h2, h3, ⟨fun h => by linarith, fun h => by linarith⟩, ?_⟩
+  intro h4
+  have hq : lemma78BlackboxExp (1 / 4) η₀ η = 9 / 2 + 10 * η₀ + η := by
+    unfold lemma78BlackboxExp deltaVKEff
+    rw [(shell_params_at_eighth (1 / 4) η₀ η).2.2, max_eq_left (by linarith)]
+    ring
+  exact ⟨hq, ⟨fun h => by linarith, fun h => by linarith⟩⟩
+
+/-- Exact `Lemma 7.8` `k`-cancellation (`5.3(b)`): `≤ 4 + 2*δM + 12*η₀ + η` (single-point `WithBC` itself is G1-capped at `< 1/6`). -/
+theorem lemma78Exact_53b_collapse_gen {δM x k m ℓ a nNat η₀ η : ℝ}
+    (hx : x ≤ 2) (hk : 0 ≤ k)
+    (han : a + nNat = m + ℓ)
+    (hm : m ≤ vKAdap δM k η₀ η) (hℓ : ℓ ≤ lPhysGen δM x k η₀) :
+    lemma78ExactExp x k a nNat η₀ ≤ 4 + 2 * δM + 12 * η₀ + η ∧
+    ((5 - 2 * δM) - (4 + 2 * δM + 12 * η₀ + η) = 1 - 4 * δM - 12 * η₀ - η) := by
+  have hl_le : lPhysGen δM x k η₀ ≤ lPhysGen δM 2 k η₀ := by
+    unfold lPhysGen
+    have hmono := L2Exp_mono_x (k := k) (η₀ := η₀) hx
+    linarith
+  have hl2 : lPhysGen δM 2 k η₀ = 1 / 2 + δM - max (k - 4 * η₀) 0 / 2 := lPhysGen_at_two hk
+  have hv := vKAdap_eq δM k η₀ η
+  have hmax : k - 4 * η₀ ≤ max (k - 4 * η₀) 0 := le_max_left _ _
+  unfold lemma78ExactExp
+  exact ⟨by linarith, by ring⟩
+
+/-- Theorem 4.1 (`A3b` (4.6), Exact `Lemma 7.8` Collapse at `δM = 1/8` — `5.3(b)` Branch) -/
+theorem lemma78Exact_53b_collapse_eighth {x k m ℓ a nNat η₀ η : ℝ}
+    (hx : x ≤ 2) (hk : 0 ≤ k)
+    (han : a + nNat = m + ℓ)
+    (hm : m ≤ vKAdap (1 / 8) k η₀ η) (hℓ : ℓ ≤ lPhys x k η₀) :
+    lemma78ExactExp x k a nNat η₀ ≤ 17 / 4 + 12 * η₀ + η ∧
+    (19 / 4 - (17 / 4 + 12 * η₀ + η) = 1 / 2 - 12 * η₀ - η) ∧
+    (12 * η₀ + η < 1 / 2 → lemma78ExactExp x k a nNat η₀ < 19 / 4) := by
+  have h := (lemma78Exact_53b_collapse_gen (δM := 1 / 8) hx hk han hm hℓ).1
+  exact ⟨by linarith, by ring, fun hlt => by linarith⟩
+
+/-- Theorem 4.1 (`A3b` (4.5), Exact `Lemma 7.8` Collapse — `5.3(a)` Branch) -/
+theorem lemma78Exact_53a_collapse_eighth {x k σ a η₀ : ℝ}
+    (hx : x ≤ 2) (hσ : 1 + k ≤ σ) (ha : a = x - σ) :
+    lemma78ExactExp x k a 0 η₀ ≤ 4 + 8 * η₀ ∧
+    (19 / 4 - (4 + 8 * η₀) = 3 / 4 - 8 * η₀) ∧
+    (8 * η₀ < 3 / 4 → lemma78ExactExp x k a 0 η₀ < 19 / 4) := by
+  unfold lemma78ExactExp
+  exact ⟨by linarith, by ring, fun hlt => by linarith⟩
+
+/-- Quantitative comparison of Exact `Lemma 7.8` (`17/4 + 12*η₀ + η`) against BOTH -/
+theorem lemma78Exact_beats_blackbox_and_static {k η₀ η : ℝ}
+    (_hk0 : 0 ≤ k) (hk14 : k ≤ 1 / 4) (hη0 : 0 ≤ η₀) :
+    (1 / 4 - 4 * η₀ ≤ lemma78BlackboxExp k η₀ η - (17 / 4 + 12 * η₀ + η)) ∧
+    (4 * η₀ ≤ 1 / 4 →
+      lemma78StaticExactExp (1 / 4) η₀ η = 35 / 8 + 10 * η₀ + η ∧
+      lemma78StaticExactExp (1 / 4) η₀ η - (17 / 4 + 12 * η₀ + η) = 1 / 8 - 2 * η₀) := by
+  have hbb := (lemma78Blackbox_identities k η₀ η).2.1
+  have hpos_le : max (k - 4 * η₀) 0 ≤ 1 / 4 := max_le (by linarith) (by norm_num)
+  refine ⟨by linarith, ?_⟩
+  intro h4
+  have hst : lemma78StaticExactExp (1 / 4) η₀ η = 35 / 8 + 10 * η₀ + η := by
+    unfold lemma78StaticExactExp lemma78ExactExp
+    rw [lPhys_at_two (by norm_num), max_eq_left (by linarith)]
+    ring
+  exact ⟨hst, by rw [hst]; ring⟩
+
+/-! ## §4. Super-Critical `T_2` Violation Wall, Reverse/Sub-Critical Dominance & Thin Layer -/
+
+/-- Red-team super-critical `T_2` violation wall (`SYNC-n`/`A5i`): `u > uKMax` fails GRH+Type I `T_2`. -/
+theorem supercritical_uK_violates_T2_GRH_budget {k u η₀ : ℝ}
+    (hk0 : 0 ≤ k) (hk14 : k < 1 / 4) (hη0 : 0 ≤ η₀)
+    (hsuper : uKMax (1 / 8) k η₀ < u) :
+    19 / 4 < t2HighDExp 2 k u η₀ ∧
+    19 / 4 < t2MergedGRHExp k u η₀ := by
+  have hl2 : L2Exp 2 k η₀ = 2 - max (k - 4 * η₀) 0 := L2Exp_at_two hk0
+  have h1 : 19 / 4 < t2HighDExp 2 k u η₀ := by
+    unfold t2HighDExp
+    rw [hl2]
+    calc (19 / 4 : ℝ) < 2 * u + (2 - max (k - 4 * η₀) 0) := by
+          unfold uKMax at hsuper
+          rcases le_total (k - 4 * η₀) 0 with h | h
+          · rw [max_eq_right h] at hsuper ⊢; linarith
+          · rw [max_eq_left h] at hsuper ⊢; linarith
+      _ ≤ 2 * max u (max 1 (2 - 1 + k)) + (2 - max (k - 4 * η₀) 0) := by
+          gcongr
+          exact le_max_left _ _
+  have h2 : 19 / 4 < t2MergedGRHExp k u η₀ := by
+    unfold t2MergedGRHExp
+    have hpos_lt : max (k - 4 * η₀) 0 < 1 / 4 := max_lt (by linarith) (by norm_num)
+    unfold uKMax at hsuper
+    rcases le_total (2 * u) 3 with hle | hge
+    · rw [min_eq_left hle]; linarith
+    · rw [min_eq_right hge]; linarith
+  exact ⟨h1, h2⟩
+
+/-- Explicit failure of the super-critical candidate `u = 13/8 + k/2 + 2*η₀ + η` against -/
+theorem supercritical_candidate_fails_paid_T2 {k η₀ η : ℝ}
+    (hk0 : 0 ≤ k) (hk14 : k < 1 / 4) (hη0 : 0 ≤ η₀) (hη : 0 ≤ η) :
+    let uSuper := 13 / 8 + k / 2 + 2 * η₀ + η
+    uKMax (1 / 8) k η₀ + 1 / 4 ≤ uSuper ∧
+    19 / 4 < t2HighDExp 2 k uSuper η₀ ∧
+    19 / 4 < t2MergedGRHExp k uSuper η₀ := by
+  dsimp only
+  have hgap : uKMax (1 / 8) k η₀ + 1 / 4 ≤ 13 / 8 + k / 2 + 2 * η₀ + η := by
+    unfold uKMax
+    have hmax : max (k - 4 * η₀) 0 ≤ k := max_le (by linarith) hk0
+    linarith
+  have hv := supercritical_uK_violates_T2_GRH_budget (u := 13 / 8 + k / 2 + 2 * η₀ + η) hk0 hk14 hη0 (by linarith)
+  exact ⟨hgap, hv.1, hv.2⟩
+
+/-- Reverse-Tuning Strict Inferiority Theorem (`A3b` §3.1 Item 1) -/
+theorem reverse_tuning_strictly_inferior {k Δu : ℝ} (hk0 : 0 ≤ k) (hk14 : k ≤ 1 / 4) (hΔ : 0 < Δu) :
+    let uOpt := uKAdap (1 / 8) k 0 0
+    let vOpt := vKAdap (1 / 8) k 0 0
+    let uRev := uOpt - Δu
+    let vRev := 2 - uRev
+    let l2 := lPhys 2 k 0
+    (2 - vRev - l2 < 2 - vOpt - l2) ∧
+    ((1 - k) - vRev < (1 - k) - vOpt) ∧
+    (uRev - (1 + k) < uOpt - (1 + k)) ∧
+    ((1 / 32 : ℝ) < (vRev + l2 - (1 - k)) ^ 2 / 2) ∧
+    (lemma78ExactExp 2 k vOpt l2 0 < lemma78ExactExp 2 k vRev l2 0) := by
+  dsimp only
+  have hu : uKAdap (1 / 8) k 0 0 = 11 / 8 + k / 2 := by
+    rw [(shell_params_at_eighth k 0 0).2.1, show k - 4 * (0 : ℝ) = k by ring, max_eq_left hk0]; ring
+  have hv : vKAdap (1 / 8) k 0 0 = 5 / 8 - k / 2 := by
+    rw [(shell_params_at_eighth k 0 0).2.2, show k - 4 * (0 : ℝ) = k by ring, max_eq_left hk0]; ring
+  have hl : lPhys 2 k 0 = 5 / 8 - k / 2 := by
+    rw [lPhys_at_two hk0, show k - 4 * (0 : ℝ) = k by ring, max_eq_left hk0]
+  rw [hu, hv, hl]
+  refine ⟨by linarith, by linarith, by linarith, ?_, by unfold lemma78ExactExp; linarith⟩
+  have hbase : (2 - (11 / 8 + k / 2 - Δu)) + (5 / 8 - k / 2) - (1 - k) = 1 / 4 + Δu := by ring
+  rw [hbase]
+  nlinarith
+
+/-- Fatal rank-1 Gram collapse at the reverse-tuning endpoint `u = 1 + k, v = 1 - k` -/
+theorem reverse_tuning_rank_one_collapse_at_one_add_k (k : ℝ) :
+    ((1 + k) - (1 + k) = 0) ∧
+    ((1 - k) - (1 - k) = 0) ∧
+    ((1 - (1 / 4 : ℝ) + lPhys 2 (1 / 4) 0 - (1 - 1 / 4)) ^ 2 / 2 = 1 / 8) ∧
+    lemma78ExactExp 2 (1 / 4) (1 - 1 / 4) (1 - 1 / 4) 0 = 19 / 4 := by
+  have hl : lPhys 2 (1 / 4) 0 = 1 / 2 := by
+    rw [lPhys_at_two (by norm_num), max_eq_left (by norm_num)]
+    norm_num
+  refine ⟨by ring, by ring, ?_, ?_⟩
+  · rw [hl]; norm_num
+  · unfold lemma78ExactExp; norm_num
+
+/-- `B3` three-atom physical sup + `L_2` exponent `(3/2)*x + L_2(x, k, η₀)`. -/
+def expB3 (x k η₀ : ℝ) : ℝ :=
+  3 / 2 * x + L2Exp x k η₀
+
+/-- `B4` short-product Fourier exponent `x + 3*(1 - k) + 2*(x - 2 + k)_+ + 8*η₀`. -/
+def expB4 (x k η₀ : ℝ) : ℝ :=
+  x + 3 * (1 - k) + 2 * max 0 (x - 2 + k) + 8 * η₀
+
+/-- `B2` physical Type I exponent `2*max(x - ℓ, 1, x - 1 + k) + L_2(x, k, η₀)`. -/
+def expB2 (x k ℓ η₀ : ℝ) : ℝ :=
+  2 * max (x - ℓ) (max 1 (x - 1 + k)) + L2Exp x k η₀
+
+/-- `B1` (`WP-TI`) exponent `2*(x - ℓ) + 2 - k + 4*η₀`. -/
+def expB1 (x k ℓ η₀ : ℝ) : ℝ :=
+  2 * (x - ℓ) + 2 - k + 4 * η₀
+
+/-- Sub-Critical `U_K * V_K < Y` (`u + v < 2`) Dominance Theorem (`A3b` §3.1 Item 2) -/
+theorem subcritical_boundary_witness_reopens_T4 {u v k η₀ : ℝ}
+    (hsub : u + v < 2) (hk0 : 0 ≤ k) (hk14 : k < 1 / 4) (hη0 : 0 ≤ η₀) :
+    let σ := u - 1 / 20
+    let m := 2 - u
+    let ℓ := (1 / 20 : ℝ)
+    σ + m + ℓ = 2 ∧
+    σ + ℓ = u ∧
+    v < m ∧
+    19 / 4 < expB2 2 k ℓ η₀ ∧
+    19 / 4 < expB3 2 k η₀ ∧
+    19 / 4 < expB4 2 k η₀ := by
+  dsimp only
+  have hl2 : L2Exp 2 k η₀ = 2 - max (k - 4 * η₀) 0 := L2Exp_at_two hk0
+  have hpos_lt : max (k - 4 * η₀) 0 < 1 / 4 := max_lt (by linarith) (by norm_num)
+  refine ⟨by ring, by ring, by linarith, ?_, ?_, ?_⟩
+  · unfold expB2
+    rw [hl2]
+    have hmax : (39 / 20 : ℝ) ≤ max (2 - 1 / 20) (max 1 (2 - 1 + k)) :=
+      le_trans (by norm_num) (le_max_left _ _)
+    linarith
+  · unfold expB3
+    rw [hl2]
+    linarith
+  · unfold expB4
+    rw [show (2 : ℝ) - 2 + k = k by ring, max_eq_right hk0]
+    linarith
+
+/-- Exact `B3` `x`-coverage threshold `x_{B3}(k, η₀)` (`A3b` (2.5)) in unified `max`/`min` form. -/
+def xB3 (k η₀ : ℝ) : ℝ :=
+  max (19 / 10) (min (19 / 10 + 2 / 5 * k - 8 / 5 * η₀) (11 / 6 + 4 / 3 * k - 8 / 3 * η₀))
+
+/-- Exact `B4` `x`-coverage threshold `x_{B4}(k, η₀)` (`A3b` (2.6)) in unified `min` form. -/
+def xB4 (k η₀ : ℝ) : ℝ :=
+  min (7 / 4 + 3 * k - 8 * η₀) (23 / 12 + k / 3 - 8 / 3 * η₀)
+
+/-- Combined lower `x`-floor `x_floor(k, η₀) = max(19/12, x_{B3}, x_{B4})`. -/
+def xFloor (k η₀ : ℝ) : ℝ :=
+  max (19 / 12) (max (xB3 k η₀) (xB4 k η₀))
+
+/-- Exact equivalence: `B3` pays `< 19/4` iff `x < xB3 k η₀`. -/
+theorem expB3_lt_target_iff (x k η₀ : ℝ) :
+    expB3 x k η₀ < 19 / 4 ↔ x < xB3 k η₀ := by
+  unfold expB3 L2Exp xB3
+  rw [lt_max_iff, lt_min_iff]
+  constructor
+  · intro h
+    rcases le_total x (1 - k + max (x - 1) (1 - k) + 4 * η₀) with hle | hge
+    · rw [min_eq_left hle] at h
+      exact Or.inl (by linarith)
+    · rw [min_eq_right hge] at h
+      have h1 : x - 1 ≤ max (x - 1) (1 - k) := le_max_left _ _
+      have h2 : 1 - k ≤ max (x - 1) (1 - k) := le_max_right _ _
+      exact Or.inr ⟨by linarith, by linarith⟩
+  · rintro (h1 | ⟨h2, h3⟩)
+    · have hmin : min x (1 - k + max (x - 1) (1 - k) + 4 * η₀) ≤ x := min_le_left _ _
+      linarith
+    · have hmin : min x (1 - k + max (x - 1) (1 - k) + 4 * η₀) ≤
+          1 - k + max (x - 1) (1 - k) + 4 * η₀ := min_le_right _ _
+      rcases le_total (x - 1) (1 - k) with hle | hge
+      · rw [max_eq_right hle] at hmin ⊢; linarith
+      · rw [max_eq_left hge] at hmin ⊢; linarith
+
+/-- Exact equivalence: `B4` pays `< 19/4` iff `x < xB4 k η₀`. -/
+theorem expB4_lt_target_iff (x k η₀ : ℝ) :
+    expB4 x k η₀ < 19 / 4 ↔ x < xB4 k η₀ := by
+  unfold expB4 xB4
+  rw [lt_min_iff]
+  constructor
+  · intro h
+    have h1 : (0 : ℝ) ≤ max 0 (x - 2 + k) := le_max_left _ _
+    have h2 : x - 2 + k ≤ max 0 (x - 2 + k) := le_max_right _ _
+    exact ⟨by linarith, by linarith⟩
+  · rintro ⟨h1, h2⟩
+    rcases le_total 0 (x - 2 + k) with hge | hle
+    · rw [max_eq_right hge]; linarith
+    · rw [max_eq_left hle]; linarith
+
+/-- Near-Top-Shell Thin-Layer Thickness Theorem (`A3b` §0 Item 3 & §2.3) -/
+theorem thin_layer_thickness_near_top {Δk η₀ : ℝ}
+    (hη0_lo : 0 ≤ η₀) (hη0_hi : η₀ ≤ 1 / 96)
+    (hΔ_lo : 0 ≤ Δk) (hΔ_hi : Δk ≤ 5 / 28 - 8 / 7 * η₀) :
+    2 - xFloor (1 / 4 - Δk) η₀ =
+      min (2 / 5 * Δk + 8 / 5 * η₀) (1 / 3 * Δk + 8 / 3 * η₀) := by
+  have hx3 : xB3 (1 / 4 - Δk) η₀ = 2 - (2 / 5 * Δk + 8 / 5 * η₀) := by
+    unfold xB3
+    rw [min_eq_left (by linarith), max_eq_right (by linarith)]
+    ring
+  have hx4 : xB4 (1 / 4 - Δk) η₀ = 2 - (1 / 3 * Δk + 8 / 3 * η₀) := by
+    unfold xB4
+    rw [min_eq_right (by linarith)]
+    ring
+  have hxf : xFloor (1 / 4 - Δk) η₀ =
+      max (2 - (2 / 5 * Δk + 8 / 5 * η₀)) (2 - (1 / 3 * Δk + 8 / 3 * η₀)) := by
+    unfold xFloor
+    rw [hx3, hx4, max_eq_right]
+    exact le_trans (by linarith) (le_max_left _ _)
+  rw [hxf]
+  rcases le_total (2 / 5 * Δk + 8 / 5 * η₀) (1 / 3 * Δk + 8 / 3 * η₀) with hle | hge
+  · rw [min_eq_left hle, max_eq_left (by linarith)]; ring
+  · rw [min_eq_right hge, max_eq_right (by linarith)]; ring
+
+/-- Non-Emptiness Witnesses `W5` (`5.3(b)`) and `W6` (`5.3(a)`) on the near-top shell -/
+theorem near_top_shell_nonempty_witnesses_W5_W6 :
+    let k := (6 / 25 : ℝ)
+    let η := (1 / 200 : ℝ)
+    let η₀ := (1 / 500 : ℝ)
+    let u := uKAdap (1 / 8) k η₀ η
+    let W5 := ((11 / 10 : ℝ), (9 / 20 : ℝ), (9 / 20 : ℝ))
+    let W6 := ((7 / 5 : ℝ), (2 / 5 : ℝ), (1 / 5 : ℝ))
+    W5 ∈ ResidualSlice53b 2 k η₀ u ∧
+    W6 ∈ ResidualSlice53a 2 k η₀ u ∧
+    (19 / 4 < expB1 2 k W5.2.2 η₀ ∧ 19 / 4 < expB2 2 k W5.2.2 η₀ ∧
+      19 / 4 < expB3 2 k η₀ ∧ 19 / 4 < expB4 2 k η₀ ∧ 19 / 4 < (3 : ℝ) * 2) ∧
+    (19 / 4 < expB1 2 k W6.2.2 η₀ ∧ 19 / 4 < expB2 2 k W6.2.2 η₀ ∧
+      19 / 4 < expB3 2 k η₀ ∧ 19 / 4 < expB4 2 k η₀ ∧ 19 / 4 < (3 : ℝ) * 2) := by
+  dsimp only
+  have hu : uKAdap (1 / 8) (6 / 25) (1 / 500) (1 / 200) = 743 / 500 := by
+    rw [(shell_params_at_eighth (6 / 25) (1 / 500) (1 / 200)).2.1, max_eq_left (by norm_num)]
+    norm_num
+  have hl : lPhys 2 (6 / 25) (1 / 500) = 509 / 1000 := by
+    rw [lPhys_at_two (by norm_num), max_eq_left (by norm_num)]
+    norm_num
+  have hl2 : L2Exp 2 (6 / 25) (1 / 500) = 442 / 250 := by
+    rw [L2Exp_at_two (by norm_num), max_eq_left (by norm_num)]
+    norm_num
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · refine ⟨⟨by norm_num, by norm_num, by norm_num, by norm_num, ?_, ?_, ?_⟩, by norm_num⟩
+    · rw [hu]; norm_num
+    · rw [hu]; norm_num
+    · rw [hl]; norm_num
+  · refine ⟨⟨by norm_num, by norm_num, by norm_num, by norm_num, ?_, ?_, ?_⟩, by norm_num⟩
+    · rw [hu]; norm_num
+    · rw [hu]; norm_num
+    · rw [hl]; norm_num
+  · refine ⟨by unfold expB1; norm_num, ?_, ?_, ?_, by norm_num⟩
+    · unfold expB2; rw [hl2]
+      have hle : (2 : ℝ) - 9 / 20 ≤ max (2 - 9 / 20) (max 1 (2 - 1 + 6 / 25)) := le_max_left _ _
+      linarith
+    · unfold expB3; rw [hl2]; norm_num
+    · unfold expB4; rw [max_eq_right (by norm_num)]; norm_num
+  · refine ⟨by unfold expB1; norm_num, ?_, ?_, ?_, by norm_num⟩
+    · unfold expB2; rw [hl2]
+      have hle : (2 : ℝ) - 1 / 5 ≤ max (2 - 1 / 5) (max 1 (2 - 1 + 6 / 25)) := le_max_left _ _
+      linarith
+    · unfold expB3; rw [hl2]; norm_num
+    · unfold expB4; rw [max_eq_right (by norm_num)]; norm_num
+
+/-! ## §5. `A3e / A3a` Integer-Floor `Q = ⌊√Y⌋` Leakage Certificates & Exact `UV ≥ Y` / `2Y` Sealing -/
+
+/-- Upper-tail real-threshold truncation `1_{n > X} · f(n)` on `ArithmeticFunction ℝ`. -/
+def realTruncGt (f : ArithmeticFunction ℝ) (X : ℝ) : ArithmeticFunction ℝ :=
+  ⟨fun n => if X < (n : ℝ) then f n else 0, by
+    split_ifs
+    · exact ArithmeticFunction.map_zero
+    · rfl⟩
+
+@[simp] theorem realTruncGt_apply (f : ArithmeticFunction ℝ) (X : ℝ) (n : ℕ) :
+    realTruncGt f X n = if X < (n : ℝ) then f n else 0 := rfl
+
+/-- Complementary upper-tail weighted von Mangoldt `(1 - w(m)) · Λ(m)`. -/
+def realWeightedVonMangoldtHi (w : ℕ → ℝ) : ArithmeticFunction ℝ :=
+  ⟨fun m => (1 - w m) * vonMangoldt m, by simp [ArithmeticFunction.map_zero]⟩
+
+@[simp] theorem realWeightedVonMangoldtHi_apply (w : ℕ → ℝ) (m : ℕ) :
+    realWeightedVonMangoldtHi w m = (1 - w m) * vonMangoldt m := rfl
+
+/-- Exact piecewise-linear smooth cutoff model `η_lin(t) = max 0 (min 1 (2 - 2*t))` (`A3e` §8.2) -/
+def etaPiecewiseLin (t : ℝ) : ℝ :=
+  max 0 (min 1 (2 - 2 * t))
+
+theorem etaPiecewiseLin_eq_one_of_le_half {t : ℝ} (ht : t ≤ 1 / 2) :
+    etaPiecewiseLin t = 1 := by
+  unfold etaPiecewiseLin
+  rw [min_eq_left (by linarith), max_eq_right (by norm_num)]
+
+theorem etaPiecewiseLin_eq_zero_of_one_le {t : ℝ} (ht : 1 ≤ t) :
+    etaPiecewiseLin t = 0 := by
+  unfold etaPiecewiseLin
+  rw [min_eq_right (by linarith), max_eq_left (by linarith)]
+
+theorem etaPiecewiseLin_lt_one_of_half_lt {t : ℝ} (ht : 1 / 2 < t) :
+    etaPiecewiseLin t < 1 := by
+  unfold etaPiecewiseLin
+  exact max_lt (by norm_num) (lt_of_le_of_lt (min_le_right _ _) (by linarith))
+
+/-- Real-threshold sharp `T_4` Dirichlet convolution `Λ_{>V} * (μ_{>U} * ζ)`. -/
+def t4SharpReal (U V : ℝ) : ArithmeticFunction ℝ :=
+  realTruncGt vonMangoldt V *
+    (realTruncGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ))
+
+/-- Real-threshold smooth `T_4` Dirichlet convolution `((1 - w_V) · Λ) * (μ_{>U} * ζ)`. -/
+def t4SmoothReal (U : ℝ) (wV : ℕ → ℝ) : ArithmeticFunction ℝ :=
+  realWeightedVonMangoldtHi wV *
+    (realTruncGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ))
+
+/-- General support-based vanishing for `ΛHi * (μHi * h)` on `(n : ℝ) ≤ Y` under `Y ≤ U * Vcut`. -/
+theorem t4_dirichlet_vanish_exact {U Vcut Y : ℝ} {n : ℕ}
+    {μHi ΛHi h : ArithmeticFunction ℝ}
+    (hU : 0 < U) (hV : 0 < Vcut) (hUV : Y ≤ U * Vcut) (hn : (n : ℝ) ≤ Y)
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ U → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ Vcut → ΛHi m = 0) :
+    (ΛHi * (μHi * h)) n = 0 := by
+  rw [ArithmeticFunction.mul_apply]
+  refine Finset.sum_eq_zero fun x hx => ?_
+  rcases Nat.mem_divisorsAntidiagonal.mp hx with ⟨hmk, _⟩
+  by_cases hm : (x.1 : ℝ) ≤ Vcut
+  · rw [hΛ x.1 hm, zero_mul]
+  · have hm_gt : Vcut < (x.1 : ℝ) := lt_of_not_ge hm
+    have hinner : (μHi * h) x.2 = 0 := by
+      rw [ArithmeticFunction.mul_apply]
+      refine Finset.sum_eq_zero fun z hz => ?_
+      rcases Nat.mem_divisorsAntidiagonal.mp hz with ⟨hdℓ, hk0⟩
+      by_cases hd : (z.1 : ℝ) ≤ U
+      · rw [hμ z.1 hd, zero_mul]
+      · have hd_gt : U < (z.1 : ℝ) := lt_of_not_ge hd
+        have hℓ_ne : z.2 ≠ 0 := fun h0 => hk0 (by rw [← hdℓ, h0, mul_zero])
+        have hℓ_ge : (1 : ℝ) ≤ (z.2 : ℝ) := by
+          exact_mod_cast Nat.succ_le_of_lt (Nat.pos_of_ne_zero hℓ_ne)
+        have hdm : U * Vcut < (z.1 : ℝ) * (x.1 : ℝ) := mul_lt_mul'' hd_gt hm_gt hU.le hV.le
+        have hpos : 0 < (z.1 : ℝ) * (x.1 : ℝ) := lt_trans (mul_pos hU hV) hdm
+        have hdml : (z.1 : ℝ) * (x.1 : ℝ) ≤ (z.1 : ℝ) * (x.1 : ℝ) * (z.2 : ℝ) :=
+          le_mul_of_one_le_right hpos.le hℓ_ge
+        have hcast : (z.1 : ℝ) * (x.1 : ℝ) * (z.2 : ℝ) = (n : ℝ) := by
+          have hnat : z.1 * x.1 * z.2 = n := by
+            calc z.1 * x.1 * z.2 = x.1 * (z.1 * z.2) := by ring
+              _ = x.1 * x.2 := by rw [hdℓ]
+              _ = n := hmk
+          exact_mod_cast hnat
+        linarith
+    rw [hinner, mul_zero]
+
+/-- Exact Sharp Sealing Theorem (`A3e` §8.2, `A3g`) -/
+theorem t4SharpReal_eq_zero_of_uv_ge_y {U V Y : ℝ} {n : ℕ}
+    (hU : 0 < U) (hV : 0 < V) (hUV : Y ≤ U * V) (hn : (n : ℝ) ≤ Y) :
+    t4SharpReal U V n = 0 :=
+  t4_dirichlet_vanish_exact hU hV hUV hn
+    (fun d hd => by rw [realTruncGt_apply, if_neg (not_lt.mpr hd)])
+    (fun m hm => by rw [realTruncGt_apply, if_neg (not_lt.mpr hm)])
+
+/-- Exact Smooth Sealing Theorem (`A3e` §8.2) -/
+theorem t4SmoothReal_eq_zero_of_uv_ge_two_y {U V Y : ℝ} {wV : ℕ → ℝ} {n : ℕ}
+    (hU : 0 < U) (hV : 0 < V) (hUV : 2 * Y ≤ U * V) (hn : (n : ℝ) ≤ Y)
+    (hw : ∀ m : ℕ, (m : ℝ) ≤ V / 2 → wV m = 1) :
+    t4SmoothReal U wV n = 0 :=
+  t4_dirichlet_vanish_exact hU (half_pos hV) (by linarith) hn
+    (fun d hd => by rw [realTruncGt_apply, if_neg (not_lt.mpr hd)])
+    (fun m hm => by rw [realWeightedVonMangoldtHi_apply, hw m hm, sub_self, zero_mul])
+
+/-- Exact rounding-free `V := Y / U` (sharp) and `V := 2 * Y / U` (smooth) sealing (`A3e` P8.2). -/
+theorem exact_V_sharp_and_smooth_sealing {U Y : ℝ} (hU : 0 < U) (hY : 0 < Y) :
+    (∀ n : ℕ, (n : ℝ) ≤ Y → t4SharpReal U (Y / U) n = 0) ∧
+    (∀ (wV : ℕ → ℝ), (∀ m : ℕ, (m : ℝ) ≤ (2 * Y / U) / 2 → wV m = 1) →
+      ∀ n : ℕ, (n : ℝ) ≤ Y → t4SmoothReal U wV n = 0) := by
+  have h1 : U * (Y / U) = Y := mul_div_cancel₀ Y hU.ne'
+  have h2 : U * (2 * Y / U) = 2 * Y := mul_div_cancel₀ (2 * Y) hU.ne'
+  exact ⟨fun n hn => t4SharpReal_eq_zero_of_uv_ge_y hU (div_pos hY hU) h1.ge hn,
+    fun wV hw n hn =>
+      t4SmoothReal_eq_zero_of_uv_ge_two_y hU (div_pos (mul_pos two_pos hY) hU) h2.ge hn hw⟩
+
+/-- Exact Sharp Weighted Sealing (`A3g` Thm 1 corollary) -/
+theorem t4_weighted_eq_zero_sharp_exact {U V Y : ℝ} {μHi ΛHi : ArithmeticFunction ℝ} {ψ : ℕ → ℝ}
+    (hU : 0 < U) (hV : 0 < V) (hUV : Y ≤ U * V)
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ U → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ V → ΛHi m = 0)
+    (hψ : ∀ n : ℕ, Y < (n : ℝ) → ψ n = 0) :
+    ∀ n : ℕ, ψ n * (ΛHi * (μHi * (zeta : ArithmeticFunction ℝ))) n = 0 := fun n => by
+  by_cases hn : (n : ℝ) ≤ Y
+  · rw [t4_dirichlet_vanish_exact hU hV hUV hn hμ hΛ, mul_zero]
+  · rw [hψ n (lt_of_not_ge hn), zero_mul]
+
+/-- Exact Sharp 3-Term Vaughan Reduction on `(n : ℝ) ≤ Y` under ONLY `Y ≤ U * V` (`A3g` Thm 1). -/
+theorem asym_vaughan_three_term_sharp_exact {U V Y : ℝ} {n : ℕ}
+    {μLo μHi ΛLo ΛHi : ArithmeticFunction ℝ}
+    (hU : 0 < U) (hV : 0 < V) (hUV : Y ≤ U * V) (hn : (n : ℝ) ≤ Y)
+    (hμ_split : μLo + μHi = (moebius : ArithmeticFunction ℝ))
+    (hΛ_split : ΛLo + ΛHi = vonMangoldt)
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ U → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ V → ΛHi m = 0) :
+    vonMangoldt n =
+      (ΛLo + μLo * ArithmeticFunction.log - μLo * ΛLo * (zeta : ArithmeticFunction ℝ)) n := by
+  have hlog : ArithmeticFunction.log = vonMangoldt * (zeta : ArithmeticFunction ℝ) :=
+    vonMangoldt_mul_zeta.symm
+  have hinv : (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ) = 1 :=
+    coe_moebius_mul_coe_zeta
+  have hid :
+      ΛLo + μLo * ArithmeticFunction.log - μLo * ΛLo * (zeta : ArithmeticFunction ℝ) +
+          ΛHi * (μHi * (zeta : ArithmeticFunction ℝ)) = vonMangoldt := by
+    rw [hlog, ← hΛ_split]
+    have halg :
+        ΛLo + μLo * ((ΛLo + ΛHi) * (zeta : ArithmeticFunction ℝ)) -
+            μLo * ΛLo * (zeta : ArithmeticFunction ℝ) +
+            ΛHi * (μHi * (zeta : ArithmeticFunction ℝ)) =
+          ΛLo + ΛHi * ((μLo + μHi) * (zeta : ArithmeticFunction ℝ)) := by ring
+    rw [halg, hμ_split, hinv, mul_one]
+  have hval := congrArg (fun f : ArithmeticFunction ℝ => f n) hid
+  rw [ArithmeticFunction.add_apply, t4_dirichlet_vanish_exact hU hV hUV hn hμ hΛ, add_zero] at hval
+  exact hval.symm
+
+/-- Exact Power-of-2 Half-Integer Zero-Fractional-Block Sealing (`A3a` / `A3e` P8.2 / `A3g` Thm 2) -/
+theorem pow2_half_int_uv_ge_y {rU rV : ℕ} {Y : ℝ}
+    (hrU : 1 ≤ rU) (hrV : 1 ≤ rV) (hpow : 2 * Y ≤ (2 : ℝ) ^ (rU + rV)) :
+    let U : ℝ := (2 : ℝ) ^ rU - 1 / 2
+    let V : ℝ := (2 : ℝ) ^ rV - 1 / 2
+    0 < U ∧ 0 < V ∧
+    U * V - (2 : ℝ) ^ (rU + rV) / 2 =
+      ((2 : ℝ) ^ rU - 1) * ((2 : ℝ) ^ rV - 1) / 2 - 1 / 4 ∧
+    Y + 1 / 4 ≤ U * V ∧ Y < U * V ∧
+    (∀ d : ℕ, ((d : ℝ) ≤ U ↔ d < 2 ^ rU)) ∧
+    (∀ m : ℕ, ((m : ℝ) ≤ V ↔ m < 2 ^ rV)) ∧
+    ∀ n : ℕ, (n : ℝ) ≤ Y → t4SharpReal U V n = 0 := by
+  dsimp only
+  have ha : (2 : ℝ) ≤ (2 : ℝ) ^ rU := by
+    calc (2 : ℝ) = (2 : ℝ) ^ (1 : ℕ) := (pow_one 2).symm
+      _ ≤ (2 : ℝ) ^ rU := pow_le_pow_right₀ (by norm_num) hrU
+  have hb : (2 : ℝ) ≤ (2 : ℝ) ^ rV := by
+    calc (2 : ℝ) = (2 : ℝ) ^ (1 : ℕ) := (pow_one 2).symm
+      _ ≤ (2 : ℝ) ^ rV := pow_le_pow_right₀ (by norm_num) hrV
+  have hprod_eq : (2 : ℝ) ^ rU * (2 : ℝ) ^ rV = (2 : ℝ) ^ (rU + rV) := (pow_add 2 rU rV).symm
+  have hid : ((2 : ℝ) ^ rU - 1 / 2) * ((2 : ℝ) ^ rV - 1 / 2) - (2 : ℝ) ^ (rU + rV) / 2 =
+      ((2 : ℝ) ^ rU - 1) * ((2 : ℝ) ^ rV - 1) / 2 - 1 / 4 := by
+    rw [← hprod_eq]; ring
+  have hge1 : (1 : ℝ) ≤ ((2 : ℝ) ^ rU - 1) * ((2 : ℝ) ^ rV - 1) := by nlinarith
+  have hUV_ge : Y + 1 / 4 ≤ ((2 : ℝ) ^ rU - 1 / 2) * ((2 : ℝ) ^ rV - 1 / 2) := by linarith
+  have halign : ∀ (r k : ℕ), ((k : ℝ) ≤ (2 : ℝ) ^ r - 1 / 2 ↔ k < 2 ^ r) := by
+    intro r k
+    have hcast : ((2 ^ r : ℕ) : ℝ) = (2 : ℝ) ^ r := by push_cast; rfl
+    constructor
+    · intro hle
+      by_contra hnot
+      have hge : (2 ^ r : ℕ) ≤ k := Nat.le_of_not_lt hnot
+      have hgeR : ((2 ^ r : ℕ) : ℝ) ≤ (k : ℝ) := Nat.cast_le.mpr hge
+      rw [hcast] at hgeR
+      linarith
+    · intro hlt
+      have hsucc : k + 1 ≤ 2 ^ r := hlt
+      have hsuccR : ((k + 1 : ℕ) : ℝ) ≤ ((2 ^ r : ℕ) : ℝ) := Nat.cast_le.mpr hsucc
+      rw [Nat.cast_add, Nat.cast_one, hcast] at hsuccR
+      linarith
+  exact ⟨by linarith, by linarith, hid, hUV_ge, by linarith,
+    fun d => halign rU d, fun m => halign rV m,
+    fun n hn => t4SharpReal_eq_zero_of_uv_ge_y (by linarith) (by linarith) (by linarith) hn⟩
+
+/-- Unique-Factorization Triple Extraction Lemma for 3-prime witnesses `n = q * p * r` -/
+theorem unique_t4_triple_of_three_primes {q p r m d ℓ : ℕ} {U Vcut : ℝ}
+    (hq : q.Prime) (hp : p.Prime) (hr : r.Prime)
+    (hqpU : ((q * p : ℕ) : ℝ) ≤ U) (hrU : (r : ℝ) ≤ U) (hqV : (q : ℝ) ≤ Vcut)
+    (hprod : m * (d * ℓ) = q * p * r)
+    (hd : U < (d : ℝ)) (hm : Vcut < (m : ℝ)) :
+    m = p ∧ d = q * r ∧ ℓ = 1 := by
+  have hq_pos : 0 < q := hq.pos
+  have hp_pos : 0 < p := hp.pos
+  have hr_pos : 0 < r := hr.pos
+  have hrd : r ∣ d := by
+    by_contra hnr
+    have hcop : Nat.Coprime r d := hr.coprime_iff_not_dvd.mpr hnr
+    have hd_dvd_all : d ∣ (q * p) * r := ⟨m * ℓ, by rw [← hprod]; ring⟩
+    have hd_dvd_qp : d ∣ q * p := (hcop.symm.dvd_mul_right).mp hd_dvd_all
+    have hd_le_qp : d ≤ q * p := by
+      rcases hd_dvd_qp with ⟨t, ht⟩
+      cases t with
+      | zero =>
+        simp only [mul_zero] at ht
+        have : 0 < q * p := Nat.mul_pos hq_pos hp_pos
+        omega
+      | succ t => nlinarith
+    have hd_le_real : (d : ℝ) ≤ ((q * p : ℕ) : ℝ) := Nat.cast_le.mpr hd_le_qp
+    linarith
+  rcases hrd with ⟨d', hd_eq⟩
+  have hd'_ge : 2 ≤ d' := by
+    by_contra hlt
+    have hcases : d' = 0 ∨ d' = 1 := by omega
+    rcases hcases with rfl | rfl
+    · simp only [mul_zero] at hd_eq
+      have : (d : ℝ) = 0 := by exact_mod_cast hd_eq
+      have : (0 : ℝ) < (r : ℝ) := Nat.cast_pos.mpr hr_pos
+      linarith
+    · simp only [mul_one] at hd_eq
+      have : (d : ℝ) = (r : ℝ) := by exact_mod_cast hd_eq
+      linarith
+  have hred1 : m * (d' * ℓ) = q * p := by
+    have h1 : (m * (d' * ℓ)) * r = (q * p) * r := by
+      calc (m * (d' * ℓ)) * r = m * ((r * d') * ℓ) := by ring
+        _ = m * (d * ℓ) := by rw [← hd_eq]
+        _ = q * p * r := hprod
+    exact Nat.mul_right_cancel hr_pos h1
+  have hpm : p ∣ m := by
+    by_contra hnp
+    have hcop : Nat.Coprime p m := hp.coprime_iff_not_dvd.mpr hnp
+    have hm_dvd_qp : m ∣ q * p := ⟨d' * ℓ, hred1.symm⟩
+    have hm_dvd_q : m ∣ q := (hcop.symm.dvd_mul_right).mp hm_dvd_qp
+    have hm_le_q : m ≤ q := by
+      rcases hm_dvd_q with ⟨t, ht⟩
+      cases t with
+      | zero => simp only [mul_zero] at ht; omega
+      | succ t => nlinarith
+    have hm_le_real : (m : ℝ) ≤ (q : ℝ) := Nat.cast_le.mpr hm_le_q
+    linarith
+  rcases hpm with ⟨m', hm_eq⟩
+  have hred2 : m' * d' * ℓ = q := by
+    have h2 : (m' * d' * ℓ) * p = q * p := by
+      calc (m' * d' * ℓ) * p = (p * m') * (d' * ℓ) := by ring
+        _ = m * (d' * ℓ) := by rw [← hm_eq]
+        _ = q * p := hred1
+    exact Nat.mul_right_cancel hp_pos h2
+  have hd'_eq_q : d' = q := by
+    have hd'_dvd_q : d' ∣ q := ⟨m' * ℓ, by rw [← hred2]; ring⟩
+    rcases hq.eq_one_or_self_of_dvd d' hd'_dvd_q with h1 | hq'
+    · omega
+    · exact hq'
+  have hm'ℓ : m' * ℓ = 1 := by
+    have h3 : (m' * ℓ) * q = 1 * q := by
+      calc (m' * ℓ) * q = m' * d' * ℓ := by rw [hd'_eq_q]; ring
+        _ = q := hred2
+        _ = 1 * q := (one_mul q).symm
+    exact Nat.mul_right_cancel hq_pos h3
+  have hm'1 : m' = 1 := by
+    cases m' with
+    | zero => simp at hm'ℓ
+    | succ a =>
+      cases a with
+      | zero => rfl
+      | succ b =>
+        cases ℓ with
+        | zero => simp at hm'ℓ
+        | succ c => nlinarith
+  have hℓ1 : ℓ = 1 := by
+    rw [hm'1, one_mul] at hm'ℓ
+    exact hm'ℓ
+  refine ⟨?_, ?_, hℓ1⟩
+  · rw [hm_eq, hm'1, mul_one]
+  · rw [hd_eq, hd'_eq_q, mul_comm]
+
+/-- Exact single-term evaluation of `(ΛHi * (μHi * ζ)) (q * p * r)` for 3-prime witnesses -/
+theorem t4_eval_three_primes {q p r : ℕ} {U Vcut : ℝ}
+    {μHi ΛHi : ArithmeticFunction ℝ}
+    (hq : q.Prime) (hp : p.Prime) (hr : r.Prime)
+    (hqpU : ((q * p : ℕ) : ℝ) ≤ U) (hrU : (r : ℝ) ≤ U)
+    (hqV : (q : ℝ) ≤ Vcut) (hpV : Vcut < (p : ℝ))
+    (hμ : ∀ d : ℕ, (d : ℝ) ≤ U → μHi d = 0)
+    (hΛ : ∀ m : ℕ, (m : ℝ) ≤ Vcut → ΛHi m = 0) :
+    (ΛHi * (μHi * (zeta : ArithmeticFunction ℝ))) (q * p * r) = ΛHi p * μHi (q * r) := by
+  have hn0 : q * p * r ≠ 0 :=
+    Nat.mul_ne_zero (Nat.mul_ne_zero (Nat.ne_of_gt hq.pos) (Nat.ne_of_gt hp.pos))
+      (Nat.ne_of_gt hr.pos)
+  have hqr0 : q * r ≠ 0 :=
+    Nat.mul_ne_zero (Nat.ne_of_gt hq.pos) (Nat.ne_of_gt hr.pos)
+  rw [ArithmeticFunction.mul_apply]
+  have hmem_outer : (p, q * r) ∈ Nat.divisorsAntidiagonal (q * p * r) :=
+    Nat.mem_divisorsAntidiagonal.mpr ⟨by ring, hn0⟩
+  rw [Finset.sum_eq_single_of_mem (p, q * r) hmem_outer]
+  · congr 1
+    rw [ArithmeticFunction.mul_apply]
+    have hmem_inner : (q * r, 1) ∈ Nat.divisorsAntidiagonal (q * r) :=
+      Nat.mem_divisorsAntidiagonal.mpr ⟨mul_one _, hqr0⟩
+    rw [Finset.sum_eq_single_of_mem (q * r, 1) hmem_inner]
+    · rw [ArithmeticFunction.natCoe_apply,
+        ArithmeticFunction.zeta_apply_ne (by norm_num : (1 : ℕ) ≠ 0),
+        Nat.cast_one, mul_one]
+    · intro z hz hne_z
+      by_cases hd : (z.1 : ℝ) ≤ U
+      · rw [hμ z.1 hd, zero_mul]
+      · have hd_gt : U < (z.1 : ℝ) := lt_of_not_ge hd
+        have hzprod : z.1 * z.2 = q * r := (Nat.mem_divisorsAntidiagonal.mp hz).1
+        have htriple : p * (z.1 * z.2) = q * p * r := by rw [hzprod]; ring
+        obtain ⟨_, hdqr, hℓ1⟩ :=
+          unique_t4_triple_of_three_primes hq hp hr hqpU hrU hqV htriple hd_gt hpV
+        exact False.elim (hne_z (Prod.ext hdqr hℓ1))
+  · intro x hx hne
+    by_cases hm : (x.1 : ℝ) ≤ Vcut
+    · rw [hΛ x.1 hm, zero_mul]
+    · have hm_gt : Vcut < (x.1 : ℝ) := lt_of_not_ge hm
+      have hinner : (μHi * (zeta : ArithmeticFunction ℝ)) x.2 = 0 := by
+        rw [ArithmeticFunction.mul_apply]
+        refine Finset.sum_eq_zero fun z hz => ?_
+        by_cases hd : (z.1 : ℝ) ≤ U
+        · rw [hμ z.1 hd, zero_mul]
+        · have hd_gt : U < (z.1 : ℝ) := lt_of_not_ge hd
+          have hxprod : x.1 * x.2 = q * p * r := (Nat.mem_divisorsAntidiagonal.mp hx).1
+          have hzprod : z.1 * z.2 = x.2 := (Nat.mem_divisorsAntidiagonal.mp hz).1
+          have htriple : x.1 * (z.1 * z.2) = q * p * r := by rw [hzprod, hxprod]
+          obtain ⟨hmp, hdqr, hℓ1⟩ :=
+            unique_t4_triple_of_three_primes hq hp hr hqpU hrU hqV htriple hd_gt hm_gt
+          exact False.elim (hne (Prod.ext hmp (by rw [← hzprod, hdqr, hℓ1, mul_one])))
+      rw [hinner, mul_zero]
+
+/-- Helper for clean rational-exponent `Real.rpow` upper bounds via integer powers. -/
+private theorem rpow_div_lt_of_pow_lt {a b : ℝ} {p q : ℕ}
+    (ha : 0 ≤ a) (hb : 0 ≤ b) (hq : q ≠ 0) (hpow : a ^ p < b ^ q) :
+    a ^ ((p : ℝ) / (q : ℝ)) < b := by
+  have hq_pos : (0 : ℝ) < (q : ℝ) := Nat.cast_pos.mpr (Nat.pos_of_ne_zero hq)
+  have h1 : (a ^ ((p : ℝ) / (q : ℝ))) ^ q < b ^ q := by
+    rw [← Real.rpow_mul_natCast ha, div_mul_cancel₀ (p : ℝ) hq_pos.ne', Real.rpow_natCast]
+    exact hpow
+  exact (pow_lt_pow_iff_left₀ (Real.rpow_nonneg ha _) hb hq).mp h1
+
+/-- Helper for clean rational-exponent `Real.rpow` lower bounds via integer powers. -/
+private theorem lt_rpow_div_of_pow_lt {a b : ℝ} {p q : ℕ}
+    (ha : 0 ≤ a) (hb : 0 ≤ b) (hq : q ≠ 0) (hpow : b ^ q < a ^ p) :
+    b < a ^ ((p : ℝ) / (q : ℝ)) := by
+  have hq_pos : (0 : ℝ) < (q : ℝ) := Nat.cast_pos.mpr (Nat.pos_of_ne_zero hq)
+  have h1 : b ^ q < (a ^ ((p : ℝ) / (q : ℝ))) ^ q := by
+    rw [← Real.rpow_mul_natCast ha, div_mul_cancel₀ (p : ℝ) hq_pos.ne', Real.rpow_natCast]
+    exact hpow
+  exact (pow_lt_pow_iff_left₀ hb (Real.rpow_nonneg ha _) hq).mp h1
+
+/-- Exact integer square root `Nat.sqrt 1520 = 38` and `38^2 = 1444 < 1520`. -/
+theorem nat_sqrt_1520_eq :
+    Nat.sqrt 1520 = 38 ∧ 38 ^ 2 < 1520 := by
+  have hlo : 38 ≤ Nat.sqrt 1520 := Nat.le_sqrt'.mpr (by norm_num)
+  have hhi : Nat.sqrt 1520 < 39 := Nat.sqrt_lt'.mpr (by norm_num)
+  exact ⟨by omega, by norm_num⟩
+
+/-- Machine-Checked Floor-Rounding Leakage Certificate 1 (`A3a`: `Y = 1520, Q = 38, n = 1474`) -/
+theorem floor_leak_witness_Y1520_exact :
+    let Y : ℕ := 1520
+    let Q : ℕ := Nat.sqrt Y
+    let U : ℝ := (Q : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100)
+    let V : ℝ := (Q : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100)
+    let n : ℕ := 1474
+    Q = 38 ∧ n < Y ∧
+    U * V = (Q : ℝ) ^ (2 : ℝ) ∧ U * V < (Y : ℝ) ∧
+    (moebius : ArithmeticFunction ℝ) 134 = 1 ∧
+    vonMangoldt 11 = Real.log 11 ∧
+    t4SharpReal U V n = Real.log 11 ∧
+    0 < t4SharpReal U V n ∧
+    0 < t4SmoothReal U (fun m => etaPiecewiseLin ((m : ℝ) / (2 * V))) n := by
+  dsimp only
+  generalize hq : Nat.sqrt 1520 = q
+  have hq38 : q = 38 := hq.symm.trans nat_sqrt_1520_eq.1
+  subst hq38
+  simp only [Nat.cast_ofNat]
+  have hQ_pos : (0 : ℝ) < (38 : ℝ) := by norm_num
+  have hQ_ge1 : (1 : ℝ) ≤ (38 : ℝ) := by norm_num
+  have hUV : (38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100) * (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100) =
+      (38 : ℝ) ^ (2 : ℝ) := by
+    rw [← Real.rpow_add hQ_pos]
+    congr 1
+    norm_num
+  have hU_lo : (67 : ℝ) < (38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100) := by
+    have h1 : (67 : ℝ) < (38 : ℝ) ^ (((4 : ℕ) : ℝ) / ((3 : ℕ) : ℝ)) :=
+      lt_rpow_div_of_pow_lt (p := 4) (q := 3) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    have h2 : (38 : ℝ) ^ (((4 : ℕ) : ℝ) / ((3 : ℕ) : ℝ)) ≤ (38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100) :=
+      Real.rpow_le_rpow_of_exponent_le hQ_ge1 (by norm_num)
+    exact lt_of_lt_of_le h1 h2
+  have hU_hi : (38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100) < (134 : ℝ) := by
+    have h1 : (38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100) ≤ (38 : ℝ) ^ (((35 : ℕ) : ℝ) / ((26 : ℕ) : ℝ)) :=
+      Real.rpow_le_rpow_of_exponent_le hQ_ge1 (by norm_num)
+    have h2 : (38 : ℝ) ^ (((35 : ℕ) : ℝ) / ((26 : ℕ) : ℝ)) < (134 : ℝ) :=
+      rpow_div_lt_of_pow_lt (p := 35) (q := 26) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    exact lt_of_le_of_lt h1 h2
+  have hV_lo : (2 : ℝ) < (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100) := by
+    have h1 : (2 : ℝ) < (38 : ℝ) ^ (((1 : ℕ) : ℝ) / ((2 : ℕ) : ℝ)) :=
+      lt_rpow_div_of_pow_lt (p := 1) (q := 2) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    have h2 : (38 : ℝ) ^ (((1 : ℕ) : ℝ) / ((2 : ℕ) : ℝ)) ≤ (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100) :=
+      Real.rpow_le_rpow_of_exponent_le hQ_ge1 (by norm_num)
+    exact lt_of_lt_of_le h1 h2
+  have hV_hi : (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100) < (11 : ℝ) := by
+    have h1 : (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100) ≤ (38 : ℝ) ^ (((19 : ℕ) : ℝ) / ((29 : ℕ) : ℝ)) :=
+      Real.rpow_le_rpow_of_exponent_le hQ_ge1 (by norm_num)
+    have h2 : (38 : ℝ) ^ (((19 : ℕ) : ℝ) / ((29 : ℕ) : ℝ)) < (11 : ℝ) :=
+      rpow_div_lt_of_pow_lt (p := 19) (q := 29) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    exact lt_of_le_of_lt h1 h2
+  have hp2 : Nat.Prime 2 := by norm_num
+  have hp11 : Nat.Prime 11 := by norm_num
+  have hp67 : Nat.Prime 67 := by norm_num
+  have hμ134 : (moebius : ArithmeticFunction ℝ) 134 = 1 := by
+    have h134 : (134 : ℕ) = 2 * 67 := by norm_num
+    rw [h134, ArithmeticFunction.intCoe_apply,
+      ArithmeticFunction.isMultiplicative_moebius.map_mul_of_coprime (by decide : Nat.gcd 2 67 = 1),
+      ArithmeticFunction.moebius_apply_prime hp2,
+      ArithmeticFunction.moebius_apply_prime hp67]
+    norm_num
+  have hΛ11 : vonMangoldt 11 = Real.log 11 := by
+    rw [ArithmeticFunction.vonMangoldt_apply_prime hp11, Nat.cast_ofNat]
+  have hlog11 : 0 < Real.log 11 := Real.log_pos (by norm_num)
+  have h1474 : (1474 : ℕ) = 2 * 11 * 67 := by norm_num
+  have hsharp : t4SharpReal ((38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100))
+      ((38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100)) 1474 = Real.log 11 := by
+    unfold t4SharpReal
+    rw [h1474, t4_eval_three_primes hp2 hp11 hp67
+      (U := (38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100))
+      (Vcut := (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100))
+      (by push_cast; linarith) (by push_cast; linarith)
+      (by push_cast; linarith) (by push_cast; linarith)
+      (fun d hd => by rw [realTruncGt_apply, if_neg (not_lt.mpr hd)])
+      (fun m hm => by rw [realTruncGt_apply, if_neg (not_lt.mpr hm)])]
+    rw [show (2 * 67 : ℕ) = 134 by norm_num,
+      realTruncGt_apply, if_pos (by rw [Nat.cast_ofNat]; exact hV_hi),
+      realTruncGt_apply, if_pos (by rw [Nat.cast_ofNat]; exact hU_hi),
+      hμ134, hΛ11, mul_one]
+  have hV_pos : 0 < (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100) := Real.rpow_pos_of_pos hQ_pos _
+  refine ⟨trivial, by norm_num, hUV, ?_, hμ134, hΛ11, hsharp, ?_, ?_⟩
+  · rw [hUV, Real.rpow_two]; norm_num
+  · rw [hsharp]; exact hlog11
+  · unfold t4SmoothReal
+    rw [h1474, t4_eval_three_primes hp2 hp11 hp67
+      (U := (38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100))
+      (Vcut := (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100))
+      (by push_cast; linarith) (by push_cast; linarith)
+      (by push_cast; linarith) (by push_cast; linarith)
+      (fun d hd => by rw [realTruncGt_apply, if_neg (not_lt.mpr hd)])
+      (fun m hm => by
+        rw [realWeightedVonMangoldtHi_apply]
+        have hdiv : (m : ℝ) / (2 * (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100)) ≤ 1 / 2 := by
+          rw [div_le_iff₀ (by linarith)]
+          linarith
+        rw [etaPiecewiseLin_eq_one_of_le_half hdiv, sub_self, zero_mul])]
+    rw [show (2 * 67 : ℕ) = 134 by norm_num,
+      realWeightedVonMangoldtHi_apply,
+      realTruncGt_apply, if_pos (by rw [Nat.cast_ofNat]; exact hU_hi),
+      hμ134, hΛ11, mul_one]
+    have hgt_half : (1 / 2 : ℝ) < (11 : ℝ) / (2 * (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100)) := by
+      rw [lt_div_iff₀ (by linarith)]
+      linarith
+    have h1sub : 0 < 1 - etaPiecewiseLin ((11 : ℝ) / (2 * (38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100))) :=
+      sub_pos.mpr (etaPiecewiseLin_lt_one_of_half_lt hgt_half)
+    rw [Nat.cast_ofNat]
+    exact mul_pos h1sub hlog11
+
+/-- Exact integer square root `Nat.sqrt 1001996 = 1000` and `1000^2 = 1000000 < 1001996`. -/
+theorem nat_sqrt_1001996_eq :
+    Nat.sqrt 1001996 = 1000 ∧ 1000 ^ 2 < 1001996 := by
+  have hlo : 1000 ≤ Nat.sqrt 1001996 := Nat.le_sqrt'.mpr (by norm_num)
+  have hhi : Nat.sqrt 1001996 < 1001 := Nat.sqrt_lt'.mpr (by norm_num)
+  exact ⟨by omega, by norm_num⟩
+
+/-- Machine-Checked Floor-Rounding Leakage Certificate 2 (`A3e` §8.2: `X = 250499, Y = 4X = 1001996 -/
+theorem floor_leak_witness_Y1001996_exact :
+    let X : ℕ := 250499
+    let Y : ℕ := 4 * X
+    let Q : ℕ := Nat.sqrt Y
+    let U : ℝ := (100000000 : ℝ) / 10099
+    let V : ℝ := (20198 : ℝ) / 100
+    let n : ℕ := 1000102
+    Y = 1001996 ∧ Q = 1000 ∧ n < Y ∧
+    U * V = 2 * (Q : ℝ) ^ 2 ∧ U * V < 2 * (Y : ℝ) ∧
+    (moebius : ArithmeticFunction ℝ) 9902 = 1 ∧
+    vonMangoldt 101 = Real.log 101 ∧
+    t4SmoothReal U (fun m => etaPiecewiseLin ((m : ℝ) / V)) n = (1 / 10099 : ℝ) * Real.log 101 ∧
+    0 < t4SmoothReal U (fun m => etaPiecewiseLin ((m : ℝ) / V)) n ∧
+    t4SharpReal U (V / 2) n = Real.log 101 ∧
+    0 < t4SharpReal U (V / 2) n := by
+  dsimp only
+  have hY : 4 * 250499 = 1001996 := by norm_num
+  have hQ : Nat.sqrt (4 * 250499) = 1000 := by rw [hY]; exact nat_sqrt_1001996_eq.1
+  have hp2 : Nat.Prime 2 := by norm_num
+  have hp101 : Nat.Prime 101 := by norm_num
+  have hp4951 : Nat.Prime 4951 := by norm_num
+  have hμ9902 : (moebius : ArithmeticFunction ℝ) 9902 = 1 := by
+    have h9902 : (9902 : ℕ) = 2 * 4951 := by norm_num
+    rw [h9902, ArithmeticFunction.intCoe_apply,
+      ArithmeticFunction.isMultiplicative_moebius.map_mul_of_coprime (by decide : Nat.gcd 2 4951 = 1),
+      ArithmeticFunction.moebius_apply_prime hp2,
+      ArithmeticFunction.moebius_apply_prime hp4951]
+    norm_num
+  have hΛ101 : vonMangoldt 101 = Real.log 101 := by
+    rw [ArithmeticFunction.vonMangoldt_apply_prime hp101, Nat.cast_ofNat]
+  have hlog101 : 0 < Real.log 101 := Real.log_pos (by norm_num)
+  have h1000102 : (1000102 : ℕ) = 2 * 101 * 4951 := by norm_num
+  have hsmooth : t4SmoothReal ((100000000 : ℝ) / 10099)
+      (fun m => etaPiecewiseLin ((m : ℝ) / ((20198 : ℝ) / 100))) 1000102 =
+      (1 / 10099 : ℝ) * Real.log 101 := by
+    unfold t4SmoothReal
+    rw [h1000102, t4_eval_three_primes hp2 hp101 hp4951
+      (U := (100000000 : ℝ) / 10099) (Vcut := (10099 : ℝ) / 100)
+      (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+      (fun d hd => by rw [realTruncGt_apply, if_neg (not_lt.mpr hd)])
+      (fun m hm => by
+        rw [realWeightedVonMangoldtHi_apply]
+        have hdiv : (m : ℝ) / ((20198 : ℝ) / 100) ≤ 1 / 2 := by
+          rw [div_le_iff₀ (by norm_num)]
+          linarith
+        rw [etaPiecewiseLin_eq_one_of_le_half hdiv, sub_self, zero_mul])]
+    rw [show (2 * 4951 : ℕ) = 9902 by norm_num,
+      realWeightedVonMangoldtHi_apply,
+      realTruncGt_apply, if_pos (by norm_num),
+      hμ9902, hΛ101, mul_one]
+    have heta : 1 - etaPiecewiseLin (((101 : ℕ) : ℝ) / ((20198 : ℝ) / 100)) = 1 / 10099 := by
+      unfold etaPiecewiseLin
+      rw [min_eq_right (by norm_num), max_eq_right (by norm_num)]
+      norm_num
+    rw [heta]
+  have hsharp : t4SharpReal ((100000000 : ℝ) / 10099) (((20198 : ℝ) / 100) / 2) 1000102 =
+      Real.log 101 := by
+    unfold t4SharpReal
+    rw [h1000102, t4_eval_three_primes hp2 hp101 hp4951
+      (U := (100000000 : ℝ) / 10099) (Vcut := ((20198 : ℝ) / 100) / 2)
+      (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+      (fun d hd => by rw [realTruncGt_apply, if_neg (not_lt.mpr hd)])
+      (fun m hm => by rw [realTruncGt_apply, if_neg (not_lt.mpr hm)])]
+    rw [show (2 * 4951 : ℕ) = 9902 by norm_num,
+      realTruncGt_apply, if_pos (by norm_num),
+      realTruncGt_apply, if_pos (by norm_num),
+      hμ9902, hΛ101, mul_one]
+  refine ⟨hY, hQ, by norm_num, ?_, ?_, hμ9902, hΛ101, hsmooth, ?_, hsharp, ?_⟩
+  · rw [hQ]; norm_num
+  · rw [hY]; norm_num
+  · rw [hsmooth]; exact mul_pos (by norm_num) hlog101
+  · rw [hsharp]; exact hlog101
+
+/-- Existential Discrete Floor-Rounding Leakage Theorem (`A3g` Thm 3, rational witness `F1`) -/
+theorem floor_Q_uv_leak_exists :
+    ∃ (X Y Q n d m ℓ : ℕ) (U V_sharp V_smooth : ℝ),
+      Y = 4 * X ∧
+      Q ^ 2 < Y ∧ Y < (Q + 1) ^ 2 ∧
+      U * V_sharp = (Q : ℝ) ^ 2 ∧
+      U * V_smooth = 2 * (Q : ℝ) ^ 2 ∧
+      (Q : ℝ) ^ 5 < U ^ 4 ∧ U ^ 8 < (Q : ℝ) ^ 11 ∧
+      n < Y ∧ d * m * ℓ = n ∧ 1 ≤ ℓ ∧
+      U < (d : ℝ) ∧ V_sharp < (m : ℝ) ∧ V_smooth / 2 < (m : ℝ) ∧
+      t4SharpReal U V_sharp n = Real.log 11 ∧
+      t4SharpReal U V_sharp n ≠ 0 := by
+  have hp2 : Nat.Prime 2 := by norm_num
+  have hp11 : Nat.Prime 11 := by norm_num
+  have hp67 : Nat.Prime 67 := by norm_num
+  have hμ134 : (moebius : ArithmeticFunction ℝ) 134 = 1 := by
+    have h134 : (134 : ℕ) = 2 * 67 := by norm_num
+    rw [h134, ArithmeticFunction.intCoe_apply,
+      ArithmeticFunction.isMultiplicative_moebius.map_mul_of_coprime (by decide : Nat.gcd 2 67 = 1),
+      ArithmeticFunction.moebius_apply_prime hp2,
+      ArithmeticFunction.moebius_apply_prime hp67]
+    norm_num
+  have hΛ11 : vonMangoldt 11 = Real.log 11 := by
+    rw [ArithmeticFunction.vonMangoldt_apply_prime hp11, Nat.cast_ofNat]
+  have h1474 : (1474 : ℕ) = 2 * 11 * 67 := by norm_num
+  have heq : t4SharpReal ((14440 : ℝ) / 109) ((109 : ℝ) / 10) 1474 = Real.log 11 := by
+    unfold t4SharpReal
+    rw [h1474, t4_eval_three_primes hp2 hp11 hp67
+      (U := (14440 : ℝ) / 109) (Vcut := (109 : ℝ) / 10)
+      (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+      (fun d hd => by rw [realTruncGt_apply, if_neg (not_lt.mpr hd)])
+      (fun m hm => by rw [realTruncGt_apply, if_neg (not_lt.mpr hm)])]
+    rw [show (2 * 67 : ℕ) = 134 by norm_num,
+      realTruncGt_apply, if_pos (by norm_num),
+      realTruncGt_apply, if_pos (by norm_num),
+      hμ134, hΛ11, mul_one]
+  exact ⟨380, 1520, 38, 1474, 134, 11, 1, 14440 / 109, 109 / 10, 109 / 5,
+    by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+    by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+    by norm_num, by norm_num, by norm_num, heq,
+    by rw [heq]; exact ne_of_gt (Real.log_pos (by norm_num))⟩
+
+/-! ## §6. `A3g` Beyond-`1/6` Pack: Pkg-II (`MAXLS^0`) vs G1-Safe `WithBC`, Caliber `(T2)` & `(DC-BC^0)` -/
+
+/-- Complete Pkg-II (`MAXLS^0` / physical `I_4`, G1-free) shell-adaptive parameter package -/
+structure ShellAdaptiveParams where
+  δM : ℝ
+  η0 : ℝ
+  η : ℝ
+  ε : ℝ
+  hδM_pos : 0 < δM
+  hδM_lt : δM < 1 / 4
+  hη0_pos : 0 < η0
+  hη_nonneg : 0 ≤ η
+  hε_nonneg : 0 ≤ ε
+  hWPTI : 4 * δM + 4 * η0 + 10 * ε ≤ 1
+  hN1 : 2 * δM + 2 * η0 + η ≤ 1 / 2
+  hN2 : 2 * δM + 2 * η0 + 5 * ε ≤ 1 / 2
+  hL78 : 4 * δM + 12 * η0 + η + 5 * ε ≤ 1
+  hMAXLS : 2 * δM + 8 * η0 < 1 / 2
+  hCDchi : 4 * δM + 4 * η0 + η + 5 * ε < 1
+  hSig : 2 * δM + 4 * η0 + η + 5 * ε < 1 / 2
+  hMmin : 2 * δM + 2 * η0 + 5 * ε < 1 / 2
+
+/-- Layer-1 + Layer-2 (`WP-TI`) combined `DM` cutoff `d_cut(k)` (`A3g` (1.5)). -/
+def shellDCut (δM η0 ε k : ℝ) : ℝ :=
+  max (3 / 2 - δM) (3 / 2 - δM + k / 2 - 2 * η0 - 5 * ε)
+
+/-- Residual `L'` upper exponent `ℓ_max(k) = 2 - d_cut(k)` (`A3g` (1.6)). -/
+def shellEllMax (δM η0 ε k : ℝ) : ℝ :=
+  min (1 / 2 + δM) (1 / 2 + δM - k / 2 + 2 * η0 + 5 * ε)
+
+/-- Exact `Q`-base `Lemma 7.8` exponent (`5.3(b-fixed)`, `4*η0` accounting, exact `A/q` retained). -/
+def shellE78Q (δM η0 η ε k : ℝ) : ℝ :=
+  3 + vKAdap δM k η0 η + shellEllMax δM η0 ε k + k + 8 * η0
+
+/-- Pkg-II (`MAXLS^0`/physical `I_4`, G1-free, `SYNC-o S4`) shell-adaptive CTM system (`δM < 1/4`). -/
+def FullShellPkgIIAdmissible (δM η0 η ε : ℝ) : Prop :=
+  0 < η0 ∧ 0 < η ∧ 0 < ε ∧
+  4 * δM + 4 * η0 + 10 * ε < 1 ∧
+  2 * δM + 2 * η0 + η < 1 / 2 ∧
+  2 * δM + 2 * η0 + 5 * ε < 1 / 2 ∧
+  2 * δM + 8 * η0 < 1 / 2 ∧
+  4 * δM + 4 * η0 + η + 5 * ε < 1 ∧
+  2 * δM + 4 * η0 + η + 5 * ε < 1 / 2
+
+/-- Single-point `WithBC` with mandatory `SYNC-m S2` G1 safety (`c1 + 3*δBC < 1`); caps at `δM < 1/6 - 4*η0`. -/
+def SinglePointWithBCAdmissible (δM η0 η ε c1 δBC : ℝ) : Prop :=
+  FullShellPkgIIAdmissible δM η0 η ε ∧
+  4 * δM + 12 * η0 + η + 5 * ε < 1 ∧
+  0 < c1 ∧ c1 < 1 / 2 ∧ 0 < δBC ∧ δBC ≤ 1 / 2 ∧
+  2 * δM + 8 * η0 < min c1 (3 / 2 * δBC) ∧
+  c1 + 3 * δBC < 1
+
+/-- Static Caliber `(T2)` admissibility at `δM_eff = 1/8 + c` (`k ∈ [0, 1/4 + 2*c)`). -/
+def StaticT2CaliberAdmissible (c η : ℝ) : Prop :=
+  0 < c ∧ c ≤ η ∧ 5 / 8 + η < 3 / 4 - 2 * c
+
+/-- `A6e` Dyadic-Curve `(DC-BC^0)` required exponent `δ_BC^req(c) = (2/3) * (δ_S - c)`. -/
+def dcbcDeltaReq (δS c : ℝ) : ℝ :=
+  2 / 3 * (δS - c)
+
+/-- Uniform-`h` qualification `(i)` high-shell vacuity cutoff for `(DC-BC^0)` (`A5n`, matching -/
+def dcbcUniformQualIVacCutoff (δM η0 ε : ℝ) : ℝ :=
+  (1 - 4 * δM - 24 * η0 - ε) / (3 - 4 * δM - 16 * η0 - ε)
+
+/-- Shell-adaptive `δ_S(k)` qualification `(i)` high-shell vacuity cutoff (`A3k` (2.5)). -/
+def dcbcShellQualIVacCutoff (δM η0 ε : ℝ) : ℝ :=
+  (1 - 4 * δM - 24 * η0 - ε) / (1 - ε)
+
+/-- Paid-`T_2` shell-adaptive + `A6e` `(DC-BC^0)` (`k=0` `thr_1 > 1`; `SYNC-n`: HS-equivalent, stronger than `MAXLS^0`; high shells vacuous). -/
+def JointShellDCBCAdmissible (δM η0 η ε : ℝ) : Prop :=
+  0 < η0 ∧ 0 < η ∧ 0 < ε ∧
+  4 * δM + 16 * η0 < 1 ∧
+  0 < 1 - 4 * δM - 24 * η0 - ε ∧
+  4 * δM + 12 * η0 + η + 5 * ε < 1 ∧
+  4 * δM + 4 * η0 + 10 * ε < 1 ∧
+  2 * δM + 2 * η0 + η < 1 / 2 ∧
+  4 * δM + 4 * η0 + η + 5 * ε < 1 ∧
+  2 * δM + 4 * η0 + η + 5 * ε < 1 / 2
+
+/-- Exact bridge between `uKAdap`/`vKAdap` (§1) and `A3g`'s piecewise `max`/`min` forms. -/
+theorem uKAdap_eq_max_vKAdap_eq_min (δM k η0 η : ℝ) :
+    uKAdap δM k η0 η = max (3 / 2 - δM - η) (3 / 2 - δM + k / 2 - 2 * η0 - η) ∧
+    vKAdap δM k η0 η = min (1 / 2 + δM + η) (1 / 2 + δM - k / 2 + 2 * η0 + η) := by
+  unfold vKAdap uKAdap uKMax
+  rcases le_total (k - 4 * η0) 0 with hle | hge
+  · rw [max_eq_right hle, max_eq_left (by linarith), min_eq_left (by linarith)]
+    exact ⟨by ring, by ring⟩
+  · rw [max_eq_left hge, max_eq_right (by linarith), min_eq_right (by linarith)]
+    exact ⟨by ring, by ring⟩
+
+/-- `A3g` Thm 4: Critical sums `u_K + v_K = 2` and `d_cut + ℓ_max = 2`, `HS-1` Perron height -/
+theorem shell_uK_add_vK_and_bounds (p : ShellAdaptiveParams) {k : ℝ}
+    (_hk0 : 0 ≤ k) (hk2 : k ≤ 2 * p.δM) :
+    uKAdap p.δM k p.η0 p.η + vKAdap p.δM k p.η0 p.η = 2 ∧
+    shellDCut p.δM p.η0 p.ε k + shellEllMax p.δM p.η0 p.ε k = 2 ∧
+    uKAdap p.δM k p.η0 p.η < 3 / 2 ∧
+    1 / 2 + p.δM + p.η < 1 := by
+  refine ⟨uKAdap_add_vKAdap_eq_two p.δM k p.η0 p.η, ?_, ?_, by linarith [p.hN1, p.hδM_pos, p.hη0_pos]⟩
+  · unfold shellDCut shellEllMax
+    rcases le_total (k / 2 - 2 * p.η0 - 5 * p.ε) 0 with hle | hge
+    · rw [max_eq_left (by linarith), min_eq_left (by linarith)]; ring
+    · rw [max_eq_right (by linarith), min_eq_right (by linarith)]; ring
+  · rw [(uKAdap_eq_max_vKAdap_eq_min p.δM k p.η0 p.η).1]
+    exact max_lt (by linarith [p.hδM_pos, p.hη_nonneg])
+      (by linarith [hk2, p.hη0_pos, p.hη_nonneg])
+
+/-- `A3g` Thm 5: Piecewise exact `T_{2,K}` boosted exponent `min(2*u+2, 2*u+2-k+4*η0) = 5 - 2*δM - 2*η`. -/
+theorem shell_T2_exponent_le (δM η0 η k : ℝ) :
+    let u := uKAdap δM k η0 η
+    min (2 * u + 2) (2 * u + 2 - k + 4 * η0) = 5 - 2 * δM - 2 * η ∧
+    (k ≤ 4 * η0 → 2 * u + 2 = 5 - 2 * δM - 2 * η) ∧
+    (4 * η0 ≤ k → 2 * u + 2 - k + 4 * η0 = 5 - 2 * δM - 2 * η) := by
+  dsimp only
+  unfold uKAdap uKMax
+  rcases le_total (k - 4 * η0) 0 with hle | hge
+  · rw [max_eq_right hle, min_eq_left (by linarith)]
+    exact ⟨by ring, fun _ => by ring, fun hge' => by linarith⟩
+  · rw [max_eq_left hge, min_eq_right (by linarith)]
+    exact ⟨by ring, fun hle' => by linarith, fun _ => by ring⟩
+
+/-- `A3g` Thm 6: `T_{1,K}` huge unconditional margin `> 2` and `Lemma 8.1` (`δM < 5/16`). -/
+theorem shell_T1_and_lemma81_admissible (p : ShellAdaptiveParams) {k : ℝ}
+    (_hk0 : 0 ≤ k) (_hk2 : k ≤ 2 * p.δM) :
+    3 * vKAdap p.δM k p.η0 p.η + 2 < 5 - 2 * p.δM ∧
+    7 * p.δM < 5 / 2 - p.δM ∧
+    p.δM < 5 / 16 := by
+  have hv : vKAdap p.δM k p.η0 p.η ≤ 1 / 2 + p.δM + p.η := by
+    rw [(uKAdap_eq_max_vKAdap_eq_min p.δM k p.η0 p.η).2]
+    exact min_le_left _ _
+  exact ⟨by linarith [p.hN1, p.hδM_pos, p.hη0_pos],
+    by linarith [p.hδM_lt], by linarith [p.hδM_lt]⟩
+
+/-- `A3g` Thm 7: All four `SYNC-k` `WP-TI` terms `E_1`–`E_4` close up to `δM < 1/4`. -/
+theorem shell_WP_TI_all_four_terms_admissible (p : ShellAdaptiveParams) {k x ℓ : ℝ}
+    (hk0 : 0 ≤ k) (hk2 : k ≤ 2 * p.δM) (hx : x ≤ 2)
+    (hℓ_hi : ℓ ≤ 1 / 2 + p.δM)
+    (hℓ_lo : x - (3 / 2 - p.δM + k / 2 - 2 * p.η0 - 5 * p.ε) ≤ ℓ) :
+    (2 * x + k) + 4 * p.η0 + 10 * p.ε ≤ 5 - 2 * p.δM ∧
+    (2 - k + 2 * (x - ℓ)) + 4 * p.η0 + 10 * p.ε ≤ 5 - 2 * p.δM ∧
+    (2 - k + 2 * ℓ) + 4 * p.η0 + 10 * p.ε < 5 - 2 * p.δM ∧
+    (4 - 3 * k) + 4 * p.η0 + 10 * p.ε ≤ 5 - 2 * p.δM :=
+  ⟨by linarith [p.hWPTI], by linarith, by linarith [p.hWPTI],
+    by linarith [p.hWPTI, p.hδM_pos]⟩
+
+/-- `A3g` Thm 8: Full-shell `(N1)` and `(N2)` admissibility + exact top-shell supremum formula. -/
+theorem shell_N1_N2_admissible_all_delta_lt_quarter (p : ShellAdaptiveParams) {k : ℝ}
+    (_hk0 : 0 ≤ k) (hk2 : k ≤ 2 * p.δM) :
+    vKAdap p.δM k p.η0 p.η ≤ 1 - k ∧
+    shellEllMax p.δM p.η0 p.ε k ≤ 1 - k ∧
+    vKAdap p.δM k p.η0 p.η + k ≤ 1 / 2 + p.η + min (3 * p.δM) (2 * p.δM + 2 * p.η0) ∧
+    vKAdap p.δM (2 * p.δM) p.η0 p.η + 2 * p.δM =
+      1 / 2 + p.η + min (3 * p.δM) (2 * p.δM + 2 * p.η0) := by
+  have hv_le1 : vKAdap p.δM k p.η0 p.η ≤ 1 / 2 + p.δM + p.η := by
+    rw [(uKAdap_eq_max_vKAdap_eq_min p.δM k p.η0 p.η).2]; exact min_le_left _ _
+  have hv_le2 : vKAdap p.δM k p.η0 p.η ≤ 1 / 2 + p.δM - k / 2 + 2 * p.η0 + p.η := by
+    rw [(uKAdap_eq_max_vKAdap_eq_min p.δM k p.η0 p.η).2]; exact min_le_right _ _
+  have hl_le2 : shellEllMax p.δM p.η0 p.ε k ≤ 1 / 2 + p.δM - k / 2 + 2 * p.η0 + 5 * p.ε :=
+    min_le_right _ _
+  refine ⟨by linarith [p.hN1], by linarith [p.hN2], ?_, ?_⟩
+  · have hmin : vKAdap p.δM k p.η0 p.η + k - (1 / 2 + p.η) ≤
+        min (3 * p.δM) (2 * p.δM + 2 * p.η0) :=
+      le_min (by linarith) (by linarith)
+    linarith
+  · rw [(uKAdap_eq_max_vKAdap_eq_min p.δM (2 * p.δM) p.η0 p.η).2]
+    rcases le_total (2 * p.δM) (4 * p.η0) with hle | hge
+    · rw [min_eq_left (by linarith), min_eq_left (by linarith)]; ring
+    · rw [min_eq_right (by linarith), min_eq_right (by linarith)]; ring
+
+/-- `A3g` Thm 9: Exact `k`-cancellation in `shellE78Q` + crude `part5:43` failure at `δM = 3/16`. -/
+theorem shell_lemma78_k_cancellation (δM η0 η ε k : ℝ) :
+    shellE78Q δM η0 η ε k ≤ 4 + 2 * δM + 12 * η0 + η + 5 * ε ∧
+    (4 * η0 ≤ k → 4 * η0 + 10 * ε ≤ k →
+      shellE78Q δM η0 η ε k = 4 + 2 * δM + 12 * η0 + η + 5 * ε) ∧
+    (4 + 2 * δM + 12 * η0 + η + 5 * ε ≤ 5 - 2 * δM ↔
+      4 * δM + 12 * η0 + η + 5 * ε ≤ 1) ∧
+    (4 + 2 * (1 / 8 : ℝ) + 12 * η0 + η + 5 * 0 ≤ 5 - 2 * (1 / 8 : ℝ) ↔
+      η + 12 * η0 ≤ 1 / 2) := by
+  unfold shellE78Q shellEllMax
+  rw [(uKAdap_eq_max_vKAdap_eq_min δM k η0 η).2]
+  have h1 : min (1 / 2 + δM + η) (1 / 2 + δM - k / 2 + 2 * η0 + η) ≤
+      1 / 2 + δM - k / 2 + 2 * η0 + η := min_le_right _ _
+  have h2 : min (1 / 2 + δM) (1 / 2 + δM - k / 2 + 2 * η0 + 5 * ε) ≤
+      1 / 2 + δM - k / 2 + 2 * η0 + 5 * ε := min_le_right _ _
+  refine ⟨by linarith, ?_, ⟨fun h => by linarith, fun h => by linarith⟩,
+    ⟨fun h => by linarith, fun h => by linarith⟩⟩
+  intro hk1 hk2
+  rw [min_eq_right (by linarith), min_eq_right (by linarith)]
+  ring
+
+/-- Companion contrast (`A3g` Thm 9): crude `part5:43` Step 5 (`A/q ≤ C0`) at `k = 0` hits -/
+theorem crude_lemma78_fails_beyond_sixth :
+    (∀ δM η0 : ℝ, (4 + (1 / 2 + δM) + 8 * η0 ≤ 5 - 2 * δM ↔ 3 * δM + 8 * η0 ≤ 1 / 2)) ∧
+    ¬ (4 + (1 / 2 + (3 / 16 : ℝ)) + 8 * (1 / 128 : ℝ) ≤ 5 - 2 * (3 / 16 : ℝ)) :=
+  ⟨fun _ _ => ⟨fun h => by linarith, fun h => by linarith⟩, by norm_num⟩
+
+/-- `A3g` Thm 10: Double `k`-gain `σ_min(k)` (slope `+1`) strictly avoids `D ≤ Q_1^{1/2}`. -/
+theorem shell_sigma_min_double_k_gain (p : ShellAdaptiveParams) {k σ m : ℝ}
+    (hk0 : 0 ≤ k) (_hk2 : k ≤ 2 * p.δM)
+    (hdm : shellDCut p.δM p.η0 p.ε k ≤ σ + m)
+    (hm : m ≤ vKAdap p.δM k p.η0 p.η) :
+    max (1 - 2 * p.δM - p.η) (1 - 2 * p.δM + k - 4 * p.η0 - p.η - 5 * p.ε) ≤ σ ∧
+    1 / 2 < σ := by
+  unfold shellDCut at hdm
+  rw [(uKAdap_eq_max_vKAdap_eq_min p.δM k p.η0 p.η).2] at hm
+  have hd1 : 3 / 2 - p.δM ≤ σ + m := le_trans (le_max_left _ _) hdm
+  have hd2 : 3 / 2 - p.δM + k / 2 - 2 * p.η0 - 5 * p.ε ≤ σ + m := le_trans (le_max_right _ _) hdm
+  have hm1 : m ≤ 1 / 2 + p.δM + p.η := le_trans hm (min_le_left _ _)
+  have hm2 : m ≤ 1 / 2 + p.δM - k / 2 + 2 * p.η0 + p.η := le_trans hm (min_le_right _ _)
+  exact ⟨max_le (by linarith) (by linarith), by linarith [p.hSig]⟩
+
+/-- `A3g` Thm 11 (tightened unconditionally for all `η0 > 0`) -/
+theorem shell_no_rank1_collapse (p : ShellAdaptiveParams) {k σ m ℓ x : ℝ}
+    (_hk0 : 0 ≤ k) (hk2 : k ≤ 2 * p.δM) (hsum : σ + m + ℓ = x) :
+    (σ < 1 + k → shellDCut p.δM p.η0 p.ε k ≤ σ + m →
+      1 / 2 - 2 * p.δM - 2 * p.η0 - 5 * p.ε < m ∧ 0 < m) ∧
+    (σ ≤ uKAdap p.δM k p.η0 p.η → (5 - 2 * p.δM) / 3 ≤ x →
+      (1 - 4 * p.δM) / 6 + min p.δM (2 * p.η0) + p.η ≤ m + ℓ ∧
+      0 < m + ℓ ∧
+      (2 * p.η0 ≤ p.δM → (1 - 4 * p.δM) / 6 + 2 * p.η0 + p.η ≤ m + ℓ)) := by
+  refine ⟨?_, ?_⟩
+  · intro hσ hdm
+    unfold shellDCut at hdm
+    have hd2 : 3 / 2 - p.δM + k / 2 - 2 * p.η0 - 5 * p.ε ≤ σ + m :=
+      le_trans (le_max_right _ _) hdm
+    exact ⟨by linarith, by linarith [p.hMmin]⟩
+  · intro hσ hx
+    have hu_le : uKAdap p.δM k p.η0 p.η ≤ 3 / 2 - min p.δM (2 * p.η0) - p.η := by
+      rw [(uKAdap_eq_max_vKAdap_eq_min p.δM k p.η0 p.η).1]
+      exact max_le (by have := min_le_left p.δM (2 * p.η0); linarith)
+        (by have := min_le_right p.δM (2 * p.η0); linarith)
+    have hσ_le : σ ≤ 3 / 2 - min p.δM (2 * p.η0) - p.η := le_trans hσ hu_le
+    have hmin_pos : 0 < min p.δM (2 * p.η0) := lt_min p.hδM_pos (by linarith [p.hη0_pos])
+    refine ⟨by linarith, by linarith [p.hδM_lt, p.hη_nonneg], fun h2 => ?_⟩
+    rw [min_eq_right h2] at hσ_le
+    linarith
+
+/-- `A3g` Thm 12: `B3` smooth-pole suppression and `CD-χ` (`2*δM < σ - k`) up to `δM < 1/4`. -/
+theorem shell_B3_and_CDchi_admissible (p : ShellAdaptiveParams) {k σ m : ℝ}
+    (hk0 : 0 ≤ k) (hk2 : k ≤ 2 * p.δM)
+    (hdm : shellDCut p.δM p.η0 p.ε k ≤ σ + m)
+    (hm : m ≤ vKAdap p.δM k p.η0 p.η) :
+    0 < σ - k ∧ 0 < σ + (5 - 2 * p.δM) / 6 - (1 - k) ∧ 2 * p.δM < σ - k := by
+  have hsig := shell_sigma_min_double_k_gain p hk0 hk2 hdm hm
+  have h2 : 1 - 2 * p.δM + k - 4 * p.η0 - p.η - 5 * p.ε ≤ σ :=
+    le_trans (le_max_right _ _) hsig.1
+  have hcd : 2 * p.δM < σ - k := by linarith [p.hCDchi]
+  exact ⟨by linarith [p.hδM_pos], by linarith [hsig.2, p.hδM_lt], hcd⟩
+
+/-- `A3g` Thm 13 (Pkg-II `MAXLS^0` channel, `SYNC-o S4`): shell leaf ceiling `δM < 1/4 - 4*η0` -/
+theorem shell_MAXLS_leaf_and_D3D4_empty (p : ShellAdaptiveParams) {k m n1 n2 : ℝ}
+    (hk0 : 0 ≤ k) (hk2 : k ≤ 2 * p.δM)
+    (hm : m ≤ vKAdap p.δM k p.η0 p.η) (hn : n1 + n2 ≤ m) :
+    p.δM < 1 / 4 - 4 * p.η0 ∧ n1 + n2 ≤ 1 - k ∧ ¬ (1 - k < n1 + n2) := by
+  have hN1 := (shell_N1_N2_admissible_all_delta_lt_quarter p hk0 hk2).1
+  exact ⟨by linarith [p.hMAXLS], by linarith, by linarith⟩
+
+/-- `A3g` Thm 14 corollary: existentially over GRH loss `η0 > 0`, shell-adaptive admissibility -/
+theorem shellGRH_exists_eta0_iff {δM : ℝ} (hδ0 : 0 ≤ δM) :
+    (∃ η0 : ℝ, 0 < η0 ∧
+      ∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → ∃ u v : ℝ, ShellGRHAdmissible δM η0 k u v) ↔
+      δM < 1 / 4 := by
+  constructor
+  · rintro ⟨η0, hη0, hall⟩
+    have h := (shellGRH_feasible_iff hδ0 hη0.le).mp hall
+    rcases lt_max_iff.mp h with h16 | h14
+    · linarith
+    · linarith
+  · intro hδ
+    let η0 : ℝ := (1 / 4 - δM) / 2
+    have hη0 : 0 < η0 := by dsimp only [η0]; linarith
+    refine ⟨η0, hη0, (shellGRH_feasible_iff hδ0 hη0.le).mpr ?_⟩
+    exact lt_of_lt_of_le (by dsimp only [η0]; linarith) (le_max_right _ _)
+
+/-- `A3g` Thm 15 (Pkg-II `MAXLS^0` / physical `I_4` channel, `SYNC-o S4`, `A5n`) -/
+theorem full_shell_pkgII_feasible_iff_lt_quarter {δM : ℝ} :
+    (∃ η0 η ε : ℝ, FullShellPkgIIAdmissible δM η0 η ε) ↔ δM < 1 / 4 := by
+  constructor
+  · rintro ⟨η0, η, ε, hη0, _, _, _, _, _, hMAXLS, _, _⟩
+    linarith
+  · intro hδ
+    let g : ℝ := 1 / 4 - δM
+    have hg : 0 < g := by dsimp only [g]; linarith
+    refine ⟨g / 8, g / 4, g / 20, ?_⟩
+    unfold FullShellPkgIIAdmissible
+    exact ⟨by linarith, by linarith, by linarith,
+      by dsimp only [g]; linarith, by dsimp only [g]; linarith,
+      by dsimp only [g]; linarith, by dsimp only [g]; linarith,
+      by dsimp only [g]; linarith, by dsimp only [g]; linarith⟩
+
+/-- P0 RT (`SYNC-m S2/S3`, `A5n`): G1-safe single-point `WithBC` caps at `δM < 1/6 - 4*η0`; `δM = 1/8` forces `h > 1` (`¬R0`); `W1_sub` has `h < 1`. -/
+theorem single_point_WithBC_G1_safe_iff_lt_sixth {δM : ℝ} (hδ0 : 0 < δM) :
+    ((∃ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible δM η0 η ε c1 δBC) ↔ δM < 1 / 6) ∧
+    (∀ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible δM η0 η ε c1 δBC →
+      δM < 1 / 6 - 4 * η0) ∧
+    (¬ ∃ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible (3 / 16) η0 η ε c1 δBC) ∧
+    (SinglePointWithBCAdmissible (1 / 8) (1 / 512) (1 / 64) (1 / 256) (5 / 16) (3 / 16) ∧
+      (5 / 16 : ℝ) + 3 * (3 / 16) = 7 / 8) ∧
+    (∀ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible (1 / 8) η0 η ε c1 δBC →
+      1 + 32 * η0 < 2 * c1 + 3 * δBC ∧ (1 : ℝ) < 2 * c1 + 3 * δBC) ∧
+    (SinglePointWithBCAdmissible (15 / 128) (1 / 1024) (1 / 64) (1 / 256) (1 / 4) (21 / 128) ∧
+      (1 / 4 : ℝ) + 3 * (21 / 128) < 1 ∧ 2 * (1 / 4 : ℝ) + 3 * (21 / 128) < 1) := by
+  have hcap : ∀ {d η0 η ε c1 δBC : ℝ}, SinglePointWithBCAdmissible d η0 η ε c1 δBC →
+      d < 1 / 6 - 4 * η0 := by
+    intro d η0 η ε c1 δBC ⟨_, _, _, _, _, _, hBC, hG1⟩
+    have hc1 : 2 * d + 8 * η0 < c1 := lt_of_lt_of_le hBC (min_le_left _ _)
+    have hdbc : 2 * d + 8 * η0 < 3 / 2 * δBC := lt_of_lt_of_le hBC (min_le_right _ _)
+    linarith
+  refine ⟨⟨?_, ?_⟩, fun η0 η ε c1 δBC h => hcap h, ?_, ⟨?_, by norm_num⟩, ?_,
+    ⟨?_, by norm_num, by norm_num⟩⟩
+  · rintro ⟨η0, η, ε, c1, δBC, h⟩
+    have hη0 : 0 < η0 := h.1.1
+    have hlt := hcap h
+    linarith
+  · intro hδ
+    let g : ℝ := 1 / 6 - δM
+    have hg : 0 < g := by dsimp only [g]; linarith
+    have hg_lt : g < 1 / 6 := by dsimp only [g]; linarith
+    refine ⟨g / 12, g / 4, g / 20, 1 / 3 - g, 2 / 9 - 2 * g / 3, ?_⟩
+    unfold SinglePointWithBCAdmissible FullShellPkgIIAdmissible
+    refine ⟨⟨by linarith, by linarith, by linarith,
+        by dsimp only [g]; linarith, by dsimp only [g]; linarith,
+        by dsimp only [g]; linarith, by dsimp only [g]; linarith,
+        by dsimp only [g]; linarith, by dsimp only [g]; linarith⟩,
+      by dsimp only [g]; linarith, by linarith, by linarith, by linarith, by linarith,
+      lt_min (by dsimp only [g]; linarith) (by dsimp only [g]; linarith),
+      by linarith⟩
+  · rintro ⟨η0, η, ε, c1, δBC, h⟩
+    have hη0 : 0 < η0 := h.1.1
+    have hlt := hcap h
+    linarith
+  · unfold SinglePointWithBCAdmissible FullShellPkgIIAdmissible
+    refine ⟨⟨by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+        by norm_num, by norm_num, by norm_num, by norm_num⟩,
+      by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+      lt_min (by norm_num) (by norm_num), by norm_num⟩
+  · intro η0 η ε c1 δBC ⟨hpkg, _, _, _, _, _, hBC, _⟩
+    have hη0 : 0 < η0 := hpkg.1
+    have hc1 : 2 * (1 / 8 : ℝ) + 8 * η0 < c1 := lt_of_lt_of_le hBC (min_le_left _ _)
+    have hdbc : 2 * (1 / 8 : ℝ) + 8 * η0 < 3 / 2 * δBC := lt_of_lt_of_le hBC (min_le_right _ _)
+    exact ⟨by linarith, by linarith⟩
+  · unfold SinglePointWithBCAdmissible FullShellPkgIIAdmissible
+    refine ⟨⟨by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+        by norm_num, by norm_num, by norm_num, by norm_num⟩,
+      by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+      lt_min (by norm_num) (by norm_num), by norm_num⟩
+
+/-- `A3g` Thm 16 (Pkg-II `MAXLS^0`, `SYNC-o S4/S6`): `S1` (`3/16`) closes Pkg-II while static and G1-safe single-point `WithBC` fail. -/
+theorem shell_pkgII_breaks_one_sixth_barrier :
+    (1 / 6 : ℝ) < 3 / 16 ∧ (3 / 16 : ℝ) < 1 / 4 ∧
+    FullShellPkgIIAdmissible (3 / 16) (1 / 128) (1 / 64) (1 / 256) ∧
+    4 * (3 / 16 : ℝ) + 12 * (1 / 128) + (1 / 64) + 5 * (1 / 256) < 1 ∧
+    (1 / 2 : ℝ) < 1 - 2 * (3 / 16) - (1 / 64) - 5 * (1 / 256) ∧
+    (¬ ∃ u v : ℝ, StaticAllShellAdmissible (3 / 16) u v) ∧
+    (¬ ∃ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible (3 / 16) η0 η ε c1 δBC) ∧
+    (∀ k : ℝ, 0 ≤ k → k ≤ 2 * (3 / 16 : ℝ) →
+      ShellGRHAdmissible (3 / 16) (1 / 128) k
+        (uKAdap (3 / 16) k (1 / 128) (1 / 64))
+        (vKAdap (3 / 16) k (1 / 128) (1 / 64))) := by
+  refine ⟨by norm_num, by norm_num, ?_, by norm_num, by norm_num, ?_, ?_, ?_⟩
+  · unfold FullShellPkgIIAdmissible
+    exact ⟨by norm_num, by norm_num, by norm_num, by norm_num, by norm_num,
+      by norm_num, by norm_num, by norm_num, by norm_num⟩
+  · exact shell_breaks_one_sixth_at_three_sixteenths.1
+  · exact (single_point_WithBC_G1_safe_iff_lt_sixth (by norm_num : (0 : ℝ) < 3 / 16)).2.2.1
+  · intro k hk0 hk2
+    exact shellGRH_open_eta_band (δM := 3 / 16) (η₀ := 1 / 128) (η := 1 / 64)
+      (by norm_num) (by norm_num) k hk0 hk2
+
+/-- `A3g` Thm 17: Static Caliber `(T2)` (`X^{19/8 - c}`) caps strictly at `c < 1/24` (`c_Q < 1/12`). -/
+theorem static_T2_caliber_c_lt_1_24 {c : ℝ} (hc : 0 < c) :
+    (∃ η : ℝ, StaticT2CaliberAdmissible c η) ↔ c < 1 / 24 := by
+  unfold StaticT2CaliberAdmissible
+  constructor
+  · rintro ⟨η, _, hcη, hlt⟩; linarith
+  · intro hc24; exact ⟨c, hc, le_refl c, by linarith⟩
+
+/-- `A3g` Thm 18: Pkg-II Caliber `(T2)` jumps 3x (`c < 1/24 → 1/8`), while static and G1-safe single-point `WithBC` cap at `< 1/24`. -/
+theorem shell_pkgII_T2_caliber_c_bound {c : ℝ} (hc : 0 < c) :
+    ((∃ η0 η ε : ℝ, FullShellPkgIIAdmissible (1 / 8 + c) η0 η ε) ↔ c < 1 / 8) ∧
+    ((∃ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible (1 / 8 + c) η0 η ε c1 δBC) ↔
+      c < 1 / 24) ∧
+    (∀ η0 η ε : ℝ, FullShellPkgIIAdmissible (1 / 8 + c) η0 η ε →
+      c < 1 / 8 - 4 * η0 ∧
+      c < 1 / 8 - η0 - 5 * ε / 2 ∧
+      c < 1 / 8 - η0 - η / 2) ∧
+    (1 / 24 : ℝ) < 1 / 16 ∧
+    FullShellPkgIIAdmissible (1 / 8 + 1 / 16) (1 / 128) (1 / 64) (1 / 256) ∧
+    ¬ ∃ η : ℝ, StaticT2CaliberAdmissible (1 / 16) η := by
+  refine ⟨?_, ?_, ?_, by norm_num, ?_, ?_⟩
+  · rw [full_shell_pkgII_feasible_iff_lt_quarter]
+    exact ⟨fun h => by linarith, fun h => by linarith⟩
+  · rw [(single_point_WithBC_G1_safe_iff_lt_sixth (by linarith : 0 < 1 / 8 + c)).1]
+    exact ⟨fun h => by linarith, fun h => by linarith⟩
+  · intro η0 η ε ⟨_, _, _, hWPTI, hN1, _, hMAXLS, _, _⟩
+    exact ⟨by linarith, by linarith, by linarith⟩
+  · have h316 := shell_pkgII_breaks_one_sixth_barrier.2.2.1
+    rw [show (1 / 8 : ℝ) + 1 / 16 = 3 / 16 by norm_num]
+    exact h316
+  · intro hex
+    have h := (static_T2_caliber_c_lt_1_24 (by norm_num : (0 : ℝ) < 1 / 16)).mp hex
+    norm_num at h
+
+/-- `A3g` Thm 20: Paid-`T_2` + `(DC-BC^0)` window on `δM < 1/4` (`SYNC-n`: HS-stronger than `MAXLS^0`; high shells vacuous). -/
+theorem shell_dcbc_joint_window_lt_quarter {δM : ℝ} (hδ0 : 0 < δM) :
+    ((∃ η0 η ε : ℝ, JointShellDCBCAdmissible δM η0 η ε) ↔ δM < 1 / 4) ∧
+    (∀ η0 η ε : ℝ, JointShellDCBCAdmissible δM η0 η ε →
+      let δS := 2 * δM + 8 * η0
+      δS < 1 / 2 ∧
+      (∀ c : ℝ, 0 ≤ c → c ≤ δS →
+        0 ≤ dcbcDeltaReq δS c ∧
+        2 * c + 3 * dcbcDeltaReq δS c = 2 * δS ∧
+        2 * c + 3 * dcbcDeltaReq δS c < 1 ∧
+        c + 3 * dcbcDeltaReq δS c ≤ 2 * δS ∧
+        c + 3 * dcbcDeltaReq δS c < 1) ∧
+      (∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM →
+        vKAdap δM k η0 η ≤ 1 - k ∧
+        shellEllMax δM η0 ε k ≤ 1 - k ∧
+        shellE78Q δM η0 η ε k < 5 - 2 * δM ∧
+        uKAdap δM k η0 η < 3 / 2)) ∧
+    JointShellDCBCAdmissible (3 / 16) (1 / 128) (1 / 64) (1 / 256) ∧
+    (2 * (2 * (3 / 16 : ℝ) + 8 * (1 / 128 : ℝ)) = 7 / 8 ∧
+      1 - 4 * (3 / 16 : ℝ) - 24 * (1 / 128 : ℝ) - (1 / 256 : ℝ) = 15 / 256) := by
+  refine ⟨⟨?_, ?_⟩, ?_, ?_, by norm_num⟩
+  · rintro ⟨η0, η, ε, hη0, _, _, h416, _⟩
+    linarith
+  · intro hδ
+    let g : ℝ := 1 / 4 - δM
+    have hg : 0 < g := by dsimp only [g]; linarith
+    refine ⟨g / 12, g / 4, g / 20, ?_⟩
+    unfold JointShellDCBCAdmissible
+    exact ⟨by linarith, by linarith, by linarith, by dsimp only [g]; linarith,
+      by dsimp only [g]; linarith, by dsimp only [g]; linarith,
+      by dsimp only [g]; linarith, by dsimp only [g]; linarith,
+      by dsimp only [g]; linarith, by dsimp only [g]; linarith⟩
+  · intro η0 η ε h
+    dsimp only
+    rcases h with ⟨hη0, hη, hε, h416, _, h78, hwp, hN1, _, hsig⟩
+    refine ⟨by linarith, ?_, ?_⟩
+    · intro c hc0 hcle
+      unfold dcbcDeltaReq
+      exact ⟨by linarith, by ring, by linarith, by linarith, by linarith⟩
+    · intro k _ hk2
+      have hv : vKAdap δM k η0 η ≤ 1 / 2 + δM - k / 2 + 2 * η0 + η := by
+        rw [(uKAdap_eq_max_vKAdap_eq_min δM k η0 η).2]; exact min_le_right _ _
+      have hl : shellEllMax δM η0 ε k ≤ 1 / 2 + δM - k / 2 + 2 * η0 + 5 * ε :=
+        min_le_right _ _
+      have he78 := (shell_lemma78_k_cancellation δM η0 η ε k).1
+      have hu_lt : uKAdap δM k η0 η < 3 / 2 := by
+        rw [(uKAdap_eq_max_vKAdap_eq_min δM k η0 η).1]
+        exact max_lt (by linarith) (by linarith)
+      exact ⟨by linarith, by linarith, by linarith, hu_lt⟩
+  · unfold JointShellDCBCAdmissible
+    norm_num
+
+/-- `A5n`/`A3k` (2.5): `(DC-BC^0)` high-shell qualification `(i)` vacuity cutoffs (`15/543`, `1/17` at `S1`). -/
+theorem shell_dcbc_qualI_vacuity_cutoffs {δM η0 η ε : ℝ} (hδ0 : 0 ≤ δM)
+    (hJ : JointShellDCBCAdmissible δM η0 η ε) :
+    (∀ k : ℝ, (2 * k < (1 - k) * ((1 - 4 * δM - 16 * η0) - ε) - 8 * η0 ↔
+      k < dcbcUniformQualIVacCutoff δM η0 ε)) ∧
+    (∀ k : ℝ, dcbcUniformQualIVacCutoff δM η0 ε ≤ k →
+      (1 - k) * ((1 - 4 * δM - 16 * η0) - ε) - 8 * η0 ≤ 2 * k) ∧
+    (∀ k : ℝ, (0 < 1 - 4 * δM - k - 24 * η0 - (1 - k) * ε ↔
+      k < dcbcShellQualIVacCutoff δM η0 ε)) ∧
+    (∀ k : ℝ, dcbcShellQualIVacCutoff δM η0 ε ≤ k →
+      1 - 4 * δM - k - 24 * η0 - (1 - k) * ε ≤ 0) ∧
+    dcbcUniformQualIVacCutoff (3 / 16) (1 / 128) (1 / 256) = 15 / 543 ∧
+    (15 / 543 : ℝ) < 3 / 8 ∧
+    dcbcShellQualIVacCutoff (3 / 16) (1 / 128) (1 / 256) = 1 / 17 ∧
+    (1 / 17 : ℝ) < 3 / 8 := by
+  rcases hJ with ⟨hη0, _, _, _, hthr1, _, _, _, _, _⟩
+  have hden1 : 0 < 3 - 4 * δM - 16 * η0 - ε := by linarith
+  have hden2 : 0 < 1 - ε := by linarith
+  refine ⟨?_, ?_, ?_, ?_, by unfold dcbcUniformQualIVacCutoff; norm_num, by norm_num,
+    by unfold dcbcShellQualIVacCutoff; norm_num, by norm_num⟩
+  · intro k
+    unfold dcbcUniformQualIVacCutoff
+    rw [lt_div_iff₀ hden1]
+    have hident : (1 - k) * ((1 - 4 * δM - 16 * η0) - ε) - 8 * η0 - 2 * k =
+        (1 - 4 * δM - 24 * η0 - ε) - k * (3 - 4 * δM - 16 * η0 - ε) := by ring
+    constructor <;> intro h <;> linarith
+  · intro k hk
+    unfold dcbcUniformQualIVacCutoff at hk
+    rw [div_le_iff₀ hden1] at hk
+    have hident : (1 - k) * ((1 - 4 * δM - 16 * η0) - ε) - 8 * η0 - 2 * k =
+        (1 - 4 * δM - 24 * η0 - ε) - k * (3 - 4 * δM - 16 * η0 - ε) := by ring
+    linarith
+  · intro k
+    unfold dcbcShellQualIVacCutoff
+    rw [lt_div_iff₀ hden2]
+    have hident : 1 - 4 * δM - k - 24 * η0 - (1 - k) * ε =
+        (1 - 4 * δM - 24 * η0 - ε) - k * (1 - ε) := by ring
+    constructor <;> intro h <;> linarith
+  · intro k hk
+    unfold dcbcShellQualIVacCutoff at hk
+    rw [div_le_iff₀ hden2] at hk
+    have hident : 1 - 4 * δM - k - 24 * η0 - (1 - k) * ε =
+        (1 - 4 * δM - 24 * η0 - ε) - k * (1 - ε) := by ring
+    linarith
+
+/-- P0 RT-11 (`SYNC-m/n`, `A5n`): old single-point `S1/S2/S3` violate G1 (`> 1`); `(DC-BC^0)` is G1-free (`SYNC-n` HS caveat applies). -/
+theorem single_point_S1_in_G1_but_DCBC_safe :
+    (1 : ℝ) < 15 / 32 + 3 * (5 / 16) ∧
+    (1 : ℝ) < 2 * (15 / 32) + 3 * (5 / 16) ∧
+    (1 : ℝ) < 31 / 64 + 3 * (31 / 96) ∧
+    (1 : ℝ) < 7 / 16 + 3 * (7 / 24) ∧
+    JointShellDCBCAdmissible (3 / 16) (1 / 128) (1 / 64) (1 / 256) ∧
+    JointShellDCBCAdmissible (7 / 32) (1 / 256) (1 / 128) (1 / 512) ∧
+    JointShellDCBCAdmissible (1 / 8) (1 / 64) (1 / 16) (1 / 256) ∧
+    (∀ c : ℝ, 0 ≤ c → c ≤ 7 / 16 →
+      2 * c + 3 * dcbcDeltaReq (7 / 16) c = 7 / 8 ∧
+      c + 3 * dcbcDeltaReq (7 / 16) c ≤ 7 / 8 ∧
+      c + 3 * dcbcDeltaReq (7 / 16) c < 1) := by
+  refine ⟨by norm_num, by norm_num, by norm_num, by norm_num,
+    by unfold JointShellDCBCAdmissible; norm_num,
+    by unfold JointShellDCBCAdmissible; norm_num,
+    by unfold JointShellDCBCAdmissible; norm_num,
+    fun c hc0 _ => ?_⟩
+  unfold dcbcDeltaReq
+  exact ⟨by ring, by linarith, by linarith⟩
+
+/-! ## §7. Master Summary Theorem -/
+
+/-- Master summary separating G1-free Pkg-II (`< 1/4`), G1-safe single-point `WithBC` (`< 1/6`), `(DC-BC^0)` (`k_vac`), and leakage certificates. -/
+theorem agy_shell_adaptive_vaughan18_summary :
+    -- (1) Breaking static 1/6 up to 1/4 in Pkg-II (MAXLS^0) vs G1-safe single-point WithBC cap < 1/6
+    ((∀ δM η₀ : ℝ, 0 ≤ δM → 0 ≤ η₀ → η₀ ≤ 1 / 12 →
+        ((∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → ∃ u v : ℝ, ShellGRHAdmissible δM η₀ k u v) ↔
+          δM < 1 / 4 - η₀)) ∧
+      (∀ δM : ℝ, (∃ η0 η ε : ℝ, FullShellPkgIIAdmissible δM η0 η ε) ↔ δM < 1 / 4) ∧
+      (∀ δM : ℝ, 0 < δM →
+        ((∃ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible δM η0 η ε c1 δBC) ↔ δM < 1 / 6)) ∧
+      (¬ ∃ u v : ℝ, StaticAllShellAdmissible (1 / 5) u v) ∧
+      FullShellPkgIIAdmissible (3 / 16) (1 / 128) (1 / 64) (1 / 256) ∧
+      (¬ ∃ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible (3 / 16) η0 η ε c1 δBC)) ∧
+    -- (2) Constant 1/32 pinning of 5.3(b) area vs static 9/128 (net reduction 5/9 > 0.555)
+    ((∀ k : ℝ, 0 ≤ k → k ≤ 1 / 4 → area53bAdapAtTwo k 0 0 = 1 / 32) ∧
+      area53bStaticAtTwo (1 / 4) 0 0 = 9 / 128 ∧
+      1 - area53bAdapAtTwo (1 / 4) 0 0 / area53bStaticAtTwo (1 / 4) 0 0 = 5 / 9) ∧
+    -- (3) Exact Lemma 7.8 collapse (17/4 + 12*η₀ + η for 5.3(b); 4 + 8*η₀ for 5.3(a))
+    ((∀ x k m ℓ a nNat η₀ η : ℝ, x ≤ 2 → 0 ≤ k → a + nNat = m + ℓ →
+        m ≤ vKAdap (1 / 8) k η₀ η → ℓ ≤ lPhys x k η₀ →
+        lemma78ExactExp x k a nNat η₀ ≤ 17 / 4 + 12 * η₀ + η) ∧
+      (∀ x k σ a η₀ : ℝ, x ≤ 2 → 1 + k ≤ σ → a = x - σ →
+        lemma78ExactExp x k a 0 η₀ ≤ 4 + 8 * η₀)) ∧
+    -- (4) Super-critical T_2 wall + thin-layer + Pkg-II Caliber (T2) 3x jump + DC-BC* & k_vac
+    ((∀ k u η₀ : ℝ, 0 ≤ k → k < 1 / 4 → 0 ≤ η₀ → uKMax (1 / 8) k η₀ < u →
+        19 / 4 < t2HighDExp 2 k u η₀ ∧ 19 / 4 < t2MergedGRHExp k u η₀) ∧
+      (∀ Δk η₀ : ℝ, 0 ≤ η₀ → η₀ ≤ 1 / 96 → 0 ≤ Δk → Δk ≤ 5 / 28 - 8 / 7 * η₀ →
+        2 - xFloor (1 / 4 - Δk) η₀ =
+          min (2 / 5 * Δk + 8 / 5 * η₀) (1 / 3 * Δk + 8 / 3 * η₀)) ∧
+      (∀ c : ℝ, 0 < c →
+        ((∃ η : ℝ, StaticT2CaliberAdmissible c η) ↔ c < 1 / 24) ∧
+        ((∃ η0 η ε c1 δBC : ℝ, SinglePointWithBCAdmissible (1 / 8 + c) η0 η ε c1 δBC) ↔
+          c < 1 / 24) ∧
+        ((∃ η0 η ε : ℝ, FullShellPkgIIAdmissible (1 / 8 + c) η0 η ε) ↔ c < 1 / 8)) ∧
+      (JointShellDCBCAdmissible (3 / 16) (1 / 128) (1 / 64) (1 / 256) ∧
+        dcbcUniformQualIVacCutoff (3 / 16) (1 / 128) (1 / 256) = 15 / 543 ∧
+        dcbcShellQualIVacCutoff (3 / 16) (1 / 128) (1 / 256) = 1 / 17)) ∧
+    -- (5) Floor-rounding leakage certificates (Y=1520, n=1474; Y=1001996, n=1000102) & exact sealing
+    (t4SharpReal ((38 : ℝ) ^ ((11 / 8 : ℝ) - 3 / 100))
+        ((38 : ℝ) ^ ((5 / 8 : ℝ) + 3 / 100)) 1474 = Real.log 11 ∧
+      t4SmoothReal ((100000000 : ℝ) / 10099)
+        (fun m => etaPiecewiseLin ((m : ℝ) / ((20198 : ℝ) / 100))) 1000102 =
+        (1 / 10099 : ℝ) * Real.log 101 ∧
+      (∀ U V Y : ℝ, ∀ n : ℕ, 0 < U → 0 < V → Y ≤ U * V → (n : ℝ) ≤ Y →
+        t4SharpReal U V n = 0)) := by
+  refine ⟨⟨fun δM η₀ hδ hη0 hle => shellGRH_feasible_iff_quarter hδ hη0 hle,
+      fun _ => full_shell_pkgII_feasible_iff_lt_quarter,
+      fun _ hδ => (single_point_WithBC_G1_safe_iff_lt_sixth hδ).1,
+      shell_breaks_one_sixth_at_fifth.1,
+      shell_pkgII_breaks_one_sixth_barrier.2.2.1,
+      shell_pkgII_breaks_one_sixth_barrier.2.2.2.2.2.2.1⟩,
+    ⟨area53b_pinned_const_and_reduction.2.2.1,
+      area53b_pinned_const_and_reduction.2.1,
+      area53b_pinned_const_and_reduction.2.2.2.2.1⟩,
+    ⟨fun x k m ℓ a nNat η₀ η hx hk han hm hℓ =>
+        (lemma78Exact_53b_collapse_eighth hx hk han hm hℓ).1,
+      fun x k σ a η₀ hx hσ ha => (lemma78Exact_53a_collapse_eighth hx hσ ha).1⟩,
+    ⟨fun k u η₀ hk0 hk14 hη0 hsuper => supercritical_uK_violates_T2_GRH_budget hk0 hk14 hη0 hsuper,
+      fun Δk η₀ h1 h2 h3 h4 => thin_layer_thickness_near_top h1 h2 h3 h4,
+      fun c hc => ⟨static_T2_caliber_c_lt_1_24 hc,
+        (shell_pkgII_T2_caliber_c_bound hc).2.1,
+        (shell_pkgII_T2_caliber_c_bound hc).1⟩,
+      ⟨(shell_dcbc_joint_window_lt_quarter (by norm_num : (0 : ℝ) < 3 / 16)).2.2.1,
+        by unfold dcbcUniformQualIVacCutoff; norm_num,
+        by unfold dcbcShellQualIVacCutoff; norm_num⟩⟩,
+    ⟨?_, ?_, fun U V Y n hU hV hUV hn => t4SharpReal_eq_zero_of_uv_ge_y hU hV hUV hn⟩⟩
+  · have h := floor_leak_witness_Y1520_exact
+    dsimp only at h
+    have h7 := h.2.2.2.2.2.2.1
+    rw [nat_sqrt_1520_eq.1, Nat.cast_ofNat] at h7
+    exact h7
+  · have h := floor_leak_witness_Y1001996_exact
+    dsimp only at h
+    exact h.2.2.2.2.2.2.2.1
+
+end
+
+end AgyShellAdaptiveVaughan18

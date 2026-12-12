@@ -1,0 +1,113 @@
+"""Check the integer row masks and reduced grids on the original first db cell."""
+
+from collections import Counter
+from math import gcd, log
+
+from director_grid_check import divisors, high_projector_row, mu, phase
+
+
+def output_weights():
+    weights = Counter()
+    for d in range(512, 1024):
+        if not (sign := mu(d)):
+            continue
+        for b in range(8, min(16, 8191 // d + 1)):
+            for m, base in ((4, 2), (5, 5), (7, 7)):
+                weights[d * m * b] += sign * log(base)
+    return {n: w for n, w in weights.items() if abs(w) > 1e-12}
+
+
+def check(q, extra_e, weights, threshold=7):
+    menu = {e: sum(mu(e // d) for d in divisors(e) if d >= threshold)
+            for e in divisors(q - 1)}
+    menu = {e: c for e, c in menu.items() if c}
+    marked = {n for n in weights if gcd(n, q - 1) >= threshold}
+    for n in weights:
+        assert sum(c for e, c in menu.items() if n % e == 0) == int(n in marked)
+    units = [a for a in range(q) if gcd(a, q) == 1]
+    a0 = units[len(units) // 3]
+    proj = high_projector_row(q, a0, units)
+    z = {n: w * phase(n / (1024 * q)) for n, w in weights.items()}
+    roots = [phase(j / q) for j in range(q)]
+    raw = Counter()
+    for n in marked:
+        raw[n % q] += z[n]
+    direct = sum(v * sum(w * roots[a * k % q] for k, w in raw.items()) for a, v in proj)
+    assembled = 0j
+    for e, c in menu.items():
+        u = gcd(e, q)
+        r = q // u
+        fold = Counter()
+        for n, w in z.items():
+            if n % e == 0:
+                fold[(n // e) % r] += w
+        assembled += c * sum(v * sum(w * roots[(a * (e // u) * k % r) * u]
+                                     for k, w in fold.items()) for a, v in proj)
+    error = abs(assembled - direct) / max(1, abs(direct))
+    assert error < 1e-10
+
+    # Use a repeated shared prime in this independent output/grid test.
+    e, u = extra_e, gcd(q, extra_e)
+    r = q // u
+    assert gcd(u, r) > 1
+    for g in divisors(r):
+        direct_slice = {n for n in weights if n % e == 0 and gcd(n // e, r) == g}
+        char_slice = {n for n in weights if n % (e * g) == 0 and gcd(n // (e * g), r // g) == 1}
+        assert direct_slice == char_slice
+        for n in direct_slice:
+            assert a0 * n % q == u * (a0 * (e // u) * (n // e) % r)
+    count = sum(gcd(n, q) == 1 for n in marked)
+    assert count > 0
+    print(f"q={q}: {len(marked)} marked outputs ({count} units); high-projection error {error:.2g}; "
+          f"all {len(divisors(r))} reduced gcd slices matched for e={e}")
+
+
+def exact_conductor(mod, f, a, bins):
+    units = [b for b in range(mod) if gcd(b, mod) == 1]
+    roots = [phase(j / mod) for j in range(mod)]
+    values = {b: sum(w * roots[(b * n) % mod] for n, w in bins.items()) for b in units}
+    result = 0j
+    for s in divisors(f):
+        if not (sign := mu(f // s)):
+            continue
+        fiber = [v for b, v in values.items() if (b - a) % s == 0]
+        result += sign * sum(fiber) / len(fiber)
+    return result
+
+
+def crt_check(q, e, g, f, weights):
+    u, l = gcd(q, e), e * g
+    r0 = q // (u * g)
+    k = r0 // f
+    assert q % (u * g) == 0 and r0 == f * k
+    a = next(b for b in range(23, q) if gcd(b, q) == 1)
+    direct, reduced = Counter(), Counter()
+    for n, w in weights.items():
+        if n % l or gcd(n // l, r0) != 1:
+            continue
+        value = w * phase(-n / (1024 * q))
+        direct[n % q] += value
+        reduced[(n // l) % f] += value
+    assert reduced
+    lhs = exact_conductor(q, f, a, direct)
+    rhs = 0j
+    if mu(k) and gcd(f, k) == 1:
+        x = a * (e // u) * pow(k, -1, f) % f
+        phi_k = sum(gcd(j, k) == 1 for j in range(k))
+        rhs = mu(k) / phi_k * exact_conductor(f, f, x, reduced)
+        assert abs(rhs) > 1e-5
+    error = abs(lhs - rhs) / max(1, abs(rhs))
+    assert error < 1e-10
+    print(f"q={q}, e={e}, g={g}, f={f}, k={k}: |layer|={abs(rhs):.5g}, "
+          f"CRT error {error:.2g}")
+
+
+if __name__ == "__main__":
+    weights = output_weights()
+    check(726, 33, weights)
+    check(804, 6, weights)
+    crt_check(726, 5, 1, 121, weights)
+    crt_check(804, 11, 1, 268, weights)
+    crt_check(804, 6, 1, 67, weights)
+    crt_check(804, 11, 1, 402, weights)
+    crt_check(804, 11, 1, 67, weights)

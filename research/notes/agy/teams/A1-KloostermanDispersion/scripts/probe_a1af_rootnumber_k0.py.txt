@@ -1,0 +1,515 @@
+"""
+A1af-SignedRootNumberCharPairingK0 — Track 4 Exact Finite Verification Script
+Strictly obeys the Mertens Rule: finite prime moduli q in {31, 61, 97, 127} are used ONLY for:
+  (1) Zero-error algebraic identity verification (multiplicative decoupling, Gauss-sum absorption,
+      Jacobi-sum factorization, short-window multiplicative convolution, off-diagonal Gram split);
+  (2) Exact signed vs absolute root-number tensor E_q ratio comparison between real arithmetic
+      c_s = (mu_D * Lambda_M)(s) and the explicit single-modulus obstruction c_s^(a0);
+  (3) Exact finite check of Track 3 truncated (mu_D * 1_{L'}) character mean square and maximum
+      at exterior prime moduli q_0 > D.
+NO finite ratio is ever used as an asymptotic power-saving proof; log q is reported explicitly.
+"""
+
+import cmath
+import math
+import time
+from typing import Dict, List, Tuple
+
+
+def mobius_sieve(n: int) -> List[int]:
+    mu = [1] * (n + 1)
+    is_prime = [True] * (n + 1)
+    mu[0] = 0
+    for p in range(2, n + 1):
+        if is_prime[p]:
+            for m in range(p, n + 1, p):
+                is_prime[m] = False
+                mu[m] = -mu[m]
+            p2 = p * p
+            for m in range(p2, n + 1, p2):
+                mu[m] = 0
+    return mu
+
+
+def von_mangoldt_sieve(n: int) -> List[float]:
+    lam = [0.0] * (n + 1)
+    is_prime = [True] * (n + 1)
+    for p in range(2, n + 1):
+        if is_prime[p]:
+            lp = math.log(p)
+            pk = p
+            while pk <= n:
+                lam[pk] = lp
+                pk *= p
+            for m in range(p * p, n + 1, p):
+                is_prime[m] = False
+    return lam
+
+
+def primitive_root(p: int) -> int:
+    phi = p - 1
+    factors = []
+    tmp = phi
+    d = 2
+    while d * d <= tmp:
+        if tmp % d == 0:
+            factors.append(d)
+            while tmp % d == 0:
+                tmp //= d
+        d += 1
+    if tmp > 1:
+        factors.append(tmp)
+    for g in range(2, p):
+        if all(pow(g, phi // f, p) != 1 for f in factors):
+            return g
+    raise RuntimeError(f"No primitive root for {p}")
+
+
+def build_dlog_table(p: int) -> Tuple[int, List[int], List[int]]:
+    g = primitive_root(p)
+    dlog = [-1] * p
+    pow_g = [1] * (p - 1)
+    cur = 1
+    for e in range(p - 1):
+        dlog[cur] = e
+        pow_g[e] = cur
+        cur = (cur * g) % p
+    return g, dlog, pow_g
+
+
+def e_phase(x: float) -> complex:
+    return cmath.exp(2j * math.pi * x)
+
+
+def build_smooth_carrier_weights(L: int, K0: int) -> Dict[int, complex]:
+    """
+    Build physical smooth carrier weights p_k = sum_{b in [L, 2L)} f_hat(k - b),
+    where f(x) is a smooth even bump supported on the critical annulus 1/2 < L*||x|| < 1.
+    We compute f_hat(j) by exact quadrature on a fine grid of size N_grid = 256*L so that
+    F_p(x) = sum_k p_k e(k x) is strictly localized to ||x|| in (1/(2L), 1/L) up to smooth tail.
+    """
+    # Use a finite trigonometric annulus bump f(x) = sum_{|j|<=J} f_hat(j) e(j x)
+    # Specifically, define f_hat directly via a smooth bump on [1/(2L), 1/L] sampled at M_pts:
+    M_pts = max(1024, 32 * K0)
+    f_vals = []
+    for m in range(M_pts):
+        x = m / M_pts
+        dist = min(x, 1.0 - x)
+        u = L * dist
+        if 0.5 < u < 1.0:
+            # C^infty bump on (0.5, 1.0) centered at 0.75
+            t = (u - 0.75) / 0.25  # in (-1, 1)
+            val = math.exp(-1.0 / (1.0 - t * t))
+        else:
+            val = 0.0
+        f_vals.append(val)
+
+    # Compute f_hat(j) = (1/M_pts) sum_m f(m/M_pts) e(-j m / M_pts) for |j| <= K0 + 2L
+    Jmax = K0 + 2 * L
+    # Real even f => f_hat(j) is real and even
+    f_hat = {}
+    for j in range(0, Jmax + 1):
+        s = 0.0
+        for m in range(M_pts):
+            if f_vals[m] != 0.0:
+                s += f_vals[m] * math.cos(2.0 * math.pi * j * m / M_pts)
+        v = s / M_pts
+        f_hat[j] = v
+        f_hat[-j] = v
+
+    p_k: Dict[int, complex] = {}
+    for k in range(-K0, K0 + 1):
+        if k == 0:
+            continue
+        s = 0.0
+        for b in range(L, 2 * L):
+            s += f_hat[k - b]
+        p_k[k] = complex(s, 0.0)
+    return p_k
+
+
+def test_prime_modulus(q: int, mu: List[int], lam: List[float]) -> dict:
+    phi = q - 1
+    g, dlog, pow_g = build_dlog_table(q)
+
+    # M2-scaled dyadic parameters: D ~ q, M ~ L ~ sqrt(q)
+    D = q
+    M = max(3, int(round(math.sqrt(q))))
+    L = max(3, int(round(math.sqrt(q))))
+    K0 = min((q - 1) // 2, 4 * L)  # 2*K0 < q so all nonzero k are units mod q
+
+    p_k = build_smooth_carrier_weights(L, K0)
+
+    # Build real arithmetic sequence c_s = (mu_D * Lambda_M)(s) for d in [D, 2D), m in [M, 2M)
+    S_min = D * M
+    S_max = 4 * D * M
+    c_arith: Dict[int, complex] = {}
+    for d in range(D, 2 * D):
+        md = mu[d]
+        if md == 0:
+            continue
+        for m in range(M, 2 * M):
+            lm = lam[m]
+            if lm == 0.0:
+                continue
+            s = d * m
+            c_arith[s] = c_arith.get(s, 0j) + md * lm
+
+    # Build explicit single-modulus counterexamples at a0 = 2 (a unit mod q):
+    # (1) Pure 0-1 indicator on the full annulus [ceil(q/(2L)), floor(q/L)];
+    # (2) Unit-modulus phase-aligned indicator (equivalently pure 0-1 on a coherent sub-window of width q/(16L)
+    #     for asymptotically large q; at small q <= 127 we align with the exact linear phase conj(F_p(r/q))/|F_p(r/q)|).
+    a0 = 2
+    b_lo = max(1, int(math.ceil(q / (2.0 * L))))
+    b_hi = min(q - 1, int(math.floor(q / float(L))))
+    c_obst_01: Dict[int, complex] = {}
+    for s in range(S_min, 2 * S_min):
+        r = (a0 * s) % q
+        if b_lo <= r <= b_hi:
+            c_obst_01[s] = 1.0 + 0j
+
+    # Precompute character values chi_t(x) = exp(2*pi*i * t * dlog[x] / phi) for t = 0..phi-1
+    # Gauss sums tau(bar{chi_t}) = sum_{b=1}^{q-1} exp(-2*pi*i * t * dlog[b] / phi) * e(b/q)
+    tau_bar = [0j] * phi
+    for t in range(phi):
+        s = 0j
+        for b in range(1, q):
+            s += e_phase(-t * dlog[b] / phi + b / q)
+        tau_bar[t] = s
+
+    # Precompute P_cal(chi_t) = sum_k p_k chi_t(k) and F_p(b/q) = sum_k p_k e(b k / q)
+    P_cal = [0j] * phi
+    for t in range(phi):
+        s = 0j
+        for k, pk in p_k.items():
+            km = k % q
+            if km != 0:
+                s += pk * e_phase(t * dlog[km] / phi)
+        P_cal[t] = s
+
+    F_p_grid = [0j] * q
+    for b in range(q):
+        s = 0j
+        for k, pk in p_k.items():
+            s += pk * e_phase(b * k / q)
+        F_p_grid[b] = s
+
+    # Check EXACT Gauss-sum absorption: tau(bar{chi_t}) * P_cal(chi_t) == sum_{b in U_q} F_p(b/q) bar{chi_t}(b)
+    F_p_hat = [0j] * phi
+    max_gauss_absorb_err = 0.0
+    for t in range(1, phi):
+        s = 0j
+        for b in range(1, q):
+            s += F_p_grid[b] * e_phase(-t * dlog[b] / phi)
+        F_p_hat[t] = s
+        err = abs(tau_bar[t] * P_cal[t] - s)
+        if err > max_gauss_absorb_err:
+            max_gauss_absorb_err = err
+
+    def evaluate_sequence(c_seq: Dict[int, complex], label: str) -> dict:
+        # 1. Residue class sums C_r = sum_{s == r (mod q)} c_s
+        C_res = [0j] * q
+        for s, val in c_seq.items():
+            C_res[s % q] += val
+        unit_mean = sum(C_res[1:]) / phi
+        C_tilde = [0j] * q
+        for r in range(1, q):
+            C_tilde[r] = C_res[r] - unit_mean
+
+        # 2. Direct physical v_k(a/q) = P[A_k](a/q) = A_k(a/q) - mean_{a in U_q} A_k(a/q), and F_0(a/q) = sum_k v_k(a/q)
+        # Note: A_k(a/q) = p_k * sum_{r=0}^{q-1} C_r e(a k r / q)
+        F0_direct = [0j] * q
+        v_mat: Dict[int, List[complex]] = {}
+        for k, pk in p_k.items():
+            row = [0j] * q
+            mean_a = 0j
+            for a in range(1, q):
+                s = 0j
+                for r in range(q):
+                    if C_res[r] != 0j:
+                        s += C_res[r] * e_phase(a * k * r / q)
+                row[a] = pk * s
+                mean_a += row[a]
+            mean_a /= phi
+            for a in range(1, q):
+                row[a] -= mean_a
+                F0_direct[a] += row[a]
+            v_mat[k] = row
+
+        # 3. Multiplicative decoupling: F0_char(a/q) = (1/phi) sum_{t=1}^{phi-1} tau(bar{chi_t}) chi_t(a) P_cal(chi_t) c_hat(chi_t)
+        c_hat = [0j] * phi
+        for t in range(phi):
+            s = 0j
+            for r in range(1, q):
+                if C_res[r] != 0j:
+                    s += C_res[r] * e_phase(t * dlog[r] / phi)
+            c_hat[t] = s
+
+        W = [0j] * phi
+        for t in range(1, phi):
+            W[t] = P_cal[t] * c_hat[t]
+
+        F0_char = [0j] * q
+        F0_conv = [0j] * q
+        max_decouple_err = 0.0
+        max_conv_err = 0.0
+        for a in range(1, q):
+            s_ch = 0j
+            for t in range(1, phi):
+                s_ch += tau_bar[t] * e_phase(t * dlog[a] / phi) * W[t]
+            s_ch /= phi
+            F0_char[a] = s_ch
+            err1 = abs(F0_direct[a] - s_ch)
+            if err1 > max_decouple_err:
+                max_decouple_err = err1
+
+            # Short-window multiplicative convolution: sum_{b in U_q} F_p(b/q) C_tilde[b * a^{-1} mod q]
+            a_inv = pow(a, q - 2, q)
+            s_cv = 0j
+            for b in range(1, q):
+                s_cv += F_p_grid[b] * C_tilde[(b * a_inv) % q]
+            F0_conv[a] = s_cv
+            err2 = abs(F0_direct[a] - s_cv)
+            if err2 > max_conv_err:
+                max_conv_err = err2
+
+        # 4. Exact L4 norm sum_{a in U_q} |F0(a/q)|^4
+        I4_direct = sum(abs(F0_direct[a]) ** 4 for a in range(1, q))
+
+        # 5. Exact Jacobi-sum factorization (*):
+        #    I4 = (q^2 / phi^3) |sum_{t=1}^{phi-1} chi_t(-1) W(t) W(-t)|^2
+        #       + (q / phi^3) sum_{psi=1}^{phi-1} |sum_{t != 0, psi} J(bar{t}, bar{psi-t}) W(t) W(psi-t)|^2
+        # Note: instead of computing J from scratch for each pair, use exact Gauss-Jacobi:
+        # tau(bar{t}) tau(bar{psi-t}) = tau(bar{psi}) J(bar{t}, bar{psi-t}) for psi != 0, t != 0, psi.
+        # We compute J directly from definition sum_{u=2}^{q-1} bar{chi_t}(u) bar{chi_{psi-t}}(1-u)
+        # for one check, AND via tau_bar ratio (exact!) for speed, verifying both agree!
+        # Let's verify J definition on a sample pair (t=1, psi=2):
+        J_def_sample = sum(
+            e_phase(-1 * dlog[u] / phi - 1 * dlog[(1 - u) % q] / phi)
+            for u in range(2, q)
+        )
+        J_ratio_sample = (tau_bar[1] * tau_bar[1]) / tau_bar[2]
+        jacobi_id_err = abs(J_def_sample - J_ratio_sample)
+
+        # psi = 0 term:
+        s_psi0 = 0j
+        for t in range(1, phi):
+            chi_neg1 = -1.0 if (t % 2 == 1) else 1.0  # since dlog[q-1] = phi/2
+            s_psi0 += chi_neg1 * W[t] * W[(phi - t) % phi]
+        I4_psi0 = (q * q / (phi ** 3)) * (abs(s_psi0) ** 2)
+
+        # psi != 0 terms:
+        I4_psi_non0 = 0.0
+        for psi in range(1, phi):
+            s_psi = 0j
+            for t1 in range(1, phi):
+                if t1 == psi:
+                    continue
+                t2 = (psi - t1) % phi
+                J_val = (tau_bar[t1] * tau_bar[t2]) / tau_bar[psi]
+                s_psi += J_val * W[t1] * W[t2]
+            I4_psi_non0 += abs(s_psi) ** 2
+        I4_psi_non0 *= q / (phi ** 3)
+
+        I4_jacobi = I4_psi0 + I4_psi_non0
+        jacobi_factor_err = abs(I4_direct - I4_jacobi) / max(1.0, I4_direct)
+
+        # 6. Absolute-value 4-character sum (dropping all phases of E_q * W1 W2 bar{W3 W4}):
+        #    AbsSum = (q^2 / phi^3) * sum_{chi1 chi2 = chi3 chi4, chi_i != chi_0} |W1 W2 W3 W4|
+        #           = (q^2 / phi^3) * sum_{psi=0}^{phi-1} (sum_{t1 != 0, t1 != psi} |W(t1)| |W((psi-t1)%phi)|)^2
+        abs_sum = 0.0
+        for psi in range(phi):
+            s_abs = 0.0
+            for t1 in range(1, phi):
+                t2 = (psi - t1) % phi
+                if t2 == 0:
+                    continue
+                s_abs += abs(W[t1]) * abs(W[t2])
+            abs_sum += s_abs * s_abs
+        abs_sum *= (q * q) / (phi ** 3)
+
+        # 7. Exact Gram trace Tr(K_full) and signed off-diagonal 2 Re sum_{h<j} K_{h,j}:
+        #    T_h(a) = sum_k v_k(a) bar{v_{k+h}(a)}
+        #    Tr(K_full) = sum_h sum_{a in U_q} |T_h(a)|^2
+        #    And sum_h T_h(a) = |F0(a)|^2 => I4_direct = Tr(K_full) + OffDiag_signed
+        H_max = 2 * K0
+        TrK = 0.0
+        for h in range(-H_max, H_max + 1):
+            norm2_h = 0.0
+            for a in range(1, q):
+                th = 0j
+                for k, row_k in v_mat.items():
+                    kp = k + h
+                    if kp in v_mat:
+                        th += row_k[a] * v_mat[kp][a].conjugate()
+                norm2_h += abs(th) ** 2
+            TrK += norm2_h
+        OffDiag_signed = I4_direct - TrK
+
+        # Also check V(a) = sum_k |v_k(a)|^2 and sum_a V(a)^2
+        sum_V2 = sum(
+            (sum(abs(v_mat[k][a]) ** 2 for k in v_mat)) ** 2
+            for a in range(1, q)
+        )
+        max_chat_ratio = max(abs(c_hat[t]) for t in range(1, phi)) / math.sqrt(max(1, D * M))
+        class_energy = sum(abs(C_res[r]) ** 2 for r in range(q)) / max(1, D * M)
+
+        max_pt_frac = max(abs(F0_direct[a]) ** 4 for a in range(1, q)) / I4_direct if I4_direct > 0 else 0.0
+        return {
+            "label": label,
+            "I4_direct": I4_direct,
+            "I4_psi0": I4_psi0,
+            "I4_psi_non0": I4_psi_non0,
+            "abs_sum": abs_sum,
+            "ratio_signed_over_abs": I4_direct / abs_sum if abs_sum > 0 else 0.0,
+            "TrK": TrK,
+            "OffDiag_signed": OffDiag_signed,
+            "ratio_I4_over_TrK": I4_direct / TrK if TrK > 0 else 0.0,
+            "max_pt_frac": max_pt_frac,
+            "sum_V2": sum_V2,
+            "max_decouple_err": max_decouple_err,
+            "max_conv_err": max_conv_err,
+            "jacobi_id_err": jacobi_id_err,
+            "jacobi_factor_err": jacobi_factor_err,
+            "max_chat_over_sqrtS": max_chat_ratio,
+            "class_energy_over_S": class_energy,
+        }
+
+    # Build phase-aligned unit-modulus obstruction on the full annulus [b_lo, b_hi]:
+    c_obst_aligned: Dict[int, complex] = {}
+    for s in range(S_min, 2 * S_min):
+        r = (a0 * s) % q
+        if b_lo <= r <= b_hi and abs(F_p_grid[r]) > 1e-12:
+            c_obst_aligned[s] = F_p_grid[r].conjugate() / abs(F_p_grid[r])
+
+    res_arith = evaluate_sequence(c_arith, "real_muD_LambdaM")
+    res_obst_01 = evaluate_sequence(c_obst_01, "obstruction_01")
+    res_obst_al = evaluate_sequence(c_obst_aligned, "obstruction_aligned")
+
+    return {
+        "q": q,
+        "log_q": math.log(q),
+        "D": D,
+        "M": M,
+        "L": L,
+        "K0": K0,
+        "max_gauss_absorb_err": max_gauss_absorb_err,
+        "arith": res_arith,
+        "obst_01": res_obst_01,
+        "obst_al": res_obst_al,
+    }
+
+
+def test_track3_truncated_mobius_1(mu: List[int]) -> List[dict]:
+    """
+    Track 3 finite check: for exterior prime moduli q0 in {31, 61, 97, 127, 257},
+    choose D ~ q0^{4/5} (so q0 ~ D^{5/4} is an exterior modulus q0 in (D, D^{5/4}]!)
+    and L' ~ sqrt(D). Compute exact character sums:
+        M_D(chi) = sum_{d in [D, 2D)} mu(d) chi(d),
+        I_{L'}(chi) = sum_{l in [L', 2L')} chi(l),
+        C_{D, L'}(chi) = M_D(chi) * I_{L'}(chi),
+    and check mean square E_{chi != chi0} |C_{D,L'}(chi)|^2 / (D * L')
+    and max_{chi != chi0} |C_{D,L'}(chi)| / sqrt(D * L').
+    """
+    results = []
+    for q0 in [31, 61, 97, 127, 257]:
+        phi = q0 - 1
+        _, dlog, _ = build_dlog_table(q0)
+        D = max(4, int(round(q0 ** 0.8)))
+        Lp = max(3, int(round(math.sqrt(D))))
+        DL = D * Lp
+
+        # Exact diagonal sum_n |(mu_D * 1_{L'})(n)|^2
+        conv = {}
+        for d in range(D, 2 * D):
+            md = mu[d]
+            if md == 0:
+                continue
+            for ell in range(Lp, 2 * Lp):
+                n = d * ell
+                conv[n] = conv.get(n, 0) + md
+        diag_l2 = sum(v * v for v in conv.values())
+
+        # Exact character moments over chi != chi_0 mod q0
+        sq_sum = 0.0
+        max_abs = 0.0
+        m_sq_sum = 0.0
+        i_sq_sum = 0.0
+        for t in range(1, phi):
+            m_val = sum(mu[d] * e_phase(t * dlog[d % q0] / phi) for d in range(D, 2 * D) if d % q0 != 0 and mu[d] != 0)
+            i_val = sum(e_phase(t * dlog[ell % q0] / phi) for ell in range(Lp, 2 * Lp) if ell % q0 != 0)
+            c_val = m_val * i_val
+            c2 = abs(c_val) ** 2
+            sq_sum += c2
+            m_sq_sum += abs(m_val) ** 2
+            i_sq_sum += abs(i_val) ** 2
+            if abs(c_val) > max_abs:
+                max_abs = abs(c_val)
+
+        mean_c2 = sq_sum / phi
+        mean_m2 = m_sq_sum / phi
+        mean_i2 = i_sq_sum / phi
+        results.append({
+            "q0": q0,
+            "log_q0": math.log(q0),
+            "D": D,
+            "Lp": Lp,
+            "DL": DL,
+            "diag_l2_over_DL": diag_l2 / DL,
+            "mean_C2_over_DL": mean_c2 / DL,
+            "mean_C2_over_diag": mean_c2 / diag_l2 if diag_l2 > 0 else 0.0,
+            "max_C_over_sqrtDL": max_abs / math.sqrt(DL),
+            "mean_M2_over_D": mean_m2 / D,
+            "mean_I2_over_Lp": mean_i2 / Lp,
+        })
+    return results
+
+
+def main() -> None:
+    t0 = time.time()
+    mu = mobius_sieve(2000)
+    lam = von_mangoldt_sieve(2000)
+
+    print("=== A1af Track 4: Exact Finite Verification (Strict Mertens Rule) ===")
+    print("NOTE: Finite primes q in {31, 61, 97, 127} test exact algebraic identities and")
+    print("      finite signed/abs ratios ONLY; NOT an asymptotic power-saving proof.\n")
+
+    print("--- PART 1 & 2: Root-Number Tensor E_q, Decoupling, Absorption, Jacobi, Obstruction ---")
+    for q in [31, 61, 97, 127]:
+        res = test_prime_modulus(q, mu, lam)
+        a = res["arith"]
+        o01 = res["obst_01"]
+        oal = res["obst_al"]
+        print(
+            f"q={q:3d} (log q={res['log_q']:.3f}, D={res['D']}, M={res['M']}, L={res['L']}, K0={res['K0']}): "
+            f"GaussAbsorbErr={res['max_gauss_absorb_err']:.2e}"
+        )
+        for tag, r in [("REAL mu_D*Lambda_M", a), ("OBST 0-1 annulus  ", o01), ("OBST phase-aligned", oal)]:
+            print(
+                f"  [{tag}] DecoupleErr={r['max_decouple_err']:.2e}, ConvErr={r['max_conv_err']:.2e}, "
+                f"JacIdErr={r['jacobi_id_err']:.2e}, JacFactRelErr={r['jacobi_factor_err']:.2e}"
+            )
+            print(
+                f"    I4={r['I4_direct']:.4e} (psi0={r['I4_psi0']:.3e}, psi!=0={r['I4_psi_non0']:.3e}, maxPt={r['max_pt_frac']:.3f}), "
+                f"AbsSum={r['abs_sum']:.4e}, Signed/Abs={r['ratio_signed_over_abs']:.5f}"
+            )
+            print(
+                f"    TrK={r['TrK']:.4e}, OffDiag={r['OffDiag_signed']:+.4e}, I4/TrK={r['ratio_I4_over_TrK']:.4f}, "
+                f"max|c_hat|/sqrt(S)={r['max_chat_over_sqrtS']:.3f}, ClassE/S={r['class_energy_over_S']:.3f}"
+            )
+
+    print("\n--- PART 3: Track 3 Truncated (mu_D * 1_{L'}) at Exterior Prime Moduli q0 > D ---")
+    t3 = test_track3_truncated_mobius_1(mu)
+    for row in t3:
+        print(
+            f"q0={row['q0']:3d} (log q0={row['log_q0']:.3f}, D={row['D']:2d}, L'={row['Lp']:2d}, DL'={row['DL']:4d}): "
+            f"Diag/DL'={row['diag_l2_over_DL']:.4f}, E|C|^2/DL'={row['mean_C2_over_DL']:.4f}, "
+            f"E|C|^2/Diag={row['mean_C2_over_diag']:.4f}, max|C|/sqrt(DL')={row['max_C_over_sqrtDL']:.4f}, "
+            f"E|M|^2/D={row['mean_M2_over_D']:.4f}, E|I|^2/L'={row['mean_I2_over_Lp']:.4f}"
+        )
+
+    print(f"\nElapsed: {time.time() - t0:.2f}s")
+
+
+if __name__ == "__main__":
+    main()

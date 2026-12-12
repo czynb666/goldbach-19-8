@@ -1,0 +1,111 @@
+"""Independent finite checks of the choices in (273)-(281)."""
+from fractions import Fraction as F
+from random import Random
+from math import gcd, pi, log, sin, sqrt
+from cmath import exp
+from collections import Counter
+
+rng=Random(32281)
+ct=Counter()
+def character(a):
+    return exp(2j*pi*float(a%1))
+
+def prime_powers(M):
+    z={}
+    for p in range(2,2*M):
+        if all(p%d for d in range(2,int(sqrt(p))+1)):
+            n=p
+            while n<2*M:
+                if n>=M:z[n]=log(p)
+                n*=p
+    return z
+def lift_test():
+    for q in range(10,105):
+        if all(q%t for t in range(2,int(sqrt(q))+1)):continue
+        units=[a for a in range(q) if gcd(a,q)==1]
+        for j in range(1,q+1):
+            if q%j:continue
+            for _ in range(17):
+                b=q//j
+                a=rng.choice(units)
+                x=F(a,q)+F(rng.choice([-1,1]),112*q)
+                l=rng.randrange(1,1800)
+                e=j//gcd(l,j)
+                r=F(1,rng.randrange(3,255))
+                hits=[t for t in range(j) if gcd(a+b*t,q)==1 and abs(l*(x+F(t,j))-round(l*(x+F(t,j))))<=r]
+                ct["lift"]+=1
+                if hits:ct['nonempty']+=1
+                assert not hits or abs(e*l*x-round(e*l*x))<=r*e
+                assert len(hits)<=gcd(l,j)*(1+int(2*e*r))
+                if e*r<F(1,2) and hits:
+                    ct["small_e"]+=1
+                    assert len(set(t%e for t in hits))==1
+                if e*r>=F(1,2) and hits:ct["large_e"]+=1
+def fourier_test():
+    worst=0.
+    for _ in range(85):
+        q=rng.choice([22,30,36,39,45,49,52,56,60,63])
+        units=[a for a in range(q) if gcd(a,q)==1]
+        beta=rng.choice([-1,1])*F(1,q*64)
+        t=rng.uniform(-12,12)
+        ex=rng.choice([-1,1])
+        r=rng.randrange(1,8)
+        M=rng.randint(4,16)
+        P=prime_powers(M)
+        ct['nonunit_powers']+=sum(gcd(n,q)>1 for n in P)
+        n0=[n for n in P if gcd(n,q)==1]
+        a0=[complex(rng.random(),rng.random()) for _ in units]
+        mean=sum(a0)/len(a0)
+        w=[z-mean for z in a0]
+        # Push-forward of point masses. The 1/n for densities cancels.
+        T=Counter()
+        for n in n0:
+            for a,z in zip(units,w):
+                y=(n*(F(a,q)+beta))%1
+                T[y]+=z*P[n]*exp(1j*t*log(n))
+        for k in [0,r,ex*int(q**1.5)]:
+            L=sum(character(-k*y)*v for y,v in T.items())
+            R=sum(z*sum(P[n]*exp(1j*t*log(n))*character(-k*n*(F(a,q)+beta)) for n in n0) for a,z in zip(units,w))
+            ct['push']+=1
+            if not k:assert abs(L)<1e-10
+            worst=max(worst,abs(L-R))
+            assert abs(L-R)<1e-10
+    print("Fourier error",worst)
+def fejer_test():
+    for m in range(1,45):
+        J=rng.randrange(1,m+1)
+        chosen=rng.sample(range(m),J)
+        p=rng.randint(1,2200)
+        a=F(rng.randrange(11),13)
+        z=[a+F(2*i+1,2*m) for i in chosen]
+        C=pi**2/(4*m)
+        f=[(r,C*(1-abs(r)/m)*sum(character(-r*x) for x in z)) for r in range(1-m,m)]
+        assert sum(abs(v) for r,v in f)<=pi**2*sqrt(2*J)/4+1e-10
+        for x in z:
+            for d in [F(-1,2*m),0,F(1,2*m),F(-1,5*m)]:
+                y=(x+d+rng.randrange(p))/p
+                v=sum(c*character(p*r*y) for r,c in f)
+                assert abs(v.imag)<1e-9 and 1-1e-9<=v.real<=pi**2/4+1e-9
+                ct['fejer']+=1
+def powers():
+    low=[F(10)]*4
+    for i in range(1025):
+        r=F(173,256)+F(25*i,768*1024)
+        v=3*r-1
+        e=5*r-F(865,256)
+        for s in [-e/4,0,e/4]:
+            nu=4*s-v
+            D=F(3,16)+F(4,1024)+v/2-2*s
+            eps=2*s-e/2
+            M=3*e/4-s
+            b=[eps-nu-F(1,2),2*(1+nu+eps+D-M),eps-M,D+nu+F(1,2)-e/5]
+            assert b[3]>=F(1,128)
+            low=list(map(min,b,low))
+            ct["powers"]+=1
+    assert low==[F(355,768),F(341,768),-F(125,384),F(23,1536)]
+    print("uniform lower powers",*low)
+lift_test()
+fourier_test()
+fejer_test()
+powers()
+print(dict(ct))

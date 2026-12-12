@@ -1,0 +1,1491 @@
+import Mathlib
+
+/-!
+# Pointwise Asymmetric & Weighted Vaughan Identities, `T_4 = 0` Cancellation,
+# Generalized No-Open-Box Sweetspot Family, and `k`-th Order Heath-Brown Identities
+
+Complements (with zero duplication of) `BCleafOneEighth` in `AsymVaughanSweetspot18.lean`:
+1. Concrete truncation (`truncLe`, `truncGt`) and arbitrary weighting (`weighted`, `compWeight`)
+   operators on Mathlib `ArithmeticFunction ℝ`, proving global decomposition on all of `ℕ`.
+2. Concrete Dirichlet-convolution and explicit `n.divisors`-sum forms of both general weighted
+   and sharp asymmetric Vaughan identities built directly from Mathlib `ArithmeticFunction.vonMangoldt`,
+   `ArithmeticFunction.moebius`, `ArithmeticFunction.log`, and `ArithmeticFunction.zeta`.
+3. General discrete (`ℕ`) and real (`ℝ`) support-propagation and convolution-power vanishing
+   lemmas yielding exact `T_4 = 0` cancellation on `n ≤ U * V` (sharp) and `n ≤ Y` under
+   `2 * Y ≤ U * V` (smooth weights `wU = 1` on `d ≤ U`, `wV = 1` on `m ≤ V / 2`).
+4. General `k`-th order Heath-Brown / Linnik algebraic identities (both `μ_{>U}` and `(-1)^k`
+   remainder conventions), explicit `k = 2, 3` formulas, and exact remainder vanishing for
+   `n ≤ U ^ k` (plus the sharper `n ≤ 2 * U ^ k` bound using `Λ 1 = 0`).
+5. Generalized no-open-box sweetspot region (`u + v = 2`, Type I `< 5/2 - δ_M`, top-shell
+   `v < 1 - 2 * δ_M`, automatic `T_3` separation from `Q^{1/2}`), affine coordinate-chart
+   dictionary (including `η ∈ (δ_M, 1/4 - δ_M/2)`), unique maximin optimal `η* = 1/4 - 3/2 * δ_M`,
+   exact `δ_M = 1/8` specialization (`η* = 1/16`, band width `1/8`), and shell-adaptive `(u_k, v_k)`
+   peak widening at `k = 2/3 * δ_M` (`k = 1/12`, width `7/24` at `δ_M = 1/8`).
+-/
+
+namespace AgyAsymVaughan18
+
+open ArithmeticFunction
+
+noncomputable section
+
+/-! ## 1. Truncation & General Weighting Operators on `ArithmeticFunction ℝ` -/
+
+/-- Sharp lower truncation of an arithmetic function at threshold `X : ℕ`: keeps `n ≤ X`. -/
+def truncLe (f : ArithmeticFunction ℝ) (X : ℕ) : ArithmeticFunction ℝ :=
+  ⟨fun n => if n ≤ X then f n else 0, by simp [ArithmeticFunction.map_zero]⟩
+
+/-- Sharp upper truncation of an arithmetic function at threshold `X : ℕ`: keeps `X < n`. -/
+def truncGt (f : ArithmeticFunction ℝ) (X : ℕ) : ArithmeticFunction ℝ :=
+  ⟨fun n => if X < n then f n else 0, by simp⟩
+
+/-- Pointwise weighting `n ↦ w n * f n` of an arithmetic function by an arbitrary weight `w : ℕ → ℝ`. -/
+def weighted (w : ℕ → ℝ) (f : ArithmeticFunction ℝ) : ArithmeticFunction ℝ :=
+  ⟨fun n => w n * f n, by simp [ArithmeticFunction.map_zero]⟩
+
+/-- Complementary weight `n ↦ 1 - w n`. -/
+def compWeight (w : ℕ → ℝ) : ℕ → ℝ := fun n => 1 - w n
+
+/-- Indicator weight for the sharp cutoff `n ≤ X`. -/
+def sharpWeight (X : ℕ) : ℕ → ℝ := fun n => if n ≤ X then 1 else 0
+
+@[simp] theorem truncLe_apply (f : ArithmeticFunction ℝ) (X n : ℕ) :
+    truncLe f X n = if n ≤ X then f n else 0 := rfl
+
+@[simp] theorem truncGt_apply (f : ArithmeticFunction ℝ) (X n : ℕ) :
+    truncGt f X n = if X < n then f n else 0 := rfl
+
+@[simp] theorem weighted_apply (w : ℕ → ℝ) (f : ArithmeticFunction ℝ) (n : ℕ) :
+    weighted w f n = w n * f n := rfl
+
+@[simp] theorem compWeight_apply (w : ℕ → ℝ) (n : ℕ) :
+    compWeight w n = 1 - w n := rfl
+
+theorem truncLe_eq_zero_of_gt (f : ArithmeticFunction ℝ) {X n : ℕ} (hn : X < n) :
+    truncLe f X n = 0 := by
+  rw [truncLe_apply, if_neg (by omega)]
+
+theorem truncGt_eq_zero_of_le (f : ArithmeticFunction ℝ) {X n : ℕ} (hn : n ≤ X) :
+    truncGt f X n = 0 := by
+  rw [truncGt_apply, if_neg (by omega)]
+
+theorem weighted_compWeight_eq_zero_of_eq_one {w : ℕ → ℝ} {f : ArithmeticFunction ℝ} {n : ℕ}
+    (hw : w n = 1) :
+    weighted (compWeight w) f n = 0 := by
+  rw [weighted_apply, compWeight_apply, hw, sub_self, zero_mul]
+
+/-- Global decomposition `f = truncLe f X + truncGt f X` across all `n : ℕ` (including `n = 0`). -/
+theorem truncLe_add_truncGt (f : ArithmeticFunction ℝ) (X : ℕ) :
+    truncLe f X + truncGt f X = f := by
+  ext n
+  rw [ArithmeticFunction.add_apply, truncLe_apply, truncGt_apply]
+  by_cases h : n ≤ X
+  · rw [if_pos h, if_neg (by omega), add_zero]
+  · rw [if_neg h, if_pos (by omega), zero_add]
+
+/-- Global weighted decomposition `f_w + f_{1-w} = f` for any weight `w : ℕ → ℝ`. -/
+theorem weighted_add_compWeight (w : ℕ → ℝ) (f : ArithmeticFunction ℝ) :
+    weighted w f + weighted (compWeight w) f = f := by
+  ext n
+  rw [ArithmeticFunction.add_apply, weighted_apply, weighted_apply, compWeight_apply]
+  ring
+
+/-- Sharp lower truncation is the `sharpWeight X` specialization of `weighted`. -/
+theorem truncLe_eq_weighted (f : ArithmeticFunction ℝ) (X : ℕ) :
+    truncLe f X = weighted (sharpWeight X) f := by
+  ext n
+  rw [truncLe_apply, weighted_apply, sharpWeight]
+  by_cases h : n ≤ X
+  · rw [if_pos h, if_pos h, one_mul]
+  · rw [if_neg h, if_neg h, zero_mul]
+
+/-- Sharp upper truncation is the complementary `sharpWeight X` specialization of `weighted`. -/
+theorem truncGt_eq_weighted (f : ArithmeticFunction ℝ) (X : ℕ) :
+    truncGt f X = weighted (compWeight (sharpWeight X)) f := by
+  ext n
+  rw [truncGt_apply, weighted_apply, compWeight_apply, sharpWeight]
+  by_cases h : n ≤ X
+  · rw [if_neg (by omega), if_pos h, sub_self, zero_mul]
+  · rw [if_pos (by omega), if_neg h, sub_zero, one_mul]
+
+/-- Pointwise subtraction evaluation on `ArithmeticFunction ℝ`. -/
+theorem sub_apply_eq (f g : ArithmeticFunction ℝ) (n : ℕ) : (f - g) n = f n - g n := by
+  rw [sub_eq_add_neg, ArithmeticFunction.add_apply, ArithmeticFunction.neg_apply, ← sub_eq_add_neg]
+
+/-- Pointwise finite-sum evaluation on `ArithmeticFunction ℝ`. -/
+theorem finset_sum_apply {ι : Type*} (s : Finset ι) (f : ι → ArithmeticFunction ℝ) (n : ℕ) :
+    (∑ i ∈ s, f i) n = ∑ i ∈ s, f i n := by
+  classical
+  induction s using Finset.induction_on with
+  | empty =>
+    rw [Finset.sum_empty, Finset.sum_empty, ArithmeticFunction.zero_apply]
+  | insert a s ha ih =>
+    rw [Finset.sum_insert ha, Finset.sum_insert ha, ArithmeticFunction.add_apply, ih]
+
+/-- Fundamental Mathlib identity `Λ * ζ = log` in `ArithmeticFunction ℝ`. -/
+theorem vonMangoldt_mul_zeta_real :
+    vonMangoldt * (zeta : ArithmeticFunction ℝ) = ArithmeticFunction.log :=
+  vonMangoldt_mul_zeta
+
+/-- Fundamental Mathlib identity `μ * ζ = 1` in `ArithmeticFunction ℝ`. -/
+theorem moebius_mul_zeta_real :
+    (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ) = 1 :=
+  coe_moebius_mul_coe_zeta
+
+/-- Fundamental Mathlib identity `ζ * μ = 1` in `ArithmeticFunction ℝ`. -/
+theorem zeta_mul_moebius_real :
+    (zeta : ArithmeticFunction ℝ) * (moebius : ArithmeticFunction ℝ) = 1 :=
+  coe_zeta_mul_coe_moebius
+
+/-- Explicit divisor-sum form of Dirichlet convolution: `(f * g) n = ∑ d ∣ n, f d * g (n / d)`. -/
+theorem mul_apply_divisors (f g : ArithmeticFunction ℝ) (n : ℕ) :
+    (f * g) n = ∑ d ∈ n.divisors, f d * g (n / d) := by
+  rw [ArithmeticFunction.mul_apply, Nat.sum_divisorsAntidiagonal (fun x y => f x * g y)]
+
+/-! ## 2. General Weighted & Sharp Asymmetric Vaughan Identities (Convolution + Divisor Sums) -/
+
+/-- Weighted Vaughan `T_1 = Λ^{(w_V)}`. -/
+def weightedVaughanT1 (wV : ℕ → ℝ) : ArithmeticFunction ℝ :=
+  weighted wV vonMangoldt
+
+/-- Weighted Vaughan `T_2 = μ^{(w_U)} * log`. -/
+def weightedVaughanT2 (wU : ℕ → ℝ) : ArithmeticFunction ℝ :=
+  weighted wU (moebius : ArithmeticFunction ℝ) * ArithmeticFunction.log
+
+/-- Weighted Vaughan `T_3 = (μ^{(w_U)} * Λ^{(w_V)}) * ζ`. -/
+def weightedVaughanT3 (wU wV : ℕ → ℝ) : ArithmeticFunction ℝ :=
+  (weighted wU (moebius : ArithmeticFunction ℝ) * weighted wV vonMangoldt) *
+    (zeta : ArithmeticFunction ℝ)
+
+/-- Weighted Vaughan `T_4 = Λ^{(1 - w_V)} * (μ^{(1 - w_U)} * ζ)`. -/
+def weightedVaughanT4 (wU wV : ℕ → ℝ) : ArithmeticFunction ℝ :=
+  weighted (compWeight wV) vonMangoldt *
+    (weighted (compWeight wU) (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ))
+
+/-- Sharp asymmetric Vaughan `T_1 = Λ_{≤V}`. -/
+def vaughanT1 (V : ℕ) : ArithmeticFunction ℝ :=
+  truncLe vonMangoldt V
+
+/-- Sharp asymmetric Vaughan `T_2 = μ_{≤U} * log`. -/
+def vaughanT2 (U : ℕ) : ArithmeticFunction ℝ :=
+  truncLe (moebius : ArithmeticFunction ℝ) U * ArithmeticFunction.log
+
+/-- Sharp asymmetric Vaughan `T_3 = (μ_{≤U} * Λ_{≤V}) * ζ`. -/
+def vaughanT3 (U V : ℕ) : ArithmeticFunction ℝ :=
+  (truncLe (moebius : ArithmeticFunction ℝ) U * truncLe vonMangoldt V) *
+    (zeta : ArithmeticFunction ℝ)
+
+/-- Sharp asymmetric Vaughan `T_4 = Λ_{>V} * (μ_{>U} * ζ)`. -/
+def vaughanT4 (U V : ℕ) : ArithmeticFunction ℝ :=
+  truncGt vonMangoldt V *
+    (truncGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ))
+
+theorem vaughanT1_eq_weighted (V : ℕ) :
+    vaughanT1 V = weightedVaughanT1 (sharpWeight V) :=
+  truncLe_eq_weighted vonMangoldt V
+
+theorem vaughanT2_eq_weighted (U : ℕ) :
+    vaughanT2 U = weightedVaughanT2 (sharpWeight U) := by
+  unfold vaughanT2 weightedVaughanT2
+  rw [truncLe_eq_weighted]
+
+theorem vaughanT3_eq_weighted (U V : ℕ) :
+    vaughanT3 U V = weightedVaughanT3 (sharpWeight U) (sharpWeight V) := by
+  unfold vaughanT3 weightedVaughanT3
+  rw [truncLe_eq_weighted, truncLe_eq_weighted]
+
+theorem vaughanT4_eq_weighted (U V : ℕ) :
+    vaughanT4 U V = weightedVaughanT4 (sharpWeight U) (sharpWeight V) := by
+  unfold vaughanT4 weightedVaughanT4
+  rw [truncGt_eq_weighted, truncGt_eq_weighted]
+
+/-- General weighted Vaughan identity in `ArithmeticFunction ℝ` (simultaneously covers sharp
+    truncations, smooth cutoffs, and averaged weights):
+    `Λ = Λ^{(w_V)} + μ^{(w_U)} * log - (μ^{(w_U)} * Λ^{(w_V)}) * ζ + Λ^{(1-w_V)} * (μ^{(1-w_U)} * ζ)`. -/
+theorem weighted_vaughan_identity (wU wV : ℕ → ℝ) :
+    vonMangoldt =
+      weightedVaughanT1 wV + weightedVaughanT2 wU -
+      weightedVaughanT3 wU wV + weightedVaughanT4 wU wV := by
+  unfold weightedVaughanT1 weightedVaughanT2 weightedVaughanT3 weightedVaughanT4
+  set μ₁ := weighted wU (moebius : ArithmeticFunction ℝ)
+  set μ₂ := weighted (compWeight wU) (moebius : ArithmeticFunction ℝ)
+  set Λ₁ := weighted wV vonMangoldt
+  set Λ₂ := weighted (compWeight wV) vonMangoldt
+  have hμ : μ₁ + μ₂ = (moebius : ArithmeticFunction ℝ) := weighted_add_compWeight wU _
+  have hΛ : Λ₁ + Λ₂ = vonMangoldt := weighted_add_compWeight wV _
+  have hlog : ArithmeticFunction.log = vonMangoldt * (zeta : ArithmeticFunction ℝ) :=
+    vonMangoldt_mul_zeta_real.symm
+  have hinv : (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ) = 1 :=
+    moebius_mul_zeta_real
+  rw [hlog, ← hΛ]
+  have halg :
+      Λ₁ + μ₁ * ((Λ₁ + Λ₂) * (zeta : ArithmeticFunction ℝ)) -
+          (μ₁ * Λ₁) * (zeta : ArithmeticFunction ℝ) +
+          Λ₂ * (μ₂ * (zeta : ArithmeticFunction ℝ)) =
+        Λ₁ + Λ₂ * ((μ₁ + μ₂) * (zeta : ArithmeticFunction ℝ)) := by ring
+  rw [halg, hμ, hinv, mul_one]
+
+/-- Pointwise weighted Vaughan identity for every `n : ℕ`. -/
+theorem weighted_vaughan_identity_apply (wU wV : ℕ → ℝ) (n : ℕ) :
+    vonMangoldt n =
+      weightedVaughanT1 wV n + weightedVaughanT2 wU n -
+      weightedVaughanT3 wU wV n + weightedVaughanT4 wU wV n := by
+  have h := congrArg (fun f : ArithmeticFunction ℝ => f n) (weighted_vaughan_identity wU wV)
+  rw [ArithmeticFunction.add_apply, sub_apply_eq, ArithmeticFunction.add_apply] at h
+  exact h
+
+/-- Sharp asymmetric Vaughan identity in `ArithmeticFunction ℝ` for all `U, V : ℕ`. -/
+theorem sharp_vaughan_identity (U V : ℕ) :
+    vonMangoldt = vaughanT1 V + vaughanT2 U - vaughanT3 U V + vaughanT4 U V := by
+  rw [vaughanT1_eq_weighted, vaughanT2_eq_weighted, vaughanT3_eq_weighted, vaughanT4_eq_weighted]
+  exact weighted_vaughan_identity (sharpWeight U) (sharpWeight V)
+
+/-- Pointwise sharp asymmetric Vaughan identity for all `U, V, n : ℕ`. -/
+theorem sharp_vaughan_identity_apply (U V n : ℕ) :
+    vonMangoldt n = vaughanT1 V n + vaughanT2 U n - vaughanT3 U V n + vaughanT4 U V n := by
+  have h := congrArg (fun f : ArithmeticFunction ℝ => f n) (sharp_vaughan_identity U V)
+  rw [ArithmeticFunction.add_apply, sub_apply_eq, ArithmeticFunction.add_apply] at h
+  exact h
+
+/-- Explicit evaluation of `weightedVaughanT1`. -/
+theorem weightedVaughanT1_apply (wV : ℕ → ℝ) (n : ℕ) :
+    weightedVaughanT1 wV n = wV n * vonMangoldt n := rfl
+
+/-- Explicit `n.divisors` sum for `weightedVaughanT2`. -/
+theorem weightedVaughanT2_apply_divisors (wU : ℕ → ℝ) (n : ℕ) :
+    weightedVaughanT2 wU n =
+      ∑ d ∈ n.divisors, (wU d * (moebius d : ℝ)) * Real.log ((n / d : ℕ) : ℝ) := by
+  unfold weightedVaughanT2
+  rw [mul_apply_divisors]
+  refine Finset.sum_congr rfl fun d _ => ?_
+  rw [weighted_apply, ArithmeticFunction.intCoe_apply, ArithmeticFunction.log_apply]
+
+/-- Explicit double `divisors` sum for `weightedVaughanT3`. -/
+theorem weightedVaughanT3_apply_divisors (wU wV : ℕ → ℝ) (n : ℕ) :
+    weightedVaughanT3 wU wV n =
+      ∑ k ∈ n.divisors,
+        ∑ d ∈ k.divisors, (wU d * (moebius d : ℝ)) * (wV (k / d) * vonMangoldt (k / d)) := by
+  unfold weightedVaughanT3
+  rw [ArithmeticFunction.coe_mul_zeta_apply]
+  refine Finset.sum_congr rfl fun k _ => ?_
+  rw [mul_apply_divisors]
+  refine Finset.sum_congr rfl fun d _ => ?_
+  rw [weighted_apply, weighted_apply, ArithmeticFunction.intCoe_apply]
+
+/-- Explicit double `divisors` sum for `weightedVaughanT4`. -/
+theorem weightedVaughanT4_apply_divisors (wU wV : ℕ → ℝ) (n : ℕ) :
+    weightedVaughanT4 wU wV n =
+      ∑ m ∈ n.divisors,
+        ((1 - wV m) * vonMangoldt m) *
+          ∑ d ∈ (n / m).divisors, (1 - wU d) * (moebius d : ℝ) := by
+  unfold weightedVaughanT4
+  rw [mul_apply_divisors]
+  refine Finset.sum_congr rfl fun m _ => ?_
+  rw [weighted_apply, compWeight_apply, ArithmeticFunction.coe_mul_zeta_apply]
+  congr 1
+
+/-- Complete explicit `n.divisors`-sum expansion of the weighted Vaughan identity. -/
+theorem weighted_vaughan_divisors_identity (wU wV : ℕ → ℝ) (n : ℕ) :
+    vonMangoldt n =
+      wV n * vonMangoldt n +
+      (∑ d ∈ n.divisors, (wU d * (moebius d : ℝ)) * Real.log ((n / d : ℕ) : ℝ)) -
+      (∑ k ∈ n.divisors,
+        ∑ d ∈ k.divisors, (wU d * (moebius d : ℝ)) * (wV (k / d) * vonMangoldt (k / d))) +
+      (∑ m ∈ n.divisors,
+        ((1 - wV m) * vonMangoldt m) *
+          ∑ d ∈ (n / m).divisors, (1 - wU d) * (moebius d : ℝ)) := by
+  rw [← weightedVaughanT1_apply wV n, ← weightedVaughanT2_apply_divisors wU n,
+    ← weightedVaughanT3_apply_divisors wU wV n, ← weightedVaughanT4_apply_divisors wU wV n]
+  exact weighted_vaughan_identity_apply wU wV n
+
+/-- Explicit evaluation of sharp `vaughanT1`. -/
+theorem vaughanT1_apply (V n : ℕ) :
+    vaughanT1 V n = if n ≤ V then vonMangoldt n else 0 := rfl
+
+/-- Explicit filtered `n.divisors` sum for sharp `vaughanT2`. -/
+theorem vaughanT2_apply_divisors (U n : ℕ) :
+    vaughanT2 U n =
+      ∑ d ∈ n.divisors with d ≤ U, (moebius d : ℝ) * Real.log ((n / d : ℕ) : ℝ) := by
+  unfold vaughanT2
+  rw [mul_apply_divisors, Finset.sum_filter]
+  refine Finset.sum_congr rfl fun d _ => ?_
+  rw [truncLe_apply, ArithmeticFunction.intCoe_apply, ArithmeticFunction.log_apply]
+  by_cases hd : d ≤ U
+  · rw [if_pos hd, if_pos hd]
+  · rw [if_neg hd, if_neg hd, zero_mul]
+
+/-- Explicit filtered double `divisors` sum for sharp `vaughanT3`. -/
+theorem vaughanT3_apply_divisors (U V n : ℕ) :
+    vaughanT3 U V n =
+      ∑ k ∈ n.divisors,
+        ∑ d ∈ k.divisors with d ≤ U ∧ k / d ≤ V,
+          (moebius d : ℝ) * vonMangoldt (k / d) := by
+  unfold vaughanT3
+  rw [ArithmeticFunction.coe_mul_zeta_apply]
+  refine Finset.sum_congr rfl fun k _ => ?_
+  rw [mul_apply_divisors, Finset.sum_filter]
+  refine Finset.sum_congr rfl fun d _ => ?_
+  rw [truncLe_apply, truncLe_apply, ArithmeticFunction.intCoe_apply]
+  by_cases h1 : d ≤ U
+  · by_cases h2 : k / d ≤ V
+    · rw [if_pos h1, if_pos h2, if_pos ⟨h1, h2⟩]
+    · rw [if_pos h1, if_neg h2, if_neg (fun h => h2 h.2), mul_zero]
+  · rw [if_neg h1, zero_mul, if_neg (fun h => h1 h.1)]
+
+/-- Explicit filtered double `divisors` sum for sharp `vaughanT4`. -/
+theorem vaughanT4_apply_divisors (U V n : ℕ) :
+    vaughanT4 U V n =
+      ∑ m ∈ n.divisors with V < m,
+        vonMangoldt m * ∑ d ∈ (n / m).divisors with U < d, (moebius d : ℝ) := by
+  unfold vaughanT4
+  rw [mul_apply_divisors, Finset.sum_filter]
+  refine Finset.sum_congr rfl fun m _ => ?_
+  rw [truncGt_apply, ArithmeticFunction.coe_mul_zeta_apply, Finset.sum_filter]
+  by_cases hm : V < m
+  · rw [if_pos hm, if_pos hm]
+    congr 1
+  · rw [if_neg hm, if_neg hm, zero_mul]
+
+/-- Complete explicit `n.divisors`-sum expansion of the sharp asymmetric Vaughan identity. -/
+theorem sharp_vaughan_divisors_identity (U V n : ℕ) :
+    vonMangoldt n =
+      (if n ≤ V then vonMangoldt n else 0) +
+      (∑ d ∈ n.divisors with d ≤ U, (moebius d : ℝ) * Real.log ((n / d : ℕ) : ℝ)) -
+      (∑ k ∈ n.divisors,
+        ∑ d ∈ k.divisors with d ≤ U ∧ k / d ≤ V, (moebius d : ℝ) * vonMangoldt (k / d)) +
+      (∑ m ∈ n.divisors with V < m,
+        vonMangoldt m * ∑ d ∈ (n / m).divisors with U < d, (moebius d : ℝ)) := by
+  rw [← vaughanT1_apply V n, ← vaughanT2_apply_divisors U n,
+    ← vaughanT3_apply_divisors U V n, ← vaughanT4_apply_divisors U V n]
+  exact sharp_vaughan_identity_apply U V n
+
+/-! ## 3. Support Propagation & Exact `T_4 = 0` Cancellation (Sharp & Smooth) -/
+
+/-- If `f` vanishes on `{0, ..., A}`, then `f * ζ` also vanishes on `{0, ..., A}`. -/
+theorem mul_zeta_vanish_le_nat {f : ArithmeticFunction ℝ} {A : ℕ}
+    (hf : ∀ d ≤ A, f d = 0) :
+    ∀ n ≤ A, (f * (zeta : ArithmeticFunction ℝ)) n = 0 := by
+  intro n hn
+  rw [ArithmeticFunction.coe_mul_zeta_apply]
+  refine Finset.sum_eq_zero fun d hd => ?_
+  rcases Nat.mem_divisors.mp hd with ⟨hdvd, hn0⟩
+  have hdn : d ≤ n := by
+    rcases hdvd with ⟨q, hq⟩
+    have hq0 : q ≠ 0 := fun h0 => hn0 (by rw [hq, h0, mul_zero])
+    calc d = d * 1 := (mul_one d).symm
+      _ ≤ d * q := Nat.mul_le_mul_left d (Nat.pos_of_ne_zero hq0)
+      _ = n := hq.symm
+  exact hf d (le_trans hdn hn)
+
+/-- If `f` vanishes on `≤ A` and `g` vanishes on `≤ B`, then `f * g` vanishes on `≤ A * B`. -/
+theorem dirichlet_mul_vanish_le_nat {f g : ArithmeticFunction ℝ} {A B : ℕ}
+    (hf : ∀ a ≤ A, f a = 0) (hg : ∀ b ≤ B, g b = 0) :
+    ∀ n ≤ A * B, (f * g) n = 0 := by
+  intro n hn
+  rw [ArithmeticFunction.mul_apply]
+  refine Finset.sum_eq_zero fun x hx => ?_
+  rcases Nat.mem_divisorsAntidiagonal.mp hx with ⟨hxy, _⟩
+  by_cases ha : x.1 ≤ A
+  · rw [hf x.1 ha, zero_mul]
+  · by_cases hb : x.2 ≤ B
+    · rw [hg x.2 hb, mul_zero]
+    · exfalso
+      have ha' : A + 1 ≤ x.1 := Nat.lt_of_not_ge ha
+      have hb' : B + 1 ≤ x.2 := Nat.lt_of_not_ge hb
+      have hmul : (A + 1) * (B + 1) ≤ x.1 * x.2 := Nat.mul_le_mul ha' hb'
+      have hlt : A * B < (A + 1) * (B + 1) := by
+        calc A * B < A * B + (A + B + 1) := Nat.lt_add_of_pos_right (Nat.succ_pos _)
+          _ = (A + 1) * (B + 1) := by ring
+      rw [hxy] at hmul
+      exact Nat.not_lt.mpr (le_trans hmul hn) hlt
+
+/-- If `f` vanishes on `≤ U`, then for every `k ≥ 1`, the `k`-fold convolution `f ^ k`
+    vanishes on `≤ U ^ k`. -/
+theorem dirichlet_pow_vanish_le_nat {f : ArithmeticFunction ℝ} {U : ℕ}
+    (hf : ∀ d ≤ U, f d = 0) :
+    ∀ {k : ℕ}, 1 ≤ k → ∀ n ≤ U ^ k, (f ^ k) n = 0 := by
+  intro k hk
+  induction k with
+  | zero => exact False.elim (Nat.not_succ_le_zero 0 hk)
+  | succ m ih =>
+    cases m with
+    | zero =>
+      intro n hn
+      rw [pow_one] at hn ⊢
+      exact hf n hn
+    | succ j =>
+      intro n hn
+      have hm : 1 ≤ j + 1 := Nat.succ_le_succ (Nat.zero_le j)
+      rw [pow_succ] at hn ⊢
+      exact dirichlet_mul_vanish_le_nat (ih hm) hf n hn
+
+/-- Real-threshold support propagation for `f * ζ`. -/
+theorem mul_zeta_vanish_le_real {f : ArithmeticFunction ℝ} {A : ℝ}
+    (hf : ∀ d : ℕ, (d : ℝ) ≤ A → f d = 0) :
+    ∀ n : ℕ, (n : ℝ) ≤ A → (f * (zeta : ArithmeticFunction ℝ)) n = 0 := by
+  intro n hn
+  rw [ArithmeticFunction.coe_mul_zeta_apply]
+  refine Finset.sum_eq_zero fun d hd => ?_
+  rcases Nat.mem_divisors.mp hd with ⟨hdvd, hn0⟩
+  have hdn : d ≤ n := by
+    rcases hdvd with ⟨q, hq⟩
+    have hq0 : q ≠ 0 := fun h0 => hn0 (by rw [hq, h0, mul_zero])
+    calc d = d * 1 := (mul_one d).symm
+      _ ≤ d * q := Nat.mul_le_mul_left d (Nat.pos_of_ne_zero hq0)
+      _ = n := hq.symm
+  have hdnR : (d : ℝ) ≤ (n : ℝ) := Nat.cast_le.mpr hdn
+  exact hf d (le_trans hdnR hn)
+
+/-- Real-threshold support propagation for Dirichlet convolution `f * g`. -/
+theorem dirichlet_mul_vanish_le_real {f g : ArithmeticFunction ℝ} {A B : ℝ}
+    (hA : 0 ≤ A) (hB : 0 ≤ B)
+    (hf : ∀ a : ℕ, (a : ℝ) ≤ A → f a = 0)
+    (hg : ∀ b : ℕ, (b : ℝ) ≤ B → g b = 0) :
+    ∀ n : ℕ, (n : ℝ) ≤ A * B → (f * g) n = 0 := by
+  intro n hn
+  rw [ArithmeticFunction.mul_apply]
+  refine Finset.sum_eq_zero fun x hx => ?_
+  rcases Nat.mem_divisorsAntidiagonal.mp hx with ⟨hxy, _⟩
+  by_cases ha : (x.1 : ℝ) ≤ A
+  · rw [hf x.1 ha, zero_mul]
+  · by_cases hb : (x.2 : ℝ) ≤ B
+    · rw [hg x.2 hb, mul_zero]
+    · exfalso
+      have ha' : A < (x.1 : ℝ) := lt_of_not_ge ha
+      have hb' : B < (x.2 : ℝ) := lt_of_not_ge hb
+      have hmul : A * B < (x.1 : ℝ) * (x.2 : ℝ) := mul_lt_mul'' ha' hb' hA hB
+      have hcast : (x.1 : ℝ) * (x.2 : ℝ) = (n : ℝ) := by exact_mod_cast hxy
+      linarith
+
+/-- Real-threshold `k`-fold convolution-power vanishing for `k ≥ 1`. -/
+theorem dirichlet_pow_vanish_le_real {f : ArithmeticFunction ℝ} {U : ℝ} (hU : 0 ≤ U)
+    (hf : ∀ d : ℕ, (d : ℝ) ≤ U → f d = 0) :
+    ∀ {k : ℕ}, 1 ≤ k → ∀ n : ℕ, (n : ℝ) ≤ U ^ k → (f ^ k) n = 0 := by
+  intro k hk
+  induction k with
+  | zero => exact False.elim (Nat.not_succ_le_zero 0 hk)
+  | succ m ih =>
+    cases m with
+    | zero =>
+      intro n hn
+      rw [pow_one] at hn ⊢
+      exact hf n hn
+    | succ j =>
+      intro n hn
+      have hm : 1 ≤ j + 1 := Nat.succ_le_succ (Nat.zero_le j)
+      rw [pow_succ] at hn ⊢
+      exact dirichlet_mul_vanish_le_real (pow_nonneg hU (j + 1)) hU (ih hm) hf n hn
+
+/-- Sharp `T_4 = 0` cancellation at the exact threshold `n ≤ U * V`. -/
+theorem vaughanT4_eq_zero_of_le_mul (U V n : ℕ) (hn : n ≤ U * V) :
+    vaughanT4 U V n = 0 := by
+  unfold vaughanT4
+  have hΛ : ∀ m ≤ V, truncGt vonMangoldt V m = 0 :=
+    fun m hm => truncGt_eq_zero_of_le vonMangoldt hm
+  have hμζ : ∀ k ≤ U,
+      (truncGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k = 0 :=
+    mul_zeta_vanish_le_nat (fun d hd => truncGt_eq_zero_of_le _ hd)
+  rw [mul_comm U V] at hn
+  exact dirichlet_mul_vanish_le_nat hΛ hμζ n hn
+
+/-- Sharp `T_4 = 0` cancellation whenever `U * V ≥ Y` and `n ≤ Y`. -/
+theorem vaughanT4_eq_zero_of_mul_ge (U V Y n : ℕ) (hUV : Y ≤ U * V) (hn : n ≤ Y) :
+    vaughanT4 U V n = 0 :=
+  vaughanT4_eq_zero_of_le_mul U V n (le_trans hn hUV)
+
+/-- Exact 3-term sharp Vaughan reduction for all `n ≤ U * V`. -/
+theorem sharp_vaughan_three_term_of_le_mul (U V n : ℕ) (hn : n ≤ U * V) :
+    vonMangoldt n = vaughanT1 V n + vaughanT2 U n - vaughanT3 U V n := by
+  have h := sharp_vaughan_identity_apply U V n
+  rw [vaughanT4_eq_zero_of_le_mul U V n hn, add_zero] at h
+  exact h
+
+/-- Explicit 3-term `n.divisors`-sum sharp Vaughan reduction for all `n ≤ U * V`. -/
+theorem sharp_vaughan_three_term_divisors (U V n : ℕ) (hn : n ≤ U * V) :
+    vonMangoldt n =
+      (if n ≤ V then vonMangoldt n else 0) +
+      (∑ d ∈ n.divisors with d ≤ U, (moebius d : ℝ) * Real.log ((n / d : ℕ) : ℝ)) -
+      (∑ k ∈ n.divisors,
+        ∑ d ∈ k.divisors with d ≤ U ∧ k / d ≤ V, (moebius d : ℝ) * vonMangoldt (k / d)) := by
+  rw [← vaughanT1_apply V n, ← vaughanT2_apply_divisors U n, ← vaughanT3_apply_divisors U V n]
+  exact sharp_vaughan_three_term_of_le_mul U V n hn
+
+/-- General weighted `T_4 = 0` cancellation on `n ≤ U * V` when `wU = 1` on `≤ U`
+    and `wV = 1` on `≤ V`. -/
+theorem weightedVaughanT4_eq_zero_of_le_mul_nat {wU wV : ℕ → ℝ} {U V n : ℕ}
+    (hwU : ∀ d ≤ U, wU d = 1) (hwV : ∀ m ≤ V, wV m = 1) (hn : n ≤ U * V) :
+    weightedVaughanT4 wU wV n = 0 := by
+  unfold weightedVaughanT4
+  have hΛ : ∀ m ≤ V, weighted (compWeight wV) vonMangoldt m = 0 :=
+    fun m hm => weighted_compWeight_eq_zero_of_eq_one (hwV m hm)
+  have hμζ : ∀ k ≤ U,
+      (weighted (compWeight wU) (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ)) k = 0 :=
+    mul_zeta_vanish_le_nat (fun d hd => weighted_compWeight_eq_zero_of_eq_one (hwU d hd))
+  rw [mul_comm U V] at hn
+  exact dirichlet_mul_vanish_le_nat hΛ hμζ n hn
+
+/-- Smooth-cutoff `T_4 = 0` cancellation: if `wU(d) = 1` for `d ≤ U`, `wV(m) = 1` for
+    `m ≤ V / 2`, and `U * V ≥ 2 * Y`, then `weightedVaughanT4 wU wV n = 0` for all `n ≤ Y`. -/
+theorem weightedVaughanT4_eq_zero_smooth {wU wV : ℕ → ℝ} {U V Y : ℝ}
+    (hU : 0 ≤ U) (hV : 0 ≤ V) (hUV : 2 * Y ≤ U * V)
+    (hwU : ∀ d : ℕ, (d : ℝ) ≤ U → wU d = 1)
+    (hwV : ∀ m : ℕ, (m : ℝ) ≤ V / 2 → wV m = 1)
+    {n : ℕ} (hn : (n : ℝ) ≤ Y) :
+    weightedVaughanT4 wU wV n = 0 := by
+  unfold weightedVaughanT4
+  have hΛ : ∀ m : ℕ, (m : ℝ) ≤ V / 2 → weighted (compWeight wV) vonMangoldt m = 0 :=
+    fun m hm => weighted_compWeight_eq_zero_of_eq_one (hwV m hm)
+  have hμζ : ∀ k : ℕ, (k : ℝ) ≤ U →
+      (weighted (compWeight wU) (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ)) k = 0 :=
+    mul_zeta_vanish_le_real (fun d hd => weighted_compWeight_eq_zero_of_eq_one (hwU d hd))
+  have hV2 : 0 ≤ V / 2 := by linarith
+  have hn' : (n : ℝ) ≤ (V / 2) * U := by linarith
+  exact dirichlet_mul_vanish_le_real hV2 hU hΛ hμζ n hn'
+
+/-- Smooth-cutoff 3-term Vaughan reduction on `n ≤ Y` when `U * V ≥ 2 * Y`. -/
+theorem weighted_vaughan_three_term_smooth {wU wV : ℕ → ℝ} {U V Y : ℝ}
+    (hU : 0 ≤ U) (hV : 0 ≤ V) (hUV : 2 * Y ≤ U * V)
+    (hwU : ∀ d : ℕ, (d : ℝ) ≤ U → wU d = 1)
+    (hwV : ∀ m : ℕ, (m : ℝ) ≤ V / 2 → wV m = 1)
+    {n : ℕ} (hn : (n : ℝ) ≤ Y) :
+    vonMangoldt n =
+      weightedVaughanT1 wV n + weightedVaughanT2 wU n - weightedVaughanT3 wU wV n := by
+  have h := weighted_vaughan_identity_apply wU wV n
+  rw [weightedVaughanT4_eq_zero_smooth hU hV hUV hwU hwV hn, add_zero] at h
+  exact h
+
+/-- Explicit `n.divisors`-sum 3-term reduction for smooth cutoffs on `n ≤ Y` under `U * V ≥ 2 * Y`. -/
+theorem weighted_vaughan_three_term_divisors_smooth {wU wV : ℕ → ℝ} {U V Y : ℝ}
+    (hU : 0 ≤ U) (hV : 0 ≤ V) (hUV : 2 * Y ≤ U * V)
+    (hwU : ∀ d : ℕ, (d : ℝ) ≤ U → wU d = 1)
+    (hwV : ∀ m : ℕ, (m : ℝ) ≤ V / 2 → wV m = 1)
+    {n : ℕ} (hn : (n : ℝ) ≤ Y) :
+    vonMangoldt n =
+      wV n * vonMangoldt n +
+      (∑ d ∈ n.divisors, (wU d * (moebius d : ℝ)) * Real.log ((n / d : ℕ) : ℝ)) -
+      (∑ k ∈ n.divisors,
+        ∑ d ∈ k.divisors, (wU d * (moebius d : ℝ)) * (wV (k / d) * vonMangoldt (k / d))) := by
+  rw [← weightedVaughanT1_apply wV n, ← weightedVaughanT2_apply_divisors wU n,
+    ← weightedVaughanT3_apply_divisors wU wV n]
+  exact weighted_vaughan_three_term_smooth hU hV hUV hwU hwV hn
+
+/-! ## 4. General `k`-th Order Heath-Brown / Linnik Identities & Remainder Vanishing -/
+
+/-- Pointwise evaluation of real scalar multiplication on `ArithmeticFunction ℝ`. -/
+theorem real_smul_apply (r : ℝ) (f : ArithmeticFunction ℝ) (n : ℕ) : (r • f) n = r * f n :=
+  smul_eq_mul r (f n)
+
+/-- Real scalar multiplication commutes with Dirichlet convolution on the right. -/
+theorem mul_real_smul (f : ArithmeticFunction ℝ) (r : ℝ) (g : ArithmeticFunction ℝ) :
+    f * (r • g) = r • (f * g) := by
+  ext n
+  rw [ArithmeticFunction.mul_apply, real_smul_apply, ArithmeticFunction.mul_apply, Finset.mul_sum]
+  refine Finset.sum_congr rfl fun x _ => ?_
+  rw [real_smul_apply]
+  ring
+
+/-- Natural cast multiplication in `ArithmeticFunction ℝ` agrees with real scalar multiplication. -/
+theorem natCast_mul_eq_smul (c : ℕ) (f : ArithmeticFunction ℝ) :
+    (c : ArithmeticFunction ℝ) * f = (c : ℝ) • f := by
+  induction c with
+  | zero =>
+    ext n
+    rw [Nat.cast_zero, zero_mul, ArithmeticFunction.zero_apply, real_smul_apply,
+      Nat.cast_zero, zero_mul]
+  | succ c ih =>
+    ext n
+    rw [Nat.cast_succ, add_mul, one_mul, ArithmeticFunction.add_apply, ih,
+      real_smul_apply, real_smul_apply, Nat.cast_succ]
+    ring
+
+/-- Powers of `-1` in `ArithmeticFunction ℝ` act as real scalar multiplication by `(-1 : ℝ)^m`. -/
+theorem neg_one_pow_mul_eq_smul (m : ℕ) (f : ArithmeticFunction ℝ) :
+    (-1 : ArithmeticFunction ℝ) ^ m * f = ((-1 : ℝ) ^ m) • f := by
+  induction m with
+  | zero =>
+    ext n
+    rw [pow_zero, one_mul, real_smul_apply, pow_zero, one_mul]
+  | succ m ih =>
+    have hstep : (-1 : ArithmeticFunction ℝ) ^ (m + 1) * f = -(((-1 : ℝ) ^ m) • f) := by
+      calc (-1 : ArithmeticFunction ℝ) ^ (m + 1) * f
+          = -((-1 : ArithmeticFunction ℝ) ^ m * f) := by rw [pow_succ]; ring
+        _ = -(((-1 : ℝ) ^ m) • f) := by rw [ih]
+    rw [hstep]
+    ext n
+    rw [ArithmeticFunction.neg_apply, real_smul_apply, real_smul_apply, pow_succ (-1 : ℝ) m]
+    ring
+
+/-- Main `k`-term sum of the `k`-th order Heath-Brown / Linnik identity:
+    `∑_{j=1}^k (-1)^{j-1} C(k, j) (μLo ^ j * ζ ^ (j - 1) * log)`. -/
+def hbMainSum (μLo : ArithmeticFunction ℝ) (k : ℕ) : ArithmeticFunction ℝ :=
+  ∑ j ∈ Finset.Icc 1 k,
+    (((-1 : ℝ) ^ (j - 1) * (k.choose j : ℝ)) •
+      (μLo ^ j * (zeta : ArithmeticFunction ℝ) ^ (j - 1) * ArithmeticFunction.log))
+
+/-- Remainder term of the `k`-th order Heath-Brown identity: `Λ * (μHi * ζ) ^ k`. -/
+def hbRemainder (μHi : ArithmeticFunction ℝ) (k : ℕ) : ArithmeticFunction ℝ :=
+  vonMangoldt * (μHi * (zeta : ArithmeticFunction ℝ)) ^ k
+
+/-- Binomial expansion `(1 - x)^k = 1 - ∑_{j=1}^k (-1)^{j-1} C(k, j) x^j` in `ArithmeticFunction ℝ`. -/
+theorem one_sub_pow_eq_one_sub_Icc_sum (x : ArithmeticFunction ℝ) (k : ℕ) :
+    (1 - x) ^ k =
+      1 - ∑ j ∈ Finset.Icc 1 k, (((-1 : ℝ) ^ (j - 1) * (k.choose j : ℝ)) • x ^ j) := by
+  have hbinom : (1 - x) ^ k =
+      ∑ m ∈ Finset.range (k + 1),
+        (-x) ^ m * (1 : ArithmeticFunction ℝ) ^ (k - m) * (k.choose m : ArithmeticFunction ℝ) := by
+    rw [sub_eq_add_neg, add_comm, add_pow]
+  rw [hbinom, Finset.sum_range_succ']
+  simp only [pow_zero, one_pow, mul_one, Nat.choose_zero_right, Nat.cast_one]
+  rw [← Finset.Ico_add_one_right_eq_Icc 1 k, Finset.sum_Ico_eq_sum_range, Nat.add_sub_cancel k 1]
+  rw [sub_eq_add_neg (1 : ArithmeticFunction ℝ), add_comm (1 : ArithmeticFunction ℝ),
+    ← Finset.sum_neg_distrib]
+  congr 1
+  refine Finset.sum_congr rfl fun m _ => ?_
+  have hsub1 : 1 + m - 1 = m := Nat.add_sub_cancel_left 1 m
+  have hadd1 : 1 + m = m + 1 := Nat.add_comm 1 m
+  rw [hsub1, hadd1, neg_eq_neg_one_mul x, mul_pow]
+  have hre : (-1 : ArithmeticFunction ℝ) ^ (m + 1) * x ^ (m + 1) *
+      (k.choose (m + 1) : ArithmeticFunction ℝ) =
+      (-1 : ArithmeticFunction ℝ) ^ (m + 1) *
+        ((k.choose (m + 1) : ArithmeticFunction ℝ) * x ^ (m + 1)) := by ring
+  rw [hre, natCast_mul_eq_smul, neg_one_pow_mul_eq_smul]
+  ext n
+  rw [ArithmeticFunction.neg_apply, real_smul_apply, real_smul_apply, real_smul_apply,
+    pow_succ (-1 : ℝ) m]
+  ring
+
+/-- General `k`-th order Heath-Brown / Linnik identity for any split `μLo + μHi = μ`:
+    `Λ = ∑_{j=1}^k (-1)^{j-1} C(k, j) μLo^j * ζ^{j-1} * log + Λ * (μHi * ζ)^k`. -/
+theorem heath_brown_identity_general {μLo μHi : ArithmeticFunction ℝ}
+    (hμ : μLo + μHi = (moebius : ArithmeticFunction ℝ)) (k : ℕ) :
+    vonMangoldt = hbMainSum μLo k + hbRemainder μHi k := by
+  set Z : ArithmeticFunction ℝ := (zeta : ArithmeticFunction ℝ)
+  have hdiff : (1 : ArithmeticFunction ℝ) - μLo * Z = μHi * Z := by
+    have hinv : (moebius : ArithmeticFunction ℝ) * Z = 1 := moebius_mul_zeta_real
+    rw [← hinv, ← hμ]
+    ring
+  have hone : (1 : ArithmeticFunction ℝ) =
+      (∑ j ∈ Finset.Icc 1 k,
+        (((-1 : ℝ) ^ (j - 1) * (k.choose j : ℝ)) • (μLo * Z) ^ j)) + (μHi * Z) ^ k := by
+    rw [← hdiff, one_sub_pow_eq_one_sub_Icc_sum (μLo * Z) k]
+    ring
+  calc vonMangoldt
+      = vonMangoldt * (1 : ArithmeticFunction ℝ) := (mul_one vonMangoldt).symm
+    _ = vonMangoldt * ((∑ j ∈ Finset.Icc 1 k,
+          (((-1 : ℝ) ^ (j - 1) * (k.choose j : ℝ)) • (μLo * Z) ^ j)) + (μHi * Z) ^ k) := by
+        rw [hone]
+    _ = vonMangoldt * (∑ j ∈ Finset.Icc 1 k,
+          (((-1 : ℝ) ^ (j - 1) * (k.choose j : ℝ)) • (μLo * Z) ^ j)) +
+        vonMangoldt * (μHi * Z) ^ k := mul_add _ _ _
+    _ = hbMainSum μLo k + hbRemainder μHi k := by
+        unfold hbMainSum hbRemainder
+        congr 1
+        rw [Finset.mul_sum]
+        refine Finset.sum_congr rfl fun j hj => ?_
+        have hj1 : 1 ≤ j := (Finset.mem_Icc.mp hj).1
+        rw [mul_real_smul]
+        congr 1
+        have hZ : Z ^ j = Z ^ (j - 1) * Z := by
+          rw [← pow_succ, Nat.sub_add_cancel hj1]
+        rw [mul_pow, hZ]
+        have hlog : vonMangoldt * Z = ArithmeticFunction.log := vonMangoldt_mul_zeta_real
+        calc vonMangoldt * (μLo ^ j * (Z ^ (j - 1) * Z))
+            = μLo ^ j * Z ^ (j - 1) * (vonMangoldt * Z) := by ring
+          _ = μLo ^ j * Z ^ (j - 1) * ArithmeticFunction.log := by rw [hlog]
+
+/-- Equivalent `(-1)^k` sign-convention form of the `k`-th order Heath-Brown identity:
+    since `μLo * ζ - 1 = -(μHi * ζ)`, one has `(-1)^k • (Λ * (μLo * ζ - 1)^k) = Λ * (μHi * ζ)^k`. -/
+theorem heath_brown_remainder_sign_bridge {μLo μHi : ArithmeticFunction ℝ}
+    (hμ : μLo + μHi = (moebius : ArithmeticFunction ℝ)) (k : ℕ) :
+    ((-1 : ℝ) ^ k) • (vonMangoldt * (μLo * (zeta : ArithmeticFunction ℝ) - 1) ^ k) =
+      hbRemainder μHi k := by
+  unfold hbRemainder
+  set Z : ArithmeticFunction ℝ := (zeta : ArithmeticFunction ℝ)
+  have hneg : μLo * Z - 1 = -(μHi * Z) := by
+    have hinv : (moebius : ArithmeticFunction ℝ) * Z = 1 := moebius_mul_zeta_real
+    rw [← hinv, ← hμ]
+    ring
+  rw [hneg, neg_eq_neg_one_mul (μHi * Z), mul_pow]
+  have hre : vonMangoldt * ((-1 : ArithmeticFunction ℝ) ^ k * (μHi * Z) ^ k) =
+      (-1 : ArithmeticFunction ℝ) ^ k * (vonMangoldt * (μHi * Z) ^ k) := by ring
+  rw [hre, neg_one_pow_mul_eq_smul]
+  ext n
+  rw [real_smul_apply, real_smul_apply, ← mul_assoc, ← mul_pow,
+    show (-1 : ℝ) * (-1 : ℝ) = 1 by norm_num, one_pow, one_mul]
+
+/-- Alternate `(-1)^k` form of the `k`-th order Heath-Brown identity. -/
+theorem heath_brown_identity_alt_remainder {μLo μHi : ArithmeticFunction ℝ}
+    (hμ : μLo + μHi = (moebius : ArithmeticFunction ℝ)) (k : ℕ) :
+    vonMangoldt =
+      hbMainSum μLo k +
+        ((-1 : ℝ) ^ k) • (vonMangoldt * (μLo * (zeta : ArithmeticFunction ℝ) - 1) ^ k) := by
+  rw [heath_brown_remainder_sign_bridge hμ k]
+  exact heath_brown_identity_general hμ k
+
+/-- Sharp-truncation `k`-th order Heath-Brown identity for any `U, k : ℕ`. -/
+theorem sharp_heath_brown_identity (U k : ℕ) :
+    vonMangoldt =
+      hbMainSum (truncLe (moebius : ArithmeticFunction ℝ) U) k +
+      hbRemainder (truncGt (moebius : ArithmeticFunction ℝ) U) k :=
+  heath_brown_identity_general (truncLe_add_truncGt _ U) k
+
+/-- General weighted `k`-th order Heath-Brown identity for any weight `wU : ℕ → ℝ`. -/
+theorem weighted_heath_brown_identity (wU : ℕ → ℝ) (k : ℕ) :
+    vonMangoldt =
+      hbMainSum (weighted wU (moebius : ArithmeticFunction ℝ)) k +
+      hbRemainder (weighted (compWeight wU) (moebius : ArithmeticFunction ℝ)) k :=
+  heath_brown_identity_general (weighted_add_compWeight wU _) k
+
+/-- Explicit `k = 2` expansion of `hbMainSum`. -/
+theorem hbMainSum_two (μLo : ArithmeticFunction ℝ) :
+    hbMainSum μLo 2 =
+      (2 : ℝ) • (μLo * ArithmeticFunction.log) -
+      μLo ^ 2 * (zeta : ArithmeticFunction ℝ) * ArithmeticFunction.log := by
+  unfold hbMainSum
+  have hIcc : Finset.Icc 1 2 = {1, 2} := by
+    ext x
+    simp only [Finset.mem_Icc, Finset.mem_insert, Finset.mem_singleton]
+    omega
+  rw [hIcc, Finset.sum_pair (by omega : (1 : ℕ) ≠ 2)]
+  have hc1 : (-1 : ℝ) ^ (1 - 1) * ((2 : ℕ).choose 1 : ℝ) = 2 := by
+    rw [show (2 : ℕ).choose 1 = 2 from rfl]; norm_num
+  have hc2 : (-1 : ℝ) ^ (2 - 1) * ((2 : ℕ).choose 2 : ℝ) = -1 := by
+    rw [show (2 : ℕ).choose 2 = 1 from rfl]; norm_num
+  have h10 : 1 - 1 = 0 := rfl
+  have h21 : 2 - 1 = 1 := rfl
+  rw [hc1, hc2, h10, h21, pow_one μLo, pow_zero, mul_one, pow_one]
+  ext n
+  simp only [ArithmeticFunction.add_apply, sub_apply_eq, real_smul_apply]
+  ring
+
+/-- Explicit `k = 3` expansion of `hbMainSum`. -/
+theorem hbMainSum_three (μLo : ArithmeticFunction ℝ) :
+    hbMainSum μLo 3 =
+      (3 : ℝ) • (μLo * ArithmeticFunction.log) -
+      (3 : ℝ) • (μLo ^ 2 * (zeta : ArithmeticFunction ℝ) * ArithmeticFunction.log) +
+      μLo ^ 3 * (zeta : ArithmeticFunction ℝ) ^ 2 * ArithmeticFunction.log := by
+  unfold hbMainSum
+  have hIcc : Finset.Icc 1 3 = insert 1 (insert 2 {3}) := by
+    ext x
+    simp only [Finset.mem_Icc, Finset.mem_insert, Finset.mem_singleton]
+    omega
+  rw [hIcc, Finset.sum_insert (by simp), Finset.sum_insert (by simp), Finset.sum_singleton]
+  have hc1 : (-1 : ℝ) ^ (1 - 1) * ((3 : ℕ).choose 1 : ℝ) = 3 := by
+    rw [show (3 : ℕ).choose 1 = 3 from rfl]; norm_num
+  have hc2 : (-1 : ℝ) ^ (2 - 1) * ((3 : ℕ).choose 2 : ℝ) = -3 := by
+    rw [show (3 : ℕ).choose 2 = 3 from rfl]; norm_num
+  have hc3 : (-1 : ℝ) ^ (3 - 1) * ((3 : ℕ).choose 3 : ℝ) = 1 := by
+    rw [show (3 : ℕ).choose 3 = 1 from rfl]; norm_num
+  have h10 : 1 - 1 = 0 := rfl
+  have h21 : 2 - 1 = 1 := rfl
+  have h32 : 3 - 1 = 2 := rfl
+  rw [hc1, hc2, hc3, h10, h21, h32, pow_one μLo, pow_zero, mul_one, pow_one]
+  ext n
+  simp only [ArithmeticFunction.add_apply, sub_apply_eq, real_smul_apply]
+  ring
+
+/-- Explicit `k = 2` Heath-Brown identity:
+    `Λ = 2 μLo * log - μLo^2 * ζ * log + Λ * (μHi * ζ)^2`. -/
+theorem heath_brown_k2_identity {μLo μHi : ArithmeticFunction ℝ}
+    (hμ : μLo + μHi = (moebius : ArithmeticFunction ℝ)) :
+    vonMangoldt =
+      (2 : ℝ) • (μLo * ArithmeticFunction.log) -
+      μLo ^ 2 * (zeta : ArithmeticFunction ℝ) * ArithmeticFunction.log +
+      vonMangoldt * (μHi * (zeta : ArithmeticFunction ℝ)) ^ 2 := by
+  have h := heath_brown_identity_general hμ 2
+  rw [hbMainSum_two] at h
+  exact h
+
+/-- Explicit `k = 3` Heath-Brown identity:
+    `Λ = 3 μLo * log - 3 μLo^2 * ζ * log + μLo^3 * ζ^2 * log + Λ * (μHi * ζ)^3`. -/
+theorem heath_brown_k3_identity {μLo μHi : ArithmeticFunction ℝ}
+    (hμ : μLo + μHi = (moebius : ArithmeticFunction ℝ)) :
+    vonMangoldt =
+      (3 : ℝ) • (μLo * ArithmeticFunction.log) -
+      (3 : ℝ) • (μLo ^ 2 * (zeta : ArithmeticFunction ℝ) * ArithmeticFunction.log) +
+      μLo ^ 3 * (zeta : ArithmeticFunction ℝ) ^ 2 * ArithmeticFunction.log +
+      vonMangoldt * (μHi * (zeta : ArithmeticFunction ℝ)) ^ 3 := by
+  have h := heath_brown_identity_general hμ 3
+  rw [hbMainSum_three] at h
+  exact h
+
+/-- Since `Λ 0 = 0` and `Λ 1 = 0`, `vonMangoldt` vanishes on `{0, 1}`. -/
+theorem vonMangoldt_eq_zero_of_le_one {a : ℕ} (ha : a ≤ 1) : vonMangoldt a = 0 := by
+  cases a with
+  | zero => exact ArithmeticFunction.map_zero
+  | succ m =>
+    have hm : m = 0 := by omega
+    subst hm
+    exact vonMangoldt_apply_one
+
+/-- Sharper `k`-th order Heath-Brown remainder vanishing on `n ≤ 2 * U ^ k` (using `Λ 1 = 0`). -/
+theorem hbRemainder_eq_zero_of_le_two_mul_pow {μHi : ArithmeticFunction ℝ} {U k n : ℕ}
+    (hk : 1 ≤ k) (hμ : ∀ d ≤ U, μHi d = 0) (hn : n ≤ 2 * U ^ k) :
+    hbRemainder μHi k n = 0 := by
+  unfold hbRemainder
+  have hpow : ∀ b ≤ U ^ k, ((μHi * (zeta : ArithmeticFunction ℝ)) ^ k) b = 0 :=
+    dirichlet_pow_vanish_le_nat (mul_zeta_vanish_le_nat hμ) hk
+  rw [ArithmeticFunction.mul_apply]
+  refine Finset.sum_eq_zero fun x hx => ?_
+  rcases Nat.mem_divisorsAntidiagonal.mp hx with ⟨hxy, _⟩
+  by_cases ha : x.1 ≤ 1
+  · rw [vonMangoldt_eq_zero_of_le_one ha, zero_mul]
+  · by_cases hb : x.2 ≤ U ^ k
+    · rw [hpow x.2 hb, mul_zero]
+    · exfalso
+      have ha' : 2 ≤ x.1 := by omega
+      have hb' : U ^ k + 1 ≤ x.2 := Nat.lt_of_not_ge hb
+      have hmul : 2 * (U ^ k + 1) ≤ x.1 * x.2 := Nat.mul_le_mul ha' hb'
+      rw [hxy] at hmul
+      omega
+
+/-- Standard `k`-th order Heath-Brown remainder vanishing when `U ^ k ≥ Y` and `n ≤ Y`. -/
+theorem hbRemainder_eq_zero_of_pow_ge {μHi : ArithmeticFunction ℝ} {U Y k n : ℕ}
+    (hk : 1 ≤ k) (hμ : ∀ d ≤ U, μHi d = 0) (hUY : Y ≤ U ^ k) (hn : n ≤ Y) :
+    hbRemainder μHi k n = 0 :=
+  hbRemainder_eq_zero_of_le_two_mul_pow hk hμ (by omega)
+
+/-- Exact truncated `k`-th order sharp Heath-Brown identity for `U ^ k ≥ Y` and `n ≤ Y`. -/
+theorem sharp_heath_brown_truncated_of_pow_ge {U Y k n : ℕ}
+    (hk : 1 ≤ k) (hUY : Y ≤ U ^ k) (hn : n ≤ Y) :
+    vonMangoldt n = hbMainSum (truncLe (moebius : ArithmeticFunction ℝ) U) k n := by
+  have h := congrArg (fun f : ArithmeticFunction ℝ => f n) (sharp_heath_brown_identity U k)
+  have hrem := hbRemainder_eq_zero_of_pow_ge
+    (μHi := truncGt (moebius : ArithmeticFunction ℝ) U) hk
+    (fun d hd => truncGt_eq_zero_of_le (moebius : ArithmeticFunction ℝ) hd) hUY hn
+  rw [ArithmeticFunction.add_apply, hrem, add_zero] at h
+  exact h
+
+/-- Explicit truncated `k = 2` sharp Heath-Brown identity on `n ≤ Y ≤ U ^ 2`. -/
+theorem sharp_heath_brown_k2_truncated {U Y n : ℕ} (hUY : Y ≤ U ^ 2) (hn : n ≤ Y) :
+    vonMangoldt n =
+      2 * (truncLe (moebius : ArithmeticFunction ℝ) U * ArithmeticFunction.log) n -
+      (truncLe (moebius : ArithmeticFunction ℝ) U ^ 2 *
+        (zeta : ArithmeticFunction ℝ) * ArithmeticFunction.log) n := by
+  have h := sharp_heath_brown_truncated_of_pow_ge (k := 2) (by omega) hUY hn
+  rw [hbMainSum_two, sub_apply_eq, real_smul_apply] at h
+  exact h
+
+/-- Explicit truncated `k = 3` sharp Heath-Brown identity on `n ≤ Y ≤ U ^ 3`. -/
+theorem sharp_heath_brown_k3_truncated {U Y n : ℕ} (hUY : Y ≤ U ^ 3) (hn : n ≤ Y) :
+    vonMangoldt n =
+      3 * (truncLe (moebius : ArithmeticFunction ℝ) U * ArithmeticFunction.log) n -
+      3 * (truncLe (moebius : ArithmeticFunction ℝ) U ^ 2 *
+        (zeta : ArithmeticFunction ℝ) * ArithmeticFunction.log) n +
+      (truncLe (moebius : ArithmeticFunction ℝ) U ^ 3 *
+        (zeta : ArithmeticFunction ℝ) ^ 2 * ArithmeticFunction.log) n := by
+  have h := sharp_heath_brown_truncated_of_pow_ge (k := 3) (by omega) hUY hn
+  rw [hbMainSum_three, ArithmeticFunction.add_apply, sub_apply_eq,
+    real_smul_apply, real_smul_apply] at h
+  exact h
+
+/-- Real-threshold weighted `k`-th order Heath-Brown remainder vanishing for `Y ≤ U ^ k`. -/
+theorem weighted_hbRemainder_eq_zero_real {wU : ℕ → ℝ} {U Y : ℝ} {k n : ℕ}
+    (hk : 1 ≤ k) (hU : 0 ≤ U) (hUY : Y ≤ U ^ k)
+    (hwU : ∀ d : ℕ, (d : ℝ) ≤ U → wU d = 1) (hn : (n : ℝ) ≤ Y) :
+    hbRemainder (weighted (compWeight wU) (moebius : ArithmeticFunction ℝ)) k n = 0 := by
+  unfold hbRemainder
+  have hμ : ∀ d : ℕ, (d : ℝ) ≤ U →
+      weighted (compWeight wU) (moebius : ArithmeticFunction ℝ) d = 0 :=
+    fun d hd => weighted_compWeight_eq_zero_of_eq_one (hwU d hd)
+  have hpow : ∀ b : ℕ, (b : ℝ) ≤ U ^ k →
+      ((weighted (compWeight wU) (moebius : ArithmeticFunction ℝ) *
+        (zeta : ArithmeticFunction ℝ)) ^ k) b = 0 :=
+    dirichlet_pow_vanish_le_real hU (mul_zeta_vanish_le_real hμ) hk
+  have hΛ1 : ∀ a : ℕ, (a : ℝ) ≤ 1 → vonMangoldt a = 0 := by
+    intro a ha
+    rw [← Nat.cast_one] at ha
+    exact vonMangoldt_eq_zero_of_le_one (Nat.cast_le.mp ha)
+  have hn' : (n : ℝ) ≤ (1 : ℝ) * U ^ k := by linarith
+  exact dirichlet_mul_vanish_le_real zero_le_one (pow_nonneg hU k) hΛ1 hpow n hn'
+
+/-- Exact truncated weighted `k`-th order Heath-Brown identity on `n ≤ Y ≤ U ^ k`. -/
+theorem weighted_heath_brown_truncated_real {wU : ℕ → ℝ} {U Y : ℝ} {k n : ℕ}
+    (hk : 1 ≤ k) (hU : 0 ≤ U) (hUY : Y ≤ U ^ k)
+    (hwU : ∀ d : ℕ, (d : ℝ) ≤ U → wU d = 1) (hn : (n : ℝ) ≤ Y) :
+    vonMangoldt n = hbMainSum (weighted wU (moebius : ArithmeticFunction ℝ)) k n := by
+  have h := congrArg (fun f : ArithmeticFunction ℝ => f n) (weighted_heath_brown_identity wU k)
+  rw [ArithmeticFunction.add_apply,
+    weighted_hbRemainder_eq_zero_real hk hU hUY hwU hn, add_zero] at h
+  exact h
+
+/-! ## 5. Generalized No-Open-Box Sweetspot Family, Optimal `η*`, `η₀` + `D > Q^{2/3}` Filtering, and Shell-Adaptive `(u_k, v_k)` -/
+
+/-- Worst-case `T_3` lower exponent on `D = Q^σ` at shell `k` with explicit `WP-TI` loss `-2 * η₀`:
+    `σ ≥ 3/2 - δ_M - v + k/2 - 2 * η₀` (matching `A3a:194` at `δ_M = 1/8`). -/
+def t3SigmaMinEta0 (δM η₀ v k : ℝ) : ℝ := 3 / 2 - δM - v + k / 2 - 2 * η₀
+
+/-- Ideal (`η₀ = 0`) worst-case `T_3` lower exponent on `D = Q^σ` at shell `k`:
+    `σ ≥ 3/2 - δ_M - v + k/2`. -/
+def t3SigmaMin (δM v k : ℝ) : ℝ := 3 / 2 - δM - v + k / 2
+
+/-- `t3SigmaMin` is the `η₀ = 0` specialization of `t3SigmaMinEta0`. -/
+theorem t3SigmaMin_eq_eta0_zero (δM v k : ℝ) :
+    t3SigmaMin δM v k = t3SigmaMinEta0 δM 0 v k := by
+  unfold t3SigmaMin t3SigmaMinEta0; ring
+
+/-- At `δ_M = 1/8` and `v = 5/8 + η`, `t3SigmaMinEta0` recovers `3/4 + k/2 - η - 2 * η₀`. -/
+theorem t3SigmaMinEta0_at_eighth (η₀ η k : ℝ) :
+    t3SigmaMinEta0 (1 / 8) η₀ (5 / 8 + η) k = 3 / 4 + k / 2 - η - 2 * η₀ := by
+  unfold t3SigmaMinEta0; ring
+
+/-- Strict `D > Q^{2/3}` lower-bound predicate (`physical-common-output-divisor` requirement)
+    with explicit `η₀` loss. -/
+def SatisfiesCDLowerBound (δM η₀ v k : ℝ) : Prop :=
+  2 / 3 < t3SigmaMinEta0 δM η₀ v k
+
+/-- Exact upper bound on `v` forced by `D > Q^{2/3}` at shell `k`:
+    `v < 5/6 - δ_M + k/2 - 2 * η₀`. -/
+theorem satisfiesCDLowerBound_iff (δM η₀ v k : ℝ) :
+    SatisfiesCDLowerBound δM η₀ v k ↔ v < 5 / 6 - δM + k / 2 - 2 * η₀ := by
+  unfold SatisfiesCDLowerBound t3SigmaMinEta0
+  constructor <;> intro h <;> linarith
+
+/-- At `δ_M = 1/8`, `k = 0`, `v = 5/8 + η`, the `D > Q^{2/3}` constraint is `η + 2 * η₀ < 1/12`
+    (equivalently `v < 17/24 - 2 * η₀`). -/
+theorem satisfiesCDLowerBound_eighth_k0_iff (η₀ η : ℝ) :
+    SatisfiesCDLowerBound (1 / 8) η₀ (5 / 8 + η) 0 ↔ η + 2 * η₀ < 1 / 12 := by
+  unfold SatisfiesCDLowerBound t3SigmaMinEta0
+  constructor <;> intro h <;> linarith
+
+/-- Ideal (`η₀ = 0`, `D > Q^{1/2}`) critical-line (`u + v = 2`) no-open-box feasibility predicate
+    for general `δ_M` (see `NoOpenBoxCriticalCD` below for the stronger `η₀ ≥ 0` and `D > Q^{2/3}`
+    filtered predicate). -/
+def NoOpenBoxCritical (δM u v : ℝ) : Prop :=
+  u + v = 2 ∧
+  u + 1 < 5 / 2 - δM ∧
+  v + 1 < 5 / 2 - δM ∧
+  v < 1 - 2 * δM ∧
+  ∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → 1 / 2 < t3SigmaMin δM v k
+
+/-- For any `δ_M ≥ 0`, `(2 - v, v)` lies in the no-open-box critical sweetspot iff
+    `v ∈ (1/2 + δ_M, 1 - 2 * δ_M)` (equivalently `u ∈ (1 + 2 * δ_M, 3/2 - δ_M)`). -/
+theorem noOpenBox_v_interval_iff {δM : ℝ} (hδ0 : 0 ≤ δM) (v : ℝ) :
+    NoOpenBoxCritical δM (2 - v) v ↔ v ∈ Set.Ioo (1 / 2 + δM) (1 - 2 * δM) := by
+  unfold NoOpenBoxCritical t3SigmaMin
+  simp only [Set.mem_Ioo]
+  constructor
+  · rintro ⟨_, hu, _, hv, _⟩
+    exact ⟨by linarith, hv⟩
+  · rintro ⟨hv1, hv2⟩
+    refine ⟨by ring, by linarith, by linarith, hv2, fun k hk0 _ => by linarith⟩
+
+/-- Open-interval existence criterion: a nonempty open interval of critical-line pairs `(u, v)`
+    satisfying `NoOpenBoxCritical δ_M` exists if and only if `δ_M < 1 / 6`. -/
+theorem noOpenBox_nonempty_open_interval_iff (δM : ℝ) :
+    (Set.Ioo (1 / 2 + δM) (1 - 2 * δM)).Nonempty ↔ δM < 1 / 6 := by
+  rw [Set.nonempty_Ioo]
+  constructor <;> intro h <;> linarith
+
+/-- Equivalence between `∃ u v, NoOpenBoxCritical δ_M u v` and `δ_M < 1 / 6` (for `δ_M ≥ 0`). -/
+theorem noOpenBox_feasible_iff {δM : ℝ} (hδ0 : 0 ≤ δM) :
+    (∃ u v : ℝ, NoOpenBoxCritical δM u v) ↔ δM < 1 / 6 := by
+  constructor
+  · rintro ⟨u, v, huv, hu, _, hv, _⟩
+    linarith
+  · intro hδ
+    obtain ⟨v, hv⟩ := (noOpenBox_nonempty_open_interval_iff δM).mpr hδ
+    exact ⟨2 - v, v, (noOpenBox_v_interval_iff hδ0 v).mpr hv⟩
+
+/-- Affine coordinate-chart dictionary reconciling all three `η`-parameterizations on `u + v = 2`:
+    1. Offset chart `η_off = v - (1/2 + δ_M) ∈ (0, 1/2 - 3 * δ_M)`;
+    2. Shifted-`Q` chart `η_Q = v - 1/2 ∈ (δ_M, 1/2 - 2 * δ_M)`;
+    3. Half-scale chart `η_half = δ_M + η_off / 2 ∈ (δ_M, 1/4 - δ_M / 2)`
+       with `u = 3/2 + δ_M - 2 * η_half`, `v = 1/2 - δ_M + 2 * η_half`. -/
+theorem noOpenBox_eta_charts_iff {δM : ℝ} (hδ0 : 0 ≤ δM) (η_off : ℝ) :
+    let u := 3 / 2 - δM - η_off
+    let v := 1 / 2 + δM + η_off
+    let η_Q := δM + η_off
+    let η_half := δM + η_off / 2
+    (NoOpenBoxCritical δM u v ↔ η_off ∈ Set.Ioo 0 (1 / 2 - 3 * δM)) ∧
+    (NoOpenBoxCritical δM u v ↔ η_Q ∈ Set.Ioo δM (1 / 2 - 2 * δM)) ∧
+    (NoOpenBoxCritical δM u v ↔ η_half ∈ Set.Ioo δM (1 / 4 - δM / 2)) := by
+  dsimp only
+  have hrew : 3 / 2 - δM - η_off = 2 - (1 / 2 + δM + η_off) := by ring
+  rw [hrew, noOpenBox_v_interval_iff hδ0]
+  simp only [Set.mem_Ioo]
+  refine ⟨⟨fun ⟨h1, h2⟩ => ⟨by linarith, by linarith⟩, fun ⟨h1, h2⟩ => ⟨by linarith, by linarith⟩⟩,
+    ⟨fun ⟨h1, h2⟩ => ⟨by linarith, by linarith⟩, fun ⟨h1, h2⟩ => ⟨by linarith, by linarith⟩⟩,
+    ⟨fun ⟨h1, h2⟩ => ⟨by linarith, by linarith⟩, fun ⟨h1, h2⟩ => ⟨by linarith, by linarith⟩⟩⟩
+
+/-- Direct check that the half-scale interval `(δ_M, 1/4 - δ_M / 2)` is nonempty iff `δ_M < 1/6`. -/
+theorem halfScale_eta_interval_nonempty_iff (δM : ℝ) :
+    (Set.Ioo δM (1 / 4 - δM / 2)).Nonempty ↔ δM < 1 / 6 := by
+  rw [Set.nonempty_Ioo]
+  constructor <;> intro h <;> linarith
+
+/-- Type I (`T_2`) safety margin in base `Y` for offset `η`: `(5/2 - δ_M) - (u + 1) = η`. -/
+def typeIMarginY (η : ℝ) : ℝ := η
+
+/-- Top-shell `(N1)/(N2)` safety margin for offset `η`: `(1 - 2 * δ_M) - v = (1/2 - 3 * δ_M) - η`. -/
+def shellMarginQ (δM η : ℝ) : ℝ := (1 / 2 - 3 * δM) - η
+
+/-- Simultaneous balanced safety margin `min(typeIMarginY η, shellMarginQ δ_M η)`. -/
+def balancedMargin (δM η : ℝ) : ℝ := min (typeIMarginY η) (shellMarginQ δM η)
+
+/-- Width of the uniform feasible retreat band `(1/2 + δ_M, 1 - 2 * δ_M)`. -/
+def retreatBandWidth (δM : ℝ) : ℝ := 1 / 2 - 3 * δM
+
+/-- Unique maximin-optimal offset `η*(δ_M) = 1/4 - 3/2 * δ_M`. -/
+def optimalEta (δM : ℝ) : ℝ := 1 / 4 - 3 / 2 * δM
+
+theorem retreatBandWidth_pos_iff (δM : ℝ) : 0 < retreatBandWidth δM ↔ δM < 1 / 6 := by
+  unfold retreatBandWidth
+  constructor <;> intro h <;> linarith
+
+/-- Upper bound: no choice of `η` achieves balanced margin exceeding `optimalEta δ_M`. -/
+theorem balancedMargin_le_optimal (δM η : ℝ) :
+    balancedMargin δM η ≤ optimalEta δM := by
+  unfold balancedMargin typeIMarginY shellMarginQ optimalEta
+  by_cases h : η ≤ (1 / 2 - 3 * δM) - η
+  · rw [min_eq_left h]; linarith
+  · rw [min_eq_right (le_of_not_ge h)]; linarith
+
+/-- Attainment: `optimalEta δ_M` achieves balanced margin equal to `optimalEta δ_M`. -/
+theorem balancedMargin_at_optimal (δM : ℝ) :
+    balancedMargin δM (optimalEta δM) = optimalEta δM := by
+  unfold balancedMargin typeIMarginY shellMarginQ optimalEta
+  have heq : (1 / 2 - 3 * δM) - (1 / 4 - 3 / 2 * δM) = 1 / 4 - 3 / 2 * δM := by ring
+  rw [heq, min_self]
+
+/-- Uniqueness of the maximin optimizer: `balancedMargin δ_M η = optimalEta δ_M ↔ η = optimalEta δ_M`. -/
+theorem balancedMargin_eq_optimal_iff (δM η : ℝ) :
+    balancedMargin δM η = optimalEta δM ↔ η = optimalEta δM := by
+  constructor
+  · intro h
+    unfold balancedMargin typeIMarginY shellMarginQ optimalEta at h
+    have h1 : 1 / 4 - 3 / 2 * δM ≤ η := by
+      rw [← h]; exact min_le_left _ _
+    have h2 : 1 / 4 - 3 / 2 * δM ≤ (1 / 2 - 3 * δM) - η := by
+      rw [← h]; exact min_le_right _ _
+    unfold optimalEta
+    linarith
+  · rintro rfl
+    exact balancedMargin_at_optimal δM
+
+/-- Exact `δ_M = 1 / 8` optimality package:
+    band width `= 1 / 8`, unique optimal `η* = 1 / 16` (`u* = 21 / 16`, `v* = 11 / 16`),
+    optimal balanced margin `= 1 / 16` (base `Y`) / `1 / 8` (base `Q`), and
+    `T_3` lower bound `σ_min = 11 / 16` at `k = 0` (`3 / 16` strictly above `1 / 2`). -/
+theorem optimal_sweetspot_at_eighth :
+    retreatBandWidth (1 / 8) = 1 / 8 ∧
+    optimalEta (1 / 8) = 1 / 16 ∧
+    (3 / 2 - (1 / 8 : ℝ) - optimalEta (1 / 8) = 21 / 16) ∧
+    (1 / 2 + (1 / 8 : ℝ) + optimalEta (1 / 8) = 11 / 16) ∧
+    NoOpenBoxCritical (1 / 8) (21 / 16) (11 / 16) ∧
+    balancedMargin (1 / 8) (1 / 16) = 1 / 16 ∧
+    (∀ η : ℝ, balancedMargin (1 / 8) η ≤ 1 / 16) ∧
+    (∀ η : ℝ, balancedMargin (1 / 8) η = 1 / 16 ↔ η = 1 / 16) ∧
+    t3SigmaMin (1 / 8) (11 / 16) 0 = 11 / 16 ∧
+    t3SigmaMin (1 / 8) (11 / 16) 0 - 1 / 2 = 3 / 16 := by
+  have hopt : optimalEta (1 / 8) = 1 / 16 := by unfold optimalEta; norm_num
+  have hbw : retreatBandWidth (1 / 8) = 1 / 8 := by unfold retreatBandWidth; norm_num
+  have hcrit : NoOpenBoxCritical (1 / 8) (21 / 16) (11 / 16) := by
+    have hrew : (21 / 16 : ℝ) = 2 - 11 / 16 := by norm_num
+    rw [hrew, noOpenBox_v_interval_iff (by norm_num)]
+    simp only [Set.mem_Ioo]
+    norm_num
+  refine ⟨hbw, hopt, ?_, ?_, hcrit, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [hopt]; norm_num
+  · rw [hopt]; norm_num
+  · rw [← hopt]; exact balancedMargin_at_optimal (1 / 8)
+  · intro η
+    rw [← hopt]
+    exact balancedMargin_le_optimal (1 / 8) η
+  · intro η
+    rw [← hopt]
+    exact balancedMargin_eq_optimal_iff (1 / 8) η
+  · unfold t3SigmaMin; norm_num
+  · unfold t3SigmaMin; norm_num
+
+/-- Shell-adaptive sweetspot admissibility at a fixed band shell `k`:
+    combines `u + v = 2`, Type I `< 5/2 - δ_M`, shell-local `v < 1 - k`, and `T_3`
+    separation `t3SigmaMin δ_M v k > 1/2`. -/
+def ShellAdaptiveAdmissible (δM k u v : ℝ) : Prop :=
+  u + v = 2 ∧
+  u + 1 < 5 / 2 - δM ∧
+  v < 1 - k ∧
+  1 / 2 < t3SigmaMin δM v k
+
+/-- Exact open-interval characterization at fixed shell `k`:
+    `(2 - v, v)` is shell-adaptive admissible iff `v ∈ (1/2 + δ_M, min (1 - k) (1 - δ_M + k/2))`. -/
+theorem shellAdaptive_v_interval_iff (δM k v : ℝ) :
+    ShellAdaptiveAdmissible δM k (2 - v) v ↔
+      v ∈ Set.Ioo (1 / 2 + δM) (min (1 - k) (1 - δM + k / 2)) := by
+  unfold ShellAdaptiveAdmissible t3SigmaMin
+  simp only [Set.mem_Ioo, lt_min_iff]
+  constructor
+  · rintro ⟨_, hu, hv1, hv2⟩
+    exact ⟨by linarith, hv1, by linarith⟩
+  · rintro ⟨hlo, hv1, hv2⟩
+    exact ⟨by ring, by linarith, hv1, by linarith⟩
+
+/-- Shell-adaptive retreat band width at shell `k`. -/
+def shellAdaptiveWidth (δM k : ℝ) : ℝ :=
+  min (1 - k) (1 - δM + k / 2) - (1 / 2 + δM)
+
+/-- Global upper bound on shell-adaptive width: maximized uniquely at the crossover shell
+    `k = (2 / 3) * δ_M` with peak width `1 / 2 - (5 / 3) * δ_M`. -/
+theorem shellAdaptiveWidth_le_peak (δM k : ℝ) :
+    shellAdaptiveWidth δM k ≤ 1 / 2 - 5 / 3 * δM := by
+  unfold shellAdaptiveWidth
+  have h1 : min (1 - k) (1 - δM + k / 2) ≤ 1 - k := min_le_left _ _
+  have h2 : min (1 - k) (1 - δM + k / 2) ≤ 1 - δM + k / 2 := min_le_right _ _
+  linarith
+
+/-- Attainment of the peak shell-adaptive width at `k = (2 / 3) * δ_M`. -/
+theorem shellAdaptiveWidth_at_crossover (δM : ℝ) :
+    shellAdaptiveWidth δM (2 / 3 * δM) = 1 / 2 - 5 / 3 * δM := by
+  unfold shellAdaptiveWidth
+  have heq : 1 - δM + 2 / 3 * δM / 2 = 1 - 2 / 3 * δM := by ring
+  rw [heq, min_self]
+  ring
+
+/-- Uniform coverage across all shells `k ∈ [0, 2 * δ_M]` by shell-adaptive `(u_k, v_k)`
+    holds iff `δ_M < 1 / 6` (for `δ_M ≥ 0`). -/
+theorem shellAdaptive_all_shells_iff {δM : ℝ} (hδ0 : 0 ≤ δM) :
+    (∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → ∃ u v : ℝ, ShellAdaptiveAdmissible δM k u v) ↔
+      δM < 1 / 6 := by
+  constructor
+  · intro hall
+    obtain ⟨u, v, huv, hu, hv, _⟩ := hall (2 * δM) (by linarith) (le_refl _)
+    linarith
+  · intro hδ k hk0 hk2
+    refine ⟨5 / 4 + δM / 2, 3 / 4 - δM / 2, ?_, ?_, ?_, ?_⟩
+    · ring
+    · linarith
+    · linarith
+    · unfold t3SigmaMin; linarith
+
+/-- Concrete `δ_M = 1 / 8` ideal (`η₀ = 0`, `D > Q^{1/2}`) shell-adaptive benchmark widths:
+    `k = 0` gives width `1 / 4` (`2x` uniform), peak `k = 1 / 12` gives width `7 / 24` (`7/3x` uniform),
+    and top shell `k = 1 / 4` matches uniform width `1 / 8`.
+    (See `ShellAdaptiveAdmissibleCD` below for the `η₀ ≥ 0`, `D > Q^{2/3}` and `WithBC`-capped version.) -/
+theorem shellAdaptive_eighth_benchmarks :
+    shellAdaptiveWidth (1 / 8) 0 = 1 / 4 ∧
+    shellAdaptiveWidth (1 / 8) (1 / 12) = 7 / 24 ∧
+    shellAdaptiveWidth (1 / 8) (1 / 4) = 1 / 8 ∧
+    (∀ k : ℝ, shellAdaptiveWidth (1 / 8) k ≤ 7 / 24) := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold shellAdaptiveWidth
+    rw [min_eq_right (by norm_num)]
+    norm_num
+  · unfold shellAdaptiveWidth
+    rw [min_eq_left (by norm_num)]
+    norm_num
+  · unfold shellAdaptiveWidth
+    rw [min_eq_left (by norm_num)]
+    norm_num
+  · intro k
+    have h := shellAdaptiveWidth_le_peak (1 / 8) k
+    linarith
+
+/-! ### 5b. Explicit `η₀ ≥ 0` and `D > Q^{2/3}` (`physical-common-output-divisor`) Filtered Region -/
+
+/-- Strengthened critical-line (`u + v = 2`) no-open-box feasibility predicate with explicit
+    `η₀` loss and the `D > Q^{2/3}` lower bound across all shells `k ∈ [0, 2 * δ_M]`. -/
+def NoOpenBoxCriticalCD (δM η₀ u v : ℝ) : Prop :=
+  u + v = 2 ∧
+  u + 1 < 5 / 2 - δM ∧
+  v + 1 < 5 / 2 - δM ∧
+  v < 1 - 2 * δM ∧
+  ∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → SatisfiesCDLowerBound δM η₀ v k
+
+/-- Any `η₀ ≥ 0` solution of `NoOpenBoxCriticalCD` automatically satisfies the baseline
+    `NoOpenBoxCritical` predicate. -/
+theorem noOpenBoxCD_implies_critical {δM η₀ u v : ℝ} (hη₀ : 0 ≤ η₀)
+    (h : NoOpenBoxCriticalCD δM η₀ u v) :
+    NoOpenBoxCritical δM u v := by
+  rcases h with ⟨huv, hu, hv1, hv2, hcd⟩
+  refine ⟨huv, hu, hv1, hv2, fun k hk0 hk2 => ?_⟩
+  have hk := hcd k hk0 hk2
+  unfold SatisfiesCDLowerBound t3SigmaMinEta0 at hk
+  unfold t3SigmaMin
+  linarith
+
+/-- Exact `v`-interval characterization of `NoOpenBoxCriticalCD` for `δ_M ≥ 0`:
+    `(2 - v, v)` is admissible iff `v ∈ (1/2 + δ_M, min (1 - 2 * δ_M) (5/6 - δ_M - 2 * η₀))`. -/
+theorem noOpenBoxCD_v_interval_iff {δM : ℝ} (hδ0 : 0 ≤ δM) (η₀ v : ℝ) :
+    NoOpenBoxCriticalCD δM η₀ (2 - v) v ↔
+      v ∈ Set.Ioo (1 / 2 + δM) (min (1 - 2 * δM) (5 / 6 - δM - 2 * η₀)) := by
+  unfold NoOpenBoxCriticalCD SatisfiesCDLowerBound t3SigmaMinEta0
+  simp only [Set.mem_Ioo, lt_min_iff]
+  constructor
+  · rintro ⟨_, hu, _, hv2, hcd⟩
+    have h0 := hcd 0 (le_refl 0) (by linarith)
+    exact ⟨by linarith, hv2, by linarith⟩
+  · rintro ⟨hlo, hv2, hvcd⟩
+    exact ⟨by ring, by linarith, by linarith, hv2, fun k hk0 _ => by linarith⟩
+
+/-- Exact feasibility criterion with explicit `η₀ ≥ 0` and `D > Q^{2/3}`:
+    a critical-line no-open-box pair exists iff `δ_M + η₀ < 1 / 6`. -/
+theorem noOpenBoxCD_feasible_iff {δM η₀ : ℝ} (hδ0 : 0 ≤ δM) (hη₀ : 0 ≤ η₀) :
+    (∃ u v : ℝ, NoOpenBoxCriticalCD δM η₀ u v) ↔ δM + η₀ < 1 / 6 := by
+  constructor
+  · rintro ⟨u, v, huv, hu, _, _, hcd⟩
+    have h0 := hcd 0 (le_refl 0) (by linarith)
+    unfold SatisfiesCDLowerBound t3SigmaMinEta0 at h0
+    linarith
+  · intro hsum
+    refine ⟨4 / 3 + η₀, 2 / 3 - η₀, by ring, by linarith, by linarith, by linarith, ?_⟩
+    intro k hk0 _
+    unfold SatisfiesCDLowerBound t3SigmaMinEta0
+    linarith
+
+/-- At `δ_M = 1/8` and `η₀ ≥ 0`, `(11/8 - η, 5/8 + η)` satisfies `NoOpenBoxCriticalCD`
+    iff `0 < η` and `η + 2 * η₀ < 1/12` (equivalently `v ∈ (5/8, 17/24 - 2 * η₀)`). -/
+theorem noOpenBoxCD_eighth_eta_iff {η₀ : ℝ} (hη₀ : 0 ≤ η₀) (η : ℝ) :
+    NoOpenBoxCriticalCD (1 / 8) η₀ (11 / 8 - η) (5 / 8 + η) ↔
+      0 < η ∧ η + 2 * η₀ < 1 / 12 := by
+  have hrew : (11 / 8 - η : ℝ) = 2 - (5 / 8 + η) := by ring
+  rw [hrew, noOpenBoxCD_v_interval_iff (by norm_num)]
+  simp only [Set.mem_Ioo, lt_min_iff]
+  constructor
+  · rintro ⟨hlo, _, hcd⟩
+    exact ⟨by linarith, by linarith⟩
+  · rintro ⟨h1, h2⟩
+    exact ⟨by linarith, by linarith, by linarith⟩
+
+/-- Explicit exclusion of the upper strip `v ≥ 17/24` (including `v ∈ [17/24, 3/4)`):
+    at `δ_M = 1/8`, no `v ≥ 17/24` satisfies `D > Q^{2/3}` for any `η₀ ≥ 0`. -/
+theorem noOpenBoxCD_eighth_excludes_upper_strip {η₀ v : ℝ} (hη₀ : 0 ≤ η₀) (hv : 17 / 24 ≤ v) :
+    ¬ NoOpenBoxCriticalCD (1 / 8) η₀ (2 - v) v := by
+  rw [noOpenBoxCD_v_interval_iff (by norm_num)]
+  simp only [Set.mem_Ioo, lt_min_iff]
+  rintro ⟨_, _, hcd⟩
+  linarith
+
+/-- Exact `η₀` safety window for the ideal midpoint `(21/16, 11/16)`:
+    it satisfies `NoOpenBoxCriticalCD (1/8) η₀` iff `η₀ < 1/96`. -/
+theorem optimal_midpoint_eighth_cd_iff {η₀ : ℝ} (hη₀ : 0 ≤ η₀) :
+    NoOpenBoxCriticalCD (1 / 8) η₀ (21 / 16) (11 / 16) ↔ η₀ < 1 / 96 := by
+  have hu : (21 / 16 : ℝ) = 11 / 8 - 1 / 16 := by norm_num
+  have hv : (11 / 16 : ℝ) = 5 / 8 + 1 / 16 := by norm_num
+  rw [hu, hv, noOpenBoxCD_eighth_eta_iff hη₀]
+  constructor
+  · rintro ⟨_, h⟩; linarith
+  · intro h; exact ⟨by norm_num, by linarith⟩
+
+/-- `D > Q^{2/3}` safety margin in `η`: `(1/3 - 2 * δ_M - 2 * η₀) - η`. -/
+def cdMarginY (δM η₀ η : ℝ) : ℝ := (1 / 3 - 2 * δM - 2 * η₀) - η
+
+/-- Simultaneous balanced margin between Type I (`η`) and `D > Q^{2/3}` (`cdMarginY`). -/
+def balancedMarginCD (δM η₀ η : ℝ) : ℝ := min (typeIMarginY η) (cdMarginY δM η₀ η)
+
+/-- Width of the `D > Q^{2/3}`-filtered feasible band `(1/2 + δ_M, 5/6 - δ_M - 2 * η₀)`. -/
+def retreatBandWidthCD (δM η₀ : ℝ) : ℝ := 1 / 3 - 2 * δM - 2 * η₀
+
+/-- Unique maximin-optimal offset under `D > Q^{2/3}` and explicit `η₀`: `1/6 - δ_M - η₀`. -/
+def optimalEtaCD (δM η₀ : ℝ) : ℝ := 1 / 6 - δM - η₀
+
+theorem retreatBandWidthCD_pos_iff (δM η₀ : ℝ) :
+    0 < retreatBandWidthCD δM η₀ ↔ δM + η₀ < 1 / 6 := by
+  unfold retreatBandWidthCD
+  constructor <;> intro h <;> linarith
+
+theorem balancedMarginCD_le_optimal (δM η₀ η : ℝ) :
+    balancedMarginCD δM η₀ η ≤ optimalEtaCD δM η₀ := by
+  unfold balancedMarginCD typeIMarginY cdMarginY optimalEtaCD
+  by_cases h : η ≤ (1 / 3 - 2 * δM - 2 * η₀) - η
+  · rw [min_eq_left h]; linarith
+  · rw [min_eq_right (le_of_not_ge h)]; linarith
+
+theorem balancedMarginCD_at_optimal (δM η₀ : ℝ) :
+    balancedMarginCD δM η₀ (optimalEtaCD δM η₀) = optimalEtaCD δM η₀ := by
+  unfold balancedMarginCD typeIMarginY cdMarginY optimalEtaCD
+  have heq : (1 / 3 - 2 * δM - 2 * η₀) - (1 / 6 - δM - η₀) = 1 / 6 - δM - η₀ := by ring
+  rw [heq, min_self]
+
+theorem balancedMarginCD_eq_optimal_iff (δM η₀ η : ℝ) :
+    balancedMarginCD δM η₀ η = optimalEtaCD δM η₀ ↔ η = optimalEtaCD δM η₀ := by
+  constructor
+  · intro h
+    unfold balancedMarginCD typeIMarginY cdMarginY optimalEtaCD at h
+    have h1 : 1 / 6 - δM - η₀ ≤ η := by
+      rw [← h]; exact min_le_left _ _
+    have h2 : 1 / 6 - δM - η₀ ≤ (1 / 3 - 2 * δM - 2 * η₀) - η := by
+      rw [← h]; exact min_le_right _ _
+    unfold optimalEtaCD
+    linarith
+  · rintro rfl
+    exact balancedMarginCD_at_optimal δM η₀
+
+/-- Exact `δ_M = 1/8` `D > Q^{2/3}`-filtered optimality package for any `0 ≤ η₀ < 1/24`:
+    band width `1/12 - 2 * η₀`, unique optimal `η*_{CD} = 1/24 - η₀`
+    (`u* = 4/3 + η₀`, `v* = 2/3 - η₀`), and `σ_min = 17/24 - η₀ > 2/3`. -/
+theorem optimal_sweetspot_CD_at_eighth {η₀ : ℝ} (hη₀ : 0 ≤ η₀) (hη₀_lt : η₀ < 1 / 24) :
+    retreatBandWidthCD (1 / 8) η₀ = 1 / 12 - 2 * η₀ ∧
+    optimalEtaCD (1 / 8) η₀ = 1 / 24 - η₀ ∧
+    (3 / 2 - (1 / 8 : ℝ) - optimalEtaCD (1 / 8) η₀ = 4 / 3 + η₀) ∧
+    (1 / 2 + (1 / 8 : ℝ) + optimalEtaCD (1 / 8) η₀ = 2 / 3 - η₀) ∧
+    NoOpenBoxCriticalCD (1 / 8) η₀ (4 / 3 + η₀) (2 / 3 - η₀) ∧
+    balancedMarginCD (1 / 8) η₀ (1 / 24 - η₀) = 1 / 24 - η₀ ∧
+    (∀ η : ℝ, balancedMarginCD (1 / 8) η₀ η ≤ 1 / 24 - η₀) ∧
+    (∀ η : ℝ, balancedMarginCD (1 / 8) η₀ η = 1 / 24 - η₀ ↔ η = 1 / 24 - η₀) ∧
+    t3SigmaMinEta0 (1 / 8) η₀ (2 / 3 - η₀) 0 = 17 / 24 - η₀ ∧
+    2 / 3 < t3SigmaMinEta0 (1 / 8) η₀ (2 / 3 - η₀) 0 := by
+  have hopt : optimalEtaCD (1 / 8) η₀ = 1 / 24 - η₀ := by unfold optimalEtaCD; ring
+  have hbw : retreatBandWidthCD (1 / 8) η₀ = 1 / 12 - 2 * η₀ := by unfold retreatBandWidthCD; ring
+  have hcrit : NoOpenBoxCriticalCD (1 / 8) η₀ (4 / 3 + η₀) (2 / 3 - η₀) := by
+    have hrew : (4 / 3 + η₀ : ℝ) = 2 - (2 / 3 - η₀) := by ring
+    rw [hrew, noOpenBoxCD_v_interval_iff (by norm_num)]
+    simp only [Set.mem_Ioo, lt_min_iff]
+    exact ⟨by linarith, by linarith, by linarith⟩
+  refine ⟨hbw, hopt, ?_, ?_, hcrit, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [hopt]; ring
+  · rw [hopt]; ring
+  · rw [← hopt]; exact balancedMarginCD_at_optimal (1 / 8) η₀
+  · intro η
+    rw [← hopt]
+    exact balancedMarginCD_le_optimal (1 / 8) η₀ η
+  · intro η
+    rw [← hopt]
+    exact balancedMarginCD_eq_optimal_iff (1 / 8) η₀ η
+  · unfold t3SigmaMinEta0; ring
+  · unfold t3SigmaMinEta0; linarith
+
+/-- `D > Q^{2/3}` and `WithBC`-capped shell-adaptive admissibility at fixed shell `k`
+    with explicit `η₀` loss: prevents both `D ≤ Q^{2/3}` and `v ≥ 1 - 2 * δ_M` overshoot. -/
+def ShellAdaptiveAdmissibleCD (δM η₀ k u v : ℝ) : Prop :=
+  u + v = 2 ∧
+  u + 1 < 5 / 2 - δM ∧
+  v < 1 - k ∧
+  v < 1 - 2 * δM ∧
+  SatisfiesCDLowerBound δM η₀ v k
+
+/-- Exact open-interval characterization of `ShellAdaptiveAdmissibleCD` at fixed shell `k`. -/
+theorem shellAdaptiveCD_v_interval_iff (δM η₀ k v : ℝ) :
+    ShellAdaptiveAdmissibleCD δM η₀ k (2 - v) v ↔
+      v ∈ Set.Ioo (1 / 2 + δM)
+        (min (min (1 - k) (1 - 2 * δM)) (5 / 6 - δM + k / 2 - 2 * η₀)) := by
+  unfold ShellAdaptiveAdmissibleCD SatisfiesCDLowerBound t3SigmaMinEta0
+  simp only [Set.mem_Ioo, lt_min_iff]
+  constructor
+  · rintro ⟨_, hu, hv1, hv2, hcd⟩
+    exact ⟨by linarith, ⟨hv1, hv2⟩, by linarith⟩
+  · rintro ⟨hlo, ⟨hv1, hv2⟩, hcd⟩
+    exact ⟨by ring, by linarith, hv1, hv2, by linarith⟩
+
+/-- Band width of `ShellAdaptiveAdmissibleCD` at shell `k`. -/
+def shellAdaptiveWidthCD (δM η₀ k : ℝ) : ℝ :=
+  min (min (1 - k) (1 - 2 * δM)) (5 / 6 - δM + k / 2 - 2 * η₀) - (1 / 2 + δM)
+
+/-- `WithBC` cap guarantees `shellAdaptiveWidthCD` never exceeds the uniform width `1/2 - 3 * δ_M`. -/
+theorem shellAdaptiveWidthCD_le_uniform (δM η₀ k : ℝ) :
+    shellAdaptiveWidthCD δM η₀ k ≤ 1 / 2 - 3 * δM := by
+  unfold shellAdaptiveWidthCD
+  have h1 : min (min (1 - k) (1 - 2 * δM)) (5 / 6 - δM + k / 2 - 2 * η₀) ≤
+      min (1 - k) (1 - 2 * δM) := min_le_left _ _
+  have h2 : min (1 - k) (1 - 2 * δM) ≤ 1 - 2 * δM := min_le_right _ _
+  linarith
+
+/-- All-shell coverage (`k ∈ [0, 2 * δ_M]`) by `ShellAdaptiveAdmissibleCD` holds iff `δ_M + η₀ < 1/6`. -/
+theorem shellAdaptiveCD_all_shells_iff {δM η₀ : ℝ} (hδ0 : 0 ≤ δM) (hη₀ : 0 ≤ η₀) :
+    (∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → ∃ u v : ℝ, ShellAdaptiveAdmissibleCD δM η₀ k u v) ↔
+      δM + η₀ < 1 / 6 := by
+  constructor
+  · intro hall
+    obtain ⟨u, v, huv, hu, _, _, hcd⟩ := hall 0 (le_refl 0) (by linarith)
+    unfold SatisfiesCDLowerBound t3SigmaMinEta0 at hcd
+    linarith
+  · intro hsum k hk0 hk2
+    refine ⟨4 / 3 + η₀, 2 / 3 - η₀, by ring, by linarith, by linarith, by linarith, ?_⟩
+    unfold SatisfiesCDLowerBound t3SigmaMinEta0
+    linarith
+
+/-- Concrete `δ_M = 1/8` `CD + WithBC`-safe shell-adaptive benchmarks:
+    `k = 0` width is `1/12` (`v ∈ (5/8, 17/24)`), plateau `1/8` (`v ∈ (5/8, 3/4)`) is reached
+    at `k = 1/12` and held through `k = 1/4`, with `v < 3/4` and `2/3 < t3SigmaMinEta0` enforced
+    at every shell. -/
+theorem shellAdaptiveCD_eighth_benchmarks :
+    shellAdaptiveWidthCD (1 / 8) 0 0 = 1 / 12 ∧
+    shellAdaptiveWidthCD (1 / 8) 0 (1 / 12) = 1 / 8 ∧
+    shellAdaptiveWidthCD (1 / 8) 0 (1 / 4) = 1 / 8 ∧
+    (∀ k : ℝ, shellAdaptiveWidthCD (1 / 8) 0 k ≤ 1 / 8) ∧
+    (∀ η₀ k u v : ℝ, ShellAdaptiveAdmissibleCD (1 / 8) η₀ k u v →
+      v < 3 / 4 ∧ 2 / 3 < t3SigmaMinEta0 (1 / 8) η₀ v k) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · unfold shellAdaptiveWidthCD
+    rw [min_eq_right (by norm_num : (1 - 2 * (1 / 8 : ℝ)) ≤ 1 - 0),
+      min_eq_right (by norm_num : (5 / 6 - (1 / 8 : ℝ) + 0 / 2 - 2 * 0) ≤ 1 - 2 * (1 / 8 : ℝ))]
+    norm_num
+  · unfold shellAdaptiveWidthCD
+    rw [min_eq_right (by norm_num : (1 - 2 * (1 / 8 : ℝ)) ≤ 1 - 1 / 12),
+      min_eq_left (by norm_num : (1 - 2 * (1 / 8 : ℝ)) ≤ 5 / 6 - 1 / 8 + (1 / 12) / 2 - 2 * 0)]
+    norm_num
+  · unfold shellAdaptiveWidthCD
+    rw [min_eq_left (by norm_num : (1 - (1 / 4 : ℝ)) ≤ 1 - 2 * (1 / 8 : ℝ)),
+      min_eq_left (by norm_num : (1 - (1 / 4 : ℝ)) ≤ 5 / 6 - 1 / 8 + (1 / 4) / 2 - 2 * 0)]
+    norm_num
+  · intro k
+    have h := shellAdaptiveWidthCD_le_uniform (1 / 8) 0 k
+    linarith
+  · rintro η₀ k u v ⟨_, _, _, hvbc, hcd⟩
+    exact ⟨by linarith, hcd⟩
+
+/-! ## 6. Master Summary Theorems -/
+
+/-- Master summary combining exact weighted/sharp Vaughan identities, `T_4 = 0` cancellation,
+    `k`-th order Heath-Brown remainder vanishing, and the `δ_M = 1/8` optimal & shell-adaptive
+    sweetspot characterizations. -/
+theorem agy_asym_vaughan_identity18_summary :
+    (∀ wU wV : ℕ → ℝ,
+      vonMangoldt =
+        weightedVaughanT1 wV + weightedVaughanT2 wU -
+        weightedVaughanT3 wU wV + weightedVaughanT4 wU wV) ∧
+    (∀ U V n : ℕ, n ≤ U * V →
+      vonMangoldt n = vaughanT1 V n + vaughanT2 U n - vaughanT3 U V n) ∧
+    (∀ (wU wV : ℕ → ℝ) (U V Y : ℝ),
+      0 ≤ U → 0 ≤ V → 2 * Y ≤ U * V →
+      (∀ d : ℕ, (d : ℝ) ≤ U → wU d = 1) →
+      (∀ m : ℕ, (m : ℝ) ≤ V / 2 → wV m = 1) →
+      ∀ n : ℕ, (n : ℝ) ≤ Y → weightedVaughanT4 wU wV n = 0) ∧
+    (∀ U Y k n : ℕ, 1 ≤ k → Y ≤ U ^ k → n ≤ Y →
+      vonMangoldt n = hbMainSum (truncLe (moebius : ArithmeticFunction ℝ) U) k n) ∧
+    (∀ δM : ℝ, 0 ≤ δM → ((∃ u v : ℝ, NoOpenBoxCritical δM u v) ↔ δM < 1 / 6)) ∧
+    (retreatBandWidth (1 / 8) = 1 / 8 ∧
+      optimalEta (1 / 8) = 1 / 16 ∧
+      (∀ η : ℝ, balancedMargin (1 / 8) η = 1 / 16 ↔ η = 1 / 16) ∧
+      shellAdaptiveWidth (1 / 8) (1 / 12) = 7 / 24) := by
+  rcases optimal_sweetspot_at_eighth with ⟨hbw, hopt, _, _, _, _, _, huniq, _, _⟩
+  rcases shellAdaptive_eighth_benchmarks with ⟨_, hpeak, _, _⟩
+  refine ⟨weighted_vaughan_identity,
+    fun U V n hn => sharp_vaughan_three_term_of_le_mul U V n hn,
+    fun wU wV U V Y hU hV hUV hwU hwV n hn =>
+      weightedVaughanT4_eq_zero_smooth hU hV hUV hwU hwV hn,
+    fun U Y k n hk hUY hn => sharp_heath_brown_truncated_of_pow_ge hk hUY hn,
+    fun δM hδ0 => noOpenBox_feasible_iff hδ0,
+    ⟨hbw, hopt, huniq, hpeak⟩⟩
+
+/-- Master `η₀ ≥ 0` + `D > Q^{2/3}` (`physical-common-output-divisor`) filtered summary theorem. -/
+theorem agy_asym_vaughan_identity18_cd_summary :
+    (∀ δM η₀ : ℝ, 0 ≤ δM → 0 ≤ η₀ →
+      ((∃ u v : ℝ, NoOpenBoxCriticalCD δM η₀ u v) ↔ δM + η₀ < 1 / 6)) ∧
+    (∀ η₀ η : ℝ, 0 ≤ η₀ →
+      (NoOpenBoxCriticalCD (1 / 8) η₀ (11 / 8 - η) (5 / 8 + η) ↔
+        0 < η ∧ η + 2 * η₀ < 1 / 12)) ∧
+    (∀ η₀ v : ℝ, 0 ≤ η₀ → 17 / 24 ≤ v → ¬ NoOpenBoxCriticalCD (1 / 8) η₀ (2 - v) v) ∧
+    (∀ η₀ : ℝ, 0 ≤ η₀ → η₀ < 1 / 24 →
+      NoOpenBoxCriticalCD (1 / 8) η₀ (4 / 3 + η₀) (2 / 3 - η₀) ∧
+      retreatBandWidthCD (1 / 8) η₀ = 1 / 12 - 2 * η₀ ∧
+      optimalEtaCD (1 / 8) η₀ = 1 / 24 - η₀) ∧
+    (∀ δM η₀ : ℝ, 0 ≤ δM → 0 ≤ η₀ →
+      ((∀ k : ℝ, 0 ≤ k → k ≤ 2 * δM → ∃ u v : ℝ, ShellAdaptiveAdmissibleCD δM η₀ k u v) ↔
+        δM + η₀ < 1 / 6)) ∧
+    (shellAdaptiveWidthCD (1 / 8) 0 0 = 1 / 12 ∧
+      shellAdaptiveWidthCD (1 / 8) 0 (1 / 12) = 1 / 8 ∧
+      ∀ η₀ k u v : ℝ, ShellAdaptiveAdmissibleCD (1 / 8) η₀ k u v →
+        v < 3 / 4 ∧ 2 / 3 < t3SigmaMinEta0 (1 / 8) η₀ v k) := by
+  rcases shellAdaptiveCD_eighth_benchmarks with ⟨hw0, hw12, _, _, hsafe⟩
+  refine ⟨fun δM η₀ hδ0 hη₀ => noOpenBoxCD_feasible_iff hδ0 hη₀,
+    fun η₀ η hη₀ => noOpenBoxCD_eighth_eta_iff hη₀ η,
+    fun η₀ v hη₀ hv => noOpenBoxCD_eighth_excludes_upper_strip hη₀ hv,
+    fun η₀ hη₀ hlt => ?_,
+    fun δM η₀ hδ0 hη₀ => shellAdaptiveCD_all_shells_iff hδ0 hη₀,
+    ⟨hw0, hw12, hsafe⟩⟩
+  rcases optimal_sweetspot_CD_at_eighth hη₀ hlt with ⟨hbw, hopt, _, _, hcrit, _, _, _, _, _⟩
+  exact ⟨hcrit, hbw, hopt⟩
+
+end
+
+end AgyAsymVaughan18

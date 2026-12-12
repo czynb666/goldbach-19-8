@@ -1,0 +1,218 @@
+"""
+A6h-DyadicCurveHHalfAttack: Exact Rational Audit & Slice-by-Slice Revival Verification.
+Checks:
+  1. Part 1 Red-Team Audit of A6e Theorems 2.1, 2.2, 2.3 & §2.4 (all edge cases, signs, K-powers, CT-M+ low shells).
+  2. Part 2 Slice-by-Slice Revival & Closure Map along C(1/4) (h = 1/2, c in [0, 1/4]) on UV2Y-(a) and UV2Y-(b),
+     including exact K_abs(w0) bound for c=0 closure on balanced (a), global-pairs/trace saving on UV2Y-(b),
+     PRH/PIW/single-ratio/phase-conductors/phase-autocorrelation/pointwise-star/A6c-moments/KST-DRC.
+  3. Part 3 Lean 4 specification numerical/rational witness sanity checks.
+"""
+from fractions import Fraction as F
+import math
+
+def audit_part1():
+    print("=== PART 1: RED-TEAM AUDIT OF A6e THEOREMS 2.1, 2.2, 2.3 & §2.4 ===")
+
+    # 1.1 Check Theorem 2.1 exponent cancellations across c in [0, dS] for dS in (0, 1/2)
+    for dS in [F(1, 4), F(1, 3), F(3, 8), F(49, 100)]:
+        for c in [F(0), dS / 4, dS / 2, F(3, 4) * dS, dS]:
+            d = F(2, 3) * (dS - c)
+            h = 2 * c + 3 * d
+            assert h == 2 * dS, f"h mismatch: {h} != {2*dS}"
+            assert h < 1, f"h >= 1 for dS={dS}"
+            # Clause (i): R^{2c} * R * R^{1 - 2*dS} = R^{2 - 2*dS + 2c} = R^{2 - 3*d}
+            exp_i = 2 * c + 1 + (1 - 2 * dS)
+            assert exp_i == 2 - 3 * d == 2 - 2 * dS + 2 * c
+            # Clause (ii): 2 - 4*d <= 2 - 3*d (valid down to d=0!)
+            assert 2 - 4 * d <= 2 - 3 * d
+            # Clause (iii): 3/2 - 2*d < 2 - 3*d iff d < 1/2; here d <= 2/3 * dS < 1/3 < 1/2
+            assert d < F(1, 3) < F(1, 2)
+            assert F(3, 2) - 2 * d < 2 - 3 * d
+            assert 1 < 2 - 3 * d
+            # Dyadic shell Frobenius square: (2 - 2c) + (2 - 2*dS + 2c) = 4 - 2*dS
+            assert (2 - 2 * c) + (2 - 2 * dS + 2 * c) == 4 - 2 * dS
+            # Diagonal R^3 <= R^{4 - 2*dS}
+            assert 3 < 4 - 2 * dS
+            # G1 functional c + 3*d = 2*dS - c < 1
+            assert c + 3 * d == 2 * dS - c < 1
+    print("  [PASS] Theorem 2.1: all clauses (i)(ii)(iii), dyadic cancellation, top cap, and G1/TOP void verified.")
+
+    # 1.2 Check Theorem 2.2 (CT-M+ up to dM < 1/4, low-shell analysis CTM-plus.md:129-132)
+    for dS in [F(1, 4), F(1, 3), F(2, 5), F(49, 100)]:
+        eta0 = F(1, 1000)
+        dM_k0 = dS / 2 - 4 * eta0
+        dM_low = (F(1, 2) + dS - 8 * eta0) / (3 + 2 * dS)
+        diff = dM_low - dM_k0
+        expected_diff = ((1 - 2 * dS) * (1 + dS) / 2 + 4 * eta0 + 8 * eta0 * dS) / (3 + 2 * dS)
+        assert diff == expected_diff and diff > 0, f"CT-M+ low-shell check failed at dS={dS}"
+        # Check Lemma 8.1 ceiling 5/16
+        assert dM_k0 < F(1, 4) < F(5, 16)
+        # Check Type I dV = dM/2 < 1/8 < 1/4
+        assert dM_k0 / 2 < F(1, 8) < F(1, 4)
+        # Check A6d Theorem C G-slope x G1 on low shells A > R:
+        # I_hyb / (rho * R^{2 - 2*dS + 2c}) = R^{2*dS - 1 - alpha} < 1 for all alpha >= 0
+        assert 2 * dS - 1 < 0
+    print("  [PASS] Theorem 2.2: CT-M+ low-shell piecewise linear bound, Type I, Lemma 8.1, and A>R G1/G-slope void verified.")
+
+    # 1.3 Check §2.4 Shell-adaptive delta_S(k) = (2*dM - k + 8*eta0) / (1 - k)
+    for dM_name, dM, eta0 in [("literal 1/8 (eta0=1/128)", F(1, 8), F(1, 128)),
+                              ("literal 1/8 (eta0=1/256)", F(1, 8), F(1, 256)),
+                              ("sub 1/8-0.01 (eta0=1/256)", F(1, 8) - F(1, 100), F(1, 256))]:
+        gamma = F(1, 8) - dM
+        for k in [F(0), F(1, 16), F(1, 12), F(1, 8), F(1, 5), 2 * dM]:
+            r = 1 - k
+            dSk = (2 * dM - k + 8 * eta0) / r
+            # Verify B12-A first-term Q-exponent: 5 - k - (1 - k)*dSk + 8*eta0 = 5 - 2*dM
+            b12_exp = 5 - k - r * dSk + 8 * eta0
+            assert b12_exp == 5 - 2 * dM, f"B12-A exp mismatch: {b12_exp} != {5 - 2*dM}"
+            # Dyadic curve h(k) = 2*dSk
+            h_dc = 2 * dSk
+            assert h_dc < 1, f"h_dc >= 1 at k={k}, dM={dM}, eta0={eta0}"
+            logQ_thr = r * (1 - h_dc) - 8 * eta0
+            assert logQ_thr == F(1, 2) + k + 4 * gamma - 24 * eta0
+            logQ_thr_over_K2 = logQ_thr - 2 * k
+            assert logQ_thr_over_K2 == F(1, 2) - k + 4 * gamma - 24 * eta0
+            assert logQ_thr_over_K2 >= F(1, 4) + 6 * gamma - 24 * eta0 > 0
+            # Check worst UV2Y-(b) H0: log_Q H0 <= 1/4 + k/2
+            logQ_H0_max = F(1, 4) + k / 2
+            logQ_thr_over_H0 = logQ_thr - logQ_H0_max
+            assert logQ_thr_over_H0 == F(1, 4) + k / 2 + 4 * gamma - 24 * eta0 > 0
+            # Check 3D lattice spacing Lambda_max > 0 across ALL shells & ALL UV2Y blocks!
+            Lam_K = (logQ_thr_over_K2) / (3 * r)
+            Lam_H = (logQ_thr_over_H0) / (2 * r)
+            assert min(Lam_K, Lam_H) > 0
+    # Idealized (eta0=0, gamma=0) min Lambda_max across k in [0, 1/4]:
+    for k in [F(0), F(1, 12), F(1, 8), F(1, 4)]:
+        r = 1 - k
+        Lam_K = (F(1, 2) - k) / (3 * r)
+        Lam_H = (F(1, 4) + k / 2) / (2 * r)
+        print(f"    k={str(k):>4s}: Lambda_K={str(Lam_K):>5s} ({float(Lam_K):.4f}), Lambda_H(worst b)={str(Lam_H):>5s} ({float(Lam_H):.4f}), min={min(Lam_K, Lam_H)} ({float(min(Lam_K, Lam_H)):.4f})")
+    print("  [PASS] §2.4: B12-A K-power, thr_K/K^2 >= Q^{1/4 - 24*eta0}, thr_K/H0 >= Q^{1/4 + k/2 - 24*eta0}, Lambda_max >= 1/9 (eta0->0) verified!")
+
+def audit_part2():
+    print("\n=== PART 2: SLICE-BY-SLICE REVIVAL & CLOSURE MAP ALONG C(1/4) (k=0, h=1/2) ===")
+    dS = F(1, 4)
+
+    # 2.1 Check c=0 closure constant on balanced (a) via PIW (6)
+    d_sf = 6.0 / (math.pi ** 2)
+    K_abs_upper = 2.0  # w0 = 1_{[3/4, 9/4]} * (8/3)1_{[-3/16, 3/16]} * phi_{1/16}
+    # Check support & value on [1, 2]:
+    # [3/4, 9/4] has length 3/2; [-3/16, 3/16] has length 3/8; [-1/16, 1/16] has length 1/8
+    # Min support: 3/4 - 3/16 - 1/16 = 1/2; Max support: 9/4 + 3/16 + 1/16 = 5/2 <= 3
+    assert F(3, 4) - F(3, 16) - F(1, 16) == F(1, 2)
+    assert F(9, 4) + F(3, 16) + F(1, 16) == F(5, 2) <= 3
+    # On [1, 2], x - y - z in [1 - 1/4, 2 + 1/4] = [3/4, 9/4], so w0 == 1 on [1, 2]!
+    assert 1 - (F(3, 16) + F(1, 16)) == F(3, 4)
+    assert 2 + (F(3, 16) + F(1, 16)) == F(9, 4)
+    # ||f1||_2 * ||f2||_2 = sqrt(3/2) * sqrt((8/3)^2 * (3/8)) = sqrt(3/2 * 8/3) = sqrt(4) = 2
+    assert F(3, 2) * F(8, 3) == 4
+    c0_const = (d_sf ** 2) * K_abs_upper
+    assert c0_const < 0.74 < 1.0
+    print(f"  [PASS] c=0 balanced (a) closure: d_sf^2 * K_abs(w0) <= 72/pi^4 = {c0_const:.6f} < 1 (ZERO qualified bad pairs!)")
+
+    # 2.2 Check PRH (1), (2), (3) & (ii)-upgraded stitching on all 4 benchmark UV2Y blocks at k=0
+    blocks = [
+        ("Balanced UV2Y-(a)",    F(1),     F(1),      F(0),     F(0)),
+        ("T* Extreme UV2Y-(a)",  F(5, 8),  F(11, 8),  F(0),     F(0)),
+        ("Min-A UV2Y-(a) x=1.9", F(21,40), F(11, 8),  F(0),     F(0)),
+        ("Balanced UV2Y-(b)",    F(1, 2),  F(3, 2),   F(1, 2),  F(0)),
+        ("Small-A UV2Y-(b)",     F(3, 8),  F(13, 8),  F(5, 8),  F(0)),
+        ("Worst-D UV2Y-(b)",     F(5, 8),  F(11, 8),  F(5, 8),  F(1, 4)),
+    ]
+    print("\n  [PRH / PIW / Sub-barrier Exact Survival Intervals in c in [0, 1/4] at k=0, h=1/2]")
+    for name, a, b, n_nat, eta_H in blocks:
+        Lam = min(F(1, 6), (F(1, 2) - eta_H) / 2)
+        pi_i = min(F(1, 3), F(1, 2) - eta_H)
+        # PRH (2) mid-height strip (a + c - 3*Lam, 1 - c): non-empty iff 2c < 1 - a + 3*Lam
+        c_prh2_max = min(dS, (1 - a + 3 * Lam) / 2)
+        # PRH (1) stitch via (i): a + c - 3*Lam < (pi_i - c)/2  <=>  3/2 c < 3*Lam + pi_i/2 - a
+        c_prh1_i = (3 * Lam + pi_i / 2 - a) * F(2, 3)
+        # PRH (1) stitch via (ii): a + c - 3*Lam < 1/12 + c/6  <=>  5/6 c < 3*Lam + 1/12 - a
+        c_prh1_ii = (3 * Lam + F(1, 12) - a) * F(6, 5)
+        c_prh1_best = max(F(0), min(dS, max(c_prh1_i, c_prh1_ii)))
+        # PRH (3) full high-ratio energy: 1 - c > max(2 - b - 2*Lam, (a+1)/2 - 3/2*Lam)
+        u3_req = max(2 - b - 2 * Lam, (a + 1) / 2 - F(3, 2) * Lam)
+        c_prh3_max = min(dS, 1 - u3_req)
+        # PIW (1) non-vacuous: c < b - 1 + 2*Lam
+        c_piw1_max = min(dS, b - 1 + 2 * Lam)
+        # PIW (1) strip removal: c < Lam
+        c_piw_strip = min(dS, Lam)
+        # harmonic-gcd:7 (uncentered): n_nat < 1 - 2c <=> c < (1 - n_nat)/2
+        c_hgcd_max = min(dS, (1 - n_nat) / 2)
+        # phase-autocorrelation:57 (6) (uncentered): a + n_nat < 2 - 4c <=> c < (2 - a - n_nat)/4
+        c_pa6_max = min(dS, (2 - a - n_nat) / 4)
+        print(f"    {name:22s}: Lam={str(Lam):>3s} | PRH(1) stitch<[0,{float(c_prh1_best):.4f}) (i:{float(max(F(0),c_prh1_i)):.4f}, ii:{float(max(F(0),c_prh1_ii)):.4f}) | PRH(2)<{float(c_prh2_max):.4f} | PRH(3)<{float(c_prh3_max):.4f} | PIW(1)<{float(c_piw1_max):.4f} | strip<{float(c_piw_strip):.4f} | hgcd7<{float(c_hgcd_max):.4f} | PA(6)<{float(c_pa6_max):.4f}")
+
+    # Verify exact assertions mentioned in brief & report
+    assert (3 * F(1, 6) + F(1, 6) - F(1, 2)) * F(2, 3) == F(1, 9)  # bal-(b) PRH(1) via (i): c < 1/9
+    assert (3 * F(1, 6) + F(1, 12) - F(3, 8)) * F(6, 5) == F(1, 4)  # small-A (b) a=3/8 via (ii): c < 1/4!
+    assert (1 - F(1) + 3 * F(1, 6)) / 2 == F(1, 4)  # bal-(a) PRH(2): c < 1/4
+    assert 1 - max(2 - F(1) - F(1, 3), F(1) - F(1, 4)) == F(1, 4)  # bal-(a) PRH(3): c < 1/4
+
+    # 2.3 Check global-pairs §3 + Lemma 6.1 on UV2Y-(b) (exact tie at (x,ell,c)=(2,5/8,0) + trace saving!)
+    print("\n  [UV2Y-(b) Trace Saving & global-pairs §3 Check at k=0]")
+    for name, x, sig, ell, m in [
+        ("Balanced (b) x=2",     F(2),       F(1),      F(1, 2), F(1, 2)),
+        ("Small-D (b) corner",   F(2),       F(3, 4),   F(5, 8), F(5, 8)),
+        ("Mid small-D (b) x=2",  F(2),       F(7, 8),   F(5, 8), F(1, 2)),
+        ("Low-x small-D x=1.95", F(39, 20),  F(3, 4),   F(11,20),F(13,20)),
+    ]:
+        assert sig + ell + m == x
+        # Lemma 6.1 E' <= D^2 B = Q^{3*sig + ell}
+        # V2 <= Q^{2 + m + 3*sig + ell} = Q^{2 + x + 2*sig}
+        # Term 2 = V2^2 / T(0)^4 = Q^{2*(x - 2*ell)} vs budget 3/2
+        term2_c0 = 2 * (x - 2 * ell)
+        term1_c0 = sig + 3 * m - ell - 1
+        # Trace saving over B*R^2: Delta = (2*ell + 1 - x)/2
+        tr_save = (2 * ell + 1 - x) / 2
+        print(f"    {name:22s}: Term2(c=0)={str(term2_c0):>5s} vs 3/2 (gap={float(term2_c0 - F(3,2)):+.4f}), Term1={str(term1_c0):>5s}, tr_save=Q^{float(tr_save):+.4f}")
+    assert 2 * (F(2) - 2 * F(5, 8)) == F(3, 2)  # exact tie at (2, 5/8, 0)!
+    assert (2 * F(5, 8) + 1 - F(2)) / 2 == F(1, 8)  # Q^{1/8} trace saving!
+
+    # 2.4 Check KST staircase & extremal clique-rank duality along C(1/4)
+    print("\n  [KST Staircase & Clique-Rank Spectral Duality along C(1/4)]")
+    for s in [2, 3, 4, 5, 6, 10]:
+        c_open = F(1, 4) - F(1, 2 * s)
+        print(f"    KST K_{{s,t}} for s={s:2d}: opens at c > {str(c_open):>5s} ({float(c_open):.4f}); at c=1/4-eps gives t = R^{{1 - {s}*2*eps}}")
+    for c in [F(0), F(1, 16), F(1, 12), F(1, 8), F(3, 16), F(1, 4)]:
+        alpha = F(1, 2) - 2 * c
+        k_rank = F(1, 2) - 2 * c
+        op_exp = F(3, 2) + c
+        frob2_exp = (F(3, 2) + 2 * c) + 2 * (1 - c)
+        assert frob2_exp == F(7, 2)  # CONSTANT!
+        snr_pa = F(1, 2) - 2 * c
+        F_cond = 1 + 2 * c
+        X0_ii = F(1, 6) + F(4, 3) * c
+        sr_lines = F(1, 6) + F(1, 3) * c
+        print(f"    c={str(c):>4s} | alpha={str(alpha):>4s} | clique_rank=R^{str(k_rank):>4s} | op=BR^{str(op_exp):>4s} | PA_SNR=R^{str(snr_pa):>4s} | F_cond>=R^{str(F_cond):>4s} | X0(ii)=R^{str(X0_ii):>4s} | SR_lines=R^{str(sr_lines):>4s}")
+
+def audit_part3_lean_witnesses():
+    print("\n=== PART 3: LEAN 4 SPECIFICATION RATIONAL WITNESS VERIFICATION ===")
+    # Explicit witness for DyadicOneEighthParams at literal delta_M = 1/8
+    v = F(7, 96)
+    eta0 = F(1, 128)
+    dS = F(1, 4) + 8 * eta0  # 1/4 + 1/16 = 5/16
+    assert F(1, 16) < v < F(1, 12)
+    assert v + 4 * eta0 <= F(1, 8)
+    assert dS == F(5, 16) < F(1, 2)
+    # Dual void: h(c) = 2*dS = 5/8 < 1, G1(c) = 2*dS - c <= 5/8 < 1
+    assert 2 * dS == F(5, 8) < 1
+    # Shell-adaptive thr_K / K^2 >= 1/4 - 24*eta0 = 1/4 - 3/16 = 1/16 > 0 on ALL k in [0, 1/4]!
+    min_thr_K2 = F(1, 4) - 24 * eta0
+    assert min_thr_K2 == F(1, 16) > 0
+    # Strict-slack witness (T2): dM = 1/8 + 1/256 = 33/256? Or dV = 7/96 => 2*dV = 7/48 = 1/8 + 1/48
+    # Let's also check CT-M+ witness past 1/6: dM = 1/5 (dS = 2/5 + 8*eta0 < 1/2, e.g. eta0 = 1/256 => dS = 2/5 + 1/32 = 69/160 < 1/2!)
+    eta0_plus = F(1, 256)
+    dM_plus = F(1, 5)
+    dS_plus = 2 * dM_plus + 8 * eta0_plus
+    assert dS_plus == F(69, 160) < F(1, 2)
+    assert 2 * dS_plus == F(69, 80) < 1  # BOTH TOP and G1 void even at delta_M = 1/5 > 1/6!
+    assert dM_plus < (F(1, 2) + dS_plus - 8 * eta0_plus) / (3 + 2 * dS_plus)
+    print(f"  [PASS] Literal 1/8 witness: v={v}, eta0={eta0}, dS={dS}, h={2*dS}<1, min(thr_K/K^2)=Q^{min_thr_K2}>1")
+    print(f"  [PASS] CT-M+ > 1/6 witness: dM={dM_plus}, dV={dM_plus/2}, eta0={eta0_plus}, dS={dS_plus}<1/2, h={2*dS_plus}<1, G1<1")
+
+if __name__ == "__main__":
+    audit_part1()
+    audit_part2()
+    audit_part3_lean_witnesses()
+    print("\nALL A6h EXACT RATIONAL VERIFICATIONS PASSED!")

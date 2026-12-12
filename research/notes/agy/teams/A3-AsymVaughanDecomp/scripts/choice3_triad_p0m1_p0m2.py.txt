@@ -1,0 +1,1281 @@
+"""
+choice3_triad_p0m1_p0m2.py
+Exact rational (fractions.Fraction) audit & worst-block verifier for R5-A3ag:
+  - Task 1: Exact certified S_TI^{(2)} = mu_D * 1_M * 1_{L'} domain (WP-TI + Lemma 6.1 + Method 2 check)
+            and Selberg-repaired S_TI^{(2,R)} domain.
+  - Task 2: Cold-blooded audit of literal Choice 3 (beta_3 = Lambda_M^0 * 1_{L'}, alpha_3 = mu_D)
+            including exact FFT verification of the theta=1/2 BM / E_p refutation,
+            Selberg-repaired Choice 3-R (Lambda_M^sharp = Lambda_M - Lambda_R^flat * 1_M),
+            and zero-splitting Choice 4 (beta_4 = mu_D * Lambda_M, alpha_4 = 1_{L'}).
+  - Task 3: Dual-Ledger (SYNC-y S3 strict firewall!) worst-case single-block audit:
+            Ledger A (strict BC*/DC-BC*, delta_V < 1/12): short-prime m <= 5/8 high-L', S_top sliver,
+            5.3(b) & (ell >= m) hard wedge, and k=0 / k in [0, 1/4] worst corners.
+            Ledger B (MAXLS^0, Route M delta_V = 7/60): P0-M1 (S_bot 5.3(b)) & P0-M2 (S_bot 5.3(a)).
+
+HARD RULES:
+  - 100% exact fractions.Fraction for all algebraic inequalities, vertex enumerations, and margins.
+  - Small-scale FFT strictly checks exact identities / counterexamples (Mertens rule obeyed).
+  - Runs in < 10s, rc = 0.
+"""
+
+from fractions import Fraction as F
+import cmath
+import math
+import time
+
+t0 = time.perf_counter()
+
+
+def fstr(x: F, d: int = 6) -> str:
+    return f"{float(x):.{d}f} ({x})"
+
+
+# =============================================================================
+# 1. Exact Core Formulas (delta_M = 1/8, matching CTM / A4f / VRAGY4 s6 / A3y)
+# =============================================================================
+
+DM = F(1, 8)
+
+
+def x_low(k: F) -> F:
+    """Exact P-GRH + B3 lower envelope x_low(k) at delta_M = 1/8."""
+    assert F(0) <= k <= F(1, 4)
+    if k <= F(1, 20):
+        return F(19, 10)
+    elif k <= F(1, 16):
+        return F(7, 4) + 3 * k
+    else:
+        return F(23, 12) + k / 3
+
+
+def D_TI(x: F, k: F) -> F:
+    """
+    Exact certified physical Type I threshold D_TI(x, k) from WP-TI (B12-1' + Vinogradov)
+    union unconditional Lemma 6.1:
+      sigma + min(m, ell) < D_TI(x, k)
+    Equivalently: max(m, ell) > ell_thresh(x, k) = x - D_TI(x, k).
+    """
+    r = F(1) - k
+    l2 = min(x, r + max(x - F(1), r))
+    return (F(19, 4) - l2) / 2
+
+
+def ell_thresh(x: F, k: F) -> F:
+    return x - D_TI(x, k)
+
+
+def kappa_exp(x: F, k: F) -> F:
+    r = F(1) - k
+    return max(r, x - F(1))
+
+
+def eta_req(x: F, k: F) -> F:
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    return max(F(0), x + 3 * r + 2 * mu_lam - F(19, 4))
+
+
+def eta_ach(b: F, x: F, k: F, mode: str = "VR6") -> F:
+    """
+    Exact pure-GRH saving eta_ach(b; x, k) from A4f / VRAGY4 s6 for a bipartition
+    (alpha, beta) with log_Q B = b, log_Q A = a = x - b, provided geometric gates hold.
+    Returns <= 0 if no positive saving.
+    """
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    kap = r + mu_lam
+    a = x - b
+    # Geometric prerequisites: 2A < R (a < r) and 4R(lambda+2) < B (kap < b)
+    if a >= r or b <= kap:
+        return F(-1)
+
+    if mu_lam == 0 and r >= x / 2:
+        # B4b:91 / C3_B4b branch
+        c1 = (2 * r - b) / 2
+        c2 = b - (x - r)  # wait: check standard B4b:91 / A4f
+        c4a = (b - (x - r)) / 2
+        c3 = (r + x - 2 * b) / 2
+        c4c = (5 * r - 2 * x) / 7
+        return min(c1, c2, c4a, c3, c4c)
+    else:
+        c1 = (r + kap - b) / 2
+        c2 = b - (x - kap)
+        c4a = (b - (x - kap)) / 2
+        c4b = (4 * kap + r - 2 * x) / 5
+        c3_a4f = (kap + x - 2 * b) / 3
+        if mode == "A4f":
+            c3 = c3_a4f
+            c4da = (5 * kap - 2 * x) / 8
+            c4db = (11 * kap + r - 5 * x) / 16
+            return min(c1, c2, c4a, c4b, c3, c4da, c4db)
+        elif mode == "VR6":
+            c3_vr6 = min((r + 2 * kap - 2 * b) / 2, (kap + x - 2 * b) / 2)
+            c3 = max(c3_a4f, c3_vr6)
+            c4c = (5 * kap - 2 * x) / 7
+            c4d = (6 * kap + r - 3 * x) / 7
+            return min(c1, c2, c4a, c4b, c3, c4c, c4d)
+        else:
+            raise ValueError(mode)
+
+
+def b_interval(x: F, k: F, target: F, mode: str = "VR6", strict_pos: bool = False):
+    """Exact [b_lo, b_hi] where eta_ach(b; x, k, mode) >= target (or > 0 if strict_pos)."""
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    kap = r + mu_lam
+    b_lo = max(x - r, kap)
+    b_hi = x
+    if mu_lam == 0 and r >= x / 2:
+        c4c = (5 * r - 2 * x) / 7
+        if (strict_pos and c4c <= target) or (not strict_pos and c4c < target):
+            return None
+        b_lo = max(b_lo, x - r + 2 * target)
+        b_hi = min(b_hi, 2 * r - 2 * target, (r + x - 2 * target) / 2)
+    else:
+        c4b = (4 * kap + r - 2 * x) / 5
+        if mode == "A4f":
+            indep = min(c4b, (5 * kap - 2 * x) / 8, (11 * kap + r - 5 * x) / 16)
+        else:
+            indep = min(c4b, (5 * kap - 2 * x) / 7, (6 * kap + r - 3 * x) / 7)
+        if (strict_pos and indep <= target) or (not strict_pos and indep < target):
+            return None
+        b_lo = max(b_lo, x - kap + target, x - kap + 2 * target)
+        b_c1 = r + kap - 2 * target
+        b_c3_a4f = (kap + x - 3 * target) / 2
+        if mode == "A4f":
+            b_c3 = b_c3_a4f
+        else:
+            b_c3_vr6 = min((r + 2 * kap - 2 * target) / 2, (kap + x - 2 * target) / 2)
+            b_c3 = max(b_c3_a4f, b_c3_vr6)
+        b_hi = min(b_hi, b_c1, b_c3)
+    if strict_pos:
+        return (b_lo, b_hi) if b_hi > b_lo else None
+    return (b_lo, b_hi) if b_hi >= b_lo else None
+
+
+# =============================================================================
+# 2. Exact Gate Evaluators for Choices 1, 2, 3-literal (hypothetical), 3-R, 4
+# =============================================================================
+
+def eval_choice1(sigma: F, m: F, ell: F, k: F, mode: str = "VR6") -> tuple[F, dict]:
+    """Choice 1: beta = mu_D (b=sigma, N^nat=1), alpha = Lambda_M * 1_{L'} (a=m+ell)."""
+    x = sigma + m + ell
+    r = F(1) - k
+    kap = kappa_exp(x, k)
+    req = eta_req(x, k)
+    eta = eta_ach(sigma, x, k, mode)
+    # Decentering: (m+ell) - 2r + 3/2 * eta < 0
+    dec = (m + ell) - 2 * r + F(3, 2) * max(F(0), min(req, eta))
+    bm_slack = (x - kap) - F(0)  # N^nat = 1
+    gates = {
+        "2A<R": r - (m + ell),
+        "kap<B": sigma - kap,
+        "dec_margin": -dec,
+        "bm_slack": bm_slack,
+    }
+    valid = (gates["2A<R"] > 0 and gates["kap<B"] > 0 and gates["dec_margin"] > 0 and gates["bm_slack"] >= 0)
+    return (eta if valid else F(-1)), gates
+
+
+def eval_choice2(sigma: F, m: F, ell: F, k: F, mode: str = "VR6") -> tuple[F, dict]:
+    """Choice 2 (certified by A3y): beta = mu_D * 1_{L'} (b=sigma+ell, N^nat=L'), alpha = Lambda_M (a=m)."""
+    x = sigma + m + ell
+    r = F(1) - k
+    kap = kappa_exp(x, k)
+    req = eta_req(x, k)
+    b = sigma + ell
+    eta = eta_ach(b, x, k, mode)
+    dec = m + ell - 2 * r + F(3, 2) * max(F(0), min(req, eta))
+    bm_slack = (x - kap) - ell
+    gates = {
+        "2A<R": r - m,
+        "kap<B": b - kap,
+        "dec_margin": -dec,
+        "bm_slack": bm_slack,
+    }
+    valid = (gates["2A<R"] > 0 and gates["kap<B"] > 0 and gates["dec_margin"] > 0 and gates["bm_slack"] >= 0)
+    return (eta if valid else F(-1)), gates
+
+
+def eval_choice3_hypothetical_lit(sigma: F, m: F, ell: F, k: F, mode: str = "VR6") -> tuple[F, dict]:
+    """
+    HYPOTHETICAL Literal Choice 3 (beta_3 = Lambda_M^0 * 1_{L'}, alpha_3 = mu_D)
+    WITH BM BUG IGNORED (strictly for counterfactual diagnostic!), enforcing ONLY
+    the certified S_TI^{(2)} = mu_D * 1_M * 1_{L'} physical domain sigma + min(m,ell) < D_TI(x,k)
+    and geometric gates. (Remember: ACTUAL literal Choice 3 FAILS BM at theta=1/2!)
+    """
+    x = sigma + m + ell
+    r = F(1) - k
+    kap = kappa_exp(x, k)
+    req = eta_req(x, k)
+    b = m + ell
+    eta = eta_ach(b, x, k, mode)
+    s_ti_slack = D_TI(x, k) - (sigma + min(m, ell))
+    # Actual decentering with exact B_3/s main term: max(x - 3r - mu_lam + 2*eta, sigma - 2r + 3/2*eta)
+    mu_lam = max(F(0), x - F(1) - r)
+    e_use = max(F(0), min(req, eta))
+    dec = max(x - 3 * r - mu_lam + 2 * e_use, sigma - 2 * r + F(3, 2) * e_use)
+    gates = {
+        "2A<R": r - sigma,
+        "kap<B": b - kap,
+        "dec_margin": -dec,
+        "s_ti_slack": s_ti_slack,
+        "actual_bm_slack": (x - kap) - (m + ell),  # ALWAYS < 0 because N^nat_eff = B_3!
+    }
+    valid_hyp = (gates["2A<R"] > 0 and gates["kap<B"] > 0 and gates["dec_margin"] > 0 and gates["s_ti_slack"] > 0)
+    return (eta if valid_hyp else F(-1)), gates
+
+
+def eval_choice3_selberg_repaired(sigma: F, m: F, ell: F, k: F, mode: str = "VR6") -> tuple[F, dict]:
+    """
+    CERTIFIED Selberg-repaired Choice 3-R:
+      Lambda_M = Lambda_R^flat * 1_M + Lambda_M^sharp,  R = Q^rho,  rho = max(0, kap - sigma).
+      beta_3^sharp = Lambda_M^sharp * 1_{L'} (b = m+ell, N^nat_eff = M L' / R = Q^{x - kap}),
+      alpha_3 = mu_D (a = sigma).
+    S_TI^{(2,R)} paid physically iff min(sigma + m, ell + kap) < D_TI(x, k).
+    """
+    x = sigma + m + ell
+    r = F(1) - k
+    kap = kappa_exp(x, k)
+    mu_lam = max(F(0), x - F(1) - r)
+    req = eta_req(x, k)
+    b = m + ell
+    rho = max(F(0), kap - sigma)
+    eta = eta_ach(b, x, k, mode)
+    e_use = max(F(0), min(req, eta))
+    # Exact decentering using |Fbar| << B_3/s + sqrt(B_3*lam/s)
+    dec = max(x - 3 * r - mu_lam + 2 * e_use, sigma - 2 * r + F(3, 2) * e_use)
+    # BM slack: N^nat_eff = max(ell, m + ell - rho) <= x - kap
+    bm_slack = (x - kap) - max(ell, m + ell - rho)
+    # S_TI^{(2,R)} physical domain: sigma + min(m, ell + rho) < D_TI(x, k)
+    s_ti_slack = D_TI(x, k) - (sigma + min(m, ell + rho))
+    gates = {
+        "2A<R": r - sigma,
+        "kap<B": b - kap,
+        "rho<=m": m - rho,
+        "dec_margin": -dec,
+        "bm_slack": bm_slack,
+        "s_ti_slack": s_ti_slack,
+    }
+    valid = (
+        gates["2A<R"] > 0
+        and gates["kap<B"] > 0
+        and gates["rho<=m"] >= 0
+        and gates["dec_margin"] > 0
+        and gates["bm_slack"] >= 0
+        and gates["s_ti_slack"] > 0
+    )
+    return (eta if valid else F(-1)), gates
+
+
+def eval_choice4(sigma: F, m: F, ell: F, k: F, mode: str = "VR6") -> tuple[F, dict]:
+    """
+    CERTIFIED Choice 4 (ZERO Lambda_M splitting, ZERO S_TI^{(2)} error!):
+      beta_4 = mu_D * Lambda_M (in C_D^0 verbatim, b = sigma+m = x-ell, N^nat = M),
+      alpha_4 = 1_{L'} (a = ell).
+    """
+    x = sigma + m + ell
+    r = F(1) - k
+    kap = kappa_exp(x, k)
+    req = eta_req(x, k)
+    b = sigma + m
+    eta = eta_ach(b, x, k, mode)
+    e_use = max(F(0), min(req, eta))
+    dec = ell + m - 2 * r + F(3, 2) * e_use
+    bm_slack = (x - kap) - m
+    gates = {
+        "2A<R": r - ell,
+        "kap<B": b - kap,
+        "dec_margin": -dec,
+        "bm_slack": bm_slack,
+    }
+    valid = (gates["2A<R"] > 0 and gates["kap<B"] > 0 and gates["dec_margin"] > 0 and gates["bm_slack"] >= 0)
+    return (eta if valid else F(-1)), gates
+
+
+def e4_margin(choice: str, sigma: F, m: F, ell: F, k: F) -> tuple[F, str]:
+    """
+    Conditional E_4 (8th moment) closure margin on a block, with Dirichlet-convolution spike audit.
+    For a bipartition (beta, alpha) with b = log_Q B, T = 1 + b - x = 1 - a:
+      Required saving at r=1 (worst shell, and shell-monotonic for r in [3/4,1]):
+        e_4 = (4-1)*T - 4*(x - 7/4) = 3*(1 - a) - 4*x + 7  (or at shell k: req = max(0, x - 7/4 - k)?
+        Actually exact SYNC-p sS-fix at shell k is:
+        e_p(k) = (p-1)*(1 - a) - p*(x - 7/4 - k)  [for r=1-k >= 3/4, from A3aa:123-124].)
+    WAIT: Also check spike exponent s_4 = 3*L_smooth - L_arith (must be <= 0 for Gaussian E_4!).
+    """
+    x = sigma + m + ell
+    req_k = max(F(0), x - F(7, 4) - k)
+    if choice == "Ch1":
+        a = m + ell
+        spike = F(-10)  # pure mu_D, N^nat = 1
+        margin = 3 * (F(1) - a) - 4 * req_k
+        return margin, "pure mu_D (no spike)"
+    elif choice == "Ch2":
+        a = m
+        spike = 3 * ell - sigma
+        margin = 3 * (F(1) - a) - 4 * req_k - max(F(0), spike)
+        return margin, f"spike(3ell-sig)={float(spike):.4f}"
+    elif choice == "Ch3_lit":
+        # REFUTED: E_4(Lambda_M^0 * 1_{L'}) >> B_3^7 = B_3^4 * B_3^3!
+        a = sigma
+        b = m + ell
+        spike = 3 * b  # theta=1/2 spike is B_3^3!
+        margin = 3 * (F(1) - a) - 4 * req_k - spike
+        return margin, f"REFUTED theta=1/2 spike=+{float(spike):.4f}"
+    elif choice == "Ch3R":
+        # Selberg-repaired: spike at prime p ~ R is (B_3/R)^8 / B_3 = B_3^7 / R^8 = B_3^4 * Q^{3*b - 8*rho}
+        # More accurately: for p in (R, 2R), sum_{(a,p)=1} int |F|^8 >> p * (1/B_3) * (B_3/p)^8 = B_3^7 / R^7
+        # So spike above B_3^4 is B_3^3 / R^7 = Q^{3*(m+ell) - 7*rho}, AND from 1_{L'} major arc Q^{3*ell - m}.
+        a = sigma
+        kap = kappa_exp(x, k)
+        rho = min(m, max(F(0), kap - sigma))
+        s_ti_ok = (sigma + min(m, ell + rho) < D_TI(x, k))
+        if not s_ti_ok or sigma >= F(1) - k:
+            return F(-10), "S_TI or 2A<R FAIL"
+        spike_p = max(F(0), 3 * (m + ell) - 7 * rho)
+        spike_ell = max(F(0), 3 * ell - m)
+        spike = max(spike_p, spike_ell)
+        margin = 3 * (F(1) - a) - 4 * req_k - spike
+        return margin, f"rho={float(rho):.3f}, sp_p={float(spike_p):.3f}, sp_ell={float(spike_ell):.3f}"
+    elif choice == "Ch4":
+        a = ell
+        spike = 3 * m - sigma
+        margin = 3 * (F(1) - a) - 4 * req_k - max(F(0), spike)
+        return margin, f"spike(3m-sig)={float(spike):.4f}"
+    raise ValueError(choice)
+
+
+# =============================================================================
+# 3. Exact Rational 2D/3D/4D Vertex Enumeration (Double Description / Halfspace)
+# =============================================================================
+
+def poly_vertices_2d(ineqs: list[tuple[F, F, F]]) -> list[tuple[F, F]]:
+    """
+    Exact vertices of { (u, v) : A*u + B*v + C >= 0 for all (A, B, C) in ineqs }.
+    """
+    pts = set()
+    n = len(ineqs)
+    for i in range(n):
+        a1, b1, c1 = ineqs[i]
+        for j in range(i + 1, n):
+            a2, b2, c2 = ineqs[j]
+            det = a1 * b2 - a2 * b1
+            if det == 0:
+                continue
+            u = (-c1 * b2 + c2 * b1) / det
+            v = (-a1 * c2 + a2 * c1) / det
+            if all(A * u + B * v + C >= 0 for A, B, C in ineqs):
+                pts.add((u, v))
+    return sorted(pts)
+
+
+def poly_area_2d(verts: list[tuple[F, F]]) -> F:
+    if len(verts) < 3:
+        return F(0)
+    cx = sum(p[0] for p in verts) / len(verts)
+    cy = sum(p[1] for p in verts) / len(verts)
+    ordered = sorted(verts, key=lambda p: math.atan2(float(p[1] - cy), float(p[0] - cx)))
+    area2 = F(0)
+    for i in range(len(ordered)):
+        x1, y1 = ordered[i]
+        x2, y2 = ordered[(i + 1) % len(ordered)]
+        area2 += x1 * y2 - x2 * y1
+    return abs(area2) / 2
+
+
+def poly_vertices_3d(ineqs: list[tuple[F, F, F, F]]) -> list[tuple[F, F, F]]:
+    """
+    Exact vertices of { (x, y, z) : A*x + B*y + C*z + D >= 0 }.
+    """
+    pts = set()
+    n = len(ineqs)
+    for i in range(n):
+        a1, b1, c1, d1 = ineqs[i]
+        for j in range(i + 1, n):
+            a2, b2, c2, d2 = ineqs[j]
+            for l in range(j + 1, n):
+                a3, b3, c3, d3 = ineqs[l]
+                det = (
+                    a1 * (b2 * c3 - b3 * c2)
+                    - b1 * (a2 * c3 - a3 * c2)
+                    + c1 * (a2 * b3 - a3 * b2)
+                )
+                if det == 0:
+                    continue
+                # Solve A*p = -d via Cramer's rule
+                dx = (
+                    (-d1) * (b2 * c3 - b3 * c2)
+                    - b1 * ((-d2) * c3 - (-d3) * c2)
+                    + c1 * ((-d2) * b3 - (-d3) * b2)
+                )
+                dy = (
+                    a1 * ((-d2) * c3 - (-d3) * c2)
+                    - (-d1) * (a2 * c3 - a3 * c2)
+                    + c1 * (a2 * (-d3) - a3 * (-d2))
+                )
+                dz = (
+                    a1 * (b2 * (-d3) - b3 * (-d2))
+                    - b1 * (a2 * (-d3) - a3 * (-d2))
+                    + (-d1) * (a2 * b3 - a3 * b2)
+                )
+                p = (dx / det, dy / det, dz / det)
+                if all(A * p[0] + B * p[1] + C * p[2] + D >= 0 for A, B, C, D in ineqs):
+                    pts.add(p)
+    return sorted(pts)
+
+
+# =============================================================================
+# 4. Small-Scale Exact FFT Verification (Task 2: Refuting Literal Choice 3 &
+#    Confirming Selberg Repair Lambda_M^sharp)
+# =============================================================================
+
+def sieve_mangoldt_and_mu(N: int) -> tuple[list[float], list[int]]:
+    is_prime = [True] * (N + 1)
+    is_prime[0] = is_prime[1] = False
+    mu = [1] * (N + 1)
+    mu[0] = 0
+    lam = [0.0] * (N + 1)
+    for p in range(2, N + 1):
+        if is_prime[p]:
+            for mult in range(2 * p, N + 1, p):
+                is_prime[mult] = False
+            for mult in range(p, N + 1, p):
+                mu[mult] *= -1
+            p2 = p * p
+            for mult in range(p2, N + 1, p2):
+                mu[mult] = 0
+            pk = p
+            lp = math.log(p)
+            while pk <= N:
+                lam[pk] = lp
+                pk *= p
+    return lam, mu
+
+
+def fft_radix2(a: list[complex]) -> list[complex]:
+    n = len(a)
+    j = 0
+    a = list(a)
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    length = 2
+    while length <= n:
+        ang = -2.0 * math.pi / length
+        wlen = complex(math.cos(ang), math.sin(ang))
+        half = length >> 1
+        for i in range(0, n, length):
+            w = 1.0 + 0.0j
+            for k in range(half):
+                u = a[i + k]
+                v = a[i + k + half] * w
+                a[i + k] = u + v
+                a[i + k + half] = u - v
+                w *= wlen
+        length <<= 1
+    return a
+
+
+def exact_moments_fft(coeffs: dict[int, float], B_scale: int, pad_factor: int = 8) -> dict:
+    """Computes exact E_2, E_4, |F(0)|, |F(1/2)|, |F(1/3)| via padded FFT."""
+    max_n = max(coeffs.keys())
+    Nfft = 1
+    while Nfft < pad_factor * max_n:
+        Nfft <<= 1
+    arr = [0.0j] * Nfft
+    for n, val in coeffs.items():
+        arr[n] = complex(val, 0.0)
+    # Direct exact checks at theta = 0, 1/2, 1/3
+    f0 = abs(sum(coeffs.values()))
+    f12 = abs(sum(v * (1 if n % 2 == 0 else -1) for n, v in coeffs.items()))
+    f13 = abs(sum(v * cmath.exp(2j * math.pi * n / 3.0) for n, v in coeffs.items()))
+    vals = fft_radix2(arr)
+    mags2 = [v.real * v.real + v.imag * v.imag for v in vals]
+    e2 = sum(x * x for x in mags2) / Nfft
+    e4 = sum(x * x * x * x for x in mags2) / Nfft
+    return {
+        "F0_over_B": f0 / B_scale,
+        "F12_over_B": f12 / B_scale,
+        "F13_over_B": f13 / B_scale,
+        "E2_over_B2": e2 / (B_scale ** 2),
+        "E4_over_B4": e4 / (B_scale ** 4),
+    }
+
+
+def run_task1_audit():
+    print("=" * 80)
+    print("TASK 1: EXACT CERTIFIED DOMAIN OF S_TI^{(2)} = mu_D * 1_M * 1_{L'}")
+    print("=" * 80)
+    # Verify D_TI(x, k) identity and exact values at key (x, k) points
+    test_pts = [
+        (F(2), F(0)),
+        (F(2), F(1, 8)),
+        (F(2), F(1, 4)),
+        (F(19, 10), F(0)),
+        (F(19, 10), F(1, 20)),
+        (F(199, 100), F(0)),
+        (F(195, 100), F(1, 8)),
+    ]
+    for x, k in test_pts:
+        dti = D_TI(x, k)
+        lt = ell_thresh(x, k)
+        r = F(1) - k
+        # Check equivalence with piecewise formula
+        if x + k >= F(2):
+            expected = F(19, 8) - (x - k) / 2
+        else:
+            expected = max(F(11, 8) + k, F(19, 8) - x / 2)
+        assert dti == expected, f"Mismatch at {x},{k}: {dti} vs {expected}"
+        # Check Method 2 (GRH character shift) bound: (1-k)+max(x-1,1-k)+(1-k)+x+max(0,x-2+k)
+        m2_exp = r + max(x - F(1), r) + r + x + max(F(0), x - F(2) + k)
+        m2_margin = F(19, 4) - m2_exp
+        print(
+            f"  (x={float(x):.3f}, k={float(k):.4f}): D_TI={fstr(dti,4)}, "
+            f"ell_thresh={fstr(lt,4)}, Method2_I4={float(m2_exp):.4f} (margin={float(m2_margin):+.4f})"
+        )
+
+    # Verify algebraic identity: for non-Type-I block (ell <= ell_thresh),
+    # sigma + min(m, ell) < D_TI(x, k)  <==>  m > ell_thresh(x, k)
+    for k in [F(0), F(1, 16), F(1, 8), F(3, 16), F(1, 4)]:
+        x = F(2)
+        lt = ell_thresh(x, k)
+        assert lt == F(5, 8) - k / 2
+        # Check M_2 = (1, 1/2, 1/2, 0)
+        if k == 0:
+            s_ti_m2 = F(1) + min(F(1, 2), F(1, 2))
+            assert s_ti_m2 == F(3, 2) > D_TI(F(2), F(0))
+            print(f"  [CHECK M_2=(1,1/2,1/2,0)]: sigma+min(m,ell) = {s_ti_m2} > D_TI = {D_TI(F(2),F(0))} (FAILS by +1/8 in sup, +1/4 in I_4!)")
+
+    # Verify Method 2 2D Voronoi lower bound counterexample at prime q' = 1009, M = 64, L' = 64
+    q_p = 1009
+    M_v, L_v = 64, 64  # ML' = 4096 > q_p = 1009, M,L' < q_p
+    r_v = int(math.ceil(20 * M_v * L_v / q_p))
+    while math.gcd(r_v, q_p) != 1:
+        r_v += 1
+    a_v = pow(r_v, -1, q_p)  # r_v * a_v = 1 mod q_p => a_v/q_p = c/r_v + 1/(r_v*q_p)
+    tot_sum = 0.0j
+    for m_i in range(M_v, 2 * M_v):
+        # geometric series in ell in [L_v, 2*L_v)
+        ang = 2.0 * math.pi * ((a_v * m_i) % q_p) / q_p
+        if abs(ang) < 1e-12:
+            tot_sum += L_v
+        else:
+            z = cmath.exp(1j * ang)
+            tot_sum += (z ** L_v) * (1.0 - z ** L_v) / (1.0 - z)
+    ratio_vor = abs(tot_sum) / q_p
+    assert ratio_vor > 0.03, f"Voronoi lower bound check failed: {ratio_vor}"
+    print(
+        f"  [CHECK 2D Voronoi sharp lower bound] q'={q_p}, M={M_v}, L'={L_v}, r={r_v}, a'={a_v}: "
+        f"|T_{{M,L'}}(a'/q')| = {abs(tot_sum):.2f} = {ratio_vor:.4f} * q' (confirms Omega(q') peak!)"
+    )
+
+
+def run_task2_fft_audit():
+    print("\n" + "=" * 80)
+    print("TASK 2: COLD-BLOODED AUDIT OF LITERAL CHOICE 3 vs SELBERG-REPAIRED CHOICE 3-R")
+    print("=" * 80)
+    lam, mu = sieve_mangoldt_and_mu(4096)
+
+    # Test cases with 3*ell <= m (so naive A3y-style Dirichlet spike (L')^3/M <= 1!)
+    # M = 128, L' = 4 => (L')^3 / M = 64/128 = 0.5 < 1!
+    # Also M = 256, L' = 4 => (L')^3 / M = 64/256 = 0.25 < 1!
+    for M, Lp in [(64, 4), (128, 4), (256, 4)]:
+        B = M * Lp
+        # 1) Literal Choice 3: beta_3 = (Lambda_M - 1_M) * 1_{L'}
+        c_lit = {}
+        for m in range(M, 2 * M):
+            v = lam[m] - 1.0
+            for l in range(Lp, 2 * Lp):
+                n = m * l
+                c_lit[n] = c_lit.get(n, 0.0) + v
+        st_lit = exact_moments_fft(c_lit, B)
+        # 2) Comparison: Choice 2 beta_2 = mu_M * 1_{L'} (same lengths!)
+        c_ch2 = {}
+        for m in range(M, 2 * M):
+            v = float(mu[m])
+            if v == 0.0:
+                continue
+            for l in range(Lp, 2 * Lp):
+                n = m * l
+                c_ch2[n] = c_ch2.get(n, 0.0) + v
+        st_ch2 = exact_moments_fft(c_ch2, B)
+
+        # 3) Selberg-repaired Choice 3-R: Lambda_M - Lambda_R^flat * 1_M, for R = 8, 16, 32
+        print(f"\n  [FFT Counterexample M={M}, L'={Lp}, B={B}, (L')^3/M={(Lp**3)/M:.3f} <= 1]:")
+        print(
+            f"    Choice 2 (mu_M * 1_L'):   |F(1/2)|/B={st_ch2['F12_over_B']:.4f}, "
+            f"E2/B^2={st_ch2['E2_over_B2']:.3f}, E4/B^4={st_ch2['E4_over_B4']:.3f}"
+        )
+        print(
+            f"    LITERAL Choice 3 (Lam-1): |F(1/2)|/B={st_lit['F12_over_B']:.4f} (~0.50!), "
+            f"|F(1/3)|/B={st_lit['F13_over_B']:.4f} (~0.33!), "
+            f"E2/B^2={st_lit['E2_over_B2']:.1f}, E4/B^4={st_lit['E4_over_B4']:.1f} (B^3={B**3:.0e} scale!)"
+        )
+        assert st_lit["F12_over_B"] > 0.40, "Expected |F(1/2)|/B ~ 0.50!"
+        assert st_lit["E4_over_B4"] > 100.0 * st_ch2["E4_over_B4"], "Expected catastrophic E_4 blowup!"
+
+        for R_sel in [8, 16, 32]:
+            if R_sel >= M:
+                continue
+            lam_flat = [0.0] * (2 * M)
+            for e in range(1, R_sel + 1):
+                if mu[e] == 0:
+                    continue
+                w = mu[e] * math.log(R_sel / e)
+                for mult in range(((M + e - 1) // e) * e, 2 * M, e):
+                    lam_flat[mult] += w
+            c_rep = {}
+            for m in range(M, 2 * M):
+                v = lam[m] - lam_flat[m]
+                for l in range(Lp, 2 * Lp):
+                    n = m * l
+                    c_rep[n] = c_rep.get(n, 0.0) + v
+            st_rep = exact_moments_fft(c_rep, B)
+            print(
+                f"    Selberg 3-R (R={R_sel:2d}):      |F(1/2)|/B={st_rep['F12_over_B']:.4f}, "
+                f"|F(1/3)|/B={st_rep['F13_over_B']:.4f}, "
+                f"E2/B^2={st_rep['E2_over_B2']:.2f}, E4/B^4={st_rep['E4_over_B4']:.1f}"
+            )
+
+
+def analyze_slice_2d(
+    label: str,
+    x: F,
+    k: F,
+    ineqs_sm: list[tuple[F, F, F]],
+    mode: str = "VR6",
+):
+    """
+    Exact worst-block and sub-polytope vertex analysis on a 2D (sigma, m) slice at fixed (x, k),
+    where ell = x - sigma - m.
+    Tests: Ch1, Ch2, Ch3_lit (hypothetical!), Ch3R (certified!), Ch4 (certified!).
+    """
+    verts = poly_vertices_2d(ineqs_sm)
+    area = poly_area_2d(verts)
+    req = eta_req(x, k)
+    print(f"\n  --- Slice [{label}] at x={fstr(x,4)}, k={fstr(k,4)}, eta_req={fstr(req,4)}, area={fstr(area,6)} ---")
+    if not verts:
+        print("    EMPTY POLYTOPE")
+        return
+    print(f"    Vertices ({len(verts)}): " + ", ".join(f"(sig={float(s):.4f}, m={float(m):.4f}, ell={float(x-s-m):.4f})" for s, m in verts))
+
+    # Evaluate every vertex under all 5 protocols
+    for s, m in verts:
+        ell = x - s - m
+        e1, _ = eval_choice1(s, m, ell, k, mode)
+        e2, _ = eval_choice2(s, m, ell, k, mode)
+        e3h, g3h = eval_choice3_hypothetical_lit(s, m, ell, k, mode)
+        e3r, g3r = eval_choice3_selberg_repaired(s, m, ell, k, mode)
+        e4, _ = eval_choice4(s, m, ell, k, mode)
+        m12 = max(e1, e2)
+        m123r = max(e1, e2, e3r)
+        m1234 = max(e1, e2, e3r, e4)
+        print(
+            f"      V({str(s):>6},{str(m):>6},{str(ell):>6}): "
+            f"Ch1={float(e1):+.4f} Ch2={float(e2):+.4f} | "
+            f"Ch3R={float(e3r):+.4f}(sTI={float(g3r['s_ti_slack']):+.3f}) "
+            f"Ch3H={float(e3h):+.4f}(sTI={float(g3h['s_ti_slack']):+.3f}) "
+            f"Ch4={float(e4):+.4f} | "
+            f"req={float(req):.4f} | "
+            f"12:{'OK' if m12>=req else ('+' if m12>0 else '0')} "
+            f"123R:{'OK' if m123r>=req else ('+' if m123r>0 else '0')} "
+            f"1234:{'OK' if m1234>=req else ('+' if m1234>0 else '0')}"
+        )
+
+    # Exact sub-polytope analysis of:
+    #   (A) Surviving blind spot {max(eta) <= 0}
+    #   (B) Surviving unpaid set {max(eta) < eta_req}
+    r = F(1) - k
+    kap = kappa_exp(x, k)
+    dti = D_TI(x, k)
+    I_pos = b_interval(x, k, F(0), mode, strict_pos=True)
+    I_cls = b_interval(x, k, req, mode, strict_pos=False)
+
+    def blind_area_for(choices: list[str], I_b, is_close: bool):
+        """
+        Since each choice covers a strip b in I_b (intersected with its validity half-spaces),
+        compute exact area of the UNCOVERED set by testing the complement of each choice's
+        convex coverage region (exact via splitting along the defining lines!).
+        Wait: for 2D convex polygons, the complement of a union of convex polygons can be
+        computed EXACTLY by subdividing the domain along all boundary lines!
+        """
+        if I_b is None:
+            return area, verts
+        blo, bhi = I_b
+        # Collect all boundary lines (A*s + B*m + C = 0)
+        lines = []
+        if "Ch1" in choices:
+            lines += [(F(1), F(0), -blo), (F(1), F(0), -bhi)]
+        if "Ch2" in choices:
+            # b2 = x - m in [blo, bhi] <=> m in [x-bhi, x-blo]
+            lines += [(F(0), F(1), -(x - bhi)), (F(0), F(1), -(x - blo))]
+        if "Ch3R" in choices:
+            # b3 = x - s in [blo, bhi] <=> s in [x-bhi, x-blo], AND s < r, AND ell + kap < dti <=> s + m > x + kap - dti
+            lines += [
+                (F(1), F(0), -(x - bhi)),
+                (F(1), F(0), -(x - blo)),
+                (F(1), F(0), -r),
+                (F(1), F(1), -(x + kap - dti)),
+            ]
+        if "Ch3H" in choices:
+            # b3 = x - s in [blo, bhi], s < r, and m > ell_thresh
+            lines += [
+                (F(1), F(0), -(x - bhi)),
+                (F(1), F(0), -(x - blo)),
+                (F(1), F(0), -r),
+                (F(0), F(1), -(x - dti)),
+            ]
+        if "Ch4" in choices:
+            # b4 = s + m in [blo, bhi]
+            lines += [(F(1), F(1), -blo), (F(1), F(1), -bhi)]
+
+        # Iteratively split cells by each line
+        cells = [list(ineqs_sm)]
+        for A, B, C in lines:
+            new_cells = []
+            for cell in cells:
+                c_pos = cell + [(A, B, C)]
+                v_pos = poly_vertices_2d(c_pos)
+                if poly_area_2d(v_pos) > 0:
+                    new_cells.append(c_pos)
+                c_neg = cell + [(-A, -B, -C)]
+                v_neg = poly_vertices_2d(c_neg)
+                if poly_area_2d(v_neg) > 0:
+                    new_cells.append(c_neg)
+            cells = new_cells
+
+        uncov_area = F(0)
+        uncov_verts = set()
+        for cell in cells:
+            vs = poly_vertices_2d(cell)
+            a_c = poly_area_2d(vs)
+            if a_c == 0:
+                continue
+            cs = sum(p[0] for p in vs) / len(vs)
+            cm = sum(p[1] for p in vs) / len(vs)
+            cell_ell = x - cs - cm
+            best = F(-1)
+            for ch in choices:
+                if ch == "Ch1":
+                    ev, _ = eval_choice1(cs, cm, cell_ell, k, mode)
+                elif ch == "Ch2":
+                    ev, _ = eval_choice2(cs, cm, cell_ell, k, mode)
+                elif ch == "Ch3R":
+                    ev, _ = eval_choice3_selberg_repaired(cs, cm, cell_ell, k, mode)
+                elif ch == "Ch3H":
+                    ev, _ = eval_choice3_hypothetical_lit(cs, cm, cell_ell, k, mode)
+                elif ch == "Ch4":
+                    ev, _ = eval_choice4(cs, cm, cell_ell, k, mode)
+                if ev > best:
+                    best = ev
+            covered = (best >= req) if is_close else (best > 0)
+            if not covered:
+                uncov_area += a_c
+                for p in vs:
+                    uncov_verts.add(p)
+        return uncov_area, sorted(uncov_verts)
+
+    for tag, is_cls, I_b in [("BLIND (eta<=0)", False, I_pos), ("UNPAID (eta<req)", True, I_cls)]:
+        u12, v12 = blind_area_for(["Ch1", "Ch2"], I_b, is_cls)
+        u123r, v123r = blind_area_for(["Ch1", "Ch2", "Ch3R"], I_b, is_cls)
+        u123h, v123h = blind_area_for(["Ch1", "Ch2", "Ch3H"], I_b, is_cls)
+        u1234, v1234 = blind_area_for(["Ch1", "Ch2", "Ch3R", "Ch4"], I_b, is_cls)
+        print(
+            f"    [{tag}] Uncovered area: "
+            f"Ch1∪2={float(u12):.6f} ({float(u12/area)*100:.2f}%) | "
+            f"Ch1∪2∪3R={float(u123r):.6f} ({float(u123r/area)*100:.2f}%) | "
+            f"Ch1∪2∪3H={float(u123h):.6f} ({float(u123h/area)*100:.2f}%) | "
+            f"Ch1∪2∪3R∪4={float(u1234):.6f} ({float(u1234/area)*100:.2f}%)"
+        )
+        if u123r < u12:
+            print(f"      -> Choice 3-R NEWLY CLOSES area = {fstr(u12 - u123r, 6)}!")
+        if u1234 < u123r:
+            print(f"      -> Choice 4   NEWLY CLOSES area = {fstr(u123r - u1234, 6)}!")
+        if u1234 > 0 and len(v1234) <= 10:
+            print("      -> Surviving corners after Ch1∪2∪3R∪4: " + ", ".join(f"({s},{m},{x-s-m})" for s, m in v1234))
+
+
+def run_task3_dual_ledger_audit():
+    print("\n" + "=" * 80)
+    print("TASK 3: DUAL-LEDGER WORST-SINGLE-BLOCK AUDIT (SYNC-y S3 STRICT FIREWALL)")
+    print("=" * 80)
+
+    # -------------------------------------------------------------------------
+    # LEDGER A: STRICT BC* / DC-BC* (delta_V < 1/12)
+    # -------------------------------------------------------------------------
+    print("\n>>> LEDGER A (STRICT BC* / DC-BC* LEGAL: delta_V < 1/12, m <= 5/8) <<<")
+
+    # A1: S_top Sliver { m_0 <= m <= 5/8, 3x - 2m >= 19/4, sigma >= u, ell >= 0 }
+    print("\n[A1] S_top Sliver Audit (delta_V in [1/16, 1/12), m_0 = 2/5 + 2*delta_V, u = 3/2 - 2*delta_V):")
+    for dv_name, dv in [("delta_V=1/16 (u=11/8)", F(1, 16)), ("delta_V=3/40 (u=27/20)", F(3, 40)), ("delta_V=1/12- (u=4/3)", F(1, 12))]:
+        u = F(3, 2) - 2 * dv
+        m0 = F(2, 5) + 2 * dv
+        # 3D polytope in (sigma, m, x) at fixed k:
+        #   sigma >= u, m >= m0, m <= 5/8, ell = x - sigma - m >= 0, x <= 2, 3x - 2m >= 19/4
+        ineqs_3d = [
+            (F(1), F(0), F(0), -u),          # sigma >= u
+            (F(0), F(1), F(0), -m0),         # m >= m0
+            (F(0), F(-1), F(0), F(5, 8)),    # m <= 5/8
+            (F(-1), F(-1), F(1), F(0)),      # x - sigma - m >= 0
+            (F(0), F(0), F(-1), F(2)),       # x <= 2
+            (F(0), F(-2), F(3), -F(19, 4)),  # 3x - 2m >= 19/4
+        ]
+        v3 = poly_vertices_3d(ineqs_3d)
+        print(f"  {dv_name}: u={u}, m0={m0}, S_top 3D vertices ({len(v3)}):")
+        for k in [F(0), F(1, 8), F(1, 4)]:
+            r = F(1) - k
+            min_3r_2a = min(r - s for s, m, x in v3)
+            worst_12 = min(max(eval_choice1(s, m, x - s - m, k, "VR6")[0], eval_choice2(s, m, x - s - m, k, "VR6")[0]) - eta_req(x, k) for s, m, x in v3)
+            worst_3r = max(eval_choice3_selberg_repaired(s, m, x - s - m, k, "VR6")[0] for s, m, x in v3)
+            worst_4 = max(eval_choice4(s, m, x - s - m, k, "VR6")[0] for s, m, x in v3)
+            # Check worst vertex under Ch1 union Ch2
+            wv = min(v3, key=lambda p: max(eval_choice1(p[0], p[1], p[2] - p[0] - p[1], k, "VR6")[0], eval_choice2(p[0], p[1], p[2] - p[0] - p[1], k, "VR6")[0]) - eta_req(p[2], k))
+            print(
+                f"    k={str(k):>3}: max(r - sigma)={float(min_3r_2a):+.4f} (<0 => Ch3 100% ILLEGAL!), "
+                f"best_Ch3R={float(worst_3r):+.4f}, best_Ch4={float(worst_4):+.4f}, "
+                f"worst_margin(Ch1∪Ch2)={float(worst_12):+.4f} at V(sig={wv[0]},m={wv[1]},x={wv[2]})"
+            )
+            assert worst_3r < 0, "Choice 3-R must be strictly illegal on 100% of S_top!"
+            assert worst_4 < 0, "Choice 4 must be strictly illegal on 100% of S_top!"
+
+    # A2: Short-prime m <= 5/8 high-L' regime (Ledger A: u = 11/8 + k/2, m <= 5/8, sigma <= 5/4)
+    print("\n[A2] Ledger A Short-Prime (m <= 5/8, sigma <= 5/4) High-L' Worst-Block Slices:")
+    # Standard Ledger A UV=2Y Paid-T2 residual block:
+    #   sigma <= u_K, m <= 5/8 (or v_K = 2 - u_K), ell = x - sigma - m in [0, ell_thresh(x,k)], sigma >= x - 2*ell_thresh? No, sigma >= 0, m >= 0, ell >= 0, ell <= ell_thresh.
+    #   For short-prime Obstacle #1: sigma <= 5/4, m <= 5/8, 0 <= ell <= ell_thresh(x,k).
+    for (x, k, sub_lbl) in [
+        (F(2), F(0), "Ledger-A k=0 x=2 [short-prime m<=5/8, sig<=5/4]"),
+        (F(195, 100), F(0), "Ledger-A k=0 x=1.95 [short-prime m<=5/8, sig<=5/4]"),
+        (F(191, 100), F(0), "Ledger-A k=0 x=1.91 [short-prime m<=5/8, sig<=5/4]"),
+        (F(2), F(1, 8), "Ledger-A k=1/8 x=2 [short-prime m<=5/8, sig<=5/4]"),
+        (F(2), F(3, 16), "Ledger-A k=3/16 x=2 [short-prime m<=5/8, sig<=5/4]"),
+        (F(2), F(1, 4), "Ledger-A k=1/4 x=2 [short-prime m<=5/8, sig<=5/4]"),
+        (F(198, 100), F(3, 16), "Ledger-A k=3/16 x=1.98 [short-prime m<=5/8, sig<=5/4]"),
+    ]:
+        lt = ell_thresh(x, k)
+        # In (sigma, m): sigma >= 0, sigma <= 5/4, m >= 0, m <= 5/8, ell = x - s - m >= 0, ell <= lt
+        ineqs = [
+            (F(1), F(0), F(0)),            # s >= 0
+            (F(-1), F(0), F(5, 4)),        # s <= 5/4
+            (F(0), F(1), F(0)),            # m >= 0
+            (F(0), F(-1), F(5, 8)),        # m <= 5/8
+            (F(-1), F(-1), x),             # ell >= 0
+            (F(1), F(1), -(x - lt)),       # ell <= lt <=> s + m >= x - lt
+        ]
+        analyze_slice_2d(sub_lbl, x, k, ineqs, mode="VR6")
+
+    # A3: 5.3(b) & (ell >= m) Hard Wedge under Ledger A (sigma <= 1+k, ell >= m, m <= 5/8, ell <= lt)
+    print("\n[A3] Ledger A 5.3(b) & (ell >= m) Hard Wedge Audit:")
+    for (x, k) in [(F(2), F(0)), (F(195, 100), F(0)), (F(2), F(3, 16)), (F(2), F(1, 4))]:
+        lt = ell_thresh(x, k)
+        ineqs = [
+            (F(1), F(0), F(0)),             # s >= 0
+            (F(-1), F(0), F(1) + k),        # s <= 1 + k (5.3(b))
+            (F(0), F(1), F(0)),             # m >= 0
+            (F(0), F(-1), F(5, 8)),         # m <= 5/8
+            (F(-1), F(-2), x),              # ell >= m <=> x - s - 2m >= 0
+            (F(1), F(1), -(x - lt)),        # ell <= lt
+        ]
+        analyze_slice_2d(f"5.3(b)&(ell>=m) x={x} k={k}", x, k, ineqs, mode="VR6")
+
+    # -------------------------------------------------------------------------
+    # LEDGER B: MAXLS^0 LEGAL (Route M: delta_V = 7/60, u = 19/15, m_0 = 19/30)
+    # -------------------------------------------------------------------------
+    print("\n" + "=" * 80)
+    print(">>> LEDGER B (MAXLS^0 LEGAL ONLY: Route M delta_V = 7/60, u = 19/15, m_0 = 19/30) <<<")
+    print("=" * 80)
+    u_rm = F(19, 15)
+    m0_rm = F(19, 30)
+
+    # B1: P0-M1 (S_bot 5.3(b): sigma <= 1+k, m <= 19/30, sigma + ell >= 19/15 => m <= x - 19/15, ell <= lt)
+    # Wait: in Route M S_bot, sigma <= 19/15, m <= 19/30, DL' >= U => sigma + ell >= 19/15 <=> m <= x - 19/15!
+    print("\n[B1] Ledger B Route M P0-M1 (S_bot 5.3(b): sigma <= 1+k, m <= min(19/30, x-19/15), ell <= lt):")
+    for (x, k) in [(F(2), F(0)), (F(195, 100), F(0)), (F(2), F(1, 8)), (F(2), F(3, 16)), (F(2), F(1, 4))]:
+        lt = ell_thresh(x, k)
+        m_cap = min(m0_rm, x - u_rm)
+        ineqs = [
+            (F(1), F(0), F(0)),
+            (F(-1), F(0), min(u_rm, F(1) + k)),  # 5.3(b): sigma <= 1 + k
+            (F(0), F(1), F(0)),
+            (F(0), F(-1), m_cap),
+            (F(-1), F(-1), x),
+            (F(1), F(1), -(x - lt)),
+        ]
+        analyze_slice_2d(f"Route-M P0-M1 x={x} k={k}", x, k, ineqs, mode="VR6")
+
+    # B2: P0-M2 (S_bot 5.3(a), k in [0, 1/8): 1+k <= sigma <= 19/15, m <= min(19/30, x-19/15), ell <= lt)
+    print("\n[B2] Ledger B Route M P0-M2 (S_bot 5.3(a), k in [0, 1/8)):")
+    for (x, k) in [(F(2), F(0)), (F(195, 100), F(0)), (F(2), F(1, 16))]:
+        lt = ell_thresh(x, k)
+        m_cap = min(m0_rm, x - u_rm)
+        ineqs = [
+            (F(1), F(0), -(F(1) + k)),     # sigma >= 1 + k
+            (F(-1), F(0), u_rm),           # sigma <= 19/15
+            (F(0), F(1), F(0)),
+            (F(0), F(-1), m_cap),
+            (F(-1), F(-1), x),
+            (F(1), F(1), -(x - lt)),
+        ]
+        analyze_slice_2d(f"Route-M P0-M2 x={x} k={k}", x, k, ineqs, mode="VR6")
+        # Verify Choice 3-R is 100% illegal on P0-M2 (sigma >= 1+k > 1-k = r!)
+        verts = poly_vertices_2d(ineqs)
+        for s, m in verts:
+            e3r, g3r = eval_choice3_selberg_repaired(s, m, x - s - m, k, "VR6")
+            assert g3r["2A<R"] <= 0 and e3r < 0, f"Choice 3-R must fail 2A<R on P0-M2: {s},{m},{k}"
+
+    # -------------------------------------------------------------------------
+    # C: Exact Conditional E_4 Comparison on Worst Single Corners
+    # -------------------------------------------------------------------------
+    print("\n" + "=" * 80)
+    print("CONDITIONAL E_4 (8TH MOMENT) AUDIT ON KEY WORST SINGLE CORNERS")
+    print("=" * 80)
+    key_corners = [
+        ("M2 balanced main shell", F(1), F(1, 2), F(1, 2), F(0)),
+        ("Low-sig high-L' (3/4, 5/8, 5/8, 0)", F(3, 4), F(5, 8), F(5, 8), F(0)),
+        ("Low-sig med-L' (7/8, 1/2, 5/8, 0)", F(7, 8), F(1, 2), F(5, 8), F(0)),
+        ("Low-sig short-L' (7/8, 5/8, 1/2, 0)", F(7, 8), F(5, 8), F(1, 2), F(0)),
+        ("Sub-top (7/8, 5/8, 2/5, 0) [x=1.9]", F(7, 8), F(5, 8), F(2, 5), F(0)),
+        ("Route-M P0-M1 corner (3/4, 19/30, 37/60, 0)", F(3, 4), F(19, 30), F(37, 60), F(0)),
+        ("Route-M P0-M2 corner (19/15, 19/30, 1/10, 0)", F(19, 15), F(19, 30), F(1, 10), F(0)),
+        ("High-shell short-p (7/8, 1/2, 5/8, 3/16)", F(7, 8), F(1, 2), F(5, 8), F(3, 16)),
+        ("High-shell short-p (1, 7/16, 9/16, 3/16)", F(1), F(7, 16), F(9, 16), F(3, 16)),
+        ("High-shell wedge (7/8, 1/2, 5/8, 1/4)", F(7, 8), F(1, 2), F(5, 8), F(1, 4)),
+        ("S_top worst BC* (4/3, 17/30, 1/10, 0)", F(4, 3), F(17, 30), F(1, 10), F(0)),
+    ]
+    for name, s, m, ell, k in key_corners:
+        print(f"\n  Corner [{name}]: sig={s}, m={m}, ell={ell}, x={s+m+ell}, k={k}")
+        for ch in ["Ch1", "Ch2", "Ch3_lit", "Ch3R", "Ch4"]:
+            mg, note = e4_margin(ch, s, m, ell, k)
+            print(f"    {ch:7s}: E4_margin = {float(mg):+.4f}  ({note})")
+
+    # -------------------------------------------------------------------------
+    # D: Exact Proof of Choice 3-R Disjointness at x=2, m <= 5/8, ALL k in [0,1/4]
+    # -------------------------------------------------------------------------
+    print("\n" + "=" * 80)
+    print("EXACT ALGEBRAIC CHECKS: CHOICE 3-R vs CHOICE 4 ON FULL k IN [0, 1/4]")
+    print("=" * 80)
+    # 1. Verify at x=2, m <= 5/8, for every k in [0,1/4], Choice 3-R has ZERO valid points!
+    for num in range(0, 17):
+        k = F(num, 64)
+        # Choice 3-R requires: (a) s < 1 - k => m + ell > 1 + k => ell > 1 + k - m >= 3/8 + k
+        #                      (b) S_TI^{(2,R)} => ell < D_TI(2, k) - kap(2, k) = (11/8 + k/2) - 1 = 3/8 + k/2
+        lo_ell = F(3, 8) + k
+        hi_ell = D_TI(F(2), k) - kappa_exp(F(2), k)
+        assert hi_ell <= lo_ell, f"Unexpected overlap at k={k}: lo={lo_ell}, hi={hi_ell}"
+    print("  [PASS] Proved EXACTLY: at x=2, m<=5/8, ALL k in [0,1/4]: ell > 3/8+k vs ell < 3/8+k/2 => EMPTY!")
+
+    # 2. Verify Choice 4 exact closure on 5.3(b) & (ell >= m) at k=1/4, x=2!
+    #    At k=1/4, x=2: I_b(2, 1/4, eta_req=0) = [5/4, 3/2].
+    #    For ell in [1/2, 5/8) and sigma <= 5/4, m <= 5/8:
+    #      b_4 = 2 - ell in (11/8, 3/2] subset [5/4, 3/2]!
+    #      Check decentering & BM for Choice 4 across ALL corners of {sig<=5/4, m<=5/8, ell<=lt, k in [0,1/4]}!
+    max_dec_ch4 = F(-100)
+    min_bm_ch4 = F(100)
+    min_2a_ch4 = F(100)
+    for k in [F(0), F(1, 16), F(1, 8), F(3, 16), F(1, 4)]:
+        for x in [x_low(k), F(2)]:
+            lt = ell_thresh(x, k)
+            ineqs = [
+                (F(1), F(0), F(0)),
+                (F(-1), F(0), F(5, 4)),
+                (F(0), F(1), F(0)),
+                (F(0), F(-1), F(19, 30)),  # covers both Ledger A (5/8) and Ledger B (19/30)!
+                (F(-1), F(-1), x),
+                (F(1), F(1), -(x - lt)),
+            ]
+            for s, m in poly_vertices_2d(ineqs):
+                ell = x - s - m
+                _, g4 = eval_choice4(s, m, ell, k, "VR6")
+                max_dec_ch4 = max(max_dec_ch4, -g4["dec_margin"])
+                min_bm_ch4 = min(min_bm_ch4, g4["bm_slack"])
+                min_2a_ch4 = min(min_2a_ch4, g4["2A<R"])
+    print(
+        f"  [PASS] Choice 4 global gate margins on ALL short-prime corners (both Ledgers): "
+        f"min(r-ell)={fstr(min_2a_ch4,4)}, min_BM_slack={fstr(min_bm_ch4,4)}, "
+        f"max_decenter_exp={fstr(max_dec_ch4,4)} (<0!)"
+    )
+    assert min_2a_ch4 > 0 and min_bm_ch4 > 0 and max_dec_ch4 < 0
+
+    # 3. Exact unique blind point theorem at x=2, k=0 under Ch1 union Ch2 union Ch4:
+    #    Ch1 > 0 <=> sigma in (1, 3/2)
+    #    Ch2 > 0 <=> m in (1/2, 1)
+    #    Ch4 > 0 <=> ell in (1/2, 1)
+    #    Complement on {sigma + m + ell = 2, sigma <= 5/4, m <= 5/8, ell <= 5/8}:
+    #      sigma <= 1 AND m <= 1/2 AND ell <= 1/2 AND sigma + m + ell = 2
+    #      ==> UNIQUE POINT (sigma, m, ell) = (1, 1/2, 1/2) = M_2!!
+    blind_verts_124 = poly_vertices_2d([
+        (F(-1), F(0), F(1)),        # sigma <= 1
+        (F(0), F(-1), F(1, 2)),     # m <= 1/2
+        (F(1), F(1), -F(3, 2)),     # ell = 2 - sigma - m <= 1/2 <=> sigma + m >= 3/2
+    ])
+    assert blind_verts_124 == [(F(1), F(1, 2))], f"Expected unique point M_2, got {blind_verts_124}"
+    print(f"  [PASS] EXACT UNIQUE BLIND POINT AT x=2, k=0 under Ch1∪Ch2∪Ch4: {blind_verts_124} (M_2=(1,1/2,1/2,0) ONLY!)")
+
+    # 4. GLOBAL 4D EXHAUSTIVE CHECK: Can Ch3R, Ch3H (hypothetical), or Ch4 EVER yield
+    #    NEW FULL CLOSURE (eta >= eta_req while max(Ch1,Ch2) < eta_req) OR
+    #    NEW POSITIVE SAVING (eta > 0 while max(Ch1,Ch2) <= 0)
+    #    anywhere across ALL k in [0, 1/4] and ALL x in [x_low(k), 2]?
+    print("\n" + "=" * 80)
+    print("GLOBAL 4D EXACT EXISTENCE CHECK: NEW CLOSURE & NEW POS-SAVING BY Ch3R / Ch3H / Ch4")
+    print("=" * 80)
+    for ledger_name, m_max in [("Ledger A (strict BC*, m<=5/8)", F(5, 8)), ("Ledger B (Route M MAXLS^0, m<=19/30)", F(19, 30))]:
+        print(f"\n  [{ledger_name}]")
+        # Scan dense exact rational grid in (k, x) including ALL critical breakpoints
+        k_vals = sorted(set(
+            [F(i, 64) for i in range(0, 17)]
+            + [F(1, 20), F(2, 15), F(3, 28), F(1, 12), F(7, 60)]
+        ))
+        found = {
+            "Ch3R_new_close": [],
+            "Ch3R_new_pos": [],
+            "Ch3H_new_close": [],
+            "Ch3H_new_pos": [],
+            "Ch4_new_close": [],
+            "Ch4_new_pos": [],
+        }
+        for k in k_vals:
+            xl = x_low(k)
+            x_cands = sorted(set([xl, F(2), (xl + F(2)) / 2, min(F(2), F(2) - k), max(xl, F(2) - 2 * k)]))
+            # Add intermediate points
+            for t_i in range(1, 8):
+                x_cands.append(xl + (F(2) - xl) * F(t_i, 8))
+            for x in sorted(set(x_cands)):
+                if x < xl or x > F(2):
+                    continue
+                lt = ell_thresh(x, k)
+                if lt <= 0:
+                    continue
+                req = eta_req(x, k)
+                r = F(1) - k
+                kap = kappa_exp(x, k)
+                dti = D_TI(x, k)
+                for mode_tag, is_cls in [("close", True), ("pos", False)]:
+                    I_b = b_interval(x, k, req if is_cls else F(0), "VR6", strict_pos=(not is_cls))
+                    if I_b is None:
+                        continue
+                    blo, bhi = I_b
+                    # Base domain (sigma, m) with sigma <= 5/4 (or u), m <= m_max, 0 <= ell <= lt
+                    # AND NOT covered by Ch1 (sigma not in I_b) AND NOT covered by Ch2 (x - m not in I_b).
+                    # Since Ch1 fails on sigma < blo (the low-sigma side relevant for Ch3/Ch4) or sigma > bhi,
+                    # and Ch2 fails on m < x - bhi or m > x - blo:
+                    # Wait: Ch3 requires sigma < r <= blo (always on sigma < blo side!)
+                    # Let's test ALL 4 complement quadrants of (Ch1 fail) x (Ch2 fail) inside domain!
+                    # Actually, for exactness: Ch1 fail => sigma <= blo OR sigma >= bhi;
+                    # Ch2 fail => m <= x - bhi OR m >= x - blo.
+                    base = [
+                        (F(1), F(0), F(0)),             # sigma >= 0
+                        (F(-1), F(0), F(11, 8) + k/2),  # sigma <= u_max
+                        (F(0), F(1), F(0)),             # m >= 0
+                        (F(0), F(-1), m_max),           # m <= m_max
+                        (F(-1), F(-1), x),              # ell >= 0
+                        (F(1), F(1), -(x - lt)),        # ell <= lt
+                    ]
+                    ch1_fail_branches = [(F(-1), F(0), blo), (F(1), F(0), -bhi)]
+                    ch2_fail_branches = [(F(0), F(-1), x - bhi), (F(0), F(1), -(x - blo))]
+                    for c1f in ch1_fail_branches:
+                        for c2f in ch2_fail_branches:
+                            uncov = base + [c1f, c2f]
+                            # 1) Test Ch3R: sigma in [x-bhi, x-blo], sigma <= r, ell + kap <= dti <=> s+m >= x+kap-dti
+                            poly_3r = uncov + [
+                                (F(1), F(0), -(x - bhi)),
+                                (F(-1), F(0), x - blo),
+                                (F(-1), F(0), r),
+                                (F(1), F(1), -(x + kap - dti)),
+                            ]
+                            vs3r = poly_vertices_2d(poly_3r)
+                            if poly_area_2d(vs3r) > 0:
+                                cs = sum(p[0] for p in vs3r) / len(vs3r)
+                                cm = sum(p[1] for p in vs3r) / len(vs3r)
+                                e1, _ = eval_choice1(cs, cm, x - cs - cm, k, "VR6")
+                                e2, _ = eval_choice2(cs, cm, x - cs - cm, k, "VR6")
+                                e3r, _ = eval_choice3_selberg_repaired(cs, cm, x - cs - cm, k, "VR6")
+                                ok_new = (e3r >= req and max(e1, e2) < req) if is_cls else (e3r > 0 and max(e1, e2) <= 0)
+                                if ok_new:
+                                    found[f"Ch3R_new_{mode_tag}"].append((k, x, cs, cm, x - cs - cm, e3r, max(e1, e2), req))
+                            # 2) Test Ch3H: sigma in [x-bhi, x-blo], sigma <= r, m >= lt
+                            poly_3h = uncov + [
+                                (F(1), F(0), -(x - bhi)),
+                                (F(-1), F(0), x - blo),
+                                (F(-1), F(0), r),
+                                (F(0), F(1), -lt),
+                            ]
+                            vs3h = poly_vertices_2d(poly_3h)
+                            if poly_area_2d(vs3h) > 0:
+                                cs = sum(p[0] for p in vs3h) / len(vs3h)
+                                cm = sum(p[1] for p in vs3h) / len(vs3h)
+                                e1, _ = eval_choice1(cs, cm, x - cs - cm, k, "VR6")
+                                e2, _ = eval_choice2(cs, cm, x - cs - cm, k, "VR6")
+                                e3h, _ = eval_choice3_hypothetical_lit(cs, cm, x - cs - cm, k, "VR6")
+                                ok_new = (e3h >= req and max(e1, e2) < req) if is_cls else (e3h > 0 and max(e1, e2) <= 0)
+                                if ok_new:
+                                    found[f"Ch3H_new_{mode_tag}"].append((k, x, cs, cm, x - cs - cm, e3h, max(e1, e2), req))
+                            # 3) Test Ch4: s + m in [blo, bhi]
+                            poly_4 = uncov + [
+                                (F(1), F(1), -blo),
+                                (F(-1), F(-1), bhi),
+                            ]
+                            vs4 = poly_vertices_2d(poly_4)
+                            if poly_area_2d(vs4) > 0:
+                                cs = sum(p[0] for p in vs4) / len(vs4)
+                                cm = sum(p[1] for p in vs4) / len(vs4)
+                                e1, _ = eval_choice1(cs, cm, x - cs - cm, k, "VR6")
+                                e2, _ = eval_choice2(cs, cm, x - cs - cm, k, "VR6")
+                                e4, _ = eval_choice4(cs, cm, x - cs - cm, k, "VR6")
+                                ok_new = (e4 >= req and max(e1, e2) < req) if is_cls else (e4 > 0 and max(e1, e2) <= 0)
+                                if ok_new:
+                                    found[f"Ch4_new_{mode_tag}"].append((k, x, cs, cm, x - cs - cm, e4, max(e1, e2), req))
+        for key, lst in found.items():
+            if not lst:
+                print(f"    {key:16s}: NONE (0 blocks across entire 4D grid!)")
+            else:
+                ex = lst[0]
+                best = max(lst, key=lambda t: t[5] - t[7])
+                print(
+                    f"    {key:16s}: FOUND {len(lst):3d} witness cells! Best at "
+                    f"(k={float(best[0]):.4f}, x={float(best[1]):.4f}, sig={float(best[2]):.4f}, "
+                    f"m={float(best[3]):.4f}, ell={float(best[4]):.4f}): "
+                    f"eta_new={float(best[5]):+.4f} vs Ch1∪2={float(best[6]):+.4f} (req={float(best[7]):.4f})"
+                )
+
+    # 5. EXACT ALGEBRAIC PROOF OF WHY Ch3R (AND EVEN Ch3H!) NEVER BEATS Ch1∪Ch2 ANYWHERE IN 4D!
+    #    CHECK THIS THEOREM!!
+    #    Wait: for Ch3H (hypothetical) to be valid on a non-Type-I block:
+    #      m > ell_thresh(x, k).
+    #    Meanwhile for Ch2 to FAIL on the upper-b side (m <= x - bhi) or lower-b side (m >= x - blo):
+    #      Notice m > ell_thresh(x, k) >= 19/40 = 0.475, and at x=2, k=0, m > 5/8!
+    #      On the upper-b side, Ch2 FAILS only when m <= x - bhi, whereas Ch3H needs m > ell_thresh(x,k)!
+    #      Compare x - bhi with ell_thresh(x, k)!!
+    #      At k=0, x=2: x - bhi = 1/2 < 5/8 = ell_thresh!
+    #      At ANY (x, k): check max(x - bhi(close) - ell_thresh) and max(x - bhi(pos) - ell_thresh)!
+    print("\n  [EXACT ALGEBRAIC CHECK: Why Ch3H / Ch3R can or cannot beat Ch2 on m-axis]:")
+    for is_cls, lbl in [(False, "pos-saving"), (True, "full-closure")]:
+        max_gap_3h = F(-100)
+        max_gap_3r = F(-100)
+        max_gap_4 = F(-100)
+        wit_3h = wit_3r = wit_4 = None
+        for k in [F(i, 32) for i in range(0, 9)]:
+            for x in [x_low(k), (x_low(k) + F(2)) / 2, F(2)]:
+                req = eta_req(x, k)
+                I_b = b_interval(x, k, req if is_cls else F(0), "VR6", strict_pos=(not is_cls))
+                if I_b is None:
+                    continue
+                blo, bhi = I_b
+                lt = ell_thresh(x, k)
+                # For Ch3H to beat Ch2 on m <= x - bhi, need lt < x - bhi!
+                g3h = (x - bhi) - lt
+                if g3h > max_gap_3h:
+                    max_gap_3h = g3h
+                    wit_3h = (k, x, x - bhi, lt)
+                # For Ch4 to work, need ell >= x - bhi while ell <= lt => gap = lt - (x - bhi) = -g3h!
+                g4 = lt - (x - bhi)
+                if g4 > max_gap_4:
+                    max_gap_4 = g4
+                    wit_4 = (k, x, x - bhi, lt)
+                # For Ch3R to work on m <= x - bhi: need ell < D_TI - kap AND sigma < r => m + ell > x - r => m > x - r - (D_TI - kap)
+                m_min_3r = (x - (F(1) - k)) - (D_TI(x, k) - kappa_exp(x, k))
+                g3r = (x - bhi) - m_min_3r
+                if g3r > max_gap_3r:
+                    max_gap_3r = g3r
+                    wit_3r = (k, x, x - bhi, m_min_3r)
+        print(
+            f"    [{lbl:12s}] max((x-bhi) - ell_thresh) for Ch3H = {fstr(max_gap_3h,4)} at (k={wit_3h[0]},x={wit_3h[1]}); "
+            f"Ch3R gap = {fstr(max_gap_3r,4)} at (k={wit_3r[0]},x={wit_3r[1]}); "
+            f"Ch4 gap = {fstr(max_gap_4,4)} at (k={wit_4[0]},x={wit_4[1]})"
+        )
+
+    # 6. EXACT PIECEWISE-LINEAR VERTEX PROOF OF THEOREMS 3A & 3B ON ALL OF (k, x)
+    print("\n" + "=" * 80)
+    print("EXACT (k, x)-POLYTOPE VERTEX PROOF OF THEOREMS 3A & 3B (BOTH VR6 AND A4f)")
+    print("=" * 80)
+    # Partition (k, x) into exact convex regions where x_low(k), kappa(x,k), L_2(x,k),
+    # b_lo, b_hi, and ell_thresh are ALL purely affine:
+    # Critical lines in (k, x):
+    #   k = 0, 1/20, 1/16, 1/8, 2/15, 1/6, 1/4
+    #   x = 2, x = x_low(k), x + k = 2, x + 2k = 2, r = x/2 <=> x + 2k = 2
+    #   plus C4D_VR6 / C4Db closure boundary: eta_indep(x, k) = eta_req(x, k)
+    #   VR6 closure boundary (for x+k >= 2): (6*(x-1) + (1-k) - 3*x)/7 >= 3*x - k - 23/4 <=> 18*x - 6*k <= 141/4 <=> x <= (47 + 8*k)/24
+    #   A4f closure boundary (for x+k >= 2): (11*(x-1) + (1-k) - 5*x)/16 >= 3*x - k - 23/4 <=> 42*x - 15*k <= 82 <=> x <= (82 + 15*k)/42
+    #   B4b branch (x+2k <= 2): C4C (5*(1-k)-2*x)/7 >= x+3*(1-k)-19/4 <=> 9*x + 26*k <= 69/4 + 2? Wait:
+    #     (5 - 5k - 2x)/7 >= x + 3 - 3k - 19/4 = x - 3k - 7/4
+    #     <=> 5 - 5k - 2x >= 7x - 21k - 49/4 <=> 9x - 16k <= 69/4 <=> x <= (69 + 64k)/36.
+    #   b_lo kink (for x+k >= 2): x - r = x - kap + 2*req <=> 1 - (1-k) = 2*(3x - k - 23/4) <=> 6x - 3k = 23/2 <=> x = (23 + 6k)/12
+    #   b_c3 kink (VR6, x+k >= 2): (kap+x-3*req)/2 = (r+2*kap-2*req)/2 <=> x - req = r + kap <=> x - (3x-k-23/4) = (1-k)+(x-1) <=> 3x - 2k = 23/4
+    # Enumerate ALL vertices formed by intersecting these lines on k in [0, 1/4], x in [x_low(k), 2]!
+    kx_lines = [
+        (F(1), F(0), F(0)),              # k = 0
+        (F(1), F(0), -F(1, 20)),         # k = 1/20
+        (F(1), F(0), -F(1, 16)),         # k = 1/16
+        (F(1), F(0), -F(1, 8)),          # k = 1/8
+        (F(1), F(0), -F(2, 15)),         # k = 2/15
+        (F(1), F(0), -F(1, 6)),          # k = 1/6
+        (F(1), F(0), -F(1, 4)),          # k = 1/4
+        (F(0), F(1), -F(2)),             # x = 2
+        (F(0), F(1), -F(19, 10)),        # x = 19/10
+        (F(-3), F(1), -F(7, 4)),         # x = 7/4 + 3k
+        (F(-1, 3), F(1), -F(23, 12)),    # x = 23/12 + k/3
+        (F(1), F(1), -F(2)),             # x + k = 2
+        (F(2), F(1), -F(2)),             # x + 2k = 2
+        (F(-8), F(24), -F(47)),          # VR6 closure cap (x+k>=2)
+        (F(-15), F(42), -F(82)),         # A4f closure cap (x+k>=2)
+        (F(-64), F(36), -F(69)),         # B4b closure cap (x+2k<=2)
+        (F(-6), F(12), -F(23)),          # b_lo kink
+        (F(-2), F(3), -F(23, 4)),        # b_c3 VR6 kink
+    ]
+    kx_pts = set()
+    for i in range(len(kx_lines)):
+        a1, b1, c1 = kx_lines[i]
+        for j in range(i + 1, len(kx_lines)):
+            a2, b2, c2 = kx_lines[j]
+            det = a1 * b2 - a2 * b1
+            if det == 0:
+                continue
+            k_p = (-c1 * b2 + c2 * b1) / det
+            x_p = (-a1 * c2 + a2 * c1) / det
+            if F(0) <= k_p <= F(1, 4) and x_low(k_p) <= x_p <= F(2):
+                kx_pts.add((k_p, x_p))
+    print(f"  Exact (k, x) polytope vertices tested: {len(kx_pts)}")
+
+    for mode in ["VR6", "A4f"]:
+        min_thm3a_pos = F(100)       # ell_thresh - (x - bhi(0+)) >= 0
+        min_thm3a_cls = F(100)       # (blo + bhi) - (x + ell_thresh) >= 0
+        min_ch2_low_margin = F(100)  # (x - blo) - 19/30 > 0
+        min_thm3b_cls = F(100)       # (x - bhi(req)) - ell_thresh >= 0
+        n_cls_pts = 0
+        for k_p, x_p in sorted(kx_pts):
+            lt = ell_thresh(x_p, k_p)
+            req = eta_req(x_p, k_p)
+            I_pos = b_interval(x_p, k_p, F(0), mode, strict_pos=False)
+            if I_pos is not None:
+                min_thm3a_pos = min(min_thm3a_pos, lt - (x_p - I_pos[1]))
+            I_cls = b_interval(x_p, k_p, req, mode, strict_pos=False)
+            if I_cls is not None:
+                n_cls_pts += 1
+                blo, bhi = I_cls
+                min_thm3a_cls = min(min_thm3a_cls, (blo + bhi) - (x_p + lt))
+                min_ch2_low_margin = min(min_ch2_low_margin, (x_p - blo) - F(19, 30))
+                min_thm3b_cls = min(min_thm3b_cls, (x_p - bhi) - lt)
+        print(
+            f"  [{mode}] ({n_cls_pts} closure-feasible (k,x) vertices): "
+            f"Thm3A(pos) min={fstr(min_thm3a_pos,4)}, "
+            f"Thm3A(cls) min={fstr(min_thm3a_cls,4)}, "
+            f"Ch2_low_margin min={fstr(min_ch2_low_margin,4)}, "
+            f"Thm3B(Ch4_cls) min={fstr(min_thm3b_cls,4)}"
+        )
+        assert min_thm3a_pos >= 0, f"Thm 3A pos failed in {mode}: {min_thm3a_pos}"
+        assert min_thm3a_cls >= 0, f"Thm 3A cls failed in {mode}: {min_thm3a_cls}"
+        assert min_ch2_low_margin > 0, f"Ch2 low-b margin failed in {mode}: {min_ch2_low_margin}"
+        assert min_thm3b_cls >= 0, f"Thm 3B Ch4 cls failed in {mode}: {min_thm3b_cls}"
+    print("  [PASS] THEOREMS 3A & 3B CERTIFIED 100% EXACTLY ON EVERY (k, x) VERTEX FOR BOTH VR6 AND A4f!")
+
+
+if __name__ == "__main__":
+    run_task1_audit()
+    run_task2_fft_audit()
+    run_task3_dual_ledger_audit()
+    elapsed = time.perf_counter() - t0
+    print(f"\nALL EXACT ASSERTIONS PASSED! Total runtime: {elapsed:.4f}s")

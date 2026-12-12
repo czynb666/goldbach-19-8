@@ -1,0 +1,72 @@
+"""Integer walk, product and CRT checks for direct-third.md."""
+from itertools import combinations
+from random import Random
+from collections import Counter, defaultdict
+from math import gcd,isqrt,prod
+from fractions import Fraction as F
+
+def prime(p):
+    return p>1 and all(p%i for i in range(2,isqrt(p)+1))
+def check_row(h):
+    lab=[p for p in range(5,210) if prime(p) and h%p]
+    assert h>max(lab)**2
+    z=next(j for j in range(397,500) if gcd(j,h)==1)
+    groups=defaultdict(list)
+    for p in lab:
+        for t,u in combinations([j for j in lab if j!=p],2):
+            if rng.randrange(2):
+                u,t=t,u
+            b=t*u
+            y=z*u%h
+            c=y*pow(p,-1,h)%h
+            x=t*c%h
+            assert (p*x-b*z)%h==0
+            groups[x].append((p,b,t,u))
+            counts['walks']+=1
+    for x,walks in groups.items():
+        assert len({w[0] for w in walks})==len(walks)
+        assert len({j for w in walks for j in w[2:]})==2*len(walks)
+        for items in combinations(walks,4):
+            counts['quadruples']+=1
+            def det(i,j):
+                a,b=items[i][:2]
+                c,d=items[j][:2]
+                assert (a*d-b*c)%h==0
+                return (a*d-b*c)//h
+            U=[r[3] for r in items]
+            b0,b1=items[0][1],items[1][1]
+            assert gcd(b0,b1)==1
+            # The two nontrivial CRT conditions have the form b1=s*b0.
+            if all(det(i,j)%U[j] for i in (0,1) for j in (2,3)):
+                counts['nonzero_short_coefficients']+=1
+            else:
+                continue
+            for j in (2,3):
+                assert det(0,j)*b1-det(1,j)*b0==det(0,1)*items[j][1]
+                assert (det(0,j)*b1-det(1,j)*b0)%U[j]==0
+            # Verify inverse reconstruction of every terminal label.
+            for p,b,t,u in items:
+                assert [a for a in lab if a!=u and
+                        (a*x*pow(u*z,-1,h))%h in lab and
+                        (a*x*pow(u*z,-1,h))%h not in (u,a)]==[p]
+                counts['reconstructions']+=1
+            for p,b,_,_ in items[:2]:
+                assert (p*x-b*z)%h==0
+            assert det(0,1)!=0
+            assert prod(U)==U[0]*U[1]*U[2]*U[3]
+rng=Random(335333)
+counts=Counter()
+for h in [45000,46656,49152,50625,52900,59049,65536]:
+    check_row(h)
+for i in range(101,151):
+    d=F(i,300)
+    for j in range(1,21):
+        g=F(65,14)-17*d/7+(3*d-1)*j/140
+        k0=(19-4*g-8*d)/3
+        k1=g+3*d-F(9,2)
+        assert F(1,3)<=k0<k1<=d
+        k=(k0+k1)/2
+        assert g+3*d>F(9,2)+k and 4*g+12*d-17-k>4*d+2-4*k
+        counts['power_tests']+=1
+print(dict(counts))
+assert counts['nonzero_short_coefficients']>200

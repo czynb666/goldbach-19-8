@@ -1,0 +1,116 @@
+"""Independent exact vertex check of the limiting powers, using only Python.
+
+The six coordinates are u,w,d,sigma,e_0,pi_0. At fixed coordinates xi >= 0
+subtracts xi from both H and z_star. Every maximized expression is therefore
+bounded by its value at xi = 0. With t = log_Q W and z = log_Q Z, the first
+rank is maximized at (z_star, 6/5) and the second at (z_star, z_star).
+Allowing these substitutions also when z_star < 6/5 only enlarges the test.
+"""
+from fractions import Fraction as F
+from itertools import combinations
+
+
+def domain(x, active):
+    u, w, d, s, e, p = x
+    f = 2*d + w - 2*s
+    return (u, w, F(1,20)-u-w, d+4*w/3, -d, s, u-s, e, u-p-e, p, s-p,
+            f if active else -f)
+
+
+def solve(rows):
+    """Solve homogeneous affine equations on the chosen bounding planes."""
+    rows = [list(row) for row in rows]
+    for j in range(6):
+        k = next((i for i in range(j, 6) if rows[i][j]), None)
+        if k is None:
+            return
+        rows[k], rows[j] = rows[j], rows[k]
+        lead = rows[j][j]
+        rows[j] = [v / lead for v in rows[j]]
+        for i in range(6):
+            if i != j and rows[i][j]:
+                rows[i] = [a-rows[i][j]*b for a,b in zip(rows[i], rows[j])]
+    return tuple(-row[-1] for row in rows)
+
+
+def vertices(active):
+    constant = domain([F(0)]*6, active)
+    values = [domain([F(int(i == j)) for i in range(6)], active) for j in range(6)]
+    rows = [[v[i]-c for v in values]+[c] for i,c in enumerate(constant)]
+    return {x for planes in combinations(rows, 6)
+            if (x := solve(planes)) is not None and min(domain(x, active)) >= 0}
+
+
+def evaluate(x):
+    u, w, d, s, e, p = x
+    v = (w+F(1,5))/2
+    nu, g = 1+2*v, 1-2*v
+    a = F(2,5)+d
+    b = 2-a
+    A = b+2*a
+    r = 1-u
+    I = nu-u+a-s
+    labels, cells = a-p, nu-2*s-e
+    row = I-cells
+    all_vertices = I+row
+    n_star = all_vertices-2*a
+    m_star = n_star+2*p
+    walks = 2*I-(nu-u)
+    paired = 2*walks-labels-cells
+    loss = max(F(0), nu-2*s+a-b)
+    support = cells+2*a-p+loss
+    all_edges = 2*paired-support
+    degree = all_edges-all_vertices
+    H = 2*a-degree
+    z = m_star+2*H
+    gap = (nu-u-2+4*(F(3,2)-v))-F(19,4)
+    assert H == 2*(u-e)+2*s-3*p+loss
+    assert z == nu+2*u+4*s-3*e-4*p+2*loss
+    assert gap == F(1,20)-u-w
+
+    def relative(t):
+        return (t-g)/2+(4*a-t)-(4*a-z)/2-degree
+
+    rank1 = relative(F(6,5))
+    rank2 = relative(z)+2*z-a-A
+    return {
+        'sample deletion': 2*v+2*u-a,
+        'same second label': s-(walks-labels-cells),
+        'same first label': s-(paired-support),
+        'one edge label': a+s-degree,
+        'rich-pair plane, line': z-4*a,
+        'rich-pair plane, volume': 6*a-A-(4*a-z),
+        'old nonunit test': 2*H+a-g,
+        'old unique fraction': z-a-A/2,
+        'old two labels': z-2*a-r,
+        'denominator options, area': 2*z-A,
+        'denominator options, line': z-r,
+        'nonunit deletion': 2*H+F(3,5)-g-a,
+        'small height deletion': 2*H-d-g,
+        'same side label': z-F(6,5)-a,
+        'rank one': rank1,
+        'rank two': rank2,
+        'rank two + 16 gap': rank2+16*gap,
+    }
+
+
+def main():
+    left, right = vertices(False), vertices(True)
+    union = left | right
+    print('vertices, zero loss / active loss / union', len(left), len(right), len(union))
+    records = {x: evaluate(x) for x in union}
+    maxima = {key: max(v[key] for v in records.values()) for key in next(iter(records.values()))}
+    for name, value in maxima.items():
+        print(f'{name:32} {str(value):>8}')
+    assert maxima['rank one'] == -F(1,20)
+    assert maxima['rank two + 16 gap'] == maxima['rank two'] == 0
+    assert maxima['nonunit deletion'] == -F(1,5)
+    assert maxima['small height deletion'] == -F(2,5)
+    boundary = {x for x,v in records.items() if v['rank two'] == 0}
+    assert boundary == {(F(1,20),0,0,F(1,20),0,0)}
+    print('unique zero of rank two, u w d sigma e_0 pi_0', *(str(v) for v in next(iter(boundary))))
+    print('PASS')
+
+
+if __name__ == '__main__':
+    main()

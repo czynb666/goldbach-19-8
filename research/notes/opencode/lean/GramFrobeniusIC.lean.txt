@@ -1,0 +1,823 @@
+import Mathlib
+
+/-!
+# L2 Centered IC + Frobenius Dual Bound and L3 Three-Class Gram Frobenius Split
+
+Formalizes `ideas/CTM-plus.md:104-119` and `ideas/CTM-theorem-part5.md:30-35`:
+1. `ic_frobenius_bound`, `ic_frobenius_sqrt_bound`:
+   elementary Cauchy-Schwarz proof (no spectral theorem) of
+   `(∑ q ∈ Q, ‖D q‖ ^ 2) ^ 2 ≤ (∑ m ∈ M, ‖α m‖ ^ 2) ^ 2 * (∑ q ∈ Q, ∑ q' ∈ Q, ‖G q q'‖ ^ 2)`
+   for `D q = ∑ m ∈ M, α m * v q m` and `G q q' = ∑ m ∈ M, v q m * star (v q' m)`.
+2. `frobenius_norm_sq_gram_le_weighted`, `ic_frobenius_weighted_bound`,
+   `centered_ic_frobenius_sup_bound`:
+   monotonicity `‖G‖_F^2 ≤ ‖G^w‖_F^2` under weights `w ≥ 1` on `M₀ ⊆ M`, and the
+   centered IC + Frobenius inequality for `sup_{a ∈ S q} ‖D⁰_q(a)‖^2`.
+3. `gram_frobenius_three_way_split`, `sqrt_three_way_split_le`,
+   `ic_frobenius_three_way_bound`:
+   exact three-way decomposition of `∑ q ∈ Q, ∑ q' ∈ Q, ‖G q q'‖ ^ 2` into diagonal,
+   good off-diagonal, and bad off-diagonal entries:
+   `∑ q ∈ Q, ∑ q' ∈ Q, ‖G q q'‖ ^ 2 ≤ N * G_max ^ 2 + N ^ 2 * T ^ 2 + (badSet.card : ℝ) * G_max ^ 2`.
+4. `norm_weightedGramEntry_sq_le`, `gramEntry_frobenius_three_way_split`,
+   `jensen_sqrt_finset_prob`, `jensen_sqrt_uniform`, `l3_shell_exponent_bound`:
+   Gram Cauchy-Schwarz for bad entries, finite Jensen over twists/measures,
+   and the `Q_K^2 B Q_K^{-δ'}` shell scaling bound.
+-/
+
+open Complex Finset
+
+namespace BCleafOneEighth
+
+/-- Gram matrix entry `G q q' = ∑ m ∈ M, v q m * star (v q' m)`. -/
+def gramEntry {ι κ : Type*} (M : Finset κ) (v : ι → κ → ℂ) (q q' : ι) : ℂ :=
+  ∑ m ∈ M, v q m * star (v q' m)
+
+/-- Weighted Gram matrix entry `G^w q q' = ∑ m ∈ M, w m * v q m * star (v q' m)`. -/
+noncomputable def weightedGramEntry {ι κ : Type*} (M : Finset κ) (w : κ → ℝ)
+    (v : ι → κ → ℂ) (q q' : ι) : ℂ :=
+  ∑ m ∈ M, ((w m : ℝ) : ℂ) * v q m * star (v q' m)
+
+/-- Linear form `D q = ∑ m ∈ M, α m * v q m`. -/
+def linearForm {ι κ : Type*} (M : Finset κ) (α : κ → ℂ) (v : ι → κ → ℂ) (q : ι) : ℂ :=
+  ∑ m ∈ M, α m * v q m
+
+theorem norm_sq_eq_mul_star (z : ℂ) : ((‖z‖ ^ 2 : ℝ) : ℂ) = z * star z := by
+  rw [Complex.star_def, Complex.mul_conj, Complex.normSq_eq_norm_sq, Complex.ofReal_pow]
+
+/-- Adjoint sum-swap identity:
+`∑ q ∈ Q, ‖D q‖^2 = ∑ m ∈ M, α m * ∑ q ∈ Q, v q m * star (D q)`. -/
+theorem sum_norm_sq_linearForm_eq {ι κ : Type*} (Q : Finset ι) (M : Finset κ)
+    (α : κ → ℂ) (v : ι → κ → ℂ) :
+    ((∑ q ∈ Q, ‖linearForm M α v q‖ ^ 2 : ℝ) : ℂ) =
+      ∑ m ∈ M, α m * (∑ q ∈ Q, v q m * star (linearForm M α v q)) := by
+  rw [Complex.ofReal_sum]
+  simp_rw [norm_sq_eq_mul_star]
+  have hterm : ∀ q ∈ Q,
+      linearForm M α v q * star (linearForm M α v q) =
+        ∑ m ∈ M, α m * (v q m * star (linearForm M α v q)) := by
+    intro q _
+    have h1 : linearForm M α v q * star (linearForm M α v q) =
+        (∑ m ∈ M, α m * v q m) * star (linearForm M α v q) := rfl
+    rw [h1, Finset.sum_mul]
+    refine Finset.sum_congr rfl fun m _ => ?_
+    ring
+  rw [Finset.sum_congr rfl hterm, Finset.sum_comm]
+  refine Finset.sum_congr rfl fun m _ => ?_
+  rw [← Finset.mul_sum]
+
+/-- Dual quadratic form expansion in terms of the Gram matrix:
+`∑ m ∈ M, ‖∑ q ∈ Q, v q m * star (c q)‖^2 = ∑ q, q' ∈ Q, star (c q) * c q' * G q q'`. -/
+theorem sum_norm_sq_dual_eq_gram {ι κ : Type*} (Q : Finset ι) (M : Finset κ)
+    (c : ι → ℂ) (v : ι → κ → ℂ) :
+    ((∑ m ∈ M, ‖∑ q ∈ Q, v q m * star (c q)‖ ^ 2 : ℝ) : ℂ) =
+      ∑ q ∈ Q, ∑ q' ∈ Q, star (c q) * c q' * gramEntry M v q q' := by
+  rw [Complex.ofReal_sum]
+  simp_rw [norm_sq_eq_mul_star]
+  have hterm : ∀ m ∈ M,
+      (∑ q ∈ Q, v q m * star (c q)) * star (∑ q' ∈ Q, v q' m * star (c q')) =
+        ∑ q ∈ Q, ∑ q' ∈ Q, star (c q) * c q' * (v q m * star (v q' m)) := by
+    intro m _
+    rw [star_sum, Finset.sum_mul_sum]
+    refine Finset.sum_congr rfl fun q _ => Finset.sum_congr rfl fun q' _ => ?_
+    rw [star_mul, star_star]
+    ring
+  rw [Finset.sum_congr rfl hterm, Finset.sum_comm]
+  refine Finset.sum_congr rfl fun q _ => ?_
+  rw [Finset.sum_comm]
+  refine Finset.sum_congr rfl fun q' _ => ?_
+  rw [← Finset.mul_sum]
+  rfl
+
+/-- **L2 IC + Frobenius Dual Bound** (`ideas/CTM-plus.md:104-108`, elementary Cauchy-Schwarz):
+`(∑ q ∈ Q, ‖D q‖^2)^2 ≤ (∑ m ∈ M, ‖α m‖^2)^2 * (∑ q, q' ∈ Q, ‖G q q'‖^2)`. -/
+theorem ic_frobenius_bound {ι κ : Type*} (Q : Finset ι) (M : Finset κ)
+    (α : κ → ℂ) (v : ι → κ → ℂ) :
+    (∑ q ∈ Q, ‖linearForm M α v q‖ ^ 2) ^ 2 ≤
+      (∑ m ∈ M, ‖α m‖ ^ 2) ^ 2 * (∑ q ∈ Q, ∑ q' ∈ Q, ‖gramEntry M v q q'‖ ^ 2) := by
+  let D : ι → ℂ := linearForm M α v
+  let L : ℝ := ∑ q ∈ Q, ‖D q‖ ^ 2
+  let A : ℝ := ∑ m ∈ M, ‖α m‖ ^ 2
+  let F : ℝ := ∑ q ∈ Q, ∑ q' ∈ Q, ‖gramEntry M v q q'‖ ^ 2
+  let u : κ → ℂ := fun m => ∑ q ∈ Q, v q m * star (D q)
+  let R : ℝ := ∑ m ∈ M, ‖u m‖ ^ 2
+  have hL_nonneg : 0 ≤ L := Finset.sum_nonneg fun q _ => sq_nonneg _
+  have hA_nonneg : 0 ≤ A := Finset.sum_nonneg fun m _ => sq_nonneg _
+  have hF_nonneg : 0 ≤ F := Finset.sum_nonneg fun q _ => Finset.sum_nonneg fun q' _ => sq_nonneg _
+  have hR_nonneg : 0 ≤ R := Finset.sum_nonneg fun m _ => sq_nonneg _
+  have hL_tri : L ≤ ∑ m ∈ M, ‖α m‖ * ‖u m‖ := by
+    have hC := sum_norm_sq_linearForm_eq Q M α v
+    have hnorm : ‖((L : ℝ) : ℂ)‖ = ‖∑ m ∈ M, α m * u m‖ := congrArg norm hC
+    rw [Complex.norm_of_nonneg hL_nonneg] at hnorm
+    calc
+      L = ‖∑ m ∈ M, α m * u m‖ := hnorm
+      _ ≤ ∑ m ∈ M, ‖α m * u m‖ := norm_sum_le M (fun m => α m * u m)
+      _ = ∑ m ∈ M, ‖α m‖ * ‖u m‖ := Finset.sum_congr rfl fun m _ => norm_mul _ _
+  have hL2_le : L ^ 2 ≤ A * R := by
+    have hsq := pow_le_pow_left₀ hL_nonneg hL_tri 2
+    have hcs : (∑ m ∈ M, ‖α m‖ * ‖u m‖) ^ 2 ≤ A * R :=
+      Finset.sum_mul_sq_le_sq_mul_sq M (fun m => ‖α m‖) (fun m => ‖u m‖)
+    exact hsq.trans hcs
+  have hR_tri : R ≤ ∑ p ∈ Q ×ˢ Q, (‖D p.1‖ * ‖D p.2‖) * ‖gramEntry M v p.1 p.2‖ := by
+    have hC := sum_norm_sq_dual_eq_gram Q M D v
+    have hnorm : ‖((R : ℝ) : ℂ)‖ =
+        ‖∑ q ∈ Q, ∑ q' ∈ Q, star (D q) * D q' * gramEntry M v q q'‖ := congrArg norm hC
+    rw [Complex.norm_of_nonneg hR_nonneg] at hnorm
+    calc
+      R = ‖∑ q ∈ Q, ∑ q' ∈ Q, star (D q) * D q' * gramEntry M v q q'‖ := hnorm
+      _ ≤ ∑ q ∈ Q, ‖∑ q' ∈ Q, star (D q) * D q' * gramEntry M v q q'‖ :=
+          norm_sum_le Q _
+      _ ≤ ∑ q ∈ Q, ∑ q' ∈ Q, ‖star (D q) * D q' * gramEntry M v q q'‖ :=
+          Finset.sum_le_sum fun q _ => norm_sum_le Q _
+      _ = ∑ q ∈ Q, ∑ q' ∈ Q, (‖D q‖ * ‖D q'‖) * ‖gramEntry M v q q'‖ := by
+          refine Finset.sum_congr rfl fun q _ => Finset.sum_congr rfl fun q' _ => ?_
+          rw [norm_mul, norm_mul, Complex.star_def, Complex.norm_conj]
+      _ = ∑ p ∈ Q ×ˢ Q, (‖D p.1‖ * ‖D p.2‖) * ‖gramEntry M v p.1 p.2‖ := by
+          exact (Finset.sum_product Q Q (fun p => (‖D p.1‖ * ‖D p.2‖) * ‖gramEntry M v p.1 p.2‖)).symm
+  have hR2_le : R ^ 2 ≤ L ^ 2 * F := by
+    have hsq := pow_le_pow_left₀ hR_nonneg hR_tri 2
+    have hcs :
+        (∑ p ∈ Q ×ˢ Q, (‖D p.1‖ * ‖D p.2‖) * ‖gramEntry M v p.1 p.2‖) ^ 2 ≤
+          (∑ p ∈ Q ×ˢ Q, (‖D p.1‖ * ‖D p.2‖) ^ 2) *
+            (∑ p ∈ Q ×ˢ Q, ‖gramEntry M v p.1 p.2‖ ^ 2) :=
+      Finset.sum_mul_sq_le_sq_mul_sq (Q ×ˢ Q)
+        (fun p => ‖D p.1‖ * ‖D p.2‖) (fun p => ‖gramEntry M v p.1 p.2‖)
+    have hLL : ∑ p ∈ Q ×ˢ Q, (‖D p.1‖ * ‖D p.2‖) ^ 2 = L ^ 2 := by
+      rw [Finset.sum_product]
+      have hmul : ∑ q ∈ Q, ∑ q' ∈ Q, (‖D q‖ * ‖D q'‖) ^ 2 =
+          ∑ q ∈ Q, ∑ q' ∈ Q, ‖D q‖ ^ 2 * ‖D q'‖ ^ 2 :=
+        Finset.sum_congr rfl fun q _ => Finset.sum_congr rfl fun q' _ => mul_pow _ _ 2
+      rw [hmul, ← Finset.sum_mul_sum, ← sq]
+    have hFF : ∑ p ∈ Q ×ˢ Q, ‖gramEntry M v p.1 p.2‖ ^ 2 = F := by
+      exact Finset.sum_product Q Q (fun p => ‖gramEntry M v p.1 p.2‖ ^ 2)
+    rw [hLL, hFF] at hcs
+    exact hsq.trans hcs
+  by_cases hL0 : L = 0
+  · change L ^ 2 ≤ A ^ 2 * F
+    rw [hL0, zero_pow (by decide)]
+    positivity
+  · have hL2_pos : 0 < L ^ 2 := sq_pos_of_ne_zero hL0
+    have hL4 : L ^ 2 * L ^ 2 ≤ L ^ 2 * (A ^ 2 * F) := by
+      calc
+        L ^ 2 * L ^ 2 = (L ^ 2) ^ 2 := by ring
+        _ ≤ (A * R) ^ 2 := pow_le_pow_left₀ (sq_nonneg L) hL2_le 2
+        _ = A ^ 2 * R ^ 2 := by ring
+        _ ≤ A ^ 2 * (L ^ 2 * F) := mul_le_mul_of_nonneg_left hR2_le (sq_nonneg A)
+        _ = L ^ 2 * (A ^ 2 * F) := by ring
+    exact le_of_mul_le_mul_left hL4 hL2_pos
+
+/-- `Fintype` specialization of `ic_frobenius_bound`. -/
+theorem ic_frobenius_bound_fintype {ι κ : Type*} [Fintype ι] [Fintype κ]
+    (α : κ → ℂ) (v : ι → κ → ℂ) :
+    (∑ q : ι, ‖linearForm Finset.univ α v q‖ ^ 2) ^ 2 ≤
+      (∑ m : κ, ‖α m‖ ^ 2) ^ 2 * (∑ q : ι, ∑ q' : ι, ‖gramEntry Finset.univ v q q'‖ ^ 2) :=
+  ic_frobenius_bound Finset.univ Finset.univ α v
+
+/-- Square-root form of `ic_frobenius_bound`:
+`∑ q ∈ Q, ‖D q‖^2 ≤ (∑ m ∈ M, ‖α m‖^2) * √(∑ q, q' ∈ Q, ‖G q q'‖^2)`. -/
+theorem ic_frobenius_sqrt_bound {ι κ : Type*} (Q : Finset ι) (M : Finset κ)
+    (α : κ → ℂ) (v : ι → κ → ℂ) :
+    ∑ q ∈ Q, ‖linearForm M α v q‖ ^ 2 ≤
+      (∑ m ∈ M, ‖α m‖ ^ 2) * Real.sqrt (∑ q ∈ Q, ∑ q' ∈ Q, ‖gramEntry M v q q'‖ ^ 2) := by
+  have hA : 0 ≤ ∑ m ∈ M, ‖α m‖ ^ 2 := Finset.sum_nonneg fun m _ => sq_nonneg _
+  have hsq := ic_frobenius_bound Q M α v
+  have h1 : ∑ q ∈ Q, ‖linearForm M α v q‖ ^ 2 ≤
+      Real.sqrt ((∑ m ∈ M, ‖α m‖ ^ 2) ^ 2 * (∑ q ∈ Q, ∑ q' ∈ Q, ‖gramEntry M v q q'‖ ^ 2)) :=
+    Real.le_sqrt_of_sq_le hsq
+  rwa [Real.sqrt_mul (sq_nonneg _), Real.sqrt_sq hA] at h1
+
+/-- Exact Frobenius norm-squared identity for weighted Gram matrices:
+`∑ q, q' ∈ Q, ‖G^w q q'‖^2 = ∑ m, m' ∈ M, (w m * w m') * ‖∑ q ∈ Q, v q m * star (v q m')‖^2`. -/
+theorem frobenius_norm_sq_weightedGram_eq {ι κ : Type*} (Q : Finset ι) (M : Finset κ)
+    (w : κ → ℝ) (v : ι → κ → ℂ) :
+    ∑ q ∈ Q, ∑ q' ∈ Q, ‖weightedGramEntry M w v q q'‖ ^ 2 =
+      ∑ m ∈ M, ∑ m' ∈ M, (w m * w m') * ‖∑ q ∈ Q, v q m * star (v q m')‖ ^ 2 := by
+  have hC :
+      ((∑ q ∈ Q, ∑ q' ∈ Q, ‖weightedGramEntry M w v q q'‖ ^ 2 : ℝ) : ℂ) =
+        ((∑ m ∈ M, ∑ m' ∈ M, (w m * w m') * ‖∑ q ∈ Q, v q m * star (v q m')‖ ^ 2 : ℝ) : ℂ) := by
+    rw [Complex.ofReal_sum]
+    simp_rw [Complex.ofReal_sum, norm_sq_eq_mul_star]
+    have hleft :
+        ∀ q ∈ Q, ∀ q' ∈ Q,
+          weightedGramEntry M w v q q' * star (weightedGramEntry M w v q q') =
+            ∑ m ∈ M, ∑ m' ∈ M, ((w m * w m' : ℝ) : ℂ) *
+              ((v q m * star (v q m')) * (star (v q' m) * v q' m')) := by
+      intro q _ q' _
+      unfold weightedGramEntry
+      rw [star_sum, Finset.sum_mul_sum]
+      refine Finset.sum_congr rfl fun m _ => Finset.sum_congr rfl fun m' _ => ?_
+      have hconj_w : star ((w m' : ℝ) : ℂ) = ((w m' : ℝ) : ℂ) := by
+        rw [Complex.star_def, Complex.conj_ofReal]
+      rw [star_mul, star_mul, star_star, hconj_w, Complex.ofReal_mul]
+      ring
+    have h1 :
+        ∑ q ∈ Q, ∑ q' ∈ Q, weightedGramEntry M w v q q' * star (weightedGramEntry M w v q q') =
+          ∑ q ∈ Q, ∑ q' ∈ Q, ∑ m ∈ M, ∑ m' ∈ M, ((w m * w m' : ℝ) : ℂ) *
+            ((v q m * star (v q m')) * (star (v q' m) * v q' m')) :=
+      Finset.sum_congr rfl fun q hq => Finset.sum_congr rfl fun q' hq' => hleft q hq q' hq'
+    rw [h1]
+    have hswap1 :
+        (∑ q ∈ Q, ∑ q' ∈ Q, ∑ m ∈ M, ∑ m' ∈ M, ((w m * w m' : ℝ) : ℂ) *
+            ((v q m * star (v q m')) * (star (v q' m) * v q' m'))) =
+          ∑ m ∈ M, ∑ m' ∈ M, ∑ q ∈ Q, ∑ q' ∈ Q, ((w m * w m' : ℝ) : ℂ) *
+            ((v q m * star (v q m')) * (star (v q' m) * v q' m')) := by
+      calc
+        ∑ q ∈ Q, ∑ q' ∈ Q, ∑ m ∈ M, ∑ m' ∈ M, ((w m * w m' : ℝ) : ℂ) *
+            ((v q m * star (v q m')) * (star (v q' m) * v q' m'))
+            = ∑ q ∈ Q, ∑ m ∈ M, ∑ q' ∈ Q, ∑ m' ∈ M, ((w m * w m' : ℝ) : ℂ) *
+                ((v q m * star (v q m')) * (star (v q' m) * v q' m')) := by
+              refine Finset.sum_congr rfl fun q _ => Finset.sum_comm
+        _ = ∑ m ∈ M, ∑ q ∈ Q, ∑ q' ∈ Q, ∑ m' ∈ M, ((w m * w m' : ℝ) : ℂ) *
+              ((v q m * star (v q m')) * (star (v q' m) * v q' m')) := Finset.sum_comm
+        _ = ∑ m ∈ M, ∑ q ∈ Q, ∑ m' ∈ M, ∑ q' ∈ Q, ((w m * w m' : ℝ) : ℂ) *
+              ((v q m * star (v q m')) * (star (v q' m) * v q' m')) := by
+            refine Finset.sum_congr rfl fun m _ => Finset.sum_congr rfl fun q _ => Finset.sum_comm
+        _ = ∑ m ∈ M, ∑ m' ∈ M, ∑ q ∈ Q, ∑ q' ∈ Q, ((w m * w m' : ℝ) : ℂ) *
+              ((v q m * star (v q m')) * (star (v q' m) * v q' m')) := by
+            refine Finset.sum_congr rfl fun m _ => Finset.sum_comm
+    rw [hswap1]
+    refine Finset.sum_congr rfl fun m _ => Finset.sum_congr rfl fun m' _ => ?_
+    have h1_w : ∀ q ∈ Q,
+        (∑ q' ∈ Q, ((w m * w m' : ℝ) : ℂ) *
+          ((v q m * star (v q m')) * (star (v q' m) * v q' m'))) =
+          ((w m * w m' : ℝ) : ℂ) *
+            ∑ q' ∈ Q, (v q m * star (v q m')) * (star (v q' m) * v q' m') := by
+      intro q _
+      rw [← Finset.mul_sum]
+    have hpull :
+        (∑ q ∈ Q, ∑ q' ∈ Q, (v q m * star (v q m')) * (star (v q' m) * v q' m')) =
+          (∑ q ∈ Q, v q m * star (v q m')) * star (∑ q' ∈ Q, v q' m * star (v q' m')) := by
+      rw [star_sum, Finset.sum_mul_sum]
+      refine Finset.sum_congr rfl fun q _ => Finset.sum_congr rfl fun q' _ => ?_
+      rw [star_mul, star_star]
+      ring
+    rw [Finset.sum_congr rfl h1_w, ← Finset.mul_sum, hpull, ← norm_sq_eq_mul_star, Complex.ofReal_mul]
+    push_cast
+    ring
+  have hre := congrArg Complex.re hC
+  simpa only [Complex.ofReal_re] using hre
+
+/-- Positive semidefinite Frobenius monotonicity (`w₀ ≥ 1` on `M₀ ⊆ M` in `ideas/CTM-plus.md:107`):
+`∑ q, q' ∈ Q, ‖G_{M₀} q q'‖^2 ≤ ∑ q, q' ∈ Q, ‖G^w_{M} q q'‖^2`. -/
+theorem frobenius_norm_sq_gram_le_weighted {ι κ : Type*} (Q : Finset ι)
+    {M₀ M : Finset κ} (hsub : M₀ ⊆ M) (w : κ → ℝ)
+    (hw1 : ∀ m ∈ M₀, 1 ≤ w m) (hw0 : ∀ m ∈ M, 0 ≤ w m) (v : ι → κ → ℂ) :
+    ∑ q ∈ Q, ∑ q' ∈ Q, ‖gramEntry M₀ v q q'‖ ^ 2 ≤
+      ∑ q ∈ Q, ∑ q' ∈ Q, ‖weightedGramEntry M w v q q'‖ ^ 2 := by
+  have hunw : ∀ q q', gramEntry M₀ v q q' = weightedGramEntry M₀ (fun _ => 1) v q q' := by
+    intro q q'
+    unfold gramEntry weightedGramEntry
+    refine Finset.sum_congr rfl fun m _ => by simp
+  simp_rw [hunw]
+  rw [frobenius_norm_sq_weightedGram_eq Q M₀ (fun _ => 1) v,
+    frobenius_norm_sq_weightedGram_eq Q M w v]
+  have hstep1 :
+      ∑ m ∈ M₀, ∑ m' ∈ M₀, ((1 : ℝ) * 1) * ‖∑ q ∈ Q, v q m * star (v q m')‖ ^ 2 ≤
+        ∑ m ∈ M₀, ∑ m' ∈ M₀, (w m * w m') * ‖∑ q ∈ Q, v q m * star (v q m')‖ ^ 2 := by
+    refine Finset.sum_le_sum fun m hm => Finset.sum_le_sum fun m' hm' => ?_
+    have hmul1 : (1 : ℝ) * 1 ≤ w m * w m' :=
+      mul_le_mul (hw1 m hm) (hw1 m' hm') (by norm_num) (le_trans (by norm_num) (hw1 m hm))
+    exact mul_le_mul_of_nonneg_right hmul1 (sq_nonneg _)
+  have hstep2 :
+      ∑ m ∈ M₀, ∑ m' ∈ M₀, (w m * w m') * ‖∑ q ∈ Q, v q m * star (v q m')‖ ^ 2 ≤
+        ∑ m ∈ M₀, ∑ m' ∈ M, (w m * w m') * ‖∑ q ∈ Q, v q m * star (v q m')‖ ^ 2 := by
+    refine Finset.sum_le_sum fun m hm => ?_
+    refine Finset.sum_le_sum_of_subset_of_nonneg hsub fun m' hm' _ => ?_
+    exact mul_nonneg (mul_nonneg (hw0 m (hsub hm)) (hw0 m' hm')) (sq_nonneg _)
+  have hstep3 :
+      ∑ m ∈ M₀, ∑ m' ∈ M, (w m * w m') * ‖∑ q ∈ Q, v q m * star (v q m')‖ ^ 2 ≤
+        ∑ m ∈ M, ∑ m' ∈ M, (w m * w m') * ‖∑ q ∈ Q, v q m * star (v q m')‖ ^ 2 := by
+    refine Finset.sum_le_sum_of_subset_of_nonneg hsub fun m hm _ => ?_
+    refine Finset.sum_nonneg fun m' hm' => ?_
+    exact mul_nonneg (mul_nonneg (hw0 m hm) (hw0 m' hm')) (sq_nonneg _)
+  exact hstep1.trans (hstep2.trans hstep3)
+
+/-- Weighted L2 IC + Frobenius bound (`w₀ ≥ 1` on `M₀ ⊆ M`). -/
+theorem ic_frobenius_weighted_bound {ι κ : Type*} (Q : Finset ι)
+    {M₀ M : Finset κ} (hsub : M₀ ⊆ M) (w : κ → ℝ)
+    (hw1 : ∀ m ∈ M₀, 1 ≤ w m) (hw0 : ∀ m ∈ M, 0 ≤ w m)
+    (α : κ → ℂ) (v : ι → κ → ℂ) :
+    (∑ q ∈ Q, ‖linearForm M₀ α v q‖ ^ 2) ^ 2 ≤
+      (∑ m ∈ M₀, ‖α m‖ ^ 2) ^ 2 * (∑ q ∈ Q, ∑ q' ∈ Q, ‖weightedGramEntry M w v q q'‖ ^ 2) := by
+  have h1 := ic_frobenius_bound Q M₀ α v
+  have h2 := frobenius_norm_sq_gram_le_weighted Q hsub w hw1 hw0 v
+  exact h1.trans (mul_le_mul_of_nonneg_left h2 (sq_nonneg _))
+
+/-- Centered kernel `v⁰_q(a, m) = F q a m - avg_{a' ∈ S q} F q a' m`. -/
+noncomputable def centeredKernel {ι κ τ : Type*} (S : ι → Finset τ)
+    (F : ι → τ → κ → ℂ) (q : ι) (a : τ) (m : κ) : ℂ :=
+  F q a m - (∑ a' ∈ S q, F q a' m) / ((S q).card : ℂ)
+
+/-- Centered linear sum `D⁰_q(a) = S_q(a) - avg_{a' ∈ S q} S_q(a')`. -/
+noncomputable def centeredSum {ι κ τ : Type*} (M : Finset κ) (S : ι → Finset τ)
+    (α : κ → ℂ) (F : ι → τ → κ → ℂ) (q : ι) (a : τ) : ℂ :=
+  (∑ m ∈ M, α m * F q a m) - (∑ a' ∈ S q, ∑ m ∈ M, α m * F q a' m) / ((S q).card : ℂ)
+
+/-- Linearity of centering in `α` (`ideas/CTM-plus.md:107`):
+`D⁰_q(a) = ∑ m ∈ M, α m * v⁰_q(a, m)`. -/
+theorem centeredSum_eq_linearForm {ι κ τ : Type*} (M : Finset κ) (S : ι → Finset τ)
+    (α : κ → ℂ) (F : ι → τ → κ → ℂ) (aChoice : ι → τ) (q : ι) :
+    centeredSum M S α F q (aChoice q) =
+      linearForm M α (fun q' m => centeredKernel S F q' (aChoice q') m) q := by
+  unfold centeredSum linearForm centeredKernel
+  rw [Finset.sum_comm, Finset.sum_div, ← Finset.sum_sub_distrib]
+  refine Finset.sum_congr rfl fun m _ => ?_
+  rw [← Finset.mul_sum]
+  dsimp only
+  ring
+
+/-- L2 centered IC + Frobenius bound for any choice function `aChoice : ι → τ`. -/
+theorem centered_ic_frobenius_choice_bound {ι κ τ : Type*} (Q : Finset ι) (M : Finset κ)
+    (S : ι → Finset τ) (α : κ → ℂ) (F : ι → τ → κ → ℂ) (aChoice : ι → τ) :
+    (∑ q ∈ Q, ‖centeredSum M S α F q (aChoice q)‖ ^ 2) ^ 2 ≤
+      (∑ m ∈ M, ‖α m‖ ^ 2) ^ 2 *
+        (∑ q ∈ Q, ∑ q' ∈ Q,
+          ‖gramEntry M (fun q0 m => centeredKernel S F q0 (aChoice q0) m) q q'‖ ^ 2) := by
+  simp_rw [centeredSum_eq_linearForm M S α F aChoice]
+  exact ic_frobenius_bound Q M α (fun q0 m => centeredKernel S F q0 (aChoice q0) m)
+
+/-- **L2 Centered IC + Frobenius Sup Bound** (`ideas/CTM-plus.md:105-107`):
+for finite nonempty residue sets `S q` (`q ∈ Q`), picking `a q ∈ S q` achieving
+`max_{a ∈ S q} ‖D⁰_q(a)‖^2`, `(∑ q ∈ Q.attach, sup'_{a ∈ S q} ‖D⁰_q(a)‖^2)^2 ≤ ‖α‖^4 * ‖G⁰‖_F^2`. -/
+theorem centered_ic_frobenius_sup_bound {ι κ τ : Type*} [Nonempty τ]
+    (Q : Finset ι) (M : Finset κ)
+    (S : ι → Finset τ) (hS : ∀ q ∈ Q, (S q).Nonempty)
+    (α : κ → ℂ) (F : ι → τ → κ → ℂ) :
+    ∃ aChoice : ι → τ, (∀ q ∈ Q, aChoice q ∈ S q) ∧
+      (∑ q ∈ Q.attach, (S q.1).sup' (hS q.1 q.2) (fun u => ‖centeredSum M S α F q.1 u‖ ^ 2)) ^ 2 ≤
+        (∑ m ∈ M, ‖α m‖ ^ 2) ^ 2 *
+          (∑ q ∈ Q, ∑ q' ∈ Q,
+            ‖gramEntry M (fun q0 m => centeredKernel S F q0 (aChoice q0) m) q q'‖ ^ 2) := by
+  classical
+  have hex : ∀ q : ι, ∃ u : τ,
+      (∀ hq : q ∈ Q, u ∈ S q ∧
+        (S q).sup' (hS q hq) (fun a => ‖centeredSum M S α F q a‖ ^ 2) =
+          ‖centeredSum M S α F q u‖ ^ 2) := by
+    intro q
+    by_cases hq : q ∈ Q
+    · obtain ⟨u, hu_mem, hu_eq⟩ :=
+        Finset.exists_mem_eq_sup' (hS q hq) (fun a => ‖centeredSum M S α F q a‖ ^ 2)
+      exact ⟨u, fun _ => ⟨hu_mem, hu_eq⟩⟩
+    · refine ⟨Classical.arbitrary τ, fun hq' => (hq hq').elim⟩
+  choose aChoice haChoice using hex
+  refine ⟨aChoice, fun q hq => (haChoice q hq).1, ?_⟩
+  have hsum_attach :
+      ∑ q ∈ Q.attach, (S q.1).sup' (hS q.1 q.2) (fun u => ‖centeredSum M S α F q.1 u‖ ^ 2) =
+        ∑ q ∈ Q.attach, ‖centeredSum M S α F q.1 (aChoice q.1)‖ ^ 2 :=
+    Finset.sum_congr rfl fun q _ => (haChoice q.1 q.2).2
+  rw [hsum_attach, Finset.sum_attach Q (fun q => ‖centeredSum M S α F q (aChoice q)‖ ^ 2)]
+  exact centered_ic_frobenius_choice_bound Q M S α F aChoice
+
+/-- Uniformly nonempty variant of `centered_ic_frobenius_sup_bound` without `Q.attach`. -/
+theorem centered_ic_frobenius_sup_bound_all {ι κ τ : Type*} [Nonempty τ]
+    (Q : Finset ι) (M : Finset κ)
+    (S : ι → Finset τ) (hS : ∀ q, (S q).Nonempty)
+    (α : κ → ℂ) (F : ι → τ → κ → ℂ) :
+    ∃ aChoice : ι → τ, (∀ q ∈ Q, aChoice q ∈ S q) ∧
+      (∑ q ∈ Q, (S q).sup' (hS q) (fun u => ‖centeredSum M S α F q u‖ ^ 2)) ^ 2 ≤
+        (∑ m ∈ M, ‖α m‖ ^ 2) ^ 2 *
+          (∑ q ∈ Q, ∑ q' ∈ Q,
+            ‖gramEntry M (fun q0 m => centeredKernel S F q0 (aChoice q0) m) q q'‖ ^ 2) := by
+  obtain ⟨aChoice, hmem, hbd⟩ :=
+    centered_ic_frobenius_sup_bound Q M S (fun q _ => hS q) α F
+  refine ⟨aChoice, hmem, ?_⟩
+  rwa [Finset.sum_attach Q (fun q => (S q).sup' (hS q) (fun u => ‖centeredSum M S α F q u‖ ^ 2))] at hbd
+
+/-- **L3 Three-Class Element Frobenius Decomposition Inequality**
+(`ideas/CTM-plus.md:115`, `ideas/CTM-theorem-part5.md:31`):
+splits `∑ q, q' ∈ Q, ‖G q q'‖^2` into diagonal (`q = q'`), good off-diagonal (`∉ badSet`),
+and bad off-diagonal (`∈ badSet`) terms, yielding
+`∑ q ∈ Q, ∑ q' ∈ Q, ‖G q q'‖^2 ≤ N * G_max^2 + N^2 * T^2 + badSet.card * G_max^2`. -/
+theorem gram_frobenius_three_way_split {ι : Type*} [DecidableEq ι]
+    (Q : Finset ι) (badSet : Finset (ι × ι)) (G : ι → ι → ℂ) (G_max T : ℝ)
+    (hdiag : ∀ q ∈ Q, ‖G q q‖ ≤ G_max)
+    (hgood : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∉ badSet → ‖G q q'‖ ≤ T)
+    (hbad : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∈ badSet → ‖G q q'‖ ≤ G_max) :
+    ∑ q ∈ Q, ∑ q' ∈ Q, ‖G q q'‖ ^ 2 ≤
+      (Q.card : ℝ) * G_max ^ 2 + (Q.card : ℝ) ^ 2 * T ^ 2 + (badSet.card : ℝ) * G_max ^ 2 := by
+  let P : Finset (ι × ι) := Q ×ˢ Q
+  let diag : Finset (ι × ι) := P.filter (fun p => p.1 = p.2)
+  let offDiag : Finset (ι × ι) := P.filter (fun p => ¬ p.1 = p.2)
+  let badOff : Finset (ι × ι) := offDiag.filter (fun p => p ∈ badSet)
+  let goodOff : Finset (ι × ι) := offDiag.filter (fun p => ¬ p ∈ badSet)
+  have hsplit :
+      ∑ q ∈ Q, ∑ q' ∈ Q, ‖G q q'‖ ^ 2 =
+        (∑ p ∈ diag, ‖G p.1 p.2‖ ^ 2) +
+          (∑ p ∈ goodOff, ‖G p.1 p.2‖ ^ 2) +
+            (∑ p ∈ badOff, ‖G p.1 p.2‖ ^ 2) := by
+    rw [← Finset.sum_product']
+    change ∑ p ∈ P, ‖G p.1 p.2‖ ^ 2 = _
+    rw [← Finset.sum_filter_add_sum_filter_not P (fun p => p.1 = p.2)]
+    change (∑ p ∈ diag, ‖G p.1 p.2‖ ^ 2) + (∑ p ∈ offDiag, ‖G p.1 p.2‖ ^ 2) = _
+    rw [← Finset.sum_filter_add_sum_filter_not offDiag (fun p => p ∈ badSet)]
+    change (∑ p ∈ diag, ‖G p.1 p.2‖ ^ 2) +
+        ((∑ p ∈ badOff, ‖G p.1 p.2‖ ^ 2) + (∑ p ∈ goodOff, ‖G p.1 p.2‖ ^ 2)) = _
+    ring
+  have hdiag_sum : ∑ p ∈ diag, ‖G p.1 p.2‖ ^ 2 = ∑ q ∈ Q, ‖G q q‖ ^ 2 := by
+    refine Finset.sum_bij (fun p _ => p.1) ?_ ?_ ?_ ?_
+    · intro p hp
+      simp only [diag, P, Finset.mem_filter, Finset.mem_product] at hp
+      exact hp.1.1
+    · intro p₁ hp₁ p₂ hp₂ heq
+      simp only [diag, P, Finset.mem_filter, Finset.mem_product] at hp₁ hp₂
+      ext
+      · exact heq
+      · exact hp₁.2.symm.trans (heq.trans hp₂.2)
+    · intro q hq
+      refine ⟨(q, q), ?_, rfl⟩
+      simp [diag, P, hq]
+    · intro p hp
+      simp only [diag, P, Finset.mem_filter, Finset.mem_product] at hp
+      rw [hp.2]
+  have hdiag_le : ∑ p ∈ diag, ‖G p.1 p.2‖ ^ 2 ≤ (Q.card : ℝ) * G_max ^ 2 := by
+    rw [hdiag_sum]
+    calc
+      ∑ q ∈ Q, ‖G q q‖ ^ 2 ≤ ∑ _q ∈ Q, G_max ^ 2 :=
+        Finset.sum_le_sum fun q hq => pow_le_pow_left₀ (norm_nonneg _) (hdiag q hq) 2
+      _ = (Q.card : ℝ) * G_max ^ 2 := by rw [Finset.sum_const, nsmul_eq_mul]
+  have hgood_le : ∑ p ∈ goodOff, ‖G p.1 p.2‖ ^ 2 ≤ (Q.card : ℝ) ^ 2 * T ^ 2 := by
+    have hpt : ∑ p ∈ goodOff, ‖G p.1 p.2‖ ^ 2 ≤ (goodOff.card : ℝ) * T ^ 2 := by
+      calc
+        ∑ p ∈ goodOff, ‖G p.1 p.2‖ ^ 2 ≤ ∑ _p ∈ goodOff, T ^ 2 := by
+          refine Finset.sum_le_sum fun p hp => ?_
+          simp only [goodOff, offDiag, P, Finset.mem_filter, Finset.mem_product] at hp
+          exact pow_le_pow_left₀ (norm_nonneg _)
+            (hgood p.1 hp.1.1.1 p.2 hp.1.1.2 hp.1.2 hp.2) 2
+        _ = (goodOff.card : ℝ) * T ^ 2 := by rw [Finset.sum_const, nsmul_eq_mul]
+    have hcard : (goodOff.card : ℝ) ≤ (Q.card : ℝ) ^ 2 := by
+      have hsub : goodOff ⊆ P := (Finset.filter_subset _ _).trans (Finset.filter_subset _ _)
+      have hnat : goodOff.card ≤ Q.card * Q.card := by
+        simpa [P, Finset.card_product] using Finset.card_le_card hsub
+      have hreal : (goodOff.card : ℝ) ≤ ((Q.card * Q.card : ℕ) : ℝ) := by exact_mod_cast hnat
+      simpa [Nat.cast_mul, sq] using hreal
+    exact hpt.trans (mul_le_mul_of_nonneg_right hcard (sq_nonneg T))
+  have hbad_le : ∑ p ∈ badOff, ‖G p.1 p.2‖ ^ 2 ≤ (badSet.card : ℝ) * G_max ^ 2 := by
+    have hpt : ∑ p ∈ badOff, ‖G p.1 p.2‖ ^ 2 ≤ (badOff.card : ℝ) * G_max ^ 2 := by
+      calc
+        ∑ p ∈ badOff, ‖G p.1 p.2‖ ^ 2 ≤ ∑ _p ∈ badOff, G_max ^ 2 := by
+          refine Finset.sum_le_sum fun p hp => ?_
+          simp only [badOff, offDiag, P, Finset.mem_filter, Finset.mem_product] at hp
+          exact pow_le_pow_left₀ (norm_nonneg _)
+            (hbad p.1 hp.1.1.1 p.2 hp.1.1.2 hp.1.2 hp.2) 2
+        _ = (badOff.card : ℝ) * G_max ^ 2 := by rw [Finset.sum_const, nsmul_eq_mul]
+    have hcard : (badOff.card : ℝ) ≤ (badSet.card : ℝ) := by
+      have hsub : badOff ⊆ badSet := fun p hp => (Finset.mem_filter.mp hp).2
+      exact_mod_cast Finset.card_le_card hsub
+    exact hpt.trans (mul_le_mul_of_nonneg_right hcard (sq_nonneg G_max))
+  rw [hsplit]
+  linarith
+
+/-- Variant of `gram_frobenius_three_way_split` with an upper bound `(Q.card : ℝ) ≤ N`. -/
+theorem gram_frobenius_three_way_split_le {ι : Type*} [DecidableEq ι]
+    (Q : Finset ι) (badSet : Finset (ι × ι)) (G : ι → ι → ℂ) (N G_max T : ℝ)
+    (hN : (Q.card : ℝ) ≤ N)
+    (hdiag : ∀ q ∈ Q, ‖G q q‖ ≤ G_max)
+    (hgood : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∉ badSet → ‖G q q'‖ ≤ T)
+    (hbad : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∈ badSet → ‖G q q'‖ ≤ G_max) :
+    ∑ q ∈ Q, ∑ q' ∈ Q, ‖G q q'‖ ^ 2 ≤
+      N * G_max ^ 2 + N ^ 2 * T ^ 2 + (badSet.card : ℝ) * G_max ^ 2 := by
+  have h := gram_frobenius_three_way_split Q badSet G G_max T hdiag hgood hbad
+  have hN1 : (Q.card : ℝ) * G_max ^ 2 ≤ N * G_max ^ 2 :=
+    mul_le_mul_of_nonneg_right hN (sq_nonneg G_max)
+  have hN2 : (Q.card : ℝ) ^ 2 * T ^ 2 ≤ N ^ 2 * T ^ 2 :=
+    mul_le_mul_of_nonneg_right (pow_le_pow_left₀ (Nat.cast_nonneg _) hN 2) (sq_nonneg T)
+  linarith
+
+/-- Diagonal norm of a nonnegatively weighted Gram matrix. -/
+theorem norm_weightedGramEntry_diag {ι κ : Type*} (M : Finset κ) (w : κ → ℝ)
+    (hw : ∀ m ∈ M, 0 ≤ w m) (v : ι → κ → ℂ) (q : ι) :
+    ‖weightedGramEntry M w v q q‖ = ∑ m ∈ M, w m * ‖v q m‖ ^ 2 := by
+  have hC : weightedGramEntry M w v q q = ((∑ m ∈ M, w m * ‖v q m‖ ^ 2 : ℝ) : ℂ) := by
+    unfold weightedGramEntry
+    rw [Complex.ofReal_sum]
+    refine Finset.sum_congr rfl fun m _ => ?_
+    rw [mul_assoc, ← norm_sq_eq_mul_star, Complex.ofReal_mul]
+  rw [hC, Complex.norm_of_nonneg]
+  exact Finset.sum_nonneg fun m hm => mul_nonneg (hw m hm) (sq_nonneg _)
+
+/-- Gram Cauchy-Schwarz bound for a nonnegatively weighted Gram matrix:
+`‖G^w q q'‖^2 ≤ ‖G^w q q‖ * ‖G^w q' q'‖`. -/
+theorem norm_weightedGramEntry_sq_le {ι κ : Type*} (M : Finset κ) (w : κ → ℝ)
+    (hw : ∀ m ∈ M, 0 ≤ w m) (v : ι → κ → ℂ) (q q' : ι) :
+    ‖weightedGramEntry M w v q q'‖ ^ 2 ≤
+      ‖weightedGramEntry M w v q q‖ * ‖weightedGramEntry M w v q' q'‖ := by
+  have htri : ‖weightedGramEntry M w v q q'‖ ≤
+      ∑ m ∈ M, (Real.sqrt (w m) * ‖v q m‖) * (Real.sqrt (w m) * ‖v q' m‖) := by
+    unfold weightedGramEntry
+    calc
+      ‖∑ m ∈ M, ((w m : ℝ) : ℂ) * v q m * star (v q' m)‖
+          ≤ ∑ m ∈ M, ‖((w m : ℝ) : ℂ) * v q m * star (v q' m)‖ := norm_sum_le M _
+      _ = ∑ m ∈ M, (Real.sqrt (w m) * ‖v q m‖) * (Real.sqrt (w m) * ‖v q' m‖) := by
+          refine Finset.sum_congr rfl fun m hm => ?_
+          rw [norm_mul, norm_mul, Complex.norm_of_nonneg (hw m hm),
+            Complex.star_def, Complex.norm_conj]
+          have hsqw : Real.sqrt (w m) * Real.sqrt (w m) = w m := Real.mul_self_sqrt (hw m hm)
+          calc
+            w m * ‖v q m‖ * ‖v q' m‖
+                = (Real.sqrt (w m) * Real.sqrt (w m)) * ‖v q m‖ * ‖v q' m‖ := by rw [hsqw]
+            _ = (Real.sqrt (w m) * ‖v q m‖) * (Real.sqrt (w m) * ‖v q' m‖) := by ring
+  have hsq := pow_le_pow_left₀ (norm_nonneg _) htri 2
+  have hcs := Finset.sum_mul_sq_le_sq_mul_sq M
+    (fun m => Real.sqrt (w m) * ‖v q m‖) (fun m => Real.sqrt (w m) * ‖v q' m‖)
+  have hleft : ∑ m ∈ M, (Real.sqrt (w m) * ‖v q m‖) ^ 2 = ‖weightedGramEntry M w v q q‖ := by
+    rw [norm_weightedGramEntry_diag M w hw v q]
+    refine Finset.sum_congr rfl fun m hm => ?_
+    rw [mul_pow, Real.sq_sqrt (hw m hm)]
+  have hright : ∑ m ∈ M, (Real.sqrt (w m) * ‖v q' m‖) ^ 2 = ‖weightedGramEntry M w v q' q'‖ := by
+    rw [norm_weightedGramEntry_diag M w hw v q']
+    refine Finset.sum_congr rfl fun m hm => ?_
+    rw [mul_pow, Real.sq_sqrt (hw m hm)]
+  rw [hleft, hright] at hcs
+  exact hsq.trans hcs
+
+/-- Gram Cauchy-Schwarz bound for unweighted `gramEntry`:
+`‖G q q'‖^2 ≤ ‖G q q‖ * ‖G q' q'‖`. -/
+theorem norm_gramEntry_sq_le {ι κ : Type*} (M : Finset κ) (v : ι → κ → ℂ) (q q' : ι) :
+    ‖gramEntry M v q q'‖ ^ 2 ≤ ‖gramEntry M v q q‖ * ‖gramEntry M v q' q'‖ := by
+  have hunw : ∀ u u', gramEntry M v u u' = weightedGramEntry M (fun _ => 1) v u u' := by
+    intro u u'
+    unfold gramEntry weightedGramEntry
+    refine Finset.sum_congr rfl fun m _ => by simp
+  rw [hunw q q', hunw q q, hunw q' q']
+  exact norm_weightedGramEntry_sq_le M (fun _ => 1) (fun _ _ => zero_le_one) v q q'
+
+/-- Every entry of a nonnegatively weighted Gram matrix is bounded by `G_max`
+once all diagonal entries are `≤ G_max` (bad-entry bound in `ideas/CTM-plus.md:115`). -/
+theorem norm_weightedGramEntry_le_of_diag_le {ι κ : Type*} (Q : Finset ι) (M : Finset κ)
+    (w : κ → ℝ) (hw : ∀ m ∈ M, 0 ≤ w m) (v : ι → κ → ℂ) (G_max : ℝ)
+    (hdiag : ∀ q₀ ∈ Q, ‖weightedGramEntry M w v q₀ q₀‖ ≤ G_max)
+    {q q' : ι} (hq : q ∈ Q) (hq' : q' ∈ Q) :
+    ‖weightedGramEntry M w v q q'‖ ≤ G_max := by
+  have hG : 0 ≤ G_max := (norm_nonneg _).trans (hdiag q hq)
+  have hsq : ‖weightedGramEntry M w v q q'‖ ^ 2 ≤ G_max ^ 2 := by
+    calc
+      ‖weightedGramEntry M w v q q'‖ ^ 2
+          ≤ ‖weightedGramEntry M w v q q‖ * ‖weightedGramEntry M w v q' q'‖ :=
+            norm_weightedGramEntry_sq_le M w hw v q q'
+      _ ≤ G_max * G_max := mul_le_mul (hdiag q hq) (hdiag q' hq') (norm_nonneg _) hG
+      _ = G_max ^ 2 := (sq G_max).symm
+  exact (Real.le_sqrt_of_sq_le hsq).trans_eq (Real.sqrt_sq hG)
+
+/-- Gram matrix specialization of `gram_frobenius_three_way_split`:
+bad entries automatically satisfy `≤ G_max` by `norm_weightedGramEntry_le_of_diag_le`. -/
+theorem weightedGram_frobenius_three_way_split {ι κ : Type*} [DecidableEq ι]
+    (Q : Finset ι) (M : Finset κ) (badSet : Finset (ι × ι))
+    (w : κ → ℝ) (hw : ∀ m ∈ M, 0 ≤ w m) (v : ι → κ → ℂ) (G_max T : ℝ)
+    (hdiag : ∀ q ∈ Q, ‖weightedGramEntry M w v q q‖ ≤ G_max)
+    (hgood : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∉ badSet →
+      ‖weightedGramEntry M w v q q'‖ ≤ T) :
+    ∑ q ∈ Q, ∑ q' ∈ Q, ‖weightedGramEntry M w v q q'‖ ^ 2 ≤
+      (Q.card : ℝ) * G_max ^ 2 + (Q.card : ℝ) ^ 2 * T ^ 2 + (badSet.card : ℝ) * G_max ^ 2 :=
+  gram_frobenius_three_way_split Q badSet (weightedGramEntry M w v) G_max T hdiag hgood
+    fun _ hq _ hq' _ _ => norm_weightedGramEntry_le_of_diag_le Q M w hw v G_max hdiag hq hq'
+
+/-- Unweighted Gram matrix specialization of `gram_frobenius_three_way_split`. -/
+theorem gramEntry_frobenius_three_way_split {ι κ : Type*} [DecidableEq ι]
+    (Q : Finset ι) (M : Finset κ) (badSet : Finset (ι × ι))
+    (v : ι → κ → ℂ) (G_max T : ℝ)
+    (hdiag : ∀ q ∈ Q, ‖gramEntry M v q q‖ ≤ G_max)
+    (hgood : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∉ badSet →
+      ‖gramEntry M v q q'‖ ≤ T) :
+    ∑ q ∈ Q, ∑ q' ∈ Q, ‖gramEntry M v q q'‖ ^ 2 ≤
+      (Q.card : ℝ) * G_max ^ 2 + (Q.card : ℝ) ^ 2 * T ^ 2 + (badSet.card : ℝ) * G_max ^ 2 := by
+  have hunw : ∀ u u', gramEntry M v u u' = weightedGramEntry M (fun _ => 1) v u u' := by
+    intro u u'
+    unfold gramEntry weightedGramEntry
+    refine Finset.sum_congr rfl fun m _ => by simp
+  simp_rw [hunw]
+  exact weightedGram_frobenius_three_way_split Q M badSet (fun _ => 1)
+    (fun _ _ => zero_le_one) v G_max T
+    (fun q hq => by rw [← hunw q q]; exact hdiag q hq)
+    (fun q hq q' hq' hne hnb => by rw [← hunw q q']; exact hgood q hq q' hq' hne hnb)
+
+theorem sqrt_add_le_add_sqrt {a b : ℝ} (ha : 0 ≤ a) (hb : 0 ≤ b) :
+    Real.sqrt (a + b) ≤ Real.sqrt a + Real.sqrt b := by
+  rw [Real.sqrt_le_left (add_nonneg (Real.sqrt_nonneg a) (Real.sqrt_nonneg b))]
+  rw [add_sq, Real.sq_sqrt ha, Real.sq_sqrt hb]
+  nlinarith [Real.sqrt_nonneg a, Real.sqrt_nonneg b]
+
+/-- Square-root L3 Frobenius bound (`ideas/CTM-theorem-part5.md:33`):
+`√(∑ q, q' ∈ Q, ‖G q q'‖^2) ≤ √N * G_max + N * T + √(badSet.card) * G_max`. -/
+theorem sqrt_three_way_split_le {ι : Type*} [DecidableEq ι]
+    (Q : Finset ι) (badSet : Finset (ι × ι)) (G : ι → ι → ℂ) (G_max T : ℝ)
+    (hG : 0 ≤ G_max) (hT : 0 ≤ T)
+    (hdiag : ∀ q ∈ Q, ‖G q q‖ ≤ G_max)
+    (hgood : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∉ badSet → ‖G q q'‖ ≤ T)
+    (hbad : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∈ badSet → ‖G q q'‖ ≤ G_max) :
+    Real.sqrt (∑ q ∈ Q, ∑ q' ∈ Q, ‖G q q'‖ ^ 2) ≤
+      Real.sqrt (Q.card : ℝ) * G_max + (Q.card : ℝ) * T +
+        Real.sqrt (badSet.card : ℝ) * G_max := by
+  have h1 := Real.sqrt_le_sqrt (gram_frobenius_three_way_split Q badSet G G_max T hdiag hgood hbad)
+  have h2 := sqrt_add_le_add_sqrt
+    (a := (Q.card : ℝ) * G_max ^ 2 + (Q.card : ℝ) ^ 2 * T ^ 2)
+    (b := (badSet.card : ℝ) * G_max ^ 2)
+    (by positivity) (by positivity)
+  have h3 := sqrt_add_le_add_sqrt
+    (a := (Q.card : ℝ) * G_max ^ 2)
+    (b := (Q.card : ℝ) ^ 2 * T ^ 2)
+    (by positivity) (by positivity)
+  have hs1 : Real.sqrt ((Q.card : ℝ) * G_max ^ 2) = Real.sqrt (Q.card : ℝ) * G_max := by
+    rw [Real.sqrt_mul (Nat.cast_nonneg _), Real.sqrt_sq hG]
+  have hs2 : Real.sqrt ((Q.card : ℝ) ^ 2 * T ^ 2) = (Q.card : ℝ) * T := by
+    rw [Real.sqrt_mul (sq_nonneg _), Real.sqrt_sq (Nat.cast_nonneg _), Real.sqrt_sq hT]
+  have hs3 : Real.sqrt ((badSet.card : ℝ) * G_max ^ 2) = Real.sqrt (badSet.card : ℝ) * G_max := by
+    rw [Real.sqrt_mul (Nat.cast_nonneg _), Real.sqrt_sq hG]
+  linarith
+
+/-- Combined L2 IC + Frobenius + L3 three-way bound:
+`∑ q ∈ Q, ‖D q‖^2 ≤ (∑ m ∈ M, ‖α m‖^2) * (√N * G_max + N * T + √(badSet.card) * G_max)`. -/
+theorem ic_frobenius_three_way_bound {ι κ : Type*} [DecidableEq ι]
+    (Q : Finset ι) (M : Finset κ) (badSet : Finset (ι × ι))
+    (α : κ → ℂ) (v : ι → κ → ℂ) (G_max T : ℝ)
+    (hG : 0 ≤ G_max) (hT : 0 ≤ T)
+    (hdiag : ∀ q ∈ Q, ‖gramEntry M v q q‖ ≤ G_max)
+    (hgood : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∉ badSet →
+      ‖gramEntry M v q q'‖ ≤ T) :
+    ∑ q ∈ Q, ‖linearForm M α v q‖ ^ 2 ≤
+      (∑ m ∈ M, ‖α m‖ ^ 2) *
+        (Real.sqrt (Q.card : ℝ) * G_max + (Q.card : ℝ) * T +
+          Real.sqrt (badSet.card : ℝ) * G_max) := by
+  have hA : 0 ≤ ∑ m ∈ M, ‖α m‖ ^ 2 := Finset.sum_nonneg fun m _ => sq_nonneg _
+  have hbad : ∀ q ∈ Q, ∀ q' ∈ Q, q ≠ q' → (q, q') ∈ badSet → ‖gramEntry M v q q'‖ ≤ G_max := by
+    intro q hq q' hq' _ _
+    have hunw : ∀ u u', gramEntry M v u u' = weightedGramEntry M (fun _ => 1) v u u' := by
+      intro u u'
+      unfold gramEntry weightedGramEntry
+      refine Finset.sum_congr rfl fun m _ => by simp
+    rw [hunw q q']
+    exact norm_weightedGramEntry_le_of_diag_le Q M (fun _ => 1) (fun _ _ => zero_le_one)
+      v G_max (fun q0 hq0 => by rw [← hunw q0 q0]; exact hdiag q0 hq0) hq hq'
+  have hic := ic_frobenius_sqrt_bound Q M α v
+  have hfr := sqrt_three_way_split_le Q badSet (gramEntry M v) G_max T hG hT hdiag hgood hbad
+  exact hic.trans (mul_le_mul_of_nonneg_left hfr hA)
+
+/-- Finite probability Jensen inequality for `Real.sqrt` (`ideas/CTM-plus.md:117`):
+`∑ j ∈ J, w j * √(b j) ≤ √(∑ j ∈ J, w j * b j)`. -/
+theorem jensen_sqrt_finset_prob {κ : Type*} (J : Finset κ) (w b : κ → ℝ)
+    (hw : ∀ j ∈ J, 0 ≤ w j) (hb : ∀ j ∈ J, 0 ≤ b j) (hsum : ∑ j ∈ J, w j = 1) :
+    ∑ j ∈ J, w j * Real.sqrt (b j) ≤ Real.sqrt (∑ j ∈ J, w j * b j) := by
+  have hrew : ∑ j ∈ J, w j * Real.sqrt (b j) =
+      ∑ j ∈ J, Real.sqrt (w j) * (Real.sqrt (w j) * Real.sqrt (b j)) := by
+    refine Finset.sum_congr rfl fun j hj => ?_
+    have hsq : Real.sqrt (w j) * Real.sqrt (w j) = w j := Real.mul_self_sqrt (hw j hj)
+    calc
+      w j * Real.sqrt (b j) = (Real.sqrt (w j) * Real.sqrt (w j)) * Real.sqrt (b j) := by rw [hsq]
+      _ = Real.sqrt (w j) * (Real.sqrt (w j) * Real.sqrt (b j)) := by ring
+  have hnonneg : 0 ≤ ∑ j ∈ J, w j * Real.sqrt (b j) :=
+    Finset.sum_nonneg fun j hj => mul_nonneg (hw j hj) (Real.sqrt_nonneg _)
+  have hsq : (∑ j ∈ J, w j * Real.sqrt (b j)) ^ 2 ≤ ∑ j ∈ J, w j * b j := by
+    rw [hrew]
+    have hcs := Finset.sum_mul_sq_le_sq_mul_sq J
+      (fun j => Real.sqrt (w j)) (fun j => Real.sqrt (w j) * Real.sqrt (b j))
+    have hL : ∑ j ∈ J, Real.sqrt (w j) ^ 2 = 1 := by
+      have h1 : ∑ j ∈ J, Real.sqrt (w j) ^ 2 = ∑ j ∈ J, w j :=
+        Finset.sum_congr rfl fun j hj => Real.sq_sqrt (hw j hj)
+      rw [h1, hsum]
+    have hR : ∑ j ∈ J, (Real.sqrt (w j) * Real.sqrt (b j)) ^ 2 = ∑ j ∈ J, w j * b j := by
+      refine Finset.sum_congr rfl fun j hj => ?_
+      rw [mul_pow, Real.sq_sqrt (hw j hj), Real.sq_sqrt (hb j hj)]
+    rw [hL, hR, one_mul] at hcs
+    exact hcs
+  exact Real.le_sqrt_of_sq_le hsq
+
+/-- Uniform average Jensen inequality for `Real.sqrt` (`mean √b ≤ √(mean b)`). -/
+theorem jensen_sqrt_uniform {κ : Type*} (J : Finset κ) (hJ : J.Nonempty) (b : κ → ℝ)
+    (hb : ∀ j ∈ J, 0 ≤ b j) :
+    (∑ j ∈ J, Real.sqrt (b j)) / (J.card : ℝ) ≤
+      Real.sqrt ((∑ j ∈ J, b j) / (J.card : ℝ)) := by
+  have hcard_pos : (0 : ℝ) < (J.card : ℝ) := by exact_mod_cast hJ.card_pos
+  have hcard_ne : (J.card : ℝ) ≠ 0 := hcard_pos.ne'
+  have hw : ∀ _j ∈ J, 0 ≤ (1 : ℝ) / (J.card : ℝ) := fun _ _ => by positivity
+  have hsum : ∑ _j ∈ J, (1 : ℝ) / (J.card : ℝ) = 1 := by
+    rw [Finset.sum_const, nsmul_eq_mul]
+    field_simp [hcard_ne]
+  have hj := jensen_sqrt_finset_prob J (fun _ => (1 : ℝ) / (J.card : ℝ)) b hw hb hsum
+  have hL : (∑ j ∈ J, ((1 : ℝ) / (J.card : ℝ)) * Real.sqrt (b j)) =
+      (∑ j ∈ J, Real.sqrt (b j)) / (J.card : ℝ) := by
+    rw [← Finset.mul_sum]
+    ring
+  have hR : (∑ j ∈ J, ((1 : ℝ) / (J.card : ℝ)) * b j) = (∑ j ∈ J, b j) / (J.card : ℝ) := by
+    rw [← Finset.mul_sum]
+    ring
+  rw [hL, hR] at hj
+  exact hj
+
+/-- **L3 Shell Exponent Bound** (`ideas/CTM-plus.md:114-118`):
+under `N ≤ QK`, `G_max ≤ Λ * QK * B`, `T ≤ Λ * B * QK^(1 - c₁)`,
+`bad ≤ (ρ + 3) * QK^(2 - 3 * δBC)`, and `δ' ≤ min(c₁, 3*δBC/2, 1/2)`,
+`√N * G_max + N * T + √bad * G_max ≤ 3 * Λ * √(ρ + 3) * QK^2 * B * QK^(-δ')`. -/
+theorem l3_shell_exponent_bound {QK B Λ ρ N G_max T bad c₁ δBC δ' : ℝ}
+    (hQK : 1 ≤ QK) (hB : 0 ≤ B) (hΛ : 0 ≤ Λ) (hρ : 0 ≤ ρ)
+    (hN : N ≤ QK)
+    (hG0 : 0 ≤ G_max) (hG : G_max ≤ Λ * QK * B)
+    (hT0 : 0 ≤ T) (hT : T ≤ Λ * B * QK ^ (1 - c₁))
+    (hbad : bad ≤ (ρ + 3) * QK ^ (2 - 3 * δBC))
+    (hδ1 : δ' ≤ 1 / 2) (hδ2 : δ' ≤ c₁) (hδ3 : δ' ≤ 3 * δBC / 2) :
+    Real.sqrt N * G_max + N * T + Real.sqrt bad * G_max ≤
+      3 * Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B * QK ^ (-δ') := by
+  have hQK_pos : 0 < QK := lt_of_lt_of_le zero_lt_one hQK
+  have hQK_nonneg : 0 ≤ QK := hQK_pos.le
+  have hsqrt_rho : 1 ≤ Real.sqrt (ρ + 3) := by
+    have h1 : (1 : ℝ) ≤ ρ + 3 := by linarith
+    simpa using Real.sqrt_le_sqrt h1
+  have hsqrt_rho_nonneg : 0 ≤ Real.sqrt (ρ + 3) := Real.sqrt_nonneg _
+  have hdelta_nonneg : 0 ≤ QK ^ (-δ') := Real.rpow_nonneg hQK_nonneg (-δ')
+  have hQK2_eq : QK ^ (2 : ℝ) = QK ^ 2 := by
+    rw [show (2 : ℝ) = ((2 : ℕ) : ℝ) by norm_num, Real.rpow_natCast]
+  have hterm1 : Real.sqrt N * G_max ≤ Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B * QK ^ (-δ') := by
+    have hsN : Real.sqrt N ≤ Real.sqrt QK := Real.sqrt_le_sqrt hN
+    have hprod : Real.sqrt N * G_max ≤ Real.sqrt QK * (Λ * QK * B) :=
+      mul_le_mul hsN hG hG0 (Real.sqrt_nonneg QK)
+    have hpow : Real.sqrt QK * QK = QK ^ 2 * QK ^ (-1 / (2 : ℝ)) := by
+      rw [Real.sqrt_eq_rpow]
+      calc
+        QK ^ (1 / (2 : ℝ)) * QK
+            = QK ^ (1 / (2 : ℝ)) * QK ^ (1 : ℝ) := by rw [Real.rpow_one]
+        _ = QK ^ (1 / (2 : ℝ) + 1) := by rw [← Real.rpow_add hQK_pos]
+        _ = QK ^ ((2 : ℝ) + (-1 / (2 : ℝ))) := by congr 1; ring
+        _ = QK ^ (2 : ℝ) * QK ^ (-1 / (2 : ℝ)) := by rw [Real.rpow_add hQK_pos]
+        _ = QK ^ 2 * QK ^ (-1 / (2 : ℝ)) := by rw [hQK2_eq]
+    have hexp : QK ^ (-1 / (2 : ℝ)) ≤ QK ^ (-δ') :=
+      Real.rpow_le_rpow_of_exponent_le hQK (by linarith)
+    have hmain : Real.sqrt QK * (Λ * QK * B) ≤ Λ * QK ^ 2 * B * QK ^ (-δ') := by
+      have hnonneg : 0 ≤ Λ * QK ^ 2 * B := mul_nonneg (mul_nonneg hΛ (sq_nonneg QK)) hB
+      calc
+        Real.sqrt QK * (Λ * QK * B) = Λ * (Real.sqrt QK * QK) * B := by ring
+        _ = Λ * (QK ^ 2 * QK ^ (-1 / (2 : ℝ))) * B := by rw [hpow]
+        _ = (Λ * QK ^ 2 * B) * QK ^ (-1 / (2 : ℝ)) := by ring
+        _ ≤ (Λ * QK ^ 2 * B) * QK ^ (-δ') := mul_le_mul_of_nonneg_left hexp hnonneg
+        _ = Λ * QK ^ 2 * B * QK ^ (-δ') := by ring
+    have hlift : Λ * QK ^ 2 * B * QK ^ (-δ') ≤
+        Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B * QK ^ (-δ') := by
+      have hnonneg : 0 ≤ Λ * QK ^ 2 * B * QK ^ (-δ') :=
+        mul_nonneg (mul_nonneg (mul_nonneg hΛ (sq_nonneg QK)) hB) hdelta_nonneg
+      have h1 : 1 * (Λ * QK ^ 2 * B * QK ^ (-δ')) ≤
+          Real.sqrt (ρ + 3) * (Λ * QK ^ 2 * B * QK ^ (-δ')) :=
+        mul_le_mul_of_nonneg_right hsqrt_rho hnonneg
+      linarith
+    exact hprod.trans (hmain.trans hlift)
+  have hterm2 : N * T ≤ Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B * QK ^ (-δ') := by
+    have hprod : N * T ≤ QK * (Λ * B * QK ^ (1 - c₁)) :=
+      mul_le_mul hN hT hT0 hQK_nonneg
+    have hpow : QK * QK ^ (1 - c₁) = QK ^ 2 * QK ^ (-c₁) := by
+      calc
+        QK * QK ^ (1 - c₁) = QK ^ (1 : ℝ) * QK ^ (1 - c₁) := by rw [Real.rpow_one]
+        _ = QK ^ (1 + (1 - c₁)) := by rw [← Real.rpow_add hQK_pos]
+        _ = QK ^ ((2 : ℝ) + (-c₁)) := by congr 1; ring
+        _ = QK ^ (2 : ℝ) * QK ^ (-c₁) := by rw [Real.rpow_add hQK_pos]
+        _ = QK ^ 2 * QK ^ (-c₁) := by rw [hQK2_eq]
+    have hexp : QK ^ (-c₁) ≤ QK ^ (-δ') :=
+      Real.rpow_le_rpow_of_exponent_le hQK (by linarith)
+    have hmain : QK * (Λ * B * QK ^ (1 - c₁)) ≤ Λ * QK ^ 2 * B * QK ^ (-δ') := by
+      have hnonneg : 0 ≤ Λ * QK ^ 2 * B := mul_nonneg (mul_nonneg hΛ (sq_nonneg QK)) hB
+      calc
+        QK * (Λ * B * QK ^ (1 - c₁)) = Λ * (QK * QK ^ (1 - c₁)) * B := by ring
+        _ = Λ * (QK ^ 2 * QK ^ (-c₁)) * B := by rw [hpow]
+        _ = (Λ * QK ^ 2 * B) * QK ^ (-c₁) := by ring
+        _ ≤ (Λ * QK ^ 2 * B) * QK ^ (-δ') := mul_le_mul_of_nonneg_left hexp hnonneg
+        _ = Λ * QK ^ 2 * B * QK ^ (-δ') := by ring
+    have hlift : Λ * QK ^ 2 * B * QK ^ (-δ') ≤
+        Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B * QK ^ (-δ') := by
+      have hnonneg : 0 ≤ Λ * QK ^ 2 * B * QK ^ (-δ') :=
+        mul_nonneg (mul_nonneg (mul_nonneg hΛ (sq_nonneg QK)) hB) hdelta_nonneg
+      have h1 : 1 * (Λ * QK ^ 2 * B * QK ^ (-δ')) ≤
+          Real.sqrt (ρ + 3) * (Λ * QK ^ 2 * B * QK ^ (-δ')) :=
+        mul_le_mul_of_nonneg_right hsqrt_rho hnonneg
+      linarith
+    exact hprod.trans (hmain.trans hlift)
+  have hterm3 : Real.sqrt bad * G_max ≤ Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B * QK ^ (-δ') := by
+    have hsbad : Real.sqrt bad ≤ Real.sqrt ((ρ + 3) * QK ^ (2 - 3 * δBC)) :=
+      Real.sqrt_le_sqrt hbad
+    have hprod : Real.sqrt bad * G_max ≤
+        Real.sqrt ((ρ + 3) * QK ^ (2 - 3 * δBC)) * (Λ * QK * B) :=
+      mul_le_mul hsbad hG hG0 (Real.sqrt_nonneg _)
+    have hsplit_sqrt : Real.sqrt ((ρ + 3) * QK ^ (2 - 3 * δBC)) =
+        Real.sqrt (ρ + 3) * QK ^ (1 - 3 * δBC / 2) := by
+      rw [Real.sqrt_mul (by linarith), Real.sqrt_eq_rpow (QK ^ (2 - 3 * δBC)),
+        ← Real.rpow_mul hQK_nonneg,
+        show (2 - 3 * δBC) * (1 / (2 : ℝ)) = 1 - 3 * δBC / 2 by ring]
+    have hpow : QK ^ (1 - 3 * δBC / 2) * QK = QK ^ 2 * QK ^ (-3 * δBC / 2) := by
+      calc
+        QK ^ (1 - 3 * δBC / 2) * QK
+            = QK ^ (1 - 3 * δBC / 2) * QK ^ (1 : ℝ) := by rw [Real.rpow_one]
+        _ = QK ^ ((1 - 3 * δBC / 2) + 1) := by rw [← Real.rpow_add hQK_pos]
+        _ = QK ^ ((2 : ℝ) + (-3 * δBC / 2)) := by congr 1; ring
+        _ = QK ^ (2 : ℝ) * QK ^ (-3 * δBC / 2) := by rw [Real.rpow_add hQK_pos]
+        _ = QK ^ 2 * QK ^ (-3 * δBC / 2) := by rw [hQK2_eq]
+    have hexp : QK ^ (-3 * δBC / 2) ≤ QK ^ (-δ') :=
+      Real.rpow_le_rpow_of_exponent_le hQK (by linarith)
+    have hmain : Real.sqrt ((ρ + 3) * QK ^ (2 - 3 * δBC)) * (Λ * QK * B) ≤
+        Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B * QK ^ (-δ') := by
+      have hnonneg : 0 ≤ Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B :=
+        mul_nonneg (mul_nonneg (mul_nonneg hΛ hsqrt_rho_nonneg) (sq_nonneg QK)) hB
+      calc
+        Real.sqrt ((ρ + 3) * QK ^ (2 - 3 * δBC)) * (Λ * QK * B)
+            = (Real.sqrt (ρ + 3) * QK ^ (1 - 3 * δBC / 2)) * (Λ * QK * B) := by rw [hsplit_sqrt]
+        _ = Λ * Real.sqrt (ρ + 3) * (QK ^ (1 - 3 * δBC / 2) * QK) * B := by ring
+        _ = Λ * Real.sqrt (ρ + 3) * (QK ^ 2 * QK ^ (-3 * δBC / 2)) * B := by rw [hpow]
+        _ = (Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B) * QK ^ (-3 * δBC / 2) := by ring
+        _ ≤ (Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B) * QK ^ (-δ') :=
+            mul_le_mul_of_nonneg_left hexp hnonneg
+        _ = Λ * Real.sqrt (ρ + 3) * QK ^ 2 * B * QK ^ (-δ') := by ring
+    exact hprod.trans hmain
+  linarith
+
+end BCleafOneEighth

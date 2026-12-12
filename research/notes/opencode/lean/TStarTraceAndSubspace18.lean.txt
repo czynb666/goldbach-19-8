@@ -1,0 +1,732 @@
+import Mathlib
+
+/-!
+# T-Star Trace Moment Bridges, Orthogonal Projection Decomposition, and Exact Exponents
+
+Self-contained Mathlib formalization of:
+1. Finite-dimensional complex matrix trace moments and operator norm bridges:
+   - `opNorm_sq_le_frobeniusNormSq`, `opNorm_sq_le_trace_conjTranspose_mul`
+   - `opNorm_pow_four_le_trace_sq_conjTranspose_mul`: `‖A‖_op^4 ≤ Re(Tr((Aᴴ * A)^2))`
+   - `hermitian_opNorm_pow_four_le_trace_pow_four`: `‖H‖_op^4 ≤ Re(Tr(H^4))` for Hermitian `H`
+   - `opNorm_add_hermitian_le_add_trace_pow_four`: diagonal + Hermitian off-diagonal `k=4` split
+2. Abstract orthogonal projection low-rank decomposition and subspace trace-rank bound:
+   - `clm_proj_decomp_norm_sq_le`, `orthogonal_proj_lowRank_decomp`,
+     `submodule_starProjection_lowRank_decomp`:
+     `‖M x‖^2 ≤ 2 * ‖M (P x)‖^2 + 2 * ‖M ∘ (I - P)‖_op^2 * ‖x‖^2`
+   - `subspace_finrank_mul_le_trace_conjTranspose_mul`, `subspace_finrank_le_trace_div`
+3. Exact `TS-G3` / `TS-G3^0` (`v ∈ (1/16, 1/12)`), slope-block (`a ∈ [11/12, 1)`),
+   and `OPN_max` common subspace truncation rank (`η₀ < 1/32`) exponent theorems
+   (`TSG3-trace-check.md:35-88`, `M1-tstar-and-divisor-check.md:30-48`,
+   `B10b-opn-recovery.md:66-124`).
+-/
+
+open Complex Finset
+open scoped Matrix ComplexOrder
+
+namespace BCleafOneEighth
+
+/-! ## 1. Finite-Dimensional Complex Matrix Trace Moments and Operator Norm Bridges -/
+
+section MatrixTraceOpNorm
+
+/-- Squared Frobenius (Hilbert-Schmidt) norm `∑ i, ∑ j, ‖A i j‖^2` of a finite complex matrix. -/
+noncomputable def frobeniusNormSq {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) : ℝ :=
+  ∑ i : m, ∑ j : n, ‖A i j‖ ^ 2
+
+theorem frobeniusNormSq_nonneg {m n : Type*} [Fintype m] [Fintype n] (A : Matrix m n ℂ) :
+    0 ≤ frobeniusNormSq A :=
+  Finset.sum_nonneg fun _ _ => Finset.sum_nonneg fun _ _ => sq_nonneg _
+
+/-- Continuous linear map on `EuclideanSpace ℂ` induced by a finite complex matrix. -/
+noncomputable def matrixCLM {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) : EuclideanSpace ℂ n →L[ℂ] EuclideanSpace ℂ m :=
+  (Matrix.toEuclideanLin A).toContinuousLinearMap
+
+theorem matrixCLM_apply {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) (x : EuclideanSpace ℂ n) (i : m) :
+    matrixCLM A x i = ∑ j : n, A i j * x j := by
+  change (Matrix.toEuclideanLin A x) i = ∑ j : n, A i j * x j
+  simp [Matrix.toEuclideanLin_apply, Matrix.mulVec, dotProduct]
+
+private theorem norm_sq_eq_mul_star_ts (z : ℂ) : ((‖z‖ ^ 2 : ℝ) : ℂ) = z * star z := by
+  rw [Complex.star_def, Complex.mul_conj, Complex.normSq_eq_norm_sq, Complex.ofReal_pow]
+
+/-- Exact trace-Frobenius identity `((‖A‖_F^2 : ℝ) : ℂ) = Tr(Aᴴ * A)`. -/
+theorem trace_conjTranspose_mul_self {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    ((frobeniusNormSq A : ℝ) : ℂ) = Matrix.trace (Aᴴ * A) := by
+  unfold frobeniusNormSq
+  rw [Complex.ofReal_sum]
+  simp_rw [Complex.ofReal_sum, norm_sq_eq_mul_star_ts]
+  rw [Finset.sum_comm, Matrix.trace]
+  refine Finset.sum_congr rfl fun j _ => ?_
+  simp only [Matrix.diag_apply, Matrix.mul_apply, Matrix.conjTranspose_apply]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  ring
+
+theorem re_trace_conjTranspose_mul_self {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    (Matrix.trace (Aᴴ * A)).re = frobeniusNormSq A := by
+  rw [← trace_conjTranspose_mul_self A, Complex.ofReal_re]
+
+theorem im_trace_conjTranspose_mul_self {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    (Matrix.trace (Aᴴ * A)).im = 0 := by
+  rw [← trace_conjTranspose_mul_self A, Complex.ofReal_im]
+
+theorem re_trace_conjTranspose_mul_self_nonneg {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    0 ≤ (Matrix.trace (Aᴴ * A)).re := by
+  rw [re_trace_conjTranspose_mul_self]
+  exact frobeniusNormSq_nonneg A
+
+/-- For any Hermitian matrix `H`, `Tr(H * H) = ‖H‖_F^2` (real and nonnegative). -/
+theorem hermitian_trace_sq_eq_frobeniusNormSq {n : Type*} [Fintype n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    ((frobeniusNormSq H : ℝ) : ℂ) = Matrix.trace (H * H) := by
+  have h1 := trace_conjTranspose_mul_self H
+  rwa [hH.eq] at h1
+
+theorem hermitian_re_trace_sq_eq_frobeniusNormSq {n : Type*} [Fintype n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    (Matrix.trace (H * H)).re = frobeniusNormSq H := by
+  rw [← hermitian_trace_sq_eq_frobeniusNormSq hH, Complex.ofReal_re]
+
+/-- Pointwise Frobenius bound `‖A x‖^2 ≤ ‖A‖_F^2 * ‖x‖^2`. -/
+theorem norm_matrixCLM_sq_le_frobeniusNormSq {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) (x : EuclideanSpace ℂ n) :
+    ‖matrixCLM A x‖ ^ 2 ≤ frobeniusNormSq A * ‖x‖ ^ 2 := by
+  rw [EuclideanSpace.norm_sq_eq, EuclideanSpace.norm_sq_eq]
+  unfold frobeniusNormSq
+  rw [Finset.sum_mul]
+  refine Finset.sum_le_sum fun i _ => ?_
+  rw [matrixCLM_apply]
+  have htri : ‖∑ j : n, A i j * x j‖ ≤ ∑ j : n, ‖A i j‖ * ‖x j‖ := by
+    calc
+      ‖∑ j : n, A i j * x j‖ ≤ ∑ j : n, ‖A i j * x j‖ := norm_sum_le _ _
+      _ = ∑ j : n, ‖A i j‖ * ‖x j‖ := Finset.sum_congr rfl fun j _ => norm_mul _ _
+  have hsq : ‖∑ j : n, A i j * x j‖ ^ 2 ≤ (∑ j : n, ‖A i j‖ * ‖x j‖) ^ 2 :=
+    pow_le_pow_left₀ (norm_nonneg _) htri 2
+  exact hsq.trans (Finset.sum_mul_sq_le_sq_mul_sq Finset.univ (fun j => ‖A i j‖) (fun j => ‖x j‖))
+
+/-- Operator norm is bounded by Frobenius norm: `‖A‖_op ≤ √(‖A‖_F^2)` (`B10b-opn-recovery.md:90`). -/
+theorem opNorm_le_sqrt_frobeniusNormSq {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    ‖matrixCLM A‖ ≤ Real.sqrt (frobeniusNormSq A) := by
+  refine ContinuousLinearMap.opNorm_le_bound _ (Real.sqrt_nonneg _) fun x => ?_
+  have hsq := norm_matrixCLM_sq_le_frobeniusNormSq A x
+  have hle : ‖matrixCLM A x‖ ≤ Real.sqrt (frobeniusNormSq A * ‖x‖ ^ 2) :=
+    Real.le_sqrt_of_sq_le hsq
+  rwa [Real.sqrt_mul (frobeniusNormSq_nonneg A), Real.sqrt_sq (norm_nonneg x)] at hle
+
+/-- Squared operator norm bounded by Frobenius norm squared: `‖A‖_op^2 ≤ ‖A‖_F^2`. -/
+theorem opNorm_sq_le_frobeniusNormSq {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    ‖matrixCLM A‖ ^ 2 ≤ frobeniusNormSq A := by
+  have h := pow_le_pow_left₀ (norm_nonneg _) (opNorm_le_sqrt_frobeniusNormSq A) 2
+  rwa [Real.sq_sqrt (frobeniusNormSq_nonneg A)] at h
+
+/-- Squared operator norm bounded by trace: `‖A‖_op^2 ≤ Re(Tr(Aᴴ * A))`. -/
+theorem opNorm_sq_le_trace_conjTranspose_mul {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    ‖matrixCLM A‖ ^ 2 ≤ (Matrix.trace (Aᴴ * A)).re := by
+  rw [re_trace_conjTranspose_mul_self]
+  exact opNorm_sq_le_frobeniusNormSq A
+
+/-- Quadratic-form identity `‖A x‖^2 = ∑ j, star (x j) * ((Aᴴ * A) x) j`. -/
+theorem norm_matrixCLM_sq_eq_quadratic_conjTranspose_mul {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) (x : EuclideanSpace ℂ n) :
+    ((‖matrixCLM A x‖ ^ 2 : ℝ) : ℂ) = ∑ j : n, star (x j) * matrixCLM (Aᴴ * A) x j := by
+  rw [EuclideanSpace.norm_sq_eq, Complex.ofReal_sum]
+  simp_rw [norm_sq_eq_mul_star_ts, matrixCLM_apply]
+  have hexp : ∀ i : m,
+      (∑ j : n, A i j * x j) * star (∑ k : n, A i k * x k) =
+        ∑ k : n, ∑ j : n, star (x k) * (star (A i k) * A i j * x j) := by
+    intro i
+    rw [star_sum, Finset.sum_mul_sum, Finset.sum_comm]
+    refine Finset.sum_congr rfl fun k _ => Finset.sum_congr rfl fun j _ => ?_
+    rw [star_mul]
+    ring
+  simp_rw [hexp]
+  rw [Finset.sum_comm]
+  refine Finset.sum_congr rfl fun k _ => ?_
+  rw [Finset.sum_comm, ← Finset.mul_sum]
+  congr 1
+  refine Finset.sum_congr rfl fun j _ => ?_
+  simp only [Matrix.mul_apply, Matrix.conjTranspose_apply, Finset.sum_mul]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  ring
+
+theorem conjTranspose_mul_isHermitian {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    (Aᴴ * A).IsHermitian := by
+  rw [Matrix.IsHermitian, Matrix.conjTranspose_mul, Matrix.conjTranspose_conjTranspose]
+
+theorem re_trace_sq_conjTranspose_mul_eq_frobeniusNormSq {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    (Matrix.trace ((Aᴴ * A) ^ 2)).re = frobeniusNormSq (Aᴴ * A) := by
+  rw [sq]
+  exact hermitian_re_trace_sq_eq_frobeniusNormSq (conjTranspose_mul_isHermitian A)
+
+theorem im_trace_sq_conjTranspose_mul {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    (Matrix.trace ((Aᴴ * A) ^ 2)).im = 0 := by
+  rw [sq, ← hermitian_trace_sq_eq_frobeniusNormSq (conjTranspose_mul_isHermitian A),
+    Complex.ofReal_im]
+
+theorem re_trace_sq_conjTranspose_mul_nonneg {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    0 ≤ (Matrix.trace ((Aᴴ * A) ^ 2)).re := by
+  rw [re_trace_sq_conjTranspose_mul_eq_frobeniusNormSq]
+  exact frobeniusNormSq_nonneg _
+
+/-- Pointwise 4th-power trace moment bound `‖A x‖^4 ≤ Re(Tr((Aᴴ * A)^2)) * ‖x‖^4`. -/
+theorem norm_matrixCLM_pow_four_le_trace_sq_conjTranspose_mul {m n : Type*}
+    [Fintype m] [Fintype n] (A : Matrix m n ℂ) (x : EuclideanSpace ℂ n) :
+    ‖matrixCLM A x‖ ^ 4 ≤ (Matrix.trace ((Aᴴ * A) ^ 2)).re * ‖x‖ ^ 4 := by
+  have hquad := norm_matrixCLM_sq_eq_quadratic_conjTranspose_mul A x
+  have htri : ‖matrixCLM A x‖ ^ 2 ≤ ∑ j : n, ‖x j‖ * ‖matrixCLM (Aᴴ * A) x j‖ := by
+    have hnorm : ‖((‖matrixCLM A x‖ ^ 2 : ℝ) : ℂ)‖ =
+        ‖∑ j : n, star (x j) * matrixCLM (Aᴴ * A) x j‖ := congrArg norm hquad
+    rw [Complex.norm_of_nonneg (sq_nonneg _)] at hnorm
+    calc
+      ‖matrixCLM A x‖ ^ 2 = ‖∑ j : n, star (x j) * matrixCLM (Aᴴ * A) x j‖ := hnorm
+      _ ≤ ∑ j : n, ‖star (x j) * matrixCLM (Aᴴ * A) x j‖ := norm_sum_le _ _
+      _ = ∑ j : n, ‖x j‖ * ‖matrixCLM (Aᴴ * A) x j‖ := by
+          refine Finset.sum_congr rfl fun j _ => ?_
+          rw [norm_mul, Complex.star_def, Complex.norm_conj]
+  have hcs : (‖matrixCLM A x‖ ^ 2) ^ 2 ≤ ‖x‖ ^ 2 * ‖matrixCLM (Aᴴ * A) x‖ ^ 2 := by
+    have hsq := pow_le_pow_left₀ (sq_nonneg _) htri 2
+    have hsum := Finset.sum_mul_sq_le_sq_mul_sq Finset.univ
+      (fun j : n => ‖x j‖) (fun j : n => ‖matrixCLM (Aᴴ * A) x j‖)
+    rw [← EuclideanSpace.norm_sq_eq x, ← EuclideanSpace.norm_sq_eq (matrixCLM (Aᴴ * A) x)] at hsum
+    exact hsq.trans hsum
+  have hH := norm_matrixCLM_sq_le_frobeniusNormSq (Aᴴ * A) x
+  rw [← re_trace_sq_conjTranspose_mul_eq_frobeniusNormSq A] at hH
+  calc
+    ‖matrixCLM A x‖ ^ 4 = (‖matrixCLM A x‖ ^ 2) ^ 2 := by ring
+    _ ≤ ‖x‖ ^ 2 * ‖matrixCLM (Aᴴ * A) x‖ ^ 2 := hcs
+    _ ≤ ‖x‖ ^ 2 * ((Matrix.trace ((Aᴴ * A) ^ 2)).re * ‖x‖ ^ 2) :=
+        mul_le_mul_of_nonneg_left hH (sq_nonneg _)
+    _ = (Matrix.trace ((Aᴴ * A) ^ 2)).re * ‖x‖ ^ 4 := by ring
+
+/-- **Core Bridge 1**: For any finite complex matrix `A` (with `H = Aᴴ * A`),
+`‖A‖_op^4 ≤ Re(Tr((Aᴴ * A)^2))`. -/
+theorem opNorm_pow_four_le_trace_sq_conjTranspose_mul {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) :
+    ‖matrixCLM A‖ ^ 4 ≤ (Matrix.trace ((Aᴴ * A) ^ 2)).re := by
+  let T : ℝ := (Matrix.trace ((Aᴴ * A) ^ 2)).re
+  have hT : 0 ≤ T := re_trace_sq_conjTranspose_mul_nonneg A
+  have hop : ‖matrixCLM A‖ ≤ Real.sqrt (Real.sqrt T) := by
+    refine ContinuousLinearMap.opNorm_le_bound _ (Real.sqrt_nonneg _) fun x => ?_
+    have h4 := norm_matrixCLM_pow_four_le_trace_sq_conjTranspose_mul A x
+    have hsq2 : (‖matrixCLM A x‖ ^ 2) ^ 2 ≤ T * (‖x‖ ^ 2) ^ 2 := by
+      calc
+        (‖matrixCLM A x‖ ^ 2) ^ 2 = ‖matrixCLM A x‖ ^ 4 := by ring
+        _ ≤ T * ‖x‖ ^ 4 := h4
+        _ = T * (‖x‖ ^ 2) ^ 2 := by ring
+    have h2 : ‖matrixCLM A x‖ ^ 2 ≤ Real.sqrt T * ‖x‖ ^ 2 := by
+      have hle := Real.le_sqrt_of_sq_le hsq2
+      rwa [Real.sqrt_mul hT, Real.sqrt_sq (sq_nonneg _)] at hle
+    have h1 := Real.le_sqrt_of_sq_le h2
+    rwa [Real.sqrt_mul (Real.sqrt_nonneg T), Real.sqrt_sq (norm_nonneg x)] at h1
+  have hpow2 : ‖matrixCLM A‖ ^ 2 ≤ Real.sqrt T := by
+    have h := pow_le_pow_left₀ (norm_nonneg _) hop 2
+    rwa [Real.sq_sqrt (Real.sqrt_nonneg T)] at h
+  have hpow4 : (‖matrixCLM A‖ ^ 2) ^ 2 ≤ T := by
+    have h := pow_le_pow_left₀ (sq_nonneg _) hpow2 2
+    rwa [Real.sq_sqrt hT] at h
+  calc
+    ‖matrixCLM A‖ ^ 4 = (‖matrixCLM A‖ ^ 2) ^ 2 := by ring
+    _ ≤ T := hpow4
+
+/-- **Hermitian `k = 4` Trace Moment Bridge**: For any Hermitian matrix `H`,
+`‖H‖_op^4 ≤ Re(Tr(H^4))` (`TSG3-trace-check.md:80`). -/
+theorem hermitian_opNorm_pow_four_le_trace_pow_four {n : Type*} [Fintype n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    ‖matrixCLM H‖ ^ 4 ≤ (Matrix.trace (H ^ 4)).re := by
+  have h := opNorm_pow_four_le_trace_sq_conjTranspose_mul H
+  have hpow : (Hᴴ * H) ^ 2 = H ^ 4 := by
+    rw [hH.eq]
+    calc
+      (H * H) ^ 2 = (H * H) * (H * H) := sq (H * H)
+      _ = H ^ 4 := by simp [pow_succ, Matrix.mul_assoc]
+  rwa [hpow] at h
+
+theorem hermitian_re_trace_pow_four_nonneg {n : Type*} [Fintype n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    0 ≤ (Matrix.trace (H ^ 4)).re := by
+  have h := re_trace_sq_conjTranspose_mul_nonneg H
+  have hpow : (Hᴴ * H) ^ 2 = H ^ 4 := by
+    rw [hH.eq]
+    calc
+      (H * H) ^ 2 = (H * H) * (H * H) := sq (H * H)
+      _ = H ^ 4 := by simp [pow_succ, Matrix.mul_assoc]
+  rwa [hpow] at h
+
+/-- Fourth-root `rpow` form for Hermitian matrices: `‖H‖_op ≤ (Re(Tr(H^4)))^(1/4)`. -/
+theorem hermitian_opNorm_le_trace_pow_four_rpow {n : Type*} [Fintype n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    ‖matrixCLM H‖ ≤ ((Matrix.trace (H ^ 4)).re) ^ (1 / 4 : ℝ) := by
+  have h4 := hermitian_opNorm_pow_four_le_trace_pow_four hH
+  have hnonneg : 0 ≤ ‖matrixCLM H‖ := norm_nonneg _
+  have hle : (‖matrixCLM H‖ ^ (4 : ℝ)) ^ (1 / 4 : ℝ) ≤
+      ((Matrix.trace (H ^ 4)).re) ^ (1 / 4 : ℝ) := by
+    refine Real.rpow_le_rpow (by positivity) ?_ (by positivity)
+    exact_mod_cast h4
+  have hlhs : (‖matrixCLM H‖ ^ (4 : ℝ)) ^ (1 / 4 : ℝ) = ‖matrixCLM H‖ := by
+    rw [← Real.rpow_mul hnonneg]
+    norm_num
+  rwa [hlhs] at hle
+
+/-- Operator norm bound for a diagonal matrix: if `‖d i‖ ≤ B` for all `i`, then `‖diag(d)‖_op ≤ B`. -/
+theorem opNorm_diagonal_le {n : Type*} [Fintype n] [DecidableEq n]
+    (d : n → ℂ) {B : ℝ} (hB : 0 ≤ B) (hd : ∀ i, ‖d i‖ ≤ B) :
+    ‖matrixCLM (Matrix.diagonal d)‖ ≤ B := by
+  refine ContinuousLinearMap.opNorm_le_bound _ hB fun x => ?_
+  have hsq : ‖matrixCLM (Matrix.diagonal d) x‖ ^ 2 ≤ (B * ‖x‖) ^ 2 := by
+    rw [mul_pow, EuclideanSpace.norm_sq_eq, EuclideanSpace.norm_sq_eq, Finset.mul_sum]
+    refine Finset.sum_le_sum fun i _ => ?_
+    rw [matrixCLM_apply]
+    simp only [Matrix.diagonal_apply, ite_mul, zero_mul, Finset.sum_ite_eq, Finset.mem_univ,
+      ↓reduceIte, norm_mul, mul_pow]
+    exact mul_le_mul_of_nonneg_right (pow_le_pow_left₀ (norm_nonneg _) (hd i) 2) (sq_nonneg _)
+  have hle := Real.le_sqrt_of_sq_le hsq
+  rwa [Real.sqrt_sq (mul_nonneg hB (norm_nonneg x))] at hle
+
+/-- Diagonal + Hermitian off-diagonal `k = 4` split (`TSG3-trace-check.md:80`):
+`‖diag(d) + H‖_op ≤ B + (Re(Tr(H^4)))^(1/4)`. -/
+theorem opNorm_diagonal_add_hermitian_le {n : Type*} [Fintype n] [DecidableEq n]
+    (d : n → ℂ) {H : Matrix n n ℂ} (hH : H.IsHermitian)
+    {B : ℝ} (hB : 0 ≤ B) (hd : ∀ i, ‖d i‖ ≤ B) :
+    ‖matrixCLM (Matrix.diagonal d + H)‖ ≤ B + ((Matrix.trace (H ^ 4)).re) ^ (1 / 4 : ℝ) := by
+  have hadd : matrixCLM (Matrix.diagonal d + H) = matrixCLM (Matrix.diagonal d) + matrixCLM H := by
+    ext x i
+    simp only [matrixCLM_apply, ContinuousLinearMap.add_apply, PiLp.add_apply, Matrix.add_apply,
+      add_mul, Finset.sum_add_distrib]
+  rw [hadd]
+  calc
+    ‖matrixCLM (Matrix.diagonal d) + matrixCLM H‖
+        ≤ ‖matrixCLM (Matrix.diagonal d)‖ + ‖matrixCLM H‖ := norm_add_le _ _
+    _ ≤ B + ((Matrix.trace (H ^ 4)).re) ^ (1 / 4 : ℝ) :=
+        add_le_add (opNorm_diagonal_le d hB hd) (hermitian_opNorm_le_trace_pow_four_rpow hH)
+
+end MatrixTraceOpNorm
+
+/-! ## 2. Abstract Orthogonal Projection Low-Rank Decomposition and Subspace Trace-Rank Bound -/
+
+section OrthogonalProjectionLowRank
+
+/-- General continuous linear decomposition `‖M x‖^2 ≤ 2 ‖M P x‖^2 + 2 ‖M(I - P)‖_op^2 ‖x‖^2`. -/
+theorem clm_proj_decomp_norm_sq_le {E F : Type*}
+    [NormedAddCommGroup E] [NormedSpace ℂ E] [NormedAddCommGroup F] [NormedSpace ℂ F]
+    (M : E →L[ℂ] F) (P : E →L[ℂ] E) (x : E) :
+    ‖M x‖ ^ 2 ≤
+      2 * ‖M (P x)‖ ^ 2 + 2 * ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ ^ 2 * ‖x‖ ^ 2 := by
+  have hsplit : M x = M (P x) + M.comp (ContinuousLinearMap.id ℂ E - P) x := by
+    simp [ContinuousLinearMap.comp_apply, map_sub]
+  have htri : ‖M x‖ ≤ ‖M (P x)‖ + ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ * ‖x‖ := by
+    calc
+      ‖M x‖ = ‖M (P x) + M.comp (ContinuousLinearMap.id ℂ E - P) x‖ := congrArg norm hsplit
+      _ ≤ ‖M (P x)‖ + ‖M.comp (ContinuousLinearMap.id ℂ E - P) x‖ := norm_add_le _ _
+      _ ≤ ‖M (P x)‖ + ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ * ‖x‖ :=
+          add_le_add_left (ContinuousLinearMap.le_opNorm _ x) _
+  have hsq := pow_le_pow_left₀ (norm_nonneg _) htri 2
+  have h2ab : (‖M (P x)‖ + ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ * ‖x‖) ^ 2 ≤
+      2 * ‖M (P x)‖ ^ 2 + 2 * ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ ^ 2 * ‖x‖ ^ 2 := by
+    nlinarith [sq_nonneg (‖M (P x)‖ - ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ * ‖x‖)]
+  exact hsq.trans h2ab
+
+/-- Abstract orthogonal projection low-rank decomposition in any complex inner product space:
+if `P x ⊥ (x - P x)` for all `x`, then Pythagoras holds (`‖(I - P) x‖ ≤ ‖x‖`) and
+`‖M x‖^2 ≤ 2 ‖M P x‖^2 + 2 ‖M (I - P)‖_op^2 ‖(I - P) x‖^2 ≤ 2 ‖M P x‖^2 + 2 ‖M (I - P)‖_op^2 ‖x‖^2`. -/
+theorem orthogonal_proj_lowRank_decomp {E F : Type*}
+    [NormedAddCommGroup E] [InnerProductSpace ℂ E] [NormedAddCommGroup F] [NormedSpace ℂ F]
+    (M : E →L[ℂ] F) (P : E →L[ℂ] E)
+    (hP_orth : ∀ x : E, inner ℂ (P x) (x - P x) = 0)
+    (hP_idem : P.comp P = P) (x : E) :
+    ‖x‖ ^ 2 = ‖P x‖ ^ 2 + ‖(ContinuousLinearMap.id ℂ E - P) x‖ ^ 2 ∧
+    ‖M x‖ ^ 2 ≤
+      2 * ‖M (P x)‖ ^ 2 +
+        2 * ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ ^ 2 *
+          ‖(ContinuousLinearMap.id ℂ E - P) x‖ ^ 2 ∧
+    ‖M x‖ ^ 2 ≤
+      2 * ‖M (P x)‖ ^ 2 + 2 * ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ ^ 2 * ‖x‖ ^ 2 := by
+  have hpyth : ‖x‖ ^ 2 = ‖P x‖ ^ 2 + ‖(ContinuousLinearMap.id ℂ E - P) x‖ ^ 2 := by
+    have hx : x = P x + (x - P x) := by abel
+    have h := norm_add_sq_eq_norm_sq_add_norm_sq_of_inner_eq_zero (P x) (x - P x) (hP_orth x)
+    simpa [← hx, ContinuousLinearMap.sub_apply] using h
+  have hQ_idem : (ContinuousLinearMap.id ℂ E - P).comp (ContinuousLinearMap.id ℂ E - P) =
+      ContinuousLinearMap.id ℂ E - P := by
+    ext y
+    have hp : P (P y) = P y := by
+      simpa [ContinuousLinearMap.comp_apply] using ContinuousLinearMap.congr_fun hP_idem y
+    simp [ContinuousLinearMap.comp_apply, ContinuousLinearMap.sub_apply, map_sub, hp]
+  have hQ_le : ‖(ContinuousLinearMap.id ℂ E - P) x‖ ≤ ‖x‖ := by
+    have hsq : ‖(ContinuousLinearMap.id ℂ E - P) x‖ ^ 2 ≤ ‖x‖ ^ 2 := by linarith [sq_nonneg ‖P x‖]
+    have hle := Real.le_sqrt_of_sq_le hsq
+    rwa [Real.sqrt_sq (norm_nonneg x)] at hle
+  have htight : ‖M x‖ ^ 2 ≤
+      2 * ‖M (P x)‖ ^ 2 +
+        2 * ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ ^ 2 *
+          ‖(ContinuousLinearMap.id ℂ E - P) x‖ ^ 2 := by
+    have hsplit : M x = M (P x) +
+        M.comp (ContinuousLinearMap.id ℂ E - P) ((ContinuousLinearMap.id ℂ E - P) x) := by
+      have hq := ContinuousLinearMap.congr_fun hQ_idem x
+      simp only [ContinuousLinearMap.comp_apply] at hq ⊢
+      rw [hq]
+      simp [ContinuousLinearMap.sub_apply, map_sub]
+    have htri : ‖M x‖ ≤ ‖M (P x)‖ +
+        ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ * ‖(ContinuousLinearMap.id ℂ E - P) x‖ := by
+      calc
+        ‖M x‖ = ‖M (P x) +
+            M.comp (ContinuousLinearMap.id ℂ E - P) ((ContinuousLinearMap.id ℂ E - P) x)‖ :=
+          congrArg norm hsplit
+        _ ≤ ‖M (P x)‖ +
+            ‖M.comp (ContinuousLinearMap.id ℂ E - P) ((ContinuousLinearMap.id ℂ E - P) x)‖ :=
+          norm_add_le _ _
+        _ ≤ ‖M (P x)‖ +
+            ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ * ‖(ContinuousLinearMap.id ℂ E - P) x‖ :=
+          add_le_add_left (ContinuousLinearMap.le_opNorm _ _) _
+    have hsq := pow_le_pow_left₀ (norm_nonneg _) htri 2
+    nlinarith [sq_nonneg (‖M (P x)‖ -
+      ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖ * ‖(ContinuousLinearMap.id ℂ E - P) x‖)]
+  refine ⟨hpyth, htight, ?_⟩
+  have hQsq : ‖(ContinuousLinearMap.id ℂ E - P) x‖ ^ 2 ≤ ‖x‖ ^ 2 :=
+    pow_le_pow_left₀ (norm_nonneg _) hQ_le 2
+  nlinarith [sq_nonneg ‖M.comp (ContinuousLinearMap.id ℂ E - P)‖]
+
+/-- Instantiation for Mathlib's `Submodule.starProjection` onto any subspace `U` with
+orthogonal projection (`B10b-opn-recovery.md:104-109`). -/
+theorem submodule_starProjection_lowRank_decomp {E F : Type*}
+    [NormedAddCommGroup E] [InnerProductSpace ℂ E] [NormedAddCommGroup F] [NormedSpace ℂ F]
+    (U : Submodule ℂ E) [U.HasOrthogonalProjection]
+    (M : E →L[ℂ] F) (x : E) :
+    ‖M x‖ ^ 2 ≤
+      2 * ‖M (U.starProjection x)‖ ^ 2 +
+        2 * ‖M.comp (ContinuousLinearMap.id ℂ E - U.starProjection)‖ ^ 2 * ‖x‖ ^ 2 := by
+  exact (orthogonal_proj_lowRank_decomp M U.starProjection
+    (fun y => by
+      have hmem : y - U.starProjection y ∈ Uᗮ := Submodule.sub_starProjection_mem_orthogonal y
+      have hU : U.starProjection y ∈ U := Submodule.starProjection_apply_mem U y
+      exact (Submodule.inner_right_of_mem_orthogonal hU hmem))
+    (by
+      ext y
+      simp only [ContinuousLinearMap.comp_apply]
+      exact Submodule.starProjection_eq_self_iff.mpr (Submodule.starProjection_apply_mem U y))
+    x).2.2
+
+/-- Bessel-based orthonormal energy bound: for any orthonormal family `v : ι → EuclideanSpace ℂ n`,
+`∑ k, ‖A (v k)‖^2 ≤ Re(Tr(Aᴴ * A))`. -/
+theorem sum_norm_matrixCLM_sq_orthonormal_le_trace {m n ι : Type*}
+    [Fintype m] [Fintype n] [Fintype ι]
+    (A : Matrix m n ℂ) {v : ι → EuclideanSpace ℂ n} (hv : Orthonormal ℂ v) :
+    ∑ k : ι, ‖matrixCLM A (v k)‖ ^ 2 ≤ (Matrix.trace (Aᴴ * A)).re := by
+  rw [re_trace_conjTranspose_mul_self]
+  unfold frobeniusNormSq
+  simp_rw [EuclideanSpace.norm_sq_eq]
+  rw [Finset.sum_comm]
+  refine Finset.sum_le_sum fun i _ => ?_
+  let row : EuclideanSpace ℂ n := WithLp.toLp 2 (fun j => star (A i j))
+  have hrow_norm : ‖row‖ ^ 2 = ∑ j : n, ‖A i j‖ ^ 2 := by
+    rw [EuclideanSpace.norm_sq_eq]
+    refine Finset.sum_congr rfl fun j _ => ?_
+    simp [row, Complex.star_def]
+  have hinner : ∀ k : ι, ‖matrixCLM A (v k) i‖ ^ 2 = ‖inner ℂ (v k) row‖ ^ 2 := by
+    intro k
+    rw [matrixCLM_apply]
+    have h1 : inner ℂ (v k) row = star (∑ j : n, A i j * v k j) := by
+      rw [PiLp.inner_apply, star_sum]
+      refine Finset.sum_congr rfl fun j _ => ?_
+      simp [row, Complex.inner, Complex.star_def, mul_comm]
+    rw [h1, Complex.star_def, Complex.norm_conj]
+  simp_rw [hinner]
+  rw [← hrow_norm]
+  exact hv.sum_inner_products_le row
+
+/-- Subspace trace-rank truncation bound (`B10b-opn-recovery.md:104-105`, eq. (3.2)):
+if `λ₀ ‖u‖^2 ≤ ‖A u‖^2` on `U`, then `(dim_ℂ U) * λ₀ ≤ Re(Tr(Aᴴ * A))`. -/
+theorem subspace_finrank_mul_le_trace_conjTranspose_mul {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) (U : Submodule ℂ (EuclideanSpace ℂ n)) (λ₀ : ℝ)
+    (hU : ∀ u ∈ U, λ₀ * ‖u‖ ^ 2 ≤ ‖matrixCLM A u‖ ^ 2) :
+    (Module.finrank ℂ U : ℝ) * λ₀ ≤ (Matrix.trace (Aᴴ * A)).re := by
+  let b := stdOrthonormalBasis ℂ U
+  let v : Fin (Module.finrank ℂ U) → EuclideanSpace ℂ n := fun k => (b k : EuclideanSpace ℂ n)
+  have hv : Orthonormal ℂ v := b.orthonormal.comp_subtype
+  have hterm : ∑ k : Fin (Module.finrank ℂ U), λ₀ ≤ ∑ k, ‖matrixCLM A (v k)‖ ^ 2 := by
+    refine Finset.sum_le_sum fun k _ => ?_
+    have hnorm : ‖v k‖ = 1 := hv.1 k
+    have hk := hU (v k) (b k).2
+    simpa [hnorm] using hk
+  have hcard : ∑ _k : Fin (Module.finrank ℂ U), λ₀ = (Module.finrank ℂ U : ℝ) * λ₀ := by
+    simp
+  rw [← hcard]
+  exact hterm.trans (sum_norm_matrixCLM_sq_orthonormal_le_trace A hv)
+
+theorem subspace_finrank_le_trace_div {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) (U : Submodule ℂ (EuclideanSpace ℂ n)) {λ₀ : ℝ} (hλ : 0 < λ₀)
+    (hU : ∀ u ∈ U, λ₀ * ‖u‖ ^ 2 ≤ ‖matrixCLM A u‖ ^ 2) :
+    (Module.finrank ℂ U : ℝ) ≤ (Matrix.trace (Aᴴ * A)).re / λ₀ := by
+  rw [le_div_iff₀ hλ]
+  exact subspace_finrank_mul_le_trace_conjTranspose_mul A U λ₀ hU
+
+end OrthogonalProjectionLowRank
+
+/-! ## 3. Exact TS-G3 and TS-G3^0 Exponent Theorems (`v ∈ (1/16, 1/12)`) -/
+
+section TStarExponents
+
+/-- Uncentered `IS-2` counterexample exponents (`TSG3-trace-check.md:38-39, 78, 84`):
+for ALL `v : ℝ`, the `IS-2` 4th-moment trace exponent `10 + 8v` strictly exceeds the
+`TS-G3` target `9 + 8v` by exactly `1` power (and `opNorm` by `1/4`, `k=3` trace by `3/4`). -/
+theorem tsg3_is2_uncentered_excess (v : ℝ) :
+    4 * (5 / 2 + 2 * v) = 10 + 8 * v ∧
+    4 * (9 / 4 + 2 * v) = 9 + 8 * v ∧
+    (10 + 8 * v) - (9 + 8 * v) = 1 ∧
+    9 + 8 * v < 10 + 8 * v ∧
+    (5 / 2 + 2 * v) - (9 / 4 + 2 * v) = 1 / 4 ∧
+    (15 / 2 + 6 * v) - (27 / 4 + 6 * v) = 3 / 4 := by
+  refine ⟨by ring, by ring, by ring, by linarith, by ring, by ring⟩
+
+/-- Smooth model `α̃` Type I cost (`TSG3-trace-check.md:56-57`):
+`Q^2 D^2 = Q^{5 - 4v}` beats `Q^{19/4}` iff `v > 1/16`, with margin `4v - 1/4 ∈ (0, 1/12)`
+on `v ∈ (1/16, 1/12)`. -/
+theorem tsg3_smooth_model_typeI_iff (v : ℝ) :
+    2 + 2 * (3 / 2 - 2 * v) = 5 - 4 * v ∧
+    (5 - 4 * v < 19 / 4 ↔ 1 / 16 < v) ∧
+    19 / 4 - (5 - 4 * v) = 4 * v - 1 / 4 := by
+  refine ⟨by ring, ⟨fun h => by linarith, fun h => by linarith⟩, by ring⟩
+
+theorem tsg3_smooth_model_rpow_lt {Q v : ℝ} (hQ : 1 < Q) (hv : 1 / 16 < v) :
+    Q ^ (2 : ℝ) * (Q ^ (3 / 2 - 2 * v)) ^ (2 : ℝ) < Q ^ (19 / 4 : ℝ) := by
+  have hQ0 : 0 < Q := by linarith
+  have hexp : Q ^ (2 : ℝ) * (Q ^ (3 / 2 - 2 * v)) ^ (2 : ℝ) = Q ^ (5 - 4 * v) := by
+    rw [← Real.rpow_mul hQ0.le, ← Real.rpow_add hQ0]
+    congr 1
+    ring
+  rw [hexp]
+  exact Real.rpow_lt_rpow_of_exponent_lt hQ (by linarith)
+
+/-- `TS-G3^0` `k = 4` exponent bridge (`TSG3-trace-check.md:70, 80-81`):
+`1 + (3/2 - 2v) + (9 + 8v)/4 = 19/4`. -/
+theorem tsg3_k4_trace_exponent_identity (v : ℝ) :
+    (9 + 8 * v) / 4 = 9 / 4 + 2 * v ∧
+    1 + (3 / 2 - 2 * v) + (9 + 8 * v) / 4 = 19 / 4 := by
+  exact ⟨by ring, by ring⟩
+
+/-- Quantitative bridge combining Section 1 (`hermitian_opNorm_le_trace_pow_four_rpow`) with
+`TS-G3^0`: `Re(Tr(H^4)) ≤ Q^{9 + 8v}` implies `‖H‖_op ≤ Q^{9/4 + 2v}` and
+`Q * D * ‖H‖_op ≤ Q^{19/4}` (`D = Q^{3/2 - 2v}`). -/
+theorem tsg3_centered_k4_trace_implies_I4 {n : Type*} [Fintype n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) {Q v : ℝ} (hQ : 0 < Q)
+    (htr : (Matrix.trace (H ^ 4)).re ≤ Q ^ (9 + 8 * v)) :
+    ‖matrixCLM H‖ ≤ Q ^ (9 / 4 + 2 * v) ∧
+    Q * Q ^ (3 / 2 - 2 * v) * ‖matrixCLM H‖ ≤ Q ^ (19 / 4 : ℝ) := by
+  have hop : ‖matrixCLM H‖ ≤ Q ^ (9 / 4 + 2 * v) := by
+    calc
+      ‖matrixCLM H‖ ≤ ((Matrix.trace (H ^ 4)).re) ^ (1 / 4 : ℝ) :=
+        hermitian_opNorm_le_trace_pow_four_rpow hH
+      _ ≤ (Q ^ (9 + 8 * v)) ^ (1 / 4 : ℝ) :=
+        Real.rpow_le_rpow (hermitian_re_trace_pow_four_nonneg hH) htr (by positivity)
+      _ = Q ^ (9 / 4 + 2 * v) := by
+        rw [← Real.rpow_mul hQ.le]
+        congr 1
+        ring
+  refine ⟨hop, ?_⟩
+  have hmul : Q * Q ^ (3 / 2 - 2 * v) * Q ^ (9 / 4 + 2 * v) = Q ^ (19 / 4 : ℝ) := by
+    conv_lhs => rw [← Real.rpow_one Q]
+    rw [← Real.rpow_add hQ, ← Real.rpow_add hQ]
+    congr 1
+    ring
+  calc
+    Q * Q ^ (3 / 2 - 2 * v) * ‖matrixCLM H‖
+        ≤ Q * Q ^ (3 / 2 - 2 * v) * Q ^ (9 / 4 + 2 * v) :=
+      mul_le_mul_of_nonneg_left hop (by positivity)
+    _ = Q ^ (19 / 4 : ℝ) := hmul
+
+/-- Full diagonal + off-diagonal `TS-G3^0` split (`TSG3-trace-check.md:80`):
+if `‖diag_q‖ ≤ C_d Q^2` and `Re(Tr(H^4)) ≤ C_h^4 Q^{9 + 8v}` (`Q ≥ 1, v > 1/16`),
+then `Q * Q^{3/2 - 2v} * ‖diag + H‖_op ≤ (C_d + C_h) * Q^{19/4}`. -/
+theorem tsg3_centered_diag_add_offdiag_implies_I4 {n : Type*} [Fintype n] [DecidableEq n]
+    (d : n → ℂ) {H : Matrix n n ℂ} (hH : H.IsHermitian)
+    {Q v C_d C_h : ℝ} (hQ : 1 ≤ Q) (hv : 1 / 16 < v) (hCd : 0 ≤ C_d) (hCh : 0 ≤ C_h)
+    (hd : ∀ i, ‖d i‖ ≤ C_d * Q ^ (2 : ℝ))
+    (htr : (Matrix.trace (H ^ 4)).re ≤ C_h ^ 4 * Q ^ (9 + 8 * v)) :
+    Q * Q ^ (3 / 2 - 2 * v) * ‖matrixCLM (Matrix.diagonal d + H)‖ ≤
+      (C_d + C_h) * Q ^ (19 / 4 : ℝ) := by
+  have hQ0 : 0 < Q := by linarith
+  have hdiag : C_d * Q ^ (2 : ℝ) ≤ C_d * Q ^ (9 / 4 + 2 * v) :=
+    mul_le_mul_of_nonneg_left (Real.rpow_le_rpow_of_exponent_le hQ (by linarith)) hCd
+  have hoff : ((Matrix.trace (H ^ 4)).re) ^ (1 / 4 : ℝ) ≤ C_h * Q ^ (9 / 4 + 2 * v) := by
+    calc
+      ((Matrix.trace (H ^ 4)).re) ^ (1 / 4 : ℝ)
+          ≤ (C_h ^ 4 * Q ^ (9 + 8 * v)) ^ (1 / 4 : ℝ) :=
+        Real.rpow_le_rpow (hermitian_re_trace_pow_four_nonneg hH) htr (by positivity)
+      _ = (C_h ^ (4 : ℝ)) ^ (1 / 4 : ℝ) * (Q ^ (9 + 8 * v)) ^ (1 / 4 : ℝ) := by
+        rw [Real.mul_rpow (by positivity) (by positivity)]
+        norm_cast
+      _ = C_h * Q ^ (9 / 4 + 2 * v) := by
+        rw [← Real.rpow_mul hCh, ← Real.rpow_mul hQ0.le]
+        have h1 : (4 : ℝ) * (1 / 4 : ℝ) = 1 := by norm_num
+        have h2 : (9 + 8 * v) * (1 / 4 : ℝ) = 9 / 4 + 2 * v := by ring
+        rw [h1, h2, Real.rpow_one]
+  have hop : ‖matrixCLM (Matrix.diagonal d + H)‖ ≤ (C_d + C_h) * Q ^ (9 / 4 + 2 * v) := by
+    calc
+      ‖matrixCLM (Matrix.diagonal d + H)‖
+          ≤ C_d * Q ^ (2 : ℝ) + ((Matrix.trace (H ^ 4)).re) ^ (1 / 4 : ℝ) :=
+        opNorm_diagonal_add_hermitian_le d hH (by positivity) hd
+      _ ≤ C_d * Q ^ (9 / 4 + 2 * v) + C_h * Q ^ (9 / 4 + 2 * v) := add_le_add hdiag hoff
+      _ = (C_d + C_h) * Q ^ (9 / 4 + 2 * v) := by ring
+  have hmul : Q * Q ^ (3 / 2 - 2 * v) * Q ^ (9 / 4 + 2 * v) = Q ^ (19 / 4 : ℝ) := by
+    conv_lhs => rw [← Real.rpow_one Q]
+    rw [← Real.rpow_add hQ0, ← Real.rpow_add hQ0]
+    congr 1
+    ring
+  calc
+    Q * Q ^ (3 / 2 - 2 * v) * ‖matrixCLM (Matrix.diagonal d + H)‖
+        ≤ Q * Q ^ (3 / 2 - 2 * v) * ((C_d + C_h) * Q ^ (9 / 4 + 2 * v)) :=
+      mul_le_mul_of_nonneg_left hop (by positivity)
+    _ = (C_d + C_h) * (Q * Q ^ (3 / 2 - 2 * v) * Q ^ (9 / 4 + 2 * v)) := by ring
+    _ = (C_d + C_h) * Q ^ (19 / 4 : ℝ) := by rw [hmul]
+
+/-- `TS-G3^0` `k = 4` diagonal margin `8v > 1/2` (and `k = 3` diagonal margin `6v - 1/4 > 1/8`)
+on `v ∈ (1/16, 1/12)` (`TSG3-trace-check.md:77, 82`). -/
+theorem tsg3_k4_diagonal_margin {v : ℝ} (hv_lo : 1 / 16 < v) (hv_hi : v < 1 / 12) :
+    (9 + 8 * v) - (1 + 4 * 2) = 8 * v ∧
+    1 / 2 < 8 * v ∧ 8 * v < 2 / 3 ∧
+    (27 / 4 + 6 * v) - 7 = 6 * v - 1 / 4 ∧
+    1 / 8 < 6 * v - 1 / 4 := by
+  refine ⟨by ring, by linarith, by linarith, by ring, by linarith⟩
+
+/-- `TS-G3^0` `k = 4` two-modulus round-trip (`q₁ = q₃ ≠ q₂ = q₄`) gap `1/2 - 6v ∈ (0, 1/8)`
+on `v ∈ (1/16, 1/12)` (`TSG3-trace-check.md:83`). -/
+theorem tsg3_k4_two_mod_roundtrip_gap {v : ℝ} (hv_lo : 1 / 16 < v) (hv_hi : v < 1 / 12) :
+    (1 + (1 / 2 + 2 * v) + 4 * 2) - (9 + 8 * v) = 1 / 2 - 6 * v ∧
+    0 < 1 / 2 - 6 * v ∧ 1 / 2 - 6 * v < 1 / 8 := by
+  refine ⟨by ring, by linarith, by linarith⟩
+
+/-- The two-modulus round-trip gap `1/2 - 6v` vanishes continuously as `v ↑ 1/12`
+(`TSG3-trace-check.md:83`). -/
+theorem tsg3_k4_two_mod_roundtrip_gap_tendsto_zero :
+    Filter.Tendsto (fun v : ℝ => 1 / 2 - 6 * v)
+      (nhdsWithin (1 / 12 : ℝ) (Set.Iio (1 / 12))) (nhds 0) := by
+  have hcont : Continuous (fun v : ℝ => (1 / 2 : ℝ) - 6 * v) := by fun_prop
+  have hval : (1 / 2 : ℝ) - 6 * (1 / 12 : ℝ) = 0 := by norm_num
+  simpa [hval] using hcont.continuousWithinAt.tendsto
+
+/-- `TS-G3^0` `k = 4` worst-case ceiling `21/2 + 6v` and required 3/4-mod cancellation
+`Δ₄^max = 3/2 - 2v ∈ (4/3, 11/8)` on `v ∈ (1/16, 1/12)` (`TSG3-trace-check.md:74, 84`). -/
+theorem tsg3_k4_max_cancellation {v : ℝ} (hv_lo : 1 / 16 < v) (hv_hi : v < 1 / 12) :
+    (21 / 2 + 6 * v) - (9 + 8 * v) = 3 / 2 - 2 * v ∧
+    4 / 3 < 3 / 2 - 2 * v ∧ 3 / 2 - 2 * v < 11 / 8 := by
+  refine ⟨by ring, by linarith, by linarith⟩
+
+end TStarExponents
+
+/-! ## 4. Slope-Block `A = Q^a` (`a ∈ [11/12, 1)`) Exact Exponent Theorems -/
+
+section SlopeExponents
+
+/-- Uncentered `IS-2` falsifies `G^α` on slope blocks (`M1-tstar-and-divisor-check.md:33-35`):
+`2 + a` exceeds both `11/4` (by `≥ 1/6`) and `9/4 + a/2` (by `≥ 5/24`) for `a ∈ [11/12, 1)`. -/
+theorem slope_is2_uncentered_excess {a : ℝ} (ha_lo : 11 / 12 ≤ a) :
+    11 / 4 < 2 + a ∧ 1 / 6 ≤ (2 + a) - 11 / 4 ∧
+    9 / 4 + a / 2 < 2 + a ∧ 5 / 24 ≤ (2 + a) - (9 / 4 + a / 2) := by
+  refine ⟨by linarith, by linarith, by linarith, by linarith⟩
+
+/-- Slope-block `k = 4` diagonal term `5 + 4a` is automatically paid with margin `> 2`
+against both `I_4` target `11` and `MAXLS^0` target `9 + 2a` on `a < 1`
+(`M1-tstar-and-divisor-check.md:44`). -/
+theorem slope_k4_diagonal_auto_paid {a : ℝ} (ha_hi : a < 1) :
+    1 + 4 * (1 + a) = 5 + 4 * a ∧
+    5 + 4 * a < 11 ∧ 2 < 11 - (5 + 4 * a) ∧
+    5 + 4 * a < 9 + 2 * a ∧ 2 < (9 + 2 * a) - (5 + 4 * a) := by
+  refine ⟨by ring, by linarith, by linarith, by linarith, by linarith⟩
+
+/-- Slope-block `k = 4` two-modulus round-trip term `6 + 4a` is automatically paid with
+margin `> 1` against both `I_4` target `11` and `MAXLS^0` target `9 + 2a` on all `a < 1`
+(`M1-tstar-and-divisor-check.md:45`). -/
+theorem slope_k4_two_mod_roundtrip_auto_paid {a : ℝ} (ha_hi : a < 1) :
+    (2 + 2 * a) + (4 + 2 * a) = 6 + 4 * a ∧
+    6 + 4 * a < 11 ∧ 1 < 11 - (6 + 4 * a) ∧
+    6 + 4 * a < 9 + 2 * a ∧ 1 < (9 + 2 * a) - (6 + 4 * a) := by
+  refine ⟨by ring, by linarith, by linarith, by linarith, by linarith⟩
+
+/-- Slope-block required 3/4-mod cancellation `Δ₄^max(I_4) = 4a - 3 ∈ [2/3, 1)` and
+`Δ₄^max(MAXLS^0) = 2a - 1 ∈ [5/6, 1)` on `a ∈ [11/12, 1)`, strictly below `T★`'s `3/2 - 2v`
+(`M1-tstar-and-divisor-check.md:46`). -/
+theorem slope_k4_cancellation_lt_tstar {a v : ℝ}
+    (ha_lo : 11 / 12 ≤ a) (ha_hi : a < 1) (_hv_lo : 1 / 16 < v) (hv_hi : v < 1 / 12) :
+    (8 + 4 * a) - 11 = 4 * a - 3 ∧
+    2 / 3 ≤ 4 * a - 3 ∧ 4 * a - 3 < 1 ∧
+    (8 + 4 * a) - (9 + 2 * a) = 2 * a - 1 ∧
+    5 / 6 ≤ 2 * a - 1 ∧ 2 * a - 1 < 1 ∧
+    4 * a - 3 < 3 / 2 - 2 * v ∧ 2 * a - 1 < 3 / 2 - 2 * v := by
+  refine ⟨by ring, by linarith, by linarith, by ring, by linarith, by linarith,
+    by linarith, by linarith⟩
+
+end SlopeExponents
+
+/-! ## 5. `OPN_max` Common Subspace Truncation Rank and Frobenius Average Rank Exponents -/
+
+section OpnMaxSubspaceExponents
+
+/-- `OPN_max` common subspace truncation rank exponent `δ_S = 1/4 + 8η₀ < 1/2 ↔ η₀ < 1/32`
+(`B10b-opn-recovery.md:104-106`, eq. (3.2)). -/
+theorem opnMax_subspace_rank_exp_lt_half_iff (η₀ : ℝ) :
+    (1 / 4 + 8 * η₀ < 1 / 2 ↔ η₀ < 1 / 32) ∧
+    1 / 2 - (1 / 4 + 8 * η₀) = 1 / 4 - 8 * η₀ := by
+  exact ⟨⟨fun h => by linarith, fun h => by linarith⟩, by ring⟩
+
+/-- `OPN_max` Frobenius-OPN critical average defect rank exponent
+`1 - 2 δ_S = 1/2 - 16η₀ > 0 ↔ η₀ < 1/32` (`B10b-opn-recovery.md:81, 91, 95`). -/
+theorem opnMax_frobenius_avg_rank_pos_iff (η₀ : ℝ) :
+    1 - 2 * (1 / 4 + 8 * η₀) = 1 / 2 - 16 * η₀ ∧
+    (0 < 1 / 2 - 16 * η₀ ↔ η₀ < 1 / 32) := by
+  exact ⟨by ring, ⟨fun h => by linarith, fun h => by linarith⟩⟩
+
+/-- Quantitative common-subspace rank truncation bridge combining Section 2
+(`subspace_finrank_le_trace_div`) with `OPN_max` (`B10b-opn-recovery.md:103-106`):
+if `Re(Tr(Aᴴ * A)) ≤ C * B * R^2` and `‖A u‖^2 ≥ B * R^{2 - (1/4 + 8η₀)} ‖u‖^2` on `U`,
+then `dim_ℂ U ≤ C * R^{1/4 + 8η₀}` and `R^{1/4 + 8η₀} < R^{1/2}` for `R > 1, η₀ < 1/32`. -/
+theorem opnMax_subspace_finrank_rpow_bound {m n : Type*} [Fintype m] [Fintype n]
+    (A : Matrix m n ℂ) (U : Submodule ℂ (EuclideanSpace ℂ n))
+    {B R C η₀ : ℝ} (hB : 0 < B) (hR : 1 < R) (hη : η₀ < 1 / 32)
+    (htr : (Matrix.trace (Aᴴ * A)).re ≤ C * B * R ^ (2 : ℝ))
+    (hU : ∀ u ∈ U, B * R ^ (2 - (1 / 4 + 8 * η₀)) * ‖u‖ ^ 2 ≤ ‖matrixCLM A u‖ ^ 2) :
+    (Module.finrank ℂ U : ℝ) ≤ C * R ^ (1 / 4 + 8 * η₀) ∧
+    R ^ (1 / 4 + 8 * η₀) < R ^ (1 / 2 : ℝ) := by
+  have hR0 : 0 < R := by linarith
+  have hλ : 0 < B * R ^ (2 - (1 / 4 + 8 * η₀)) := by positivity
+  have hfin := subspace_finrank_le_trace_div A U hλ hU
+  have hdiv : (C * B * R ^ (2 : ℝ)) / (B * R ^ (2 - (1 / 4 + 8 * η₀))) =
+      C * R ^ (1 / 4 + 8 * η₀) := by
+    have hpow : R ^ (2 : ℝ) = R ^ (2 - (1 / 4 + 8 * η₀)) * R ^ (1 / 4 + 8 * η₀) := by
+      rw [← Real.rpow_add hR0]
+      congr 1
+      ring
+    rw [hpow]
+    have hBne : B ≠ 0 := hB.ne'
+    have hRne : R ^ (2 - (1 / 4 + 8 * η₀)) ≠ 0 := (Real.rpow_pos_of_pos hR0 _).ne'
+    field_simp [hBne, hRne]
+  refine ⟨?_, Real.rpow_lt_rpow_of_exponent_lt hR (by linarith)⟩
+  calc
+    (Module.finrank ℂ U : ℝ) ≤ (Matrix.trace (Aᴴ * A)).re / (B * R ^ (2 - (1 / 4 + 8 * η₀))) :=
+      hfin
+    _ ≤ (C * B * R ^ (2 : ℝ)) / (B * R ^ (2 - (1 / 4 + 8 * η₀))) :=
+      div_le_div_of_nonneg_right htr hλ.le
+    _ = C * R ^ (1 / 4 + 8 * η₀) := hdiv
+
+/-- On `M4` `5.3(a)` blocks (`v > 1/16, η₀ < 1/32`), the common subspace rank exponent
+`1/4 + 8η₀` is strictly below `1/2 < 0.525 < 1.90 - (3/2 - 2v)` (`B10b-opn-recovery.md:123`). -/
+theorem opnMax_m4_53a_subspace_strictly_smaller {v η₀ : ℝ}
+    (hv : 1 / 16 < v) (hη : η₀ < 1 / 32) :
+    1 / 4 + 8 * η₀ < 1 / 2 ∧
+    (1 / 2 : ℝ) < 21 / 40 ∧
+    21 / 40 < 19 / 10 - (3 / 2 - 2 * v) := by
+  refine ⟨by linarith, by norm_num, by linarith⟩
+
+end OpnMaxSubspaceExponents
+
+end BCleafOneEighth

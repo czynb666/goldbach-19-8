@@ -1,0 +1,616 @@
+"""
+R2-A3q Adversarial Audit Script:
+  1. Cold-blooded exact rational & finite-arithmetic audit of A3o-PrimeOnlyKernelAndLeanSpecPP.md
+     (including every erratum counterexample, untested Tier 4 4D sweep, and audited Lean 4
+      ArithmeticFunction identities for A8 handoff).
+  2. Complete read-only static AST/regex audit of:
+       - agy/lean/ShellAdaptiveVaughan18.lean
+       - agy/lean/AsymVaughanIdentity18.lean
+     plus cross-file zero-overlap scan across ALL agy/lean/*.lean files.
+     (STRICTLY READ-ONLY: zero lake/lean/leck calls, zero edits to agy/lean/.)
+
+Deterministic, pure Python stdlib, runs in < 5 seconds.
+"""
+
+from fractions import Fraction
+from pathlib import Path
+import cmath
+import math
+import re
+import time
+
+
+LEAN_DIR = Path("agy/lean")
+SHELL_LEAN = LEAN_DIR / "ShellAdaptiveVaughan18.lean"
+IDENT_LEAN = LEAN_DIR / "AsymVaughanIdentity18.lean"
+A3O_MD = Path("agy/teams/A3-AsymVaughanDecomp/A3o-PrimeOnlyKernelAndLeanSpecPP.md")
+
+
+# ============================================================================
+# Exact patched exponent evaluators (TRUE A3j vs A3o Lean simplified)
+# ============================================================================
+
+def uKPP(dM: Fraction, eta0: Fraction, eta: Fraction, k: Fraction) -> Fraction:
+    return max(Fraction(3, 2) - dM - eta, Fraction(3, 2) - dM + k / 2 - 2 * eta0 - eta)
+
+
+def vKPP(dM: Fraction, eta0: Fraction, eta: Fraction, k: Fraction) -> Fraction:
+    return min(Fraction(1, 2) + dM + eta, Fraction(1, 2) + dM - k / 2 + 2 * eta0 + eta)
+
+
+def dCutPP(dM: Fraction, eta0: Fraction, eps: Fraction, k: Fraction) -> Fraction:
+    return max(Fraction(3, 2) - dM, Fraction(3, 2) - dM + k / 2 - 2 * eta0 - 5 * eps)
+
+
+def l2MinPP_exact(x: Fraction, k: Fraction, eta0: Fraction, m: Fraction) -> Fraction:
+    """TRUE B12-1' L^2 exponent (A3j eq 1.1 / A3o eq 1.6), retaining A = M."""
+    r = 1 - k
+    return min(x, 4 * eta0 + r + max(x - 1, r, m))
+
+
+def l2MinPP_a3o_lean(x: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    """A3o:244 Lean definition, which DROPPED `m`."""
+    r = 1 - k
+    return min(x, 4 * eta0 + r + max(x - 1, r))
+
+
+def ppWptiE2Cop(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    sup_t = max(x - r - m / 2, sig + m / 2, ell + m / 2, r + m / 2, x - 1 + m / 2)
+    return 2 * sup_t - m / 2 + l2MinPP_exact(x, k, eta0, m)
+
+
+def ppWptiNoncopPatched(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    sup_nc = max(sig, Fraction(1), x - 1 + k)
+    l2_nc = min(x - m / 2, 4 * eta0 + r + max(x - 1 - m, ell - m / 2, r - m))
+    return 2 * sup_nc + l2_nc
+
+
+def pp3Exp(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    x = sig + m + ell
+    return Fraction(3, 2) * x - m + l2MinPP_exact(x, k, eta0, m)
+
+
+def pp3ValidPatched(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction) -> bool:
+    x = sig + m + ell
+    r = 1 - k
+    return (2 * r <= x) or (r <= sig + m / 2 + x / 2)
+
+
+def s1GrhValid(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction) -> bool:
+    x = sig + m + ell
+    r = 1 - k
+    return (2 * r <= x) or (r <= sig + x / 2)
+
+
+def ppWptiEge3Cop_exact(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    return 2 * max(x - m - r, x - 1, sig, ell, r) + l2MinPP_exact(x, k, eta0, m)
+
+
+def ppWptiEge3Cop_a3o_lean(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    return 2 * max(x - m - r, x - 1, sig, ell, r) + l2MinPP_a3o_lean(x, k, eta0)
+
+
+def sfS2TiUncond(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction) -> Fraction:
+    x = sig + m + ell
+    return x + 2 * max(sig, Fraction(1), x - 1 + k)
+
+
+def sfS2TiGrh(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    return 2 * max(sig, Fraction(1), x - 1 + k) + 4 * eta0 + r + max(x - 1 - m, ell, r - m)
+
+
+def sfS1WptiUncond(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    return 2 * max(x - m - r, m + x - 1, sig, m + ell, m + r) + x - m
+
+
+def sfS1WptiGrh(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    sup_s1 = max(x - m - r, m + x - 1, sig, m + ell, m + r)
+    l2_s1 = min(x - m, 4 * eta0 + r + max(x - 1 - m, r - m, m))
+    return 2 * sup_s1 + l2_s1
+
+
+def sfS1CorrWptiUncond(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    sup_c = max(x - 2 * m - r, x - 1 + m, sig - m, m + ell, m + r)
+    return 2 * sup_c + x - 2 * m
+
+
+def sfS1GrhMain(sig: Fraction, m: Fraction, ell: Fraction, k: Fraction, eta0: Fraction) -> Fraction:
+    x = sig + m + ell
+    r = 1 - k
+    l2_s1 = min(x - m, 4 * eta0 + r + max(x - 1 - m, r - m, m))
+    return Fraction(3, 2) * x - m + l2_s1
+
+
+def PPE2ShellAdmissible_a3o(dM: Fraction, eta0: Fraction, eta: Fraction, eps: Fraction) -> bool:
+    return (
+        dM > 0 and eta0 > 0 and eta > 0 and eps >= 0
+        and dM / 2 < eta
+        and 2 * dM + 4 * eta0 + eta + 5 * eps < Fraction(1, 2)
+        and 4 * dM + 12 * eta0 + eta + 5 * eps < 1
+        and 4 * dM + 4 * eta0 + 10 * eps < 1
+    )
+
+
+def FullShellPkgIIAdmissible_lean(dM: Fraction, eta0: Fraction, eta: Fraction, eps: Fraction) -> bool:
+    return (
+        eta0 > 0 and eta > 0 and eps > 0
+        and 4 * dM + 4 * eta0 + 10 * eps < 1
+        and 2 * dM + 2 * eta0 + eta < Fraction(1, 2)
+        and 2 * dM + 2 * eta0 + 5 * eps < Fraction(1, 2)
+        and 2 * dM + 8 * eta0 < Fraction(1, 2)
+        and 4 * dM + 4 * eta0 + eta + 5 * eps < 1
+        and 2 * dM + 4 * eta0 + eta + 5 * eps < Fraction(1, 2)
+    )
+
+
+def PPE2ShellAdmissible_patched(dM: Fraction, eta0: Fraction, eta: Fraction, eps: Fraction) -> bool:
+    return (
+        PPE2ShellAdmissible_a3o(dM, eta0, eta, eps)
+        and eps > 0
+        and 2 * dM + 8 * eta0 < Fraction(1, 2)
+    )
+
+
+# ============================================================================
+# AXIS 1: Adversarial Mathematical Red-Team Audit of A3o
+# ============================================================================
+
+def audit_axis1_a3o():
+    print("=" * 78)
+    print("AXIS 1: Adversarial Mathematical Red-Team Audit of A3o-PrimeOnlyKernelAndLeanSpecPP")
+    print("=" * 78)
+
+    # --- Erratum E1: l2MinPP drops `m` & pp_ege3_all_eta_closure drops `m <= vKPP` ---
+    dM, eta0, eta = Fraction(3, 16), Fraction(1, 512), Fraction(7, 64)
+    k = 2 * dM  # 3/8
+    sig, m, ell = Fraction(0), Fraction(2), Fraction(0)  # x = 2; satisfies ALL hyps of A3o:379-384!
+    assert 0 < dM and 0 < eta0 and 0 < eta
+    assert 4 * dM + 4 * eta0 < 1 and 2 * dM + 2 * eta0 + eta <= Fraction(1, 2)
+    assert 0 <= k <= 2 * dM and 0 <= sig <= uKPP(dM, eta0, eta, k)
+    assert 0 <= m and 0 <= ell <= Fraction(1, 2) + dM and sig + m + ell <= 2
+    l2_lean = l2MinPP_a3o_lean(sig + m + ell, k, eta0)
+    l2_true = l2MinPP_exact(sig + m + ell, k, eta0, m)
+    diff_e1 = l2_true - l2_lean
+    assert l2_lean == Fraction(209, 128) and l2_true == Fraction(2) and diff_e1 == Fraction(47, 128)
+    # Also check discrepancy on Prop 4.3 at m = 3/2, sig = 0, ell = 1/2, k = 3/8 (legitimate Prop 4.3 block!)
+    l2_p43_lean = l2MinPP_a3o_lean(Fraction(2), k, eta0)
+    l2_p43_true = l2MinPP_exact(Fraction(2), k, eta0, Fraction(3, 2))
+    assert l2_p43_true == Fraction(2) and l2_p43_true > l2_p43_lean
+    print(f"[E1 CONFIRMED] A3o:244 l2MinPP drops `m` & A3o:379 pp_ege3_all_eta_closure drops `m<=vKPP`:")
+    print(f"               Witness (dM=3/16,k=3/8,sig=0,m=2,ell=0): l2_lean={l2_lean} ({float(l2_lean):.5f}) vs true l2={l2_true} (gap=+{diff_e1})")
+
+    # --- Erratum E2: A3o:444-455 Thm 9 omits s1GrhValid and hσlo (allows sig = 0 where S1-GRH is invalid!) ---
+    dM2, eta02, eta2 = Fraction(1, 8), Fraction(1, 1000), Fraction(7, 100)
+    k2, sig2, m2, ell2 = Fraction(0), Fraction(0), Fraction(1, 4), Fraction(4, 3)
+    x2 = sig2 + m2 + ell2  # 19/12 = x0(1/8)
+    assert x2 == (5 - 2 * dM2) / 3
+    # Satisfies ALL hypotheses of A3o:444-450 EXCEPT ell <= 1/2 + dM (wait: check ell <= 1/2 + dM too!)
+    # Let's construct a witness that ALSO satisfies ell <= 1/2 + dM!
+    # Take sig = 0, m = 1, ell = 7/12 (<= 5/8 = 15/24? 7/12 = 14/24 <= 15/24! YES!)
+    sig2b, m2b, ell2b = Fraction(0), Fraction(1), Fraction(7, 12)
+    x2b = sig2b + m2b + ell2b  # 19/12
+    assert x2b == (5 - 2 * dM2) / 3 and ell2b <= Fraction(1, 2) + dM2 and sig2b <= uKPP(dM2, eta02, eta2, k2)
+    assert m2b > dM2
+    assert not s1GrhValid(sig2b, m2b, ell2b, k2)  # 2*1 > 19/12 AND 0 + 19/24 = 19/24 < 1!
+    # Also check with p|d condition m <= sig: take dM=1/100, eta0=1/1000, eta=1/100, sig=m=1/50, ell=1/2+1/100 (Wait x too small)
+    # Check that adding hσlo: 1 - 2*dM - eta <= sig guarantees sig + x/2 - (1-k) >= 1/4 > 0 for all dM < 1/4 under (N1)!
+    for num in range(1, 24):
+        dm_t = Fraction(num, 96)
+        g_t = Fraction(1, 4) - dm_t
+        e0_t, e_t = g_t / 8, g_t / 4
+        assert 2 * dm_t + 2 * e0_t + e_t <= Fraction(1, 2)
+        sig_lo = 1 - 2 * dm_t - e_t
+        x0_t = (5 - 2 * dm_t) / 3
+        margin_s1 = sig_lo + x0_t / 2 - 1
+        assert margin_s1 > Fraction(1, 4)
+    print(f"[E2 CONFIRMED] A3o:444 Thm 9 omits `hσlo` & `s1GrhValid`:")
+    print(f"               Witness (dM=1/8,k=0,sig=0,m=1,ell=7/12,x=19/12): satisfies ALL Thm 9 hyps,")
+    print(f"               yet 2*r=2 > 19/12 AND sig+x/2 = 19/24 < 1 = r (S1-GRH analytically INVALID!).")
+    print(f"               Fix: add `hσlo : 1 - 2*δM - η ≤ σ` => sig + x/2 - r > 1/4 > 0 on all δM < 1/4!")
+
+    # --- Erratum E3: A3o:311 PPE2ShellAdmissible does NOT imply FullShellPkgIIAdmissible ---
+    ce_e3 = (Fraction(1, 100), Fraction(7, 100), Fraction(1, 100), Fraction(0))
+    assert PPE2ShellAdmissible_a3o(*ce_e3)
+    assert not FullShellPkgIIAdmissible_lean(*ce_e3)  # fails 2*dM + 8*eta0 = 58/100 >= 1/2 AND eps > 0!
+    assert 2 * ce_e3[0] + 8 * ce_e3[1] == Fraction(58, 100) > Fraction(1, 2)
+    # Check patched predicate implies FullShellPkgIIAdmissible and still has iff δM < 1/5
+    for num in range(1, 20):
+        dm_t = Fraction(num, 100)
+        g_t = Fraction(1, 5) - dm_t
+        w = (dm_t, g_t / 8, dm_t / 2 + g_t, g_t / 20)
+        assert PPE2ShellAdmissible_patched(*w) and FullShellPkgIIAdmissible_lean(*w)
+    assert PPE2ShellAdmissible_patched(Fraction(1, 8), Fraction(1, 1000), Fraction(7, 100), Fraction(1, 1000))
+    assert PPE2ShellAdmissible_patched(Fraction(3, 16), Fraction(1, 512), Fraction(7, 64), Fraction(1, 2048))
+    print(f"[E3 CONFIRMED] A3o:311 PPE2ShellAdmissible fails to imply FullShellPkgIIAdmissible:")
+    print(f"               Witness (1/100, 7/100, 1/100, 0): 2*dM+8*eta0 = 58/100 > 1/2 & eps=0.")
+    print(f"               Fix: add `0 < ε ∧ 2*δM + 8*η0 < 1/2` => preserves exact iff δM < 1/5 + bridges Pkg-II!")
+
+    # --- Erratum E4: A3o:71 (`> 1/4` fails in Tier 3) & A3o:120 (`(2-2dM-4eta0)/3 > 1/2` false) ---
+    m_a3o71 = Fraction(5, 6) - Fraction(7, 3) * Fraction(7, 32) - Fraction(9, 80)
+    assert m_a3o71 == Fraction(101, 480) and Fraction(0) < m_a3o71 < Fraction(1, 4)
+    val_a3o120_a = (2 - 2 * Fraction(23, 96) - 4 * Fraction(1, 128)) / 3
+    val_a3o120_b = (2 - 2 * Fraction(1, 100) - 4 * Fraction(1, 5)) / 3
+    assert val_a3o120_a == Fraction(143, 288) < Fraction(1, 2)
+    assert val_a3o120_b == Fraction(59, 150) < Fraction(1, 2)
+    print(f"[E4 CONFIRMED] A3o:71 Tier-3 witness (7/32, 9/80): 5/6-7/3*dM-eta = {m_a3o71} ({float(m_a3o71):.5f}) < 1/4 (still >0).")
+    print(f"               A3o:120 witness (23/96, 1/128): (2-2dM-4eta0)/3 = {val_a3o120_a} ({float(val_a3o120_a):.5f}) < 1/2!")
+    print(f"               True sfS1WptiGrh Parseval coverage is m < 1 - 2*δM > 1/2 (overlap width 1 - 3*δM > 1/4).")
+
+    # --- Check UNTESTED Tier 4 (dM < 1/4, v_K(0) < 1, eta > dM/2) with TRUE l2MinPP_exact! ---
+    for label, dM4, eta4, eta04, eps4 in [
+        ("Tier-4 dM=15/64, eta=1/8", Fraction(15, 64), Fraction(1, 8), Fraction(1, 1024), Fraction(1, 4096)),
+        ("Tier-4 dM=23/96, eta=1/4-1/96", Fraction(23, 96), Fraction(23, 96), Fraction(1, 2048), Fraction(1, 8192)),
+    ]:
+        assert eta4 > dM4 / 2 and dM4 + eta4 < Fraction(1, 2) and 4 * dM4 + 4 * eta04 + 10 * eps4 < 1
+        T4 = 5 - 2 * dM4
+        x04 = T4 / 3
+        max_e2 = Fraction(-99)
+        max_e3p = Fraction(-99)
+        max_s2 = Fraction(-99)
+        max_s1 = Fraction(-99)
+        n_pts = 0
+        for ik in range(9):
+            k4 = 2 * dM4 * Fraction(ik, 8)
+            uK = uKPP(dM4, eta04, eta4, k4)
+            vK = vKPP(dM4, eta04, eta4, k4)
+            dcut = dCutPP(dM4, eta04, eps4, k4)
+            for ix in range(7):
+                x = x04 + (2 - x04) * Fraction(ix, 6)
+                ell_cap = x - dcut
+                if ell_cap < 0:
+                    continue
+                for im in range(17):
+                    m4 = vK * Fraction(im, 16)
+                    sig_lo = max(Fraction(0), x - m4 - ell_cap)
+                    sig_hi = min(uK, x - m4)
+                    if sig_lo > sig_hi:
+                        continue
+                    for sig4 in (sig_lo, (sig_lo + sig_hi) / 2, sig_hi):
+                        ell4 = x - m4 - sig4
+                        if ell4 < 0:
+                            continue
+                        n_pts += 1
+                        nc = ppWptiNoncopPatched(sig4, m4, ell4, k4, eta04)
+                        e2_w = max(ppWptiE2Cop(sig4, m4, ell4, k4, eta04), nc)
+                        e2_3 = pp3Exp(sig4, m4, ell4, k4, eta04) if pp3ValidPatched(sig4, m4, ell4, k4) else Fraction(99)
+                        max_e2 = max(max_e2, min(e2_w, e2_3))
+                        max_e3p = max(max_e3p, max(ppWptiEge3Cop_exact(sig4, m4, ell4, k4, eta04), nc))
+                        max_s2 = max(max_s2, min(sfS2TiUncond(sig4, m4, ell4, k4), sfS2TiGrh(sig4, m4, ell4, k4, eta04)))
+                        if sig4 >= m4:
+                            s1_wg = sfS1WptiGrh(sig4, m4, ell4, k4, eta04)
+                            s1_g = max(sfS1GrhMain(sig4, m4, ell4, k4, eta04), sfS1CorrWptiUncond(sig4, m4, ell4, k4)) if s1GrhValid(sig4, m4, ell4, k4) else Fraction(99)
+                            max_s1 = max(max_s1, min(s1_wg, s1_g))
+        assert max_e2 < T4 and max_e3p < T4 and max_s2 < T4 and max_s1 < T4
+        print(f"[Tier-4 VERIFIED] {label:30s} ({n_pts:4d} pts) | T={float(T4):.5f} | "
+              f"E2={float(max_e2):.5f}({float(T4-max_e2):+.5f}) | "
+              f"E>=3={float(max_e3p):.5f} | S2={float(max_s2):.5f} | S1={float(max_s1):.5f}")
+
+    # --- Finite-arithmetic audit of A8 ArithmeticFunction handoff lemmas ---
+    N = 600
+    is_prime = [False, False] + [True] * (N - 1)
+    spf = list(range(N + 1))
+    for i in range(2, int(N ** 0.5) + 1):
+        if is_prime[i]:
+            for j in range(i * i, N + 1, i):
+                is_prime[j] = False
+                if spf[j] == j:
+                    spf[j] = i
+    mu = [0] * (N + 1)
+    mu[1] = 1
+    for n in range(2, N + 1):
+        p = spf[n]
+        mu[n] = 0 if ((n // p) % p == 0) else -mu[n // p]
+    lam = [0.0] * (N + 1)
+    lam_pr = [0.0] * (N + 1)
+    lam_pp = [0.0] * (N + 1)
+    for n in range(2, N + 1):
+        p = spf[n]
+        t = n
+        while t % p == 0:
+            t //= p
+        if t == 1:
+            lam[n] = math.log(p)
+            if n == p:
+                lam_pr[n] = math.log(p)
+            else:
+                lam_pp[n] = math.log(p)
+        assert abs(lam[n] - (lam_pr[n] + lam_pp[n])) < 1e-15
+
+    # Finite Mobius identity A3j eq (3.2): mu(p*d') = -mu(d')*1_{p nmid d'} = -sum_{r>=0, p^r|d'} mu(d'/p^r)
+    primes_small = [p for p in range(2, 32) if is_prime[p]]
+    for p in primes_small:
+        for dp in range(1, 201):
+            lhs = mu[p * dp] if p * dp <= N else None
+            rhs1 = -mu[dp] if (dp % p != 0) else 0
+            r = 0
+            rhs2 = 0
+            pr = 1
+            while dp % pr == 0:
+                rhs2 -= mu[dp // pr]
+                r += 1
+                pr *= p
+            assert rhs1 == rhs2
+            if lhs is not None:
+                assert lhs == rhs1
+
+    # Subproduct squarefree kernel (4.5) exact identity check
+    D_k, M_k, L_k, q_k = 16, 8, 4, 30
+    theta = 0.13729
+    lhs_sum = 0j
+    for d in range(D_k, 2 * D_k):
+        if mu[d] == 0:
+            continue
+        for p in range(M_k, 2 * M_k):
+            if not is_prime[p] or d % p == 0 or math.gcd(p, q_k) != 1:
+                continue
+            for ell in range(L_k, 2 * L_k):
+                lhs_sum += mu[d] * math.log(p) * cmath.exp(2j * math.pi * d * p * ell * theta)
+    rhs_sum = 0j
+    for n0 in range(D_k * M_k, 4 * D_k * M_k):
+        if mu[n0] == 0:
+            continue
+        w = sum(math.log(p) for p in range(M_k, 2 * M_k)
+                if is_prime[p] and n0 % p == 0 and math.gcd(p, q_k) == 1 and D_k <= n0 // p < 2 * D_k)
+        if w != 0.0:
+            geom = sum(cmath.exp(2j * math.pi * n0 * ell * theta) for ell in range(L_k, 2 * L_k))
+            rhs_sum += (-mu[n0]) * w * geom
+    err_45 = abs(lhs_sum - rhs_sum)
+    assert err_45 < 1e-11
+
+    # SYNC-o S6 exact dyadic partition Ico 1 (2^r) = disjoint union of Ico (2^j) (2^{j+1})
+    for rU in range(1, 9):
+        union_set = set()
+        total_cnt = 0
+        for j in range(rU):
+            blk = set(range(2 ** j, 2 ** (j + 1)))
+            assert union_set.isdisjoint(blk)
+            union_set |= blk
+            total_cnt += len(blk)
+        assert union_set == set(range(1, 2 ** rU)) and total_cnt == 2 ** rU - 1
+
+    print(f"[Handoff Algebra VERIFIED] Lambda=Lambda_prime+Lambda_pp (n<=500), finite Mobius (3.2) (p<=31, d'<=200),")
+    print(f"                           kernel (4.5) exact identity (err={err_45:.3e}), SYNC-o S6 dyadic partition (rU<=8) PASS!\n")
+
+
+# ============================================================================
+# AXIS 2: Complete Read-Only Static AST/Regex Audit of Lean Files
+# ============================================================================
+
+FORBIDDEN_RE = [
+    ("sorry", re.compile(r"\bsorry\b")),
+    ("admit", re.compile(r"\badmit\b")),
+    ("axiom", re.compile(r"^\s*axiom\b", re.MULTILINE)),
+    ("opaque", re.compile(r"^\s*opaque\b", re.MULTILINE)),
+    ("unsafe", re.compile(r"\bunsafe\b")),
+    ("implemented_by", re.compile(r"\bimplemented_by\b")),
+    ("native_decide", re.compile(r"\bnative_decide\b")),
+    ("partial", re.compile(r"^\s*partial\b", re.MULTILINE)),
+    ("vacuous_DI", re.compile(r"DeshouillersIwaniec1982SmoothedBilinearKloostermanForm")),
+]
+
+DECL_RE = re.compile(
+    r"^[ \t]*(?:@\[[^\]]+\][ \t]*)*(?:(?:private|noncomputable|protected)[ \t]+)*"
+    r"(def|theorem|lemma|example|structure|inductive|abbrev|axiom)[ \t]+([A-Za-z_][A-Za-z0-9_']*)",
+    re.MULTILINE,
+)
+
+
+def strip_lean_comments(text: str) -> str:
+    """Remove Lean block comments /- ... -/ (nested) and line comments -- ... preserving newlines."""
+    out = []
+    i = 0
+    n = len(text)
+    depth = 0
+    while i < n:
+        if depth == 0 and text[i:i+2] == "--":
+            while i < n and text[i] != "\n":
+                i += 1
+        elif text[i:i+2] == "/-":
+            depth += 1
+            i += 2
+        elif depth > 0 and text[i:i+2] == "-/":
+            depth -= 1
+            i += 2
+        else:
+            if depth == 0:
+                out.append(text[i])
+            elif text[i] == "\n":
+                out.append("\n")
+            i += 1
+    return "".join(out)
+
+
+def scan_lean_file(path: Path):
+    raw = path.read_text(encoding="utf-8")
+    code = strip_lean_comments(raw)
+    lines = raw.splitlines()
+    nbytes = len(raw.encode("utf-8"))
+    decls = []
+    for m in DECL_RE.finditer(code):
+        lineno = code[:m.start()].count("\n") + 1
+        decls.append((lineno, m.group(1), m.group(2)))
+    forbidden_hits = {}
+    for name, rx in FORBIDDEN_RE:
+        hits = [code[:m.start()].count("\n") + 1 for m in rx.finditer(code)]
+        if hits:
+            forbidden_hits[name] = hits
+    return {
+        "path": path,
+        "lines": len(lines),
+        "bytes": nbytes,
+        "raw": raw,
+        "code": code,
+        "decls": decls,
+        "forbidden": forbidden_hits,
+    }
+
+
+def audit_axis2_lean():
+    print("=" * 78)
+    print("AXIS 2: Complete Read-Only Static AST/Regex Audit of Lean Files")
+    print("=" * 78)
+
+    all_lean_files = sorted(LEAN_DIR.glob("*.lean"))
+    print(f"Found {len(all_lean_files)} .lean files in {LEAN_DIR}:")
+    all_decl_names = {}
+    for p in all_lean_files:
+        info = scan_lean_file(p)
+        counts = {}
+        for _, kind, nm in info["decls"]:
+            counts[kind] = counts.get(kind, 0) + 1
+            all_decl_names.setdefault(nm, []).append(f"{p.name}:{kind}")
+        size_flag = "OK (<120KiB)" if info["bytes"] < 122880 else ("SOFT-GATE (>=120KiB)" if info["bytes"] < 131072 else "OVER-128KiB!")
+        print(f"  - {p.name:36s}: {info['lines']:4d} L | {info['bytes']:7d} B ({size_flag}) | "
+              f"decls={len(info['decls']):3d} | forbidden={info['forbidden'] or 'NONE'}")
+
+    # Deep audit of ShellAdaptiveVaughan18.lean & AsymVaughanIdentity18.lean
+    sh = scan_lean_file(SHELL_LEAN)
+    idn = scan_lean_file(IDENT_LEAN)
+    assert not sh["forbidden"], f"Forbidden tokens in ShellAdaptiveVaughan18: {sh['forbidden']}"
+    assert not idn["forbidden"], f"Forbidden tokens in AsymVaughanIdentity18: {idn['forbidden']}"
+    assert sh["bytes"] < 122880 and idn["bytes"] < 122880
+
+    # 1. Check G1 witnesses & supercritical u_K in ShellAdaptiveVaughan18.lean
+    sh_code_lines = sh["code"].splitlines()
+    print("\n--- G1 / WithBC / Supercritical Witness Audit in ShellAdaptiveVaughan18.lean ---")
+    # Verify old FullShellCTMAdmissible is GONE
+    old_pred_hits = [i + 1 for i, l in enumerate(sh_code_lines) if "FullShellCTMAdmissible" in l]
+    assert not old_pred_hits, f"Old FullShellCTMAdmissible still present at lines {old_pred_hits}!"
+    print(f"  [G1-CHECK 1] Old `FullShellCTMAdmissible` occurrences in code: {len(old_pred_hits)} (100% REMOVED!)")
+
+    # Verify new split predicates exist
+    decl_map = {nm: (ln, kind) for ln, kind, nm in sh["decls"]}
+    for req in [
+        "FullShellPkgIIAdmissible",
+        "SinglePointWithBCAdmissible",
+        "single_point_WithBC_G1_safe_iff_lt_sixth",
+        "shell_pkgII_breaks_one_sixth_barrier",
+        "shell_pkgII_T2_caliber_c_bound",
+        "shell_dcbc_qualI_vacuity_cutoffs",
+        "single_point_S1_in_G1_but_DCBC_safe",
+        "supercritical_uK_violates_T2_GRH_budget",
+        "supercritical_candidate_fails_paid_T2",
+        "pow2_half_int_uv_ge_y",
+        "exact_V_sharp_and_smooth_sealing",
+    ]:
+        assert req in decl_map, f"Missing expected declaration {req}!"
+        print(f"  [G1-CHECK 2] Found `{req}` ({decl_map[req][1]}) at line {decl_map[req][0]}")
+
+    # Scan ALL occurrences of 15/32, 5/16, 31/64, 31/96, 7/16, 7/24, 13/8 in code
+    for pat_name, rx in [
+        ("Old S1 (15/32 or 5/16)", re.compile(r"15\s*/\s*32|5\s*/\s*16")),
+        ("Old S2 (31/64 or 31/96)", re.compile(r"31\s*/\s*64|31\s*/\s*96")),
+        ("Old S3 (7/16 & 7/24)", re.compile(r"7\s*/\s*24")),
+        ("Supercritical 13/8", re.compile(r"13\s*/\s*8")),
+    ]:
+        hits = []
+        for i, l in enumerate(sh_code_lines, 1):
+            if rx.search(l):
+                hits.append((i, l.strip()))
+        print(f"  [SCAN {pat_name}]: {len(hits)} code lines:")
+        for ln, txt in hits:
+            print(f"      L{ln:4d}: {txt}")
+
+    # Verify every SinglePointWithBCAdmissible numerical witness satisfies c1 + 3*δBC < 1
+    sp_witness_rx = re.compile(
+        r"SinglePointWithBCAdmissible\s+\(([^)]+)\)\s+\(([^)]+)\)\s+\(([^)]+)\)\s+\(([^)]+)\)\s+\(([^)]+)\)\s+\(([^)]+)\)"
+    )
+    print("\n  [G1-CHECK 3] Auditing ALL literal `SinglePointWithBCAdmissible` numerical witnesses:")
+    for i, l in enumerate(sh_code_lines, 1):
+        for m in sp_witness_rx.finditer(l):
+            vals = [Fraction(v.strip().replace(" ", "")) for v in m.groups()]
+            dM, e0, eta, eps, c1, dBC = vals
+            g1_sum = c1 + 3 * dBC
+            h_val = 2 * c1 + 3 * dBC
+            assert g1_sum < 1, f"G1 VIOLATION at L{i}: c1+3*dBC = {g1_sum} >= 1!"
+            r0_tag = "h<1 (R0-free)" if h_val < 1 else "h>1 (needs ¬R0)"
+            print(f"      L{i:4d}: dM={dM}, c1={c1}, dBC={dBC} => c1+3dBC={g1_sum} < 1 [PASS], h={h_val} [{r0_tag}]")
+
+    # Verify remaining P1/P2 items in ShellAdaptiveVaughan18.lean & AsymVaughanIdentity18.lean
+    print("\n--- Remaining P1/P2 Static Checks ---")
+    crude_ln = decl_map["crude_lemma78_fails_beyond_sixth"][0]
+    crude_block = "\n".join(sh_code_lines[crude_ln - 1:crude_ln + 5])
+    has_synco_s3 = "10 * η0" in crude_block or "10 * η₀" in crude_block
+    print(f"  [P1 SYNC-o S3] crude_lemma78_fails_beyond_sixth (L{crude_ln}) has `3*δM+10*η0+η<1/2`? {has_synco_s3}")
+
+    typo_hits = [i + 1 for i, l in enumerate(sh_code_lines) if "(hη0 : 0 ≤ η)" in l]
+    print(f"  [P2 Typo] `(hη0 : 0 ≤ η)` still present in ShellAdaptiveVaughan18.lean at lines: {typo_hits}")
+
+    # Check AsymVaughanIdentity18.lean L1265 fix status
+    idn_lines = idn["code"].splitlines()
+    idn_1265_fixed = "rintro" in "\n".join(idn_lines[1264:1268]) and "by norm_num" in "\n".join(idn_lines[1264:1268])
+    print(f"  [P1 AsymVaughanIdentity18 L1265-1267] mpr conjunction split FIXED? {idn_1265_fixed}")
+
+    # Audit newly-landed GridEnergyAndPrimePower18.lean for inherited A3o errata (E1/E2/E3)!
+    ge_path = LEAN_DIR / "GridEnergyAndPrimePower18.lean"
+    if ge_path.exists():
+        ge = scan_lean_file(ge_path)
+        ge_decl = {nm: (ln, kind) for ln, kind, nm in ge["decls"]}
+        ge_lines = ge["code"].splitlines()
+        l2_ln = ge_decl["l2MinPP"][0]
+        l2_sig = ge_lines[l2_ln - 1].strip()
+        ppe2_ln = ge_decl["PPE2ShellAdmissible"][0]
+        ppe2_blk = "\n".join(ge_lines[ppe2_ln - 1:ppe2_ln + 7])
+        s1_ln = ge_decl["sf_s1_global_closure_all_delta_lt_quarter"][0]
+        s1_blk = "\n".join(ge_lines[s1_ln - 1:s1_ln + 12])
+        p43_ln = ge_decl["pp_prop43_extra_term_closure"][0]
+        print(f"\n--- Live Audit of Newly-Landed GridEnergyAndPrimePower18.lean ({ge['lines']}L / {ge['bytes']}B) ---")
+        print(f"  [INHERITED E1] L{l2_ln}: `{l2_sig}` (drops `m`! Also affects pp_ege3 L{ge_decl['pp_ege3_all_eta_closure'][0]} & pp_prop43 L{p43_ln}!)")
+        print(f"  [INHERITED E2] L{s1_ln}: sf_s1_global_closure_all_delta_lt_quarter omits `hσlo`/`s1GrhValid`? "
+              f"{('1 - 2 * δM - η' not in s1_blk)}")
+        print(f"  [INHERITED E3] L{ppe2_ln}: PPE2ShellAdmissible omits `2 * δM + 8 * η0 < 1 / 2`? "
+              f"{('8 * η0' not in ppe2_blk)}")
+        assert "(x k η0 : ℝ)" in l2_sig
+        assert "1 - 2 * δM - η" not in s1_blk
+        assert "8 * η0" not in ppe2_blk
+
+    # Cross-file name collision check for NEW A3q patch/handoff declarations (zero overlap across all 13 files!)
+    a3q_new_decls = [
+        "l2MinPPExact", "s1GrhValid", "PPE2PkgIIShellAdmissible",
+        "ppe2_implies_fullShellPkgII", "uKPP_eq_uKAdap_swap",
+        "subproductKernelWeight", "subproduct_squarefree_kernel_eq",
+        "subproduct_gcd_eq_of_prime_coprime", "subproduct_prime_div_mult_le",
+        "dyadic_Ico_pow2_disjoint_union", "sync_o_s3_blackbox_lemma78_fails",
+    ]
+    collisions = []
+    for nm in a3q_new_decls:
+        if nm in all_decl_names:
+            collisions.append((nm, all_decl_names[nm]))
+    assert not collisions, f"Unexpected declaration collisions: {collisions}"
+    print(f"\n  [ZERO-OVERLAP CHECK] 0 collisions across all {len(all_lean_files)} agy/lean/*.lean files "
+          f"for all {len(a3q_new_decls)} new A3q patch & handoff declarations!")
+
+    # Check A3o stale file/line claims
+    a3o_text = A3O_MD.read_text(encoding="utf-8")
+    stale_2094 = "1-2094" in a3o_text
+    stale_10 = "10 份" in a3o_text
+    print(f"  [A3o STALE METADATA] A3o still cites `1-2094` ({stale_2094}) and `10 份` ({stale_10}); "
+          f"live disk has ShellAdaptiveVaughan18={sh['lines']}L and {len(all_lean_files)} .lean files.")
+
+    # Check parameter order friction: uKPP (δM η0 η k) vs uKAdap (δM k η0 η)
+    uk_adap_ln = decl_map["uKAdap"][0]
+    print(f"  [PARAM ORDER FRICTION] ShellAdaptiveVaughan18:L{uk_adap_ln} uses `uKAdap (δM k η₀ η)` "
+          f"whereas A3o:237 uses `uKPP (δM η0 η k)` (k swapped from 2nd to 4th arg!).\n")
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    audit_axis1_a3o()
+    audit_axis2_lean()
+    print(f"ALL R2-A3q AUDIT CHECKS COMPLETED WITH ZERO ERRORS IN {time.time() - t0:.3f}s!")

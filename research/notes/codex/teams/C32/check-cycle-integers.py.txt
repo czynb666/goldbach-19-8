@@ -1,0 +1,91 @@
+"""Integer recoveries with the projected path graphs from grid-cycle.md."""
+from fractions import Fraction as R
+from random import Random
+from collections import defaultdict, Counter
+from itertools import combinations
+from math import gcd
+rand=Random(351357)
+ct=Counter()
+for t in range(75):
+    A=rand.randint(20,51)
+    den=193
+    p=rand.randint(1,4)
+    W=rand.choice([5,6,7])
+    vertices=rand.sample(range(A,2*A),7)
+    aux=(2,3,5)
+    edge=defaultdict(list)
+    for v in range(den):
+        records=[]
+        for i in vertices:
+            z=(2*i*p*v+den)//(2*den)
+            if W*abs(i*p*v-z*den)<=den:
+                records.append((i,z))
+        for b in aux:
+            classes=Counter()
+            for l,z in records:
+                if l%b:
+                    j=z*pow(l,-1,b)%b
+                else:
+                    j=b
+                classes[j]+=1
+            assert len(records)**2<=(b+1)*sum(n*n for n in classes.values())
+        for (i,z),(j,u) in combinations(records,2):
+            D=i*u-j*z
+            if not D:
+                ct['zero']+=1
+                continue
+            weight=sum(b+1 for b in aux if D%b==0)
+            if weight:
+                edge[i,j].append((v,z,u,D,weight))
+                edge[j,i].append((v,u,z,-D,weight))
+                ct['edge']+=1
+    paths=defaultdict(list)
+    for (i,j),rows in list(edge.items()):
+        for k in vertices:
+            if i==k:continue
+            for x,zi,zj,D1,w1 in rows:
+                for y,zj2,zk,D2,w2 in edge.get((j,k),[]):
+                    if abs(zj2-zj)<=p:continue
+                    paths[i,k].append((j,zi,zj2-zj,zk,D1,D2,w1*w2))
+    mass=sum(sum(row[-1] for row in rows) for rows in paths.values())
+    square=sum(sum(row[-1] for row in rows)**2 for rows in paths.values())
+    assert mass**2<=len(vertices)**2*square
+    ct['paths']+=sum(map(len,paths.values()))
+    for (i,k),rows in paths.items():
+        if not rows:continue
+        max_edge=max(sum(row[-1] for row in f) for f in edge.values())
+        for u in range(min(len(rows),15)):
+            j,a,b,c,D1,D2,v=rand.choice(rows)
+            forbidden=sum(row[-1] for row in rows if row[0]==j)
+            assert forbidden<=max_edge**2
+            l,d,e,f,D3,D4,g=rand.choice(rows)
+            if l==j or min(abs(a-d),abs(f-c))<=p:continue
+            assert R(D1,i*j)+R(D2,j*k)-R(D3,i*l)-R(D4,l*k)==-(
+                R(a-d,i)+R(b,j)+R(f-c,k)-R(e,l))
+            ct['cycles']+=1
+
+            H1=k*D1+i*D2+i*k*b
+            H3=-i*D4-k*D3-k*i*e
+            assert H1 and H3 and H1%j==H3%l==0
+            nums=[i,j,k,l]
+            D=[D1,D2,-D4,-D3]
+            Z=[a-d,b,f-c,-e]
+            assert R(Z[0],i)==-sum(R(D[s],nums[s]*nums[(s+1)%4]) for s in range(4))-sum(R(Z[s],nums[s]) for s in range(1,4))
+            U=[d,(D1+j*a)//i,c,(D3+l*d)//i+e]
+            G=gcd(*nums)
+            if G>1:ct['common-factor']+=1
+            for s in range(4):
+                assert nums[s]*U[(s+1)%4]-nums[(s+1)%4]*(U[s]+Z[s])==D[s]
+            lo=max(-min(U[s],U[s]+Z[s])*G//nums[s] for s in range(4))
+            hi=min((p*nums[s]-max(U[s],U[s]+Z[s]))*G//nums[s] for s in range(4))
+            ns=0
+            for h in range(lo-1,hi+2):
+                Ui=[U[s]+h*nums[s]//G for s in range(4)]
+                if all(0<=min(Ui[s],Ui[s]+Z[s]) and max(Ui[s],Ui[s]+Z[s])<=p*nums[s] for s in range(4)):
+                    ns+=1
+            assert 1<=ns<=1+p*G
+            ct['lifts']+=ns
+            if all(any(z%b0==0 for b0 in aux) for z in Z):
+                ct['all-eight']+=1
+print(dict(ct))
+assert ct['all-eight']>0 and ct['common-factor']>0

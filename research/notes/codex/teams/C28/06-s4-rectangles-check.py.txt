@@ -1,0 +1,181 @@
+"""Physical shared-prime CRT rectangles; exact nonzero short-window cross term."""
+
+from cmath import exp
+from itertools import combinations
+from math import gcd, isqrt, lcm, pi, sqrt
+
+
+Q, L, P, PARTNERS = 2304, 48, 7, (11, 13, 17)
+DRIFT_DEN, ORDER, PRIME, ROOT = 49152, 836419584, 1672839169, 841
+
+
+def mu(n):
+    sign, d = 1, 2
+    while d * d <= n:
+        if n % d == 0:
+            n //= d
+            if n % d == 0:
+                return 0
+            sign = -sign
+        d += 1
+    return -sign if n > 1 else sign
+
+
+def coefficients():
+    c = {}
+    for d in range(Q, 2 * Q):
+        m = mu(d)
+        if m:
+            for ell in range(L, 2 * L):
+                n = d * ell
+                c[n] = c.get(n, 0) + m
+    return {n: v for n, v in c.items() if v}
+
+
+def row(t, c, mod=0, orient=1):
+    q = P * t
+    units = [a for a in range(q) if gcd(a, q) == 1]
+    order_farey = isqrt(Q * L)
+    visible = set()
+    for a in units:
+        s = -pow(a, -1, q) % q
+        s += q * ((order_farey - s) // q)
+        if q * (q + s) < DRIFT_DEN:
+            visible.add(a)
+    if mod:
+        def roots(m):
+            z = pow(ROOT, (orient * ORDER // m) % ORDER, mod)
+            arr = [1]
+            for _ in range(1, m):
+                arr.append(arr[-1] * z % mod)
+            return arr
+
+        reduce = lambda x: x % mod
+        inv = pow(len(units), -1, mod)
+    else:
+        def roots(m):
+            return [exp((2j * pi * orient * j) / m) for j in range(m)]
+
+        reduce = lambda x: x
+        inv = 1 / len(units)
+    drift, rational = roots(DRIFT_DEN), roots(q)
+    bins = [0] * q
+    for n, v in c.items():
+        bins[n % q] += v * drift[n % DRIFT_DEN]
+    bins = [reduce(x) for x in bins]
+    raw = {a: reduce(sum(b * rational[(a * r) % q] for r, b in enumerate(bins)))
+           for a in units}
+    mean = reduce(inv * sum(raw.values()))
+    return {a: reduce(v - mean) for a, v in raw.items()}, visible, bins, rational
+
+
+def rectangle(t, data, anchor, pair):
+    field, visible = data[:2]
+    q = P * t
+    u, v = anchor * pow(t, -1, P) % P, anchor * pow(P, -1, t) % t
+    h, j = pair
+    out = [[0] * t for _ in range(P)]
+    for x in range(1, P):
+        xx = h * pow(x, -1, P) % P
+        for k in range(1, t):
+            kk = j * pow(k, -1, t) % t
+            a, b, c, d = ((u * i * t + v * l * P) % q
+                          for i, l in ((x, k), (xx, k), (x, kk), (xx, kk)))
+            if {a, b, c, d} <= visible:
+                out[x][k] = field[a] - field[b] - field[c] + field[d]
+    return out
+
+
+def packet(t, data):
+    field, _, bins, roots = data
+    q, units = t * P, list(field)
+    packet_b = [b for b in units if q <= 5 * b < 2 * q]
+    xp = {i: sum(field[a] for a in units if a % P == i) / (t - 1) for i in range(1, P)}
+    xt = {j: sum(field[a] for a in units if a % t == j) / (P - 1) for j in range(1, t)}
+    high = {a: field[a] - xp[a % P] - xt[a % t] for a in units}
+    mult = {k: sum(roots[b * (1 - k) % q] for b in packet_b) / q for k in units}
+    gram = [0j] * q
+    for n in units:
+        for b in packet_b:
+            gram[n] += (roots[b] * ((n - b) % P == 0) - roots[b] / (P - 1)) * (
+                ((n - b) % t == 0) - 1 / (t - 1))
+    err = max(abs(sum(mult[k] * high[a * k % q] for k in units)
+                  - sum(bins[n] * gram[a * n % q] for n in units)) for a in units)
+
+    def logs(r):
+        g = next(x for x in range(2, r) if len({pow(x, j, r) for j in range(r - 1)}) == r-1)
+        return {pow(g, j, r): j for j in range(r - 1)}
+
+    lp, lt = logs(P), logs(t)
+    trace, sym_err = 0, 0
+    for i in range(1, P - 1):
+        for j in range(1, t - 1):
+            chi = {k: exp(2j * pi * (i * lp[k % P] / (P-1) + j * lt[k % t] / (t-1)))
+                   for k in units}
+            g = sum(chi[k] * mult[k] for k in units)
+            test = (sum(chi[k] * roots[k] for k in units) * chi[q-1].conjugate()
+                    * sum(chi[b].conjugate() * roots[b] for b in packet_b) / q)
+            trace += abs(g)**2
+            sym_err = max(sym_err, abs(g - test))
+    cap = len(units) * len(packet_b) / q
+    assert err < 1e-8 and sym_err < 1e-11 and trace < cap + 1e-8
+    print(f'  packet K={len(packet_b)} kernel_error={err:.2g} '
+          f'symbol_error={sym_err:.2g} trace/cap={trace / cap:.6f}')
+
+
+def main():
+    assert ORDER == lcm(DRIFT_DEN, *(P * t for t in PARTNERS))
+    assert all(PRIME % d for d in range(2, isqrt(PRIME) + 1)) and (PRIME - 1) % ORDER == 0
+    assert pow(ROOT, ORDER, PRIME) == 1
+    assert all(pow(ROOT, ORDER // r, PRIME) != 1 for r in (2, 3, 7, 11, 13, 17))
+    c = coefficients()
+    rows, phases, plus, minus = {}, {}, {}, {}
+    for t in PARTNERS:
+        data = row(t, c)
+        field, visible = data[:2]
+        a = max(visible, key=lambda u: abs(field[u]))
+        z = field[a]
+        pair = max(((h, j) for h in range(1, P) for j in range(1, t)),
+                   key=lambda hj: (z.conjugate() * rectangle(t, data, a, hj)[1][1]).real)
+        B = rectangle(t, data, a, pair)
+        assert max(abs(sum(line)) for line in B) < 1e-9
+        rows[t], phases[t] = B, z
+        for orient, dst in ((1, plus), (-1, minus)):
+            exact = row(t, c, PRIME, orient)
+            dst[t] = exact[0][a], rectangle(t, exact, a, pair)
+        print(f'q={P*t} visible={len(visible)}/{len(field)} a={a} |D|={abs(z):.6f} '
+              f'inversions={pair} rectangle_aligned={(z.conjugate()*B[1][1]).real/abs(z)**2:.6f}')
+        packet(t, data)
+
+    energy = sum(abs(z)**2 for z in phases.values())
+    weights = {t: z.conjugate() / sqrt(energy) for t, z in phases.items()}
+
+    def trace(indices):
+        total = diag = 0
+        for k in indices:
+            for x in range(1, P):
+                vals = [weights[t] * rows[t][x][k % t] for t in PARTNERS]
+                total += abs(sum(vals))**2
+                diag += sum(abs(v)**2 for v in vals)
+        return (total - diag) / diag, total / (len(indices) * energy)
+
+    short = range(L, 2 * L)
+    short_cross, ratio = trace(short)
+    full_cross, _ = trace(range(lcm(*PARTNERS)))
+    anchor_cross, _ = trace(range(1, 2))
+    assert abs(full_cross) < 1e-11 and abs(short_cross) > 1e-6
+    residue = 0
+    for t, u in combinations(PARTNERS, 2):
+        for lo, hi in ((t, u), (u, t)):
+            coeff = minus[lo][0] * plus[hi][0] % PRIME
+            accum = sum(plus[lo][1][x][k % lo] * minus[hi][1][x][k % hi]
+                        for k in short for x in range(1, P))
+            residue = (residue + coeff * accum) % PRIME
+    assert residue
+    print(f'cross/diagonal: k=1 {anchor_cross:.8f}; short {short_cross:.8f}; '
+          f'complete {full_cross:.2g}; short J/E={ratio:.8f}')
+    print(f'unnormalized signed short cross mod {PRIME} = {residue}')
+
+
+if __name__ == '__main__':
+    main()

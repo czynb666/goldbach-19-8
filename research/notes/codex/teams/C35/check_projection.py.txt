@@ -1,0 +1,90 @@
+"""Exact finite algebra checks for DIRECTOR (14),(17),(19),(20)."""
+from check_director import mu, e, Fr, pi, exp, log, gcd, characters
+from collections import defaultdict
+from itertools import product
+
+def rel(a,b):
+    return abs(a-b)/max(1,abs(a),abs(b))
+
+def l2_split(a,b,q):
+    full = defaultdict(complex)
+    hist = defaultdict(lambda:defaultdict(complex))
+    for m,u in a.items():
+        g = gcd(q,m)
+        for n,v in b.items():
+            l = gcd(n,q//g)
+            h = (m*n)%q
+            full[h] += u*v
+            hist[g,l][h] += u*v
+    z = sum(abs(sum(y*e(Fr(j*h,q)) for h,y in full.items()))**2 for j in range(q))
+    errors = [rel(z, q*sum(abs(c)**2 for c in full.values()))]
+    for (g,l),hh in hist.items():
+        r=q//(g*l)
+        chars=characters(r)
+        rhs=0
+        for c in chars:
+            A=sum(aa*c.get((m//g)%r,0) for m,aa in a.items() if gcd(q,m)==g)
+            B=sum(bb*c.get((n//l)%r,0) for n,bb in b.items() if n%l==0)
+            rhs+=abs(A*B)**2
+        errors.append(rel(rhs/len(chars),sum(abs(v)**2 for v in hh.values())))
+    return errors
+
+def test(R,t):
+    b={n:mu(n)*exp(1j*t*log(n/R)) for n in range(R,2*R) if mu(n)}
+    a={m:exp(1j*t*log(m/(R/4)))*log(m) for m in range(R//4,R//2)}
+    l2=[e1 for q in [16,18,20,24] for e1 in l2_split(a,b,q)]
+    def F(z):
+        return sum(c*e(n*z) for n,c in b.items())
+    def coeff(z):
+        C=defaultdict(complex)
+        for (m,u),(n,v) in product(b.items(),repeat=2):
+            C[m-n]+=u*v.conjugate()*e(-n*z)
+        return C
+    err=[]
+    c=coeff(Fr(0))
+    J=4*R+3
+    for z in (Fr(5,18),Fr(-11,24),Fr(0)):
+        C=coeff(z)
+        for y in (Fr(-7,16),Fr(11,20),Fr(0),Fr(1,7)):
+            s=sum(abs(v)**2*e(n*y) for n,v in C.items())
+            h=sum(abs(v)**2*e(n*y) for n,v in c.items())
+            assert h.real>=abs(s)-1e-10*abs(h)
+            def L(x):
+                return F(x)*F(x+z).conjugate()
+            err.append(rel(s,sum(L(Fr(i,J)+y)*L(Fr(i,J)).conjugate()
+                                for i in range(J))/J))
+    M=[m for m in range(R//8,3*R//4) if m%7]
+    rows=[Fr(next(x for x in range(q//3,q) if gcd(q,x)==1),q)
+          for q in range(R//2+1,R+1)]
+    V={x:{m:F(m*x) for m in M} for x in rows}
+    D,G=3,4
+    terms=[(m,k) for m,k in product(M,repeat=2) if abs(m-k)>D and gcd(m,k)<G]
+    left=sum(abs(sum(V[x][m].conjugate()*V[x][k] for x in rows))**2 for m,k in terms)
+    right=0
+    ker=[1-sum(e(Fr(j*d,J)) for d in range(-D,D+1))/J if j==0
+         else -sum(e(Fr(j*d,J)) for d in range(-D,D+1))/J for j in range(J)]
+    c_h={h:sum(mu(h//s) for s in range(1,G) if h%s==0) for h in range(1,max(M)+1)}
+    e_jm={(j,m):e(Fr(j*m,J)) for j in range(J) for m in M}
+    masks=[]
+    for q,p in product(rows,repeat=2):
+        Y={m:V[q][m]*V[p][m].conjugate() for m in M}
+        direct=sum(Y[m]*Y[k].conjugate() for m,k in terms)
+        right+=direct
+        filtered=sum(c_h[h]*sum(ker[j]*abs(sum(v*e_jm[j,m] for m,v in Y.items()
+                                      if m%h==0))**2 for j in range(J))
+                     for h in c_h if c_h[h])
+        masks.append(rel(direct,filtered))
+    return l2,err,masks,[rel(left,right)]
+
+if __name__=='__main__':
+    AA,BB,CC,DD=[],[],[],[]
+    for j in (-2,0,3):
+        A,B,C,D=test(32,2*pi*j/(log(4)+2))
+        AA+=A
+        BB+=B
+        CC+=C
+        DD+=D
+    for desc,data in zip(["(17) gcd classes","(14) positivity and phase",
+                          "(20) joint mask","(19) full positive form"],[AA,BB,CC,DD]):
+        print(desc,len(data),max(data))
+        assert max(data)<1e-9

@@ -1,0 +1,102 @@
+"""Small complete tests of (296)-(299), including the point at infinity."""
+from fractions import Fraction as F
+from collections import Counter
+from random import Random
+from math import gcd, isqrt
+rng=Random(32299)
+ct=Counter()
+
+def active(B):
+    Q=B*B
+    for i in range(110):
+        y=F(rng.randint(1,B**4-1),B**4)
+        S=[]
+        for q in range(Q//2+1,Q+1):
+            c=round(q*y)
+            if abs(y-F(c,q))*B**3<=1 and gcd(c,q)==1:
+                S.append((q,c))
+        yield y,S
+
+def is_prime(n):
+    return n>=2 and not any(n%t==0 for t in range(2,isqrt(n)+1))
+
+def checks():
+    worst=0.
+    cases=set()
+    for B in [8,11,13,17]:
+        M=B
+        Q=B**2
+        N=[n for n in range(M,2*M) if is_prime(n)]
+        primes=[p for p in range(2,M) if is_prime(p)]
+        for y,S in active(B):
+            b={q:complex(rng.random()-.5,rng.random()-.5) for q,c in S}
+            for p in primes:
+                ct['projection']+=1
+                W=Counter()
+                for q,c in S:
+                    W[None if q%p==0 else c*pow(q,-1,p)%p]+=b[q]
+                if None in W:ct['infinity']+=1
+                L=sum(abs(w)**2 for w in W.values())
+                assert abs(sum(b.values()))**2<=(p+1)*L+1e-10
+                U=0j
+                for q,c in S:
+                    used=set()
+                    for v0,d0 in S:
+                        D=c*v0-d0*q
+                        if D%p:continue
+                        U+=b[q]*b[v0].conjugate()
+                        if not D:continue
+                        j0=D//p
+                        assert j0 not in used
+                        used.add(j0)
+                        r=gcd(q,v0)
+                        assert gcd(q,D)==gcd(v0,D)==r
+                        if q%p==0:
+                            assert v0%p==0
+                            ct['infinity_pair']+=1
+                            continue
+                        assert v0%p
+                        assert j0%r==0
+                        u,v,j=q//r,v0//r,j0//r
+                        assert gcd(p*j,u*v)==1
+                        b0=(p*j*pow(v,-1,u))%u
+                        b1=(v*b0-p*j)//u
+                        t=(c-b0)//u
+                        assert c==b0+t*u and d0==b1+t*v
+                        if r>1:ct['common_lift']+=1
+                        key=(q,v0,D)
+                        if key not in cases:
+                            cases.add(key)
+                            choices={((b0+h*u)%q,(b1+h*v)%v0) for h in range(r)}
+                            assert len(choices)==r and (c%q,d0%v0) in choices
+                            valid={(c1,c2) for c1,c2 in choices if gcd(c1,q)==gcd(c2,v0)==1}
+                            if len(valid)>1:ct['multiple_units']+=1
+                            if r>1 and len(valid)<r:ct['missing_units']+=1
+                            if r>1:
+                                for k in range(r):
+                                    if (t-k)%r:
+                                        z=(b0+t*u)*v0-(b1+k*v)*q
+                                        assert (z-D)%(q*v0)
+                                        ct['rejected_independent']+=1
+                        n=next((m for m in N if gcd(m,q*v0*D)==1),None)
+                        n2=next((m for m in N if m!=n and gcd(m,q*v0*D)==1),None)
+                        if not n or not n2:continue
+                        a=(c*pow(n,-1,q))%q
+                        a2=(d0*pow(n2,-1,v0))%v0
+                        assert (n*v*a-p*j)%u==0
+                        assert (n2*u*a2+p*j)%v==0
+                        z=Q**2*(y-F(c,q))/B
+                        z2=z+F(D*Q**2,B*q*v0)
+                        beta=F(B,n)*z/Q**2
+                        beta2=F(B,n2)*z2/Q**2
+                        assert abs(beta)<=F(1,q*Q) and abs(beta2)<=F(1,v0*Q)
+                        assert (n*(F(a,q)+beta)-y)%1==0
+                        assert (n2*(F(a2,v0)+beta2)-y)%1==0
+                        if z and z2:ct['drift']+=1
+                        ct['reciprocal']+=1
+                worst=max(worst,abs(U-L)/max(1,L))
+                assert worst<1e-10
+    print("projection error",worst,"distinct inversions",len(cases))
+
+checks()
+print(dict(ct))

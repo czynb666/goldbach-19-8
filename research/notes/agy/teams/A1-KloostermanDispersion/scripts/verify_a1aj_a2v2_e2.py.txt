@@ -1,0 +1,393 @@
+"""
+Exact verification script for A1aj-A2v2-SelectorFreeE2-And-A2yModInv.
+- Part 1: Pure fractions.Fraction exact arithmetic audit of all exponents, dominance laws,
+          gate comparisons, and obstruction thresholds (zero floating-point error).
+- Part 2: Exact machine-precision algebraic verification of:
+          (a) composite-q g-stratified Poisson identity for D^0_q(c^sm; b_bar/q),
+          (b) Riesz-Thorin L^4 operator inequality on U_q,
+          (c) q | d identical cancellation in D^0_q (Prop 1.1).
+- Part 3: Mertens-compliant finite-Q diagnostics (explicitly printing Q, R_0, log Y;
+          NO asymptotic power-saving extrapolation!):
+          (a) M_4^AP(mu_Q; R_0) vs M_4^AP(chirp; R_0),
+          (b) A2y mod-q GRH adversarial witness b_adv on S(q; a_q).
+"""
+
+import cmath
+import math
+import time
+from fractions import Fraction
+
+
+def mobius_sieve(n_max: int):
+    mu = [1] * (n_max + 1)
+    is_prime = [True] * (n_max + 1)
+    mu[0] = 0
+    for p in range(2, n_max + 1):
+        if is_prime[p]:
+            for m in range(p, n_max + 1, p):
+                is_prime[m] = False
+                mu[m] = -mu[m]
+            p2 = p * p
+            if p2 <= n_max:
+                for m in range(p2, n_max + 1, p2):
+                    mu[m] = 0
+    return mu
+
+
+def smooth_bump(x: float) -> float:
+    """C_c^infty bump supported on (1, 2)."""
+    if x <= 1.0 or x >= 2.0:
+        return 0.0
+    t = 2.0 * (x - 1.5)  # in (-1, 1)
+    return math.exp(-1.0 / (1.0 - t * t))
+
+
+def hat_bump(xi: float, n_quad: int = 400) -> complex:
+    """High-precision trapezoidal integration for Fourier transform of smooth_bump."""
+    h = 1.0 / n_quad
+    acc = 0.0j
+    for j in range(1, n_quad):
+        x = 1.0 + j * h
+        acc += smooth_bump(x) * cmath.exp(-2j * math.pi * xi * x)
+    return acc * h
+
+
+def part1_exact_fractions():
+    print("=== PART 1: EXACT FRACTIONS AUDIT ===")
+
+    # 1. Prop 1.1: Uniform zero-GRH |D^0_q| << Q^{1+eps} => E_2^0 << Q^{max(2+s0+k0, 5/2+s0)}
+    # Check s0 <= 1/2 gives <= 13/4 = 3.25 (beating A2v2 Thm 1.1's 27/8 = 3.375 at s0 = 3/8)
+    for s0 in [Fraction(0), Fraction(1, 4), Fraction(3, 8), Fraction(1, 2), Fraction(5, 8), Fraction(3, 4)]:
+        k0 = Fraction(3, 4)  # worst kappa_0 = 3/4
+        prop11 = max(2 + s0 + k0, Fraction(5, 2) + s0)
+        # A2v2 Thm 1.1 bound: min(3+s0, 15/4-s0 if s0<=1/2 else 11/4+s0)
+        a2v2 = min(3 + s0, Fraction(15, 4) - s0 if s0 <= Fraction(1, 2) else Fraction(11, 4) + s0)
+        assert prop11 <= a2v2, f"Prop 1.1 failed at s0={s0}"
+        if s0 <= Fraction(1, 2):
+            assert prop11 <= Fraction(13, 4), f"Mid-low closure failed at s0={s0}"
+        if s0 == Fraction(3, 8):
+            assert prop11 == Fraction(25, 8) and a2v2 - prop11 == Fraction(1, 4), "Expected exact 1/4 gain at s0=3/8"
+    # Peak over s0 <= 1/2: Prop 1.1 gives 13/4 vs A2v2 Thm 1.1 peak 27/8 => exact +1/8 peak gain
+    assert Fraction(27, 8) - Fraction(13, 4) == Fraction(1, 8)
+    print("[PASS] 1.1 Prop 1.1: s0 <= 1/2 closed to <= 13/4 (exact +1/4 gain at s0=3/8: 27/8->25/8; +1/8 peak gain)")
+
+    # 2. Thm 1.2: Zero-GRH Type I E_2^0 << Q^{max(3, 5/2 + 2*nu)} vs tau_2-Voronoi Q^{3+nu}
+    # Dominance on nu in [0, 1/2)
+    for num in range(0, 12):
+        nu = Fraction(num, 24)
+        e_1sm = max(Fraction(3), Fraction(5, 2) + 2 * nu)
+        e_tau2 = Fraction(3) + nu
+        assert e_1sm <= e_tau2, f"1-smooth dominance failed at nu={nu}"
+        assert e_1sm < Fraction(7, 2), f"Failed to beat 7/2 at nu={nu}"
+    # Check G-slope closure threshold nu < 9/8 - 3m/2 vs A1k Thm B (5/4 - 2m) vs A2y/A1h
+    for m in [Fraction(5, 12), Fraction(11, 24), Fraction(1, 2)]:
+        nu_1sm = Fraction(9, 8) - Fraction(3, 2) * m
+        nu_a1k = Fraction(5, 4) - 2 * m
+        # A2y/A1h (2.5): max(7/2+2m+2u, 5/2+4m+4u) < 19/4 => u < min(5/8-m, 9/16-m) = 9/16 - m
+        nu_a2y = Fraction(9, 16) - m
+        assert nu_1sm > nu_a1k > nu_a2y, f"Dominance order failed at m={m}"
+        assert 3 * m + max(Fraction(3), Fraction(5, 2) + 2 * nu_1sm) == Fraction(19, 4)
+    assert Fraction(9, 8) - Fraction(3, 2) * Fraction(5, 12) == Fraction(1, 2)
+    assert Fraction(9, 8) - Fraction(3, 2) * Fraction(1, 2) == Fraction(3, 8)
+    assert Fraction(9, 16) - Fraction(5, 12) == Fraction(7, 48)
+    assert Fraction(9, 16) - Fraction(1, 2) == Fraction(1, 16)
+    print("[PASS] 1.2 Thm 1.2: Zero-GRH Type I closes nu < 9/8 - 3m/2 (1/2 @ 5/12, 3/8 @ M2), dominating A1k & A2y/A1h (6x @ M2)")
+
+    # 3. Thm 1.3: Riesz-Thorin AP-4th-moment portal & smoothing optimization
+    # R_dual = q / Q^{1/2} = Q^{1/4} => ||T||_{4->4}^4 = R_dual^3 = Q^{3/4}
+    # Baseline M_4^AP = Q^{9/4} => Q^{3/4} * Q^{9/4} = Q^3 (exact match with A2v2 Thm 1.3!)
+    # True diagonal M_4^AP = Q^2 => Q^{3/4} * Q^2 = Q^{11/4} => E_2 = Q^{13/4} (M2 threshold!)
+    assert Fraction(3, 4) + Fraction(9, 4) == Fraction(3)
+    assert Fraction(3, 4) + Fraction(2) == Fraction(11, 4)
+    # Optimal delta_c = Delta_AP / 7:
+    # Losses: edge Q^{7/2 - delta_s}, drift/shell Q^{7/2 - delta_0}, main Q^{7/2 - Delta_AP + 5*delta_0 + delta_s}
+    delta_ap = Fraction(1, 4)
+    d0 = ds = delta_ap / 7
+    assert delta_ap - 5 * d0 - ds == d0
+    print("[PASS] 1.3 Thm 1.3: Riesz-Thorin AP-4th-moment exact conservation (3/4+9/4=3; 3/4+2=11/4) & delta_c = Delta_AP/7")
+
+    # 4. Track 1B exact obstructions on E_2(c) vs direct I_4^0
+    # A7g prime-extraction window 3T - 7x:
+    assert 3 * Fraction(7, 2) - 7 * Fraction(3, 2) == Fraction(0)  # E_2(mu_Q * 1_{Q^{1/2}}): ZERO window
+    assert 3 * Fraction(19, 4) - 7 * Fraction(2) == Fraction(1, 4)  # Direct I_4^0(M2): +1/4 (>0)
+    assert 3 * Fraction(13, 4) - 7 * Fraction(3, 2) == Fraction(-3, 4)  # A1ab Thm 2 at M2: -3/4 (<0)
+    assert 3 * Fraction(13, 4) - 7 * Fraction(17, 12) == Fraction(-1, 6)  # A1ab Thm 2 at m=5/12: -1/6 (<0)
+    # KSWX on 2-Poisson of cube: prefactor q^{1/3}, |I|=K=q^{2/3} => q^{1/3 + 1/2 + 17/24} = q^{37/24} = Q^{37/32}
+    e_kswx = Fraction(3, 4) * (Fraction(1, 3) + Fraction(1, 2) + Fraction(17, 24))
+    assert e_kswx == Fraction(37, 32) > Fraction(1)
+    # FKM on 3-Poisson of cube: q^{3/2} * q^{-1/12} = q^{17/12} = Q^{17/16}
+    e_fkm = Fraction(3, 4) * Fraction(17, 12)
+    assert e_fkm == Fraction(17, 16) > Fraction(1)
+    # Deligne/Katz 4th moment on A_q(tau_2^sm): 5/2 * s0 < 3 - 2*s0 <=> s0 < 2/3
+    assert Fraction(5, 2) * Fraction(2, 3) == 3 - 2 * Fraction(2, 3)
+    assert Fraction(5, 2) * Fraction(3, 4) == Fraction(15, 8) > Fraction(3, 2)
+    print("[PASS] 1.4 Track 1B obstructions: A7g 3T-7x=0, KSWX=37/32, FKM=17/16, Deligne/Katz s0<2/3 exact")
+
+    # 5. Track 2: A2y (2.4) & A1ab Thm 2 vs A2v2 Cor 1.2
+    # Target for S_2(q) = sum_{n~M} |T^0|^2: Q^{3/2 + 2m} * S_2 < Q^{19/4} <=> S_2 < Q^{13/4 - 2m}
+    m_512 = Fraction(5, 12)
+    assert Fraction(13, 4) - 2 * m_512 == 2 + m_512 == Fraction(29, 12)  # Exact tie with trivial Q^{2+m}!
+    # A2y GRH char expansion gave Q^{5/2 + m/2}: worse than trivial by 1/2 - m/2 = 7/24 at m=5/12!
+    assert (Fraction(5, 2) + m_512 / 2) - (2 + m_512) == Fraction(7, 24)
+    # A1ab Thm 2 vs A2v2 Cor 1.2 gaps on G-slope:
+    for m in [Fraction(5, 12), Fraction(11, 24), Fraction(1, 2)]:
+        gap_a2v2 = (Fraction(7, 2) + 3 * m) - Fraction(19, 4)  # 3m - 5/4
+        gap_a1ab_a7g = (Fraction(3, 2) + (3 + m)) - Fraction(19, 4)  # m - 1/4
+        # A1s Thm 2.1' on E_2(mu_Q * G_Lambda): U_E = Q^{1+m}, D=Q, M=Q^m
+        e2_a1s = 2 * (1 + m) + max(Fraction(5, 12) * (1 + m), (3 - m) / 4, (1 + 3 * m) / 4)
+        gap_a1ab_a1s = (Fraction(3, 2) + e2_a1s) - Fraction(19, 4)
+        if m < Fraction(1, 2):
+            assert gap_a2v2 < gap_a1ab_a7g < gap_a1ab_a1s
+        else:
+            assert gap_a2v2 == gap_a1ab_a7g == Fraction(1, 4)
+            assert gap_a1ab_a1s == Fraction(3, 8)
+    print("[PASS] 1.5 Track 2: A2y (2.4) trivial=target=29/12 @ 5/12; A2v2 strictly beats A1ab on [5/12, 1/2) & on HB @ M2")
+
+    # 6. Track 3: Multi-point 2D-lattice perturbation capacity max_{gamma in [0,1]} min(2+gamma, 3-gamma) = 5/2
+    for num in range(0, 21):
+        g = Fraction(num, 20)
+        val = 2 + g if g <= Fraction(1, 2) else 3 - g
+        assert val <= Fraction(5, 2)
+    print("[PASS] 1.6 Track 3: Multi-point 2D-lattice perturbation capacity strictly <= Q^{5/2} (below M2 Q^{11/4} and Q^3)")
+
+    # 7. Cross-link: codex-prime-high-row-reduction.md V_mu(a) at M2 (m = 1/2)
+    # V_mu(a) = (1 / (M * L^2)) * S_2(q; a) = Q^{-3/2} * S_2(q; a)
+    # Target V_mu < Q^{3/4} <=> S_2 < Q^{9/4} (exact match with A2y (2.4) M2 target!)
+    # Type I (nu): S_2^I << Q^{max(2, 3/2+nu, 3/2+m, 1+m+2*nu)} at m=1/2 => Q^{max(2, 3/2+2*nu)}
+    # => V_mu^I(a) << Q^{max(1/2, 2*nu)} < Q^{3/4} <=> nu < 3/8!
+    for nu in [Fraction(0), Fraction(1, 4), Fraction(1, 3), Fraction(3, 8)]:
+        s2_m2 = max(Fraction(2), Fraction(3, 2) + nu, Fraction(2), Fraction(3, 2) + 2 * nu)
+        v_mu = s2_m2 - Fraction(3, 2)
+        assert v_mu == max(Fraction(1, 2), 2 * nu)
+        if nu < Fraction(3, 8):
+            assert v_mu < Fraction(3, 4)
+        else:
+            assert v_mu == Fraction(3, 4)
+    print("[PASS] 1.7 Cross-link codex V_mu(a) @ M2: V_mu = Q^{-3/2} S_2; Type I closes V_mu^I << Q^{max(1/2,2nu)} < Q^{3/4} for nu < 3/8")
+
+
+def part2_exact_algebraic_identities():
+    print("\n=== PART 2: EXACT MACHINE-PRECISION IDENTITIES ===")
+    Q = 144
+    L = 12
+    mu = mobius_sieve(2 * Q)
+    d_vals = list(range(Q, 2 * Q))
+
+    # Precompute hat_bump on a grid for speed
+    for q in [36, 43, 48]:
+        # Test composite (36, 48) and prime (43) moduli!
+        units = [b for b in range(1, q) if math.gcd(b, q) == 1]
+        # Direct computation of S_c^sm(b_bar / q) and D^0_q
+        S_vals = {}
+        for b in units:
+            a = pow(b, -1, q)
+            s = 0.0j
+            for d in d_vals:
+                if mu[d] == 0:
+                    continue
+                inner = 0.0j
+                for ell in range(L, 2 * L + 1):
+                    w = smooth_bump(ell / L)
+                    if w != 0.0:
+                        inner += w * cmath.exp(2j * math.pi * (a * d * ell % q) / q)
+                s += mu[d] * inner
+            S_vals[b] = s
+        mean_S = sum(S_vals.values()) / len(units)
+        D0_direct = {b: S_vals[b] - mean_S for b in units}
+
+        # Composite-q g-stratified Poisson formula:
+        # D^0_q(b_bar/q) = L * sum_{g|q, g<q} sum_{(r', q2)=1} hat_phi(L r' / q2) * A_{q,g}(-b r' mod q2)
+        divs = [g for g in range(1, q) if q % g == 0]
+        # Precompute A_{q,g}
+        Aqg = {}
+        for g in divs:
+            q2 = q // g
+            u_q2 = [u for u in range(1, q2) if math.gcd(u, q2) == 1]
+            raw = {u: 0.0 for u in u_q2}
+            for d in d_vals:
+                if mu[d] != 0 and d % g == 0:
+                    dp = d // g
+                    if math.gcd(dp, q2) == 1:
+                        raw[dp % q2] += mu[d]
+            m_raw = sum(raw.values()) / len(u_q2)
+            Aqg[g] = {u: raw[u] - m_raw for u in u_q2}
+
+        # Precompute hat_bump(L * r' / q2) for |L * r' / q2| <= 150 (exp(-sqrt(2*pi*150)) ~ 4e-14)
+        hat_cache = {}
+        D0_poisson = {b: 0.0j for b in units}
+        for g in divs:
+            q2 = q // g
+            R_cut = max(2, int(math.ceil(150.0 * q2 / L)))
+            r_list = [r for r in range(-R_cut, R_cut + 1) if r != 0 and math.gcd(abs(r), q2) == 1]
+            for r in r_list:
+                key = (q2, r)
+                if key not in hat_cache:
+                    hat_cache[key] = hat_bump(L * r / q2, n_quad=512)
+                w_hat = hat_cache[key]
+                for b in units:
+                    u = (-b * r) % q2
+                    D0_poisson[b] += L * w_hat * Aqg[g][u]
+
+        max_err = max(abs(D0_direct[b] - D0_poisson[b]) for b in units)
+        max_mag = max(abs(D0_direct[b]) for b in units)
+        rel_err = max_err / max_mag
+        assert rel_err < 1e-10, f"Composite Poisson mismatch at q={q}: {rel_err}"
+        print(f"[PASS] 2.1 Composite-q g-stratified Poisson identity at q={q:2d} (phi={len(units):2d}): rel_err = {rel_err:.3e}")
+
+        # Verify Riesz-Thorin L^4 operator inequality for prime q=43
+        if q == 43:
+            # Compute ||T||_{2->2} via DFT on U_q (exact eigenvalues over non-principal chars)
+            # For prime q=43, primitive root is 3
+            g_prim = 3
+            log_tbl = {}
+            cur = 1
+            for e in range(q - 1):
+                log_tbl[cur] = e
+                cur = (cur * g_prim) % q
+            R_cut = max(2, int(math.ceil(150.0 * q / L)))
+            r_list = [r for r in range(-R_cut, R_cut + 1) if r != 0 and r % q != 0]
+            # Kernel K(u) = sum_{r === u (q)} hat_phi(L r / q)
+            K = {u: 0.0j for u in units}
+            for r in r_list:
+                K[r % q] += hat_cache[(q, r)]
+            # L^infty -> L^infty norm (bound by sum |K(u)|)
+            norm_inf = sum(abs(K[u]) for u in units)
+            # L^2_0 -> L^2_0 norm = max_{k=1..q-2} |sum_{u} K(u) exp(2pi i k log(u)/(q-1))|
+            norm_2 = 0.0
+            for k in range(1, q - 1):
+                val = sum(K[u] * cmath.exp(2j * math.pi * k * log_tbl[u] / (q - 1)) for u in units)
+                norm_2 = max(norm_2, abs(val))
+            # Check exact Riesz-Thorin inequality: sum |Sigma^0|^4 <= norm_2^2 * norm_inf^2 * sum |A_q|^4
+            lhs = sum(abs(D0_poisson[b] / L) ** 4 for b in units)
+            sum_A4 = sum(abs(Aqg[1][u]) ** 4 for u in units)
+            rhs = (norm_2 ** 2) * (norm_inf ** 2) * sum_A4
+            assert lhs <= rhs * (1.0 + 1e-12), f"Riesz-Thorin violated: {lhs} > {rhs}"
+            print(f"[PASS] 2.2 Riesz-Thorin L^4 check at q={q}: LHS={lhs:.4f} <= RHS={rhs:.4f} (ratio={lhs/rhs:.4f}, ||T||_2={norm_2:.3f}, ||T||_inf={norm_inf:.3f})")
+
+    # 2.3 Verify q | d exact cancellation in D^0_q (Prop 1.1) for small q=12
+    q_small = 12
+    units_s = [a for a in range(1, q_small) if math.gcd(a, q_small) == 1]
+    gamma = 1.0 / (2.0 * q_small * (Q ** 0.75))
+    full_vals = {}
+    coprime_vals = {}
+    for a in units_s:
+        s_all = 0.0j
+        s_nmid = 0.0j
+        for d in d_vals:
+            if mu[d] == 0:
+                continue
+            theta = d * (a / q_small + gamma)
+            f_ell = sum(cmath.exp(2j * math.pi * ell * theta) for ell in range(L, 2 * L))
+            term = mu[d] * f_ell
+            s_all += term
+            if d % q_small != 0:
+                s_nmid += term
+        full_vals[a] = s_all
+        coprime_vals[a] = s_nmid
+    m_all = sum(full_vals.values()) / len(units_s)
+    m_nmid = sum(coprime_vals.values()) / len(units_s)
+    diff = max(abs((full_vals[a] - m_all) - (coprime_vals[a] - m_nmid)) for a in units_s)
+    assert diff < 1e-11, f"q|d cancellation failed: {diff}"
+    print(f"[PASS] 2.3 Prop 1.1 q|d identical cancellation in D^0_q at q={q_small}: max_diff = {diff:.3e}")
+
+
+def part3_mertens_diagnostics():
+    print("\n=== PART 3: MERTENS-COMPLIANT FINITE-Q DIAGNOSTICS ===")
+    print("(NOTE: Finite-Q structure checks ONLY; per Mertens rule, NOT used as asymptotic power-saving proof!)")
+
+    # 3A. M_4^AP(mu_Q; R_0) vs M_4^AP(chirp; R_0)
+    alpha0 = (math.sqrt(5.0) - 1.0) / 2.0
+    print("\n[3A] M_4^AP(b; R_0) = sum_{q ~ R_0} sum_{u in U_q} |A_q(b; u)|^4 (R_0 = floor(Q^{3/4})):")
+    print(f"{'Q':>5} {'R_0':>5} {'log Y':>7} {'M4_AP(mu)/Q^2':>15} {'M4_AP(mu)/Q^2.25':>17} {'M4_AP(chirp)/Q^2.25':>20}")
+    for Q in [64, 128, 256]:
+        R0 = int(round(Q ** 0.75))
+        logY = math.log(4.0 * Q * Q)
+        mu = mobius_sieve(2 * Q)
+        chirp = [0.0j] * (2 * Q)
+        for d in range(Q, 2 * Q):
+            chirp[d] = cmath.exp(-2j * math.pi * d * alpha0)
+
+        m4_mu = 0.0
+        m4_chirp = 0.0
+        q_lo = max(2, R0 // 2)
+        q_hi = R0
+        for q in range(q_lo, q_hi + 1):
+            # Compute A_q for mu and chirp
+            sum_mu = [0.0] * q
+            sum_ch = [0.0j] * q
+            for d in range(Q, 2 * Q):
+                r = d % q
+                if mu[d] != 0:
+                    sum_mu[r] += mu[d]
+                sum_ch[r] += chirp[d]
+            units = [u for u in range(1, q) if math.gcd(u, q) == 1]
+            phi_q = len(units)
+            mean_mu = sum(sum_mu[u] for u in units) / phi_q
+            mean_ch = sum(sum_ch[u] for u in units) / phi_q
+            for u in units:
+                m4_mu += abs(sum_mu[u] - mean_mu) ** 4
+                m4_chirp += abs(sum_ch[u] - mean_ch) ** 4
+
+        print(f"{Q:5d} {R0:5d} {logY:7.2f} {m4_mu / (Q ** 2):15.4f} {m4_mu / (Q ** 2.25):17.4f} {m4_chirp / (Q ** 2.25):20.4f}")
+
+    # 3B. A2y mod-q GRH adversarial witness b_adv on S(q; a_q) = {h * inv(a_q * n) mod q}
+    print("\n[3B] A2y (2.4) mod-q GRH adversarial witness b_adv (m = 5/12, a_q = 1):")
+    print(f"{'q':>5} {'M':>4} {'H':>4} {'|S|/q':>8} {'max_chi|sum b*chi|/sqrt(q)':>28} {'S2(b_adv)/Q^{2+m}':>19}")
+    for q in [67, 131, 257]:
+        Q = q
+        M = max(2, int(round(Q ** (5.0 / 12.0))))
+        H = max(2, int(round(Q ** 0.5)))
+        # Build S(q; 1) = {h * inv(n) mod q : 1 <= h <= H, M <= n < 2M}
+        S_set = set()
+        for n in range(M, 2 * M):
+            inv_n = pow(n, -1, q)
+            for h in range(1, H + 1):
+                S_set.add((h * inv_n) % q)
+        dens = len(S_set) / (q - 1)
+        b_adv = {x: (1.0 - dens if x in S_set else -dens) for x in range(1, q)}
+
+        # Compute max_{chi != chi_0} |sum_{x in U_q} b_adv(x) chi(x)| via primitive root
+        # Find primitive root of prime q
+        phi = q - 1
+        pf = []
+        tmp = phi
+        p = 2
+        while p * p <= tmp:
+            if tmp % p == 0:
+                pf.append(p)
+                while tmp % p == 0:
+                    tmp //= p
+            p += 1
+        if tmp > 1:
+            pf.append(tmp)
+        g_prim = 2
+        while any(pow(g_prim, phi // f, q) == 1 for f in pf):
+            g_prim += 1
+        log_tbl = {}
+        cur = 1
+        for e in range(phi):
+            log_tbl[cur] = e
+            cur = (cur * g_prim) % q
+
+        max_char = 0.0
+        for k in range(1, phi):
+            s = sum(b_adv[x] * cmath.exp(2j * math.pi * k * log_tbl[x] / phi) for x in range(1, q))
+            max_char = max(max_char, abs(s))
+
+        # Compute S2(b_adv) = Q * sum_{n ~ M} |sum_{1 <= h <= H} b_adv(h * inv(n) mod q)|^2
+        s2 = 0.0
+        for n in range(M, 2 * M):
+            inv_n = pow(n, -1, q)
+            t_n = sum(b_adv[(h * inv_n) % q] for h in range(1, H + 1))
+            s2 += Q * (abs(t_n) ** 2)
+        ratio_s2 = s2 / (Q ** (2.0 + 5.0 / 12.0))
+        print(f"{q:5d} {M:4d} {H:4d} {dens:8.4f} {max_char / math.sqrt(q):28.4f} {ratio_s2:19.4f}")
+
+
+if __name__ == "__main__":
+    t0 = time.perf_counter()
+    part1_exact_fractions()
+    part2_exact_algebraic_identities()
+    part3_mertens_diagnostics()
+    dt = time.perf_counter() - t0
+    print(f"\nALL CHECKS PASSED in {dt:.3f}s.")

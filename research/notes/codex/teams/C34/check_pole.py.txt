@@ -1,0 +1,103 @@
+"""Exact arithmetic checks of POLE-REDUCTION and the central Pluecker formula."""
+from itertools import combinations
+from fractions import Fraction
+from math import comb, prod
+from random import Random
+
+
+def partitions(total, cap):
+    if total == 0:
+        yield ()
+    for first in range(min(cap, total), 0, -1):
+        for rest in partitions(total - first, first):
+            yield (first,) + rest
+
+
+def test_jets():
+    count = 0
+    for k in range(4, 34, 2):
+        t = k // 2
+        for sizes in partitions(k, k):
+            s3, s4 = (sum(n**d for n in sizes) for d in (3, 4))
+            v = max(0, sizes[0] - t)
+            assert 10*k*s3 - 12*s4 + 12*k*v**3 <= k**4
+            actual, formula = 0, sum(comb(n+2, 3) for n in sizes) - 2*comb(v+2, 3)
+            for j in range(t+1):
+                weights = sorted((u for n in sizes for u in range(1, n-j+1)), reverse=True)
+                actual += sum(weights[:k-2*j+1])
+            assert actual >= formula
+            good = comb(k, 4)-sum(comb(n, 4)+comb(n, 3)*(k-n) for n in sizes)
+            assert 0 <= good <= comb(k, 4)
+            assert abs(good*k**4 - (k**4 - 4*k*s3 + 3*s4)*comb(k, 4)) <= 6*k**3*comb(k, 4)
+            count += 1
+    return count
+
+
+def det(rows):
+    mat = [list(row) for row in rows]
+    prev, sign, size = 1, 1, len(mat)
+    for j in range(size-1):
+        if mat[j][j] == 0:
+            i = next((i for i in range(j+1, size) if mat[i][j]), None)
+            if i is None:
+                return 0
+            mat[i], mat[j] = mat[j], mat[i]
+            sign = -sign
+        pivot = mat[j][j]
+        for i in range(j+1, size):
+            for l in range(j+1, size):
+                mat[i][l], r = divmod(mat[i][l]*pivot-mat[i][j]*mat[j][l], prev)
+                assert not r
+        prev = pivot
+    return sign*mat[-1][-1]
+
+
+def valuation(integer, p):
+    assert integer != 0
+    e = 0
+    while integer % p == 0:
+        e += 1
+        integer //= p
+    return e
+
+
+def trial(k, p, rng):
+    t = k // 2
+    n, m = t*t+1, (t+1)**2
+    idx = set(range(k))
+    # Each class is a common reduction of alpha and beta. Force all points
+    # away from infinity here, and keep every evaluation factor a p-unit.
+    labels = [rng.randrange(1, min(k, p-2)) for _ in idx]
+    a = [labels[i]+p*i for i in idx]
+    b = [labels[i]+p*(k-i) for i in idx]
+    sizes = [labels.count(x) for x in set(labels)]
+    jet_index = sum(comb(u+2, 3) for u in sizes)-2*comb(max(0,max(sizes)-t)+2,3)
+    lower_c = jet_index-k*(m-n)
+    lower_v = sum(max(0, n-j*(k+2-j)) for j in range(1,t+1))
+    row_points = [(1+p*x, 1+p*y) for x,y in zip(rng.sample(range(1,100),n),rng.sample(range(1,100),n))]
+    ts = list(combinations(idx,t))
+    values = {frozenset(I): [prod(1+(a[i]*x if i in I else b[i]*y) for i in idx) for x,y in row_points] for I in ts}
+    common = None
+    count = 0
+    for seq in ts:
+        I, J = frozenset(seq), idx-set(seq)
+        selected = [I]+[I-{i}|{j} for i in I for j in J]
+        integer = abs(det([values[s] for s in selected]))
+        assert integer
+        v = valuation(integer,p)
+        assert v >= lower_c+lower_v
+        # These test points even agree individually in X and Y.
+        assert v >= t*(t+1)**2-k*(m-n)+lower_c
+        brackets = prod(abs(a[i]-a[j]) for i,j in combinations(I,2))*prod(abs(b[i]-b[j]) for i,j in combinations(J,2))
+        quotient = Fraction(integer,brackets**(t-1))
+        if common is None:
+            common = quotient
+        assert quotient == common
+        count += 1
+    return count
+
+
+if __name__ == '__main__':
+    print("partitions", test_jets(), flush=True)
+    rng = Random(341212)
+    print("central determinants",sum(trial(k,p,rng) for k in [4,6,8] for p in [5,7,11,13] for _ in range(2)))

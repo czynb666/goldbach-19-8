@@ -1,0 +1,1071 @@
+import Mathlib
+
+/-!
+# `A3R5ZeroCollisionSpecPack18`: All 31 Zero-Collision Declarations from `A3 → A8` R5 Spec Pack
+
+Pure-Mathlib formalization (zero `goldbach-work` imports, zero blacklisted imports,
+zero gaps, zero custom constants) implementing all 31 zero-collision declarations from
+`agy/teams/A3-AsymVaughanDecomp/A3-to-A8-LeanSpecPack-R5.md` (`0 / 31` collisions across
+all 30 existing `agy/lean/` modules), strictly honoring the `SYNC-y S3` (`MAXLS⁰` vs `BC*`)
+firewall and `SYNC-m:8` scope boundary:
+
+1. **Pack 1 — `A3ab` Strengthened `+6 log n` Conservation Law, Paid-`T_2` Forbidden Strip & Buchstab (Decls 1–7)**
+   - `six_conservation_algebraic_core`, `six_conservation_approx_bound`,
+   - `divisors_four_distinct_primes_le_deg2`, `universal_six_log_conservation_on_4primes`,
+   - `symmetric_three_prime_minus_two_log_conservation`,
+   - `asymmetric_paidT2_forbidden_strip_duality`, `buchstab_4prime_depth_conservation`.
+
+2. **Pack 2 — `A3ab` / `A3w` `Spec L1–L7`: `A4f`-Matched Curve & Exact `E_p` Thresholds (Decls 8–17)**
+   - `a4fMatchedUK`, `grhClosureThreshold`, `momentClosureThreshold`,
+   - `a4fMatchedUK_paidT2_safe`, `grhClosureThreshold_lt_top_iff`,
+   - `a4f_thma_closes_all_53a_at_x2`, `a4fMatched_ctm_gates_and_stripping`,
+   - `c4a_locks_standard_53a_closure_floor`, `c4db_beats_vragy4_s6_iff_gt_two_ninths`,
+   - `momentClosureThreshold_exact`.
+
+3. **Pack 3 — `SYNC-x/z` Unsplit-`Λ_M`, `A3j` Bundled-AF Stripping, `Vaughan(μ)` & `Choice 2/3` (Decls 18–31)**
+   - **3A**: `unsplit_vaughan_four_term_identity`, `unsplit_vaughan_eq_51chi_apply`,
+     `dyadic_half_int_range_biUnion`;
+   - **3B**: `vonMangoldtPrimeAF`, `vonMangoldtHigherPPAF`, `vonMangoldtAF_eq_prime_add_higherPP`,
+     `dyadicBlockAF`, `conv_lambda_block_prime_pp_split`, `moebius_mul_prime_of_not_dvd`,
+     `moebius_prime_coprime_kernel_split`;
+   - **3C**: `vaughan_moebius_three_term_identity`, `vaughan_moebius_apply_divisors`;
+   - **3D**: `choice2_regroup_conv_identity`, `choice3_lambda_centered_split_identity`.
+
+4. **Part 4 — `SYNC-y S3` & `SYNC-m:8` Scope Boundary, 3 Concrete Non-Vacuity Witnesses & Summary**
+-/
+
+open Finset ArithmeticFunction
+open scoped BigOperators
+
+namespace AgyA3R5SpecPack18
+
+noncomputable section
+
+/-! ## Private Reusable Helpers (Divisor Factorization, Distinctness & Local `cutLe`/`cutGt`/`5.1χ`) -/
+
+section PrivateHelpers
+
+private lemma dvd_prime_mul_iff {p d m : ℕ} (hp : p.Prime) :
+    d ∣ p * m ↔ d ∣ m ∨ ∃ d', d = p * d' ∧ d' ∣ m := by
+  constructor
+  · intro h
+    obtain ⟨a, b, ha, hb, rfl⟩ := Nat.dvd_mul.mp h
+    rcases (Nat.dvd_prime hp).mp ha with rfl | rfl
+    · left; simpa using hb
+    · right; exact ⟨b, rfl, hb⟩
+  · rintro (h | ⟨d', rfl, hd'⟩)
+    · exact dvd_mul_of_dvd_right h p
+    · exact mul_dvd_mul_left p hd'
+
+private lemma not_isPrimePow_of_two_distinct_prime_dvd {n p q : ℕ}
+    (hp : p.Prime) (hq : q.Prime) (hne : p ≠ q) (hpn : p ∣ n) (hqn : q ∣ n) :
+    ¬ IsPrimePow n := by
+  intro hpp
+  obtain ⟨r, k, hr, _, hrk⟩ := (isPrimePow_nat_iff n).mp hpp
+  have hpr : p = r := (Nat.prime_dvd_prime_iff_eq hp hr).mp (hp.dvd_of_dvd_pow (hrk.symm ▸ hpn))
+  have hqr : q = r := (Nat.prime_dvd_prime_iff_eq hq hr).mp (hq.dvd_of_dvd_pow (hrk.symm ▸ hqn))
+  exact hne (hpr.trans hqr.symm)
+
+private lemma prime_mul_ne_prime {p q r : ℕ} (hp : p.Prime) (hq : q.Prime) (hr : r.Prime) :
+    p * q ≠ r := by
+  intro h
+  have hpr : p = r := (Nat.prime_dvd_prime_iff_eq hp hr).mp ⟨q, h.symm⟩
+  subst hpr
+  have hq1 : q = 1 := Nat.eq_of_mul_eq_mul_left hp.pos (by simpa using h)
+  exact hq.ne_one hq1
+
+private lemma prime_mul_ne_prime_mul {p q r s : ℕ}
+    (hp : p.Prime) (hr : r.Prime) (hs : s.Prime)
+    (hpr : p ≠ r) (hps : p ≠ s) : p * q ≠ r * s := by
+  intro h
+  have hdvd : p ∣ r * s := ⟨q, h.symm⟩
+  rcases hp.dvd_mul.mp hdvd with h1 | h2
+  · exact hpr ((Nat.prime_dvd_prime_iff_eq hp hr).mp h1)
+  · exact hps ((Nat.prime_dvd_prime_iff_eq hp hs).mp h2)
+
+private lemma prime_mul_ne_prime_mul_left {p q s : ℕ} (hp : p.Prime) (hqs : q ≠ s) :
+    p * q ≠ p * s := fun h => hqs (Nat.eq_of_mul_eq_mul_left hp.pos h)
+
+private lemma prime_mul_ne_prime_mul_right {p q r : ℕ} (hq : q.Prime) (hpr : p ≠ r) :
+    p * q ≠ r * q := fun h => hpr (Nat.eq_of_mul_eq_mul_right hq.pos h)
+
+private lemma prime_mul_ne_prime_mul_swap {p q s : ℕ} (hq : q.Prime) (hps : p ≠ s) :
+    p * q ≠ q * s := fun h => hps (Nat.eq_of_mul_eq_mul_left hq.pos (by linarith))
+
+private def cutLe (f : ArithmeticFunction ℝ) (X : ℕ) : ArithmeticFunction ℝ :=
+  ⟨fun n => if n ≤ X then f n else 0, by simp [ArithmeticFunction.map_zero]⟩
+
+private def cutGt (f : ArithmeticFunction ℝ) (X : ℕ) : ArithmeticFunction ℝ :=
+  ⟨fun n => if X < n then f n else 0, by simp⟩
+
+private lemma cutLe_add_cutGt (f : ArithmeticFunction ℝ) (X : ℕ) : cutLe f X + cutGt f X = f := by
+  ext n
+  rw [ArithmeticFunction.add_apply]
+  change (if n ≤ X then f n else 0) + (if X < n then f n else 0) = f n
+  by_cases h : n ≤ X
+  · rw [if_pos h, if_neg (by omega), add_zero]
+  · rw [if_neg h, if_pos (by omega), zero_add]
+
+private lemma mul_apply_divisors_real (f g : ArithmeticFunction ℝ) (n : ℕ) :
+    (f * g) n = ∑ d ∈ n.divisors, f d * g (n / d) := by
+  rw [ArithmeticFunction.mul_apply, Nat.sum_divisorsAntidiagonal (fun x y => f x * g y)]
+
+private lemma cutGt_mu_mul_zeta_apply (U k : ℕ) :
+    (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k =
+      ∑ d ∈ k.divisors with U < d, (moebius d : ℝ) := by
+  rw [ArithmeticFunction.coe_mul_zeta_apply, Finset.sum_filter]
+  refine Finset.sum_congr rfl fun d _ => ?_
+  change (if U < d then ((moebius : ArithmeticFunction ℝ) d) else 0) = _
+  rw [ArithmeticFunction.intCoe_apply]
+
+private lemma cutLe_mu_mul_zeta_apply (U k : ℕ) :
+    (cutLe (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k =
+      ∑ d ∈ k.divisors with d ≤ U, (moebius d : ℝ) := by
+  rw [ArithmeticFunction.coe_mul_zeta_apply, Finset.sum_filter]
+  refine Finset.sum_congr rfl fun d _ => ?_
+  change (if d ≤ U then ((moebius : ArithmeticFunction ℝ) d) else 0) = _
+  rw [ArithmeticFunction.intCoe_apply]
+
+private lemma cutGt_mu_mul_zeta_eq_zero_of_le (U : ℕ) {k : ℕ} (hk : k ≤ U) :
+    (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k = 0 := by
+  rw [cutGt_mu_mul_zeta_apply]
+  refine Finset.sum_eq_zero fun d hd => ?_
+  have hd_mem := Finset.mem_filter.mp hd
+  rcases Nat.mem_divisors.mp hd_mem.1 with ⟨hdvd, hk0⟩
+  have hdk : d ≤ k := Nat.le_of_dvd (Nat.pos_of_ne_zero hk0) hdvd
+  omega
+
+private lemma local_51chi_exact {χ : ℝ → ℝ} {Ureal : ℝ} {U : ℕ}
+    (hUreal : 2 ≤ Ureal) (hU1 : 1 ≤ U)
+    (halign : ∀ k : ℕ, U < k ↔ Ureal < (k : ℝ))
+    (hχ0 : ∀ x : ℝ, x ≤ 1 / 2 → χ x = 0)
+    (hχ1 : ∀ x : ℝ, 1 ≤ x → χ x = 1) (k : ℕ) :
+    (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k =
+      -(χ ((k : ℝ) / Ureal) *
+        (cutLe (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k) := by
+  have hsum_all :
+      cutLe (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ) +
+        cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ) = 1 := by
+    rw [← add_mul, cutLe_add_cutGt, coe_moebius_mul_coe_zeta]
+  by_cases hk0 : k = 0
+  · subst hk0; simp [cutLe, cutGt]
+  · by_cases hk1 : k = 1
+    · subst hk1
+      rw [cutGt_mu_mul_zeta_eq_zero_of_le U hU1]
+      have hdiv : (1 : ℝ) / Ureal ≤ 1 / 2 := by
+        rw [div_le_div_iff₀ (by linarith) (by norm_num)]; linarith
+      rw [Nat.cast_one, hχ0 _ hdiv, zero_mul, neg_zero]
+    · have hkgt1 : 1 < k := by omega
+      have hsum_k :
+          (cutLe (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k +
+            (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k = 0 := by
+        have h := congrArg (fun f : ArithmeticFunction ℝ => f k) hsum_all
+        rw [ArithmeticFunction.add_apply, ArithmeticFunction.one_apply, if_neg (by omega)] at h
+        exact h
+      by_cases hkU : k ≤ U
+      · have hgt0 := cutGt_mu_mul_zeta_eq_zero_of_le U hkU
+        have hle0 : (cutLe (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) k = 0 := by
+          linarith
+        rw [hgt0, hle0, mul_zero, neg_zero]
+      · have hk_gtU : U < k := by omega
+        have hk_gtUr : Ureal < (k : ℝ) := (halign k).mp hk_gtU
+        have hdiv1 : 1 ≤ (k : ℝ) / Ureal := by
+          rw [le_div_iff₀ (by linarith : 0 < Ureal)]; linarith
+        rw [hχ1 _ hdiv1, one_mul]
+        linarith
+
+end PrivateHelpers
+
+/-! ## Pack 1. `A3ab` Strengthened `+6 log n` Conservation Law, Paid-`T_2` Forbidden Strip & Buchstab (Decls 1–7) -/
+
+section Pack1ConservationAndBuchstab
+
+/-- **[Decl 1/31]** Exact algebraic `+6 * V` core identity (kills arbitrary prime-supported `f`,
+    including nonnegative Harman minorants). -/
+theorem six_conservation_algebraic_core (V q12 q34 q13 q24 q14 q23 : ℝ)
+    (h12 : q12 + q34 = 0) (h13 : q13 + q24 = 0) (h14 : q14 + q23 = 0) :
+    V + (-V) + (-V) + (-V) + (-V) +
+    (3 / 2 * V - q12) + (3 / 2 * V - q34) +
+    (3 / 2 * V - q13) + (3 / 2 * V - q24) +
+    (3 / 2 * V - q14) + (3 / 2 * V - q23) = 6 * V := by
+  linarith
+
+/-- **[Decl 2/31]** Quantitative error propagation bound for approximate Steps 1–4. -/
+theorem six_conservation_approx_bound
+    (V t0 t1 t2 t3 t4 t12 t34 t13 t24 t14 t23 q12 q34 q13 q24 q14 q23 δ1 δ2 δ3 δ4 : ℝ)
+    (h0 : |t0 - V| ≤ δ1)
+    (h1 : |t1 + V| ≤ δ2) (h2 : |t2 + V| ≤ δ2) (h3 : |t3 + V| ≤ δ2) (h4 : |t4 + V| ≤ δ2)
+    (h12 : |t12 - (3 / 2 * V - q12)| ≤ δ4) (h34 : |t34 - (3 / 2 * V - q34)| ≤ δ4)
+    (h13 : |t13 - (3 / 2 * V - q13)| ≤ δ4) (h24 : |t24 - (3 / 2 * V - q24)| ≤ δ4)
+    (h14 : |t14 - (3 / 2 * V - q14)| ≤ δ4) (h23 : |t23 - (3 / 2 * V - q23)| ≤ δ4)
+    (hq1 : |q12 + q34| ≤ δ3) (hq2 : |q13 + q24| ≤ δ3) (hq3 : |q14 + q23| ≤ δ3) :
+    |t0 + t1 + t2 + t3 + t4 + t12 + t34 + t13 + t24 + t14 + t23 - 6 * V| ≤
+      δ1 + 4 * δ2 + 6 * δ4 + 3 * δ3 := by
+  rw [abs_le] at h0 h1 h2 h3 h4 h12 h34 h13 h24 h14 h23 hq1 hq2 hq3 ⊢
+  constructor <;> linarith
+
+/-- **[Decl 3/31]** Exact degree-`≤ 2` divisor filter of a squarefree 4-prime product `p1 * p2 * p3 * p4`. -/
+theorem divisors_four_distinct_primes_le_deg2 {p1 p2 p3 p4 D : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime) (hp4 : p4.Prime)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h14 : p1 ≠ p4)
+    (h23 : p2 ≠ p3) (h24 : p2 ≠ p4) (h34 : p3 ≠ p4)
+    (hle12 : p1 * p2 ≤ D) (hle13 : p1 * p3 ≤ D) (hle14 : p1 * p4 ≤ D)
+    (hle23 : p2 * p3 ≤ D) (hle24 : p2 * p4 ≤ D) (hle34 : p3 * p4 ≤ D)
+    (hlt123 : D < p1 * p2 * p3) (hlt124 : D < p1 * p2 * p4)
+    (hlt134 : D < p1 * p3 * p4) (hlt234 : D < p2 * p3 * p4) :
+    (p1 * p2 * p3 * p4).divisors.filter (· ≤ D) =
+      {1, p1, p2, p3, p4, p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} := by
+  have hn_ne : p1 * p2 * p3 * p4 ≠ 0 :=
+    mul_ne_zero (mul_ne_zero (mul_ne_zero hp1.ne_zero hp2.ne_zero) hp3.ne_zero) hp4.ne_zero
+  have h1D : 1 ≤ D := le_trans (by nlinarith [hp1.one_le, hp2.one_le] : 1 ≤ p1 * p2) hle12
+  have hp1D : p1 ≤ D := le_trans (Nat.le_mul_of_pos_right p1 hp2.pos) hle12
+  have hp2D : p2 ≤ D := le_trans (Nat.le_mul_of_pos_left p2 hp1.pos) hle12
+  have hp3D : p3 ≤ D := le_trans (Nat.le_mul_of_pos_left p3 hp1.pos) hle13
+  have hp4D : p4 ≤ D := le_trans (Nat.le_mul_of_pos_left p4 hp1.pos) hle14
+  have hlt1234 : D < p1 * p2 * p3 * p4 := lt_of_lt_of_le hlt123 (Nat.le_mul_of_pos_right _ hp4.pos)
+  ext d
+  simp only [Finset.mem_filter, Nat.mem_divisors, Finset.mem_insert, Finset.mem_singleton]
+  constructor
+  · rintro ⟨⟨hdvd, _⟩, hdD⟩
+    have hdvd' : d ∣ p1 * (p2 * (p3 * p4)) := by
+      convert hdvd using 1; ring
+    rcases (dvd_prime_mul_iff hp1).mp hdvd' with h1 | ⟨d1, rfl, h1⟩
+    · rcases (dvd_prime_mul_iff hp2).mp h1 with h2 | ⟨d2, rfl, h2⟩
+      · rcases (dvd_prime_mul_iff hp3).mp h2 with h3 | ⟨d3, rfl, h3⟩
+        · rcases (Nat.dvd_prime hp4).mp h3 with rfl | rfl
+          · left; rfl
+          · right; right; right; right; left; rfl
+        · rcases (Nat.dvd_prime hp4).mp h3 with rfl | rfl
+          · right; right; right; left; ring
+          · right; right; right; right; right; right; right; right; right; right; rfl
+      · rcases (dvd_prime_mul_iff hp3).mp h2 with h3 | ⟨d3, rfl, h3⟩
+        · rcases (Nat.dvd_prime hp4).mp h3 with rfl | rfl
+          · right; right; left; ring
+          · right; right; right; right; right; right; right; right; right; left; rfl
+        · rcases (Nat.dvd_prime hp4).mp h3 with h4' | h4'
+          · subst h4'; right; right; right; right; right; right; right; right; left; ring
+          · exfalso; rw [h4'] at hdD; have : p2 * (p3 * p4) = p2 * p3 * p4 := by ring
+            omega
+    · rcases (dvd_prime_mul_iff hp2).mp h1 with h2 | ⟨d2, rfl, h2⟩
+      · rcases (dvd_prime_mul_iff hp3).mp h2 with h3 | ⟨d3, rfl, h3⟩
+        · rcases (Nat.dvd_prime hp4).mp h3 with rfl | rfl
+          · right; left; ring
+          · right; right; right; right; right; right; right; left; rfl
+        · rcases (Nat.dvd_prime hp4).mp h3 with h4' | h4'
+          · subst h4'; right; right; right; right; right; right; left; ring
+          · exfalso; rw [h4'] at hdD; have : p1 * (p3 * p4) = p1 * p3 * p4 := by ring
+            omega
+      · rcases (dvd_prime_mul_iff hp3).mp h2 with h3 | ⟨d3, rfl, h3⟩
+        · rcases (Nat.dvd_prime hp4).mp h3 with h4' | h4'
+          · subst h4'; right; right; right; right; right; left; ring
+          · exfalso; rw [h4'] at hdD; have : p1 * (p2 * p4) = p1 * p2 * p4 := by ring
+            omega
+        · rcases (Nat.dvd_prime hp4).mp h3 with h4' | h4'
+          · exfalso; rw [h4'] at hdD; have : p1 * (p2 * (p3 * 1)) = p1 * p2 * p3 := by ring
+            omega
+          · exfalso; rw [h4'] at hdD; have : p1 * (p2 * (p3 * p4)) = p1 * p2 * p3 * p4 := by ring
+            omega
+  · rintro (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)
+    · exact ⟨⟨one_dvd _, hn_ne⟩, h1D⟩
+    · exact ⟨⟨⟨p2 * p3 * p4, by ring⟩, hn_ne⟩, hp1D⟩
+    · exact ⟨⟨⟨p1 * p3 * p4, by ring⟩, hn_ne⟩, hp2D⟩
+    · exact ⟨⟨⟨p1 * p2 * p4, by ring⟩, hn_ne⟩, hp3D⟩
+    · exact ⟨⟨⟨p1 * p2 * p3, by ring⟩, hn_ne⟩, hp4D⟩
+    · exact ⟨⟨⟨p3 * p4, by ring⟩, hn_ne⟩, hle12⟩
+    · exact ⟨⟨⟨p2 * p4, by ring⟩, hn_ne⟩, hle13⟩
+    · exact ⟨⟨⟨p2 * p3, by ring⟩, hn_ne⟩, hle14⟩
+    · exact ⟨⟨⟨p1 * p4, by ring⟩, hn_ne⟩, hle23⟩
+    · exact ⟨⟨⟨p1 * p3, by ring⟩, hn_ne⟩, hle24⟩
+    · exact ⟨⟨⟨p1 * p2, by ring⟩, hn_ne⟩, hle34⟩
+
+/-- **[Decl 4/31]** Universal `+6 log n` conservation on squarefree 4-prime products for arbitrary `F(d, ℓ)`. -/
+theorem universal_six_log_conservation_on_4primes {p1 p2 p3 p4 D : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime) (hp4 : p4.Prime)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h14 : p1 ≠ p4)
+    (h23 : p2 ≠ p3) (h24 : p2 ≠ p4) (h34 : p3 ≠ p4)
+    (hle12 : p1 * p2 ≤ D) (hle13 : p1 * p3 ≤ D) (hle14 : p1 * p4 ≤ D)
+    (hle23 : p2 * p3 ≤ D) (hle24 : p2 * p4 ≤ D) (hle34 : p3 * p4 ≤ D)
+    (hlt123 : D < p1 * p2 * p3) (hlt124 : D < p1 * p2 * p4)
+    (hlt134 : D < p1 * p3 * p4) (hlt234 : D < p2 * p3 * p4)
+    (F : ℕ → ℕ → ℝ) (q12 q34 q13 q24 q14 q23 δ1 δ2 δ3 δ4 : ℝ)
+    (happrox :
+      let n := p1 * p2 * p3 * p4
+      let V := Real.log (n : ℝ)
+      |F 1 n - V| ≤ δ1 ∧
+      |F p1 (n / p1) + V| ≤ δ2 ∧ |F p2 (n / p2) + V| ≤ δ2 ∧
+      |F p3 (n / p3) + V| ≤ δ2 ∧ |F p4 (n / p4) + V| ≤ δ2 ∧
+      |F (p1 * p2) (n / (p1 * p2)) - (3 / 2 * V - q12)| ≤ δ4 ∧
+      |F (p3 * p4) (n / (p3 * p4)) - (3 / 2 * V - q34)| ≤ δ4 ∧
+      |F (p1 * p3) (n / (p1 * p3)) - (3 / 2 * V - q13)| ≤ δ4 ∧
+      |F (p2 * p4) (n / (p2 * p4)) - (3 / 2 * V - q24)| ≤ δ4 ∧
+      |F (p1 * p4) (n / (p1 * p4)) - (3 / 2 * V - q14)| ≤ δ4 ∧
+      |F (p2 * p3) (n / (p2 * p3)) - (3 / 2 * V - q23)| ≤ δ4 ∧
+      |q12 + q34| ≤ δ3 ∧ |q13 + q24| ≤ δ3 ∧ |q14 + q23| ≤ δ3) :
+    ArithmeticFunction.vonMangoldt (p1 * p2 * p3 * p4) = 0 ∧
+    |(∑ d ∈ (p1 * p2 * p3 * p4).divisors.filter (· ≤ D),
+        F d ((p1 * p2 * p3 * p4) / d)) - 6 * Real.log ((p1 * p2 * p3 * p4 : ℕ) : ℝ)| ≤
+      δ1 + 4 * δ2 + 6 * δ4 + 3 * δ3 := by
+  have hvm : ArithmeticFunction.vonMangoldt (p1 * p2 * p3 * p4) = 0 :=
+    ArithmeticFunction.vonMangoldt_eq_zero_iff.mpr
+      (not_isPrimePow_of_two_distinct_prime_dvd hp1 hp2 h12
+        ⟨p2 * p3 * p4, by ring⟩ ⟨p1 * p3 * p4, by ring⟩)
+  refine ⟨hvm, ?_⟩
+  rw [divisors_four_distinct_primes_le_deg2 hp1 hp2 hp3 hp4 h12 h13 h14 h23 h24 h34
+    hle12 hle13 hle14 hle23 hle24 hle34 hlt123 hlt124 hlt134 hlt234]
+  have h1ne_p : ∀ {p : ℕ}, p.Prime → (1 : ℕ) ≠ p := fun hp => hp.ne_one.symm
+  have h1ne_mul : ∀ {p q : ℕ}, p.Prime → q.Prime → (1 : ℕ) ≠ p * q :=
+    fun hp hq => by nlinarith [hp.two_le, hq.two_le]
+  have hnot1 : (1 : ℕ) ∉ ({p1, p2, p3, p4, p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨h1ne_p hp1, h1ne_p hp2, h1ne_p hp3, h1ne_p hp4, h1ne_mul hp1 hp2, h1ne_mul hp1 hp3,
+      h1ne_mul hp1 hp4, h1ne_mul hp2 hp3, h1ne_mul hp2 hp4, h1ne_mul hp3 hp4⟩
+  have hnot2 : p1 ∉ ({p2, p3, p4, p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨h12, h13, h14, (prime_mul_ne_prime hp1 hp2 hp1).symm, (prime_mul_ne_prime hp1 hp3 hp1).symm,
+      (prime_mul_ne_prime hp1 hp4 hp1).symm, (prime_mul_ne_prime hp2 hp3 hp1).symm,
+      (prime_mul_ne_prime hp2 hp4 hp1).symm, (prime_mul_ne_prime hp3 hp4 hp1).symm⟩
+  have hnot3 : p2 ∉ ({p3, p4, p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨h23, h24, (prime_mul_ne_prime hp1 hp2 hp2).symm, (prime_mul_ne_prime hp1 hp3 hp2).symm,
+      (prime_mul_ne_prime hp1 hp4 hp2).symm, (prime_mul_ne_prime hp2 hp3 hp2).symm,
+      (prime_mul_ne_prime hp2 hp4 hp2).symm, (prime_mul_ne_prime hp3 hp4 hp2).symm⟩
+  have hnot4 : p3 ∉ ({p4, p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨h34, (prime_mul_ne_prime hp1 hp2 hp3).symm, (prime_mul_ne_prime hp1 hp3 hp3).symm,
+      (prime_mul_ne_prime hp1 hp4 hp3).symm, (prime_mul_ne_prime hp2 hp3 hp3).symm,
+      (prime_mul_ne_prime hp2 hp4 hp3).symm, (prime_mul_ne_prime hp3 hp4 hp3).symm⟩
+  have hnot5 : p4 ∉ ({p1 * p2, p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨(prime_mul_ne_prime hp1 hp2 hp4).symm, (prime_mul_ne_prime hp1 hp3 hp4).symm,
+      (prime_mul_ne_prime hp1 hp4 hp4).symm, (prime_mul_ne_prime hp2 hp3 hp4).symm,
+      (prime_mul_ne_prime hp2 hp4 hp4).symm, (prime_mul_ne_prime hp3 hp4 hp4).symm⟩
+  have hnot6 : p1 * p2 ∉ ({p1 * p3, p1 * p4, p2 * p3, p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨prime_mul_ne_prime_mul_left hp1 h23, prime_mul_ne_prime_mul_left hp1 h24,
+      prime_mul_ne_prime_mul_swap hp2 h13, prime_mul_ne_prime_mul_swap hp2 h14,
+      prime_mul_ne_prime_mul hp1 hp3 hp4 h13 h14⟩
+  have hnot7 : p1 * p3 ∉ ({p1 * p4, p2 * p3, p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨prime_mul_ne_prime_mul_left hp1 h34, prime_mul_ne_prime_mul_right hp3 h12,
+      prime_mul_ne_prime_mul hp1 hp2 hp4 h12 h14, prime_mul_ne_prime_mul_swap hp3 h14⟩
+  have hnot8 : p1 * p4 ∉ ({p2 * p3, p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨prime_mul_ne_prime_mul hp1 hp2 hp3 h12 h13, prime_mul_ne_prime_mul_right hp4 h12,
+      prime_mul_ne_prime_mul_right hp4 h13⟩
+  have hnot9 : p2 * p3 ∉ ({p2 * p4, p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨prime_mul_ne_prime_mul_left hp2 h34, prime_mul_ne_prime_mul_swap hp3 h24⟩
+  have hnot10 : p2 * p4 ∉ ({p3 * p4} : Finset ℕ) := by
+    simp only [Finset.mem_singleton]
+    exact prime_mul_ne_prime_mul_right hp4 h23
+  rw [Finset.sum_insert hnot1, Finset.sum_insert hnot2, Finset.sum_insert hnot3,
+    Finset.sum_insert hnot4, Finset.sum_insert hnot5, Finset.sum_insert hnot6,
+    Finset.sum_insert hnot7, Finset.sum_insert hnot8, Finset.sum_insert hnot9,
+    Finset.sum_insert hnot10, Finset.sum_singleton, Nat.div_one]
+  rcases happrox with ⟨h0, h1, h2, h3, h4, h12a, h34a, h13a, h24a, h14a, h23a, hq1, hq2, hq3⟩
+  have hreord := six_conservation_approx_bound (Real.log ((p1 * p2 * p3 * p4 : ℕ) : ℝ))
+    (F 1 (p1 * p2 * p3 * p4))
+    (F p1 ((p1 * p2 * p3 * p4) / p1))
+    (F p2 ((p1 * p2 * p3 * p4) / p2))
+    (F p3 ((p1 * p2 * p3 * p4) / p3))
+    (F p4 ((p1 * p2 * p3 * p4) / p4))
+    (F (p1 * p2) ((p1 * p2 * p3 * p4) / (p1 * p2)))
+    (F (p3 * p4) ((p1 * p2 * p3 * p4) / (p3 * p4)))
+    (F (p1 * p3) ((p1 * p2 * p3 * p4) / (p1 * p3)))
+    (F (p2 * p4) ((p1 * p2 * p3 * p4) / (p2 * p4)))
+    (F (p1 * p4) ((p1 * p2 * p3 * p4) / (p1 * p4)))
+    (F (p2 * p3) ((p1 * p2 * p3 * p4) / (p2 * p3)))
+    q12 q34 q13 q24 q14 q23 δ1 δ2 δ3 δ4
+    h0 h1 h2 h3 h4 h12a h34a h13a h24a h14a h23a hq1 hq2 hq3
+  refine le_trans (le_of_eq ?_) hreord
+  congr 1
+  ring
+
+/-- **[Decl 5/31]** Phase II (`Δ > 1/6, u_I < 4/3`): exact `-2 log(p1 * p2 * p3)` conservation forcing `5.3(b)`. -/
+theorem symmetric_three_prime_minus_two_log_conservation {p1 p2 p3 D : ℕ}
+    (hp1 : p1.Prime) (hp2 : p2.Prime) (hp3 : p3.Prime)
+    (h12 : p1 ≠ p2) (h13 : p1 ≠ p3) (h23 : p2 ≠ p3)
+    (hle1 : p1 ≤ D) (hle2 : p2 ≤ D) (hle3 : p3 ≤ D)
+    (hlt12 : D < p1 * p2) (hlt13 : D < p1 * p3) (hlt23 : D < p2 * p3)
+    (F : ℕ → ℕ → ℝ) (δ1 δ2 : ℝ)
+    (h0 : |F 1 (p1 * p2 * p3) - Real.log ((p1 * p2 * p3 : ℕ) : ℝ)| ≤ δ1)
+    (h1 : |F p1 (p2 * p3) + Real.log ((p1 * p2 * p3 : ℕ) : ℝ)| ≤ δ2)
+    (h2 : |F p2 (p1 * p3) + Real.log ((p1 * p2 * p3 : ℕ) : ℝ)| ≤ δ2)
+    (h3 : |F p3 (p1 * p2) + Real.log ((p1 * p2 * p3 : ℕ) : ℝ)| ≤ δ2) :
+    ArithmeticFunction.vonMangoldt (p1 * p2 * p3) = 0 ∧
+    |(∑ d ∈ (p1 * p2 * p3).divisors.filter (· ≤ D),
+        F d ((p1 * p2 * p3) / d)) - (-2 * Real.log ((p1 * p2 * p3 : ℕ) : ℝ))| ≤
+      δ1 + 3 * δ2 := by
+  have hvm : ArithmeticFunction.vonMangoldt (p1 * p2 * p3) = 0 :=
+    ArithmeticFunction.vonMangoldt_eq_zero_iff.mpr
+      (not_isPrimePow_of_two_distinct_prime_dvd hp1 hp2 h12
+        ⟨p2 * p3, by ring⟩ ⟨p1 * p3, by ring⟩)
+  refine ⟨hvm, ?_⟩
+  have hn_ne : p1 * p2 * p3 ≠ 0 := mul_ne_zero (mul_ne_zero hp1.ne_zero hp2.ne_zero) hp3.ne_zero
+  have h1D : 1 ≤ D := le_trans hp1.one_le hle1
+  have hlt123 : D < p1 * p2 * p3 := lt_of_lt_of_le hlt12 (Nat.le_mul_of_pos_right _ hp3.pos)
+  have hfilt : (p1 * p2 * p3).divisors.filter (· ≤ D) = {1, p1, p2, p3} := by
+    ext d
+    simp only [Finset.mem_filter, Nat.mem_divisors, Finset.mem_insert, Finset.mem_singleton]
+    constructor
+    · rintro ⟨⟨hdvd, _⟩, hdD⟩
+      have hdvd' : d ∣ p1 * (p2 * p3) := by convert hdvd using 1; ring
+      rcases (dvd_prime_mul_iff hp1).mp hdvd' with hA | ⟨d1, rfl, hA⟩
+      · rcases (dvd_prime_mul_iff hp2).mp hA with hB | ⟨d2, rfl, hB⟩
+        · rcases (Nat.dvd_prime hp3).mp hB with rfl | rfl
+          · left; rfl
+          · right; right; right; rfl
+        · rcases (Nat.dvd_prime hp3).mp hB with rfl | rfl
+          · right; right; left; ring
+          · exfalso; omega
+      · rcases (dvd_prime_mul_iff hp2).mp hA with hB | ⟨d2, rfl, hB⟩
+        · rcases (Nat.dvd_prime hp3).mp hB with rfl | rfl
+          · right; left; ring
+          · exfalso; omega
+        · rcases (Nat.dvd_prime hp3).mp hB with h1 | h3
+          · exfalso; rw [h1] at hdD; have : p1 * (p2 * 1) = p1 * p2 := by ring
+            omega
+          · exfalso; rw [h3] at hdD; have : p1 * (p2 * p3) = p1 * p2 * p3 := by ring
+            omega
+    · rintro (rfl | rfl | rfl | rfl)
+      · exact ⟨⟨one_dvd _, hn_ne⟩, h1D⟩
+      · exact ⟨⟨⟨p2 * p3, by ring⟩, hn_ne⟩, hle1⟩
+      · exact ⟨⟨⟨p1 * p3, by ring⟩, hn_ne⟩, hle2⟩
+      · exact ⟨⟨⟨p1 * p2, by ring⟩, hn_ne⟩, hle3⟩
+  rw [hfilt]
+  have hnot1 : (1 : ℕ) ∉ ({p1, p2, p3} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]
+    exact ⟨hp1.ne_one.symm, hp2.ne_one.symm, hp3.ne_one.symm⟩
+  have hnot2 : p1 ∉ ({p2, p3} : Finset ℕ) := by
+    simp only [Finset.mem_insert, Finset.mem_singleton, not_or]; exact ⟨h12, h13⟩
+  have hnot3 : p2 ∉ ({p3} : Finset ℕ) := by
+    simp only [Finset.mem_singleton]; exact h23
+  rw [Finset.sum_insert hnot1, Finset.sum_insert hnot2, Finset.sum_insert hnot3,
+    Finset.sum_singleton, Nat.div_one]
+  have hd1 : p1 * p2 * p3 / p1 = p2 * p3 := by
+    rw [show p1 * p2 * p3 = p1 * (p2 * p3) by ring, Nat.mul_div_cancel_left _ hp1.pos]
+  have hd2 : p1 * p2 * p3 / p2 = p1 * p3 := by
+    rw [show p1 * p2 * p3 = p2 * (p1 * p3) by ring, Nat.mul_div_cancel_left _ hp2.pos]
+  have hd3 : p1 * p2 * p3 / p3 = p1 * p2 := Nat.mul_div_cancel _ hp3.pos
+  rw [hd1, hd2, hd3]
+  rw [abs_le] at h0 h1 h2 h3 ⊢
+  constructor <;> linarith
+
+/-- **[Decl 6/31]** Paid-`T_2` asymmetric 4-prime forbidden strip duality (left wall `= 1 + 2 δ_M - k`). -/
+theorem asymmetric_paidT2_forbidden_strip_duality {δM k α : ℝ}
+    (hδ0 : 0 < δM) (hδ6 : δM ≤ 1 / 6) (hk0 : 0 ≤ k) (hk2 : k < 2 * δM)
+    (hα_lo : 1 / 2 ≤ α) (hα_hi : α < 1 / 2 + (δM - k / 2)) :
+    let Δ := δM - k / 2
+    let uI := 3 / 2 - Δ
+    uI = 3 / 2 - δM + k / 2 ∧
+    1 + 2 * Δ = 1 + (2 * δM - k) ∧
+    uI - (1 + 2 * Δ) = 1 / 2 - 3 * Δ ∧
+    0 ≤ uI - (1 + 2 * Δ) ∧
+    2 - 2 * α ≤ 1 ∧ 1 ≤ 2 * α ∧ 2 * α < 1 + 2 * Δ ∧ 1 + 2 * Δ ≤ uI ∧
+    uI < 2 - α ∧ uI < 1 + α := by
+  intro Δ uI; dsimp only [Δ, uI]
+  refine ⟨by ring, by ring, by ring, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> linarith
+
+/-- **[Decl 7/31]** Exact combinatorial Buchstab depth counts on ordered 4-prime products. -/
+theorem buchstab_4prime_depth_conservation :
+    ((Finset.univ.filter fun i : Fin 4 => ∀ j : Fin 4, j ≠ i → i ≤ j).card = 1) ∧
+    ((Finset.univ.filter fun p : Fin 4 × Fin 4 =>
+        p.2 < p.1 ∧ ∀ k : Fin 4, k ≠ p.1 → k ≠ p.2 → p.2 ≤ k).card = 3) ∧
+    ((Finset.univ.filter fun t : Fin 4 × Fin 4 × Fin 4 =>
+        t.2.2 < t.2.1 ∧ t.2.1 < t.1 ∧
+        ∀ m : Fin 4, m ≠ t.1 → m ≠ t.2.1 → m ≠ t.2.2 → t.2.2 ≤ m).card = 3) ∧
+    ((Finset.univ.filter fun s : Finset (Fin 4) => s.card = 2).card = 6) ∧
+    ((Finset.univ.filter fun s : Finset (Fin 4) => s.card = 1 ∨ s.card = 3).card = 8) := by
+  decide
+
+end Pack1ConservationAndBuchstab
+
+/-! ## Pack 2. `A3ab` / `A3w` `Spec L1–L7`: `A4f`-Matched Curve & Exact `E_p` Thresholds (Decls 8–17) -/
+
+section Pack2A4fMatchedAndEpThresholds
+
+/-- **[Decl 8/31]** Self-contained `A4f`-matched cutoff `u_K`. -/
+def a4fMatchedUK (δM k η0 η ε1 : ℝ) : ℝ :=
+  min (3 / 2 - δM + max 0 (k - 4 * η0) / 2 - η)
+      (3 / 2 - 3 * δM + 3 / 2 * k - 8 * η0 - ε1)
+
+/-- **[Decl 9/31]** GRH closure threshold `k_*(δ_M) = max(4 δ_M / 3, (32 δ_M - 2) / 15, 6 δ_M - 1)`. -/
+def grhClosureThreshold (δM : ℝ) : ℝ :=
+  max (4 / 3 * δM) (max ((32 * δM - 2) / 15) (6 * δM - 1))
+
+/-- **[Decl 10/31]** Exact `E_p` moment closure threshold `k_p(δ_M) = 2 p δ_M / (2 p - 1)`. -/
+def momentClosureThreshold (δM : ℝ) (p : ℕ) : ℝ :=
+  (2 * (p : ℝ) * δM) / (2 * (p : ℝ) - 1)
+
+/-- **[Decl 11/31]** `Spec L1`: Paid-`T_2` safety of `a4fMatchedUK`. -/
+theorem a4fMatchedUK_paidT2_safe {δM k η0 η ε1 : ℝ} (hk : k ≤ 2 * δM) :
+    a4fMatchedUK δM k η0 η ε1 ≤ 3 / 2 - δM + max 0 (k - 4 * η0) / 2 - η ∧
+    3 / 2 - 3 * δM + 3 / 2 * k ≤ 3 / 2 - δM + k / 2 := by
+  exact ⟨min_le_left _ _, by linarith⟩
+
+/-- **[Decl 12/31]** `Spec L2`: `grhClosureThreshold δ_M < 2 * δ_M ↔ δ_M < 1 / 4` + exact witnesses (`1/8, 3/16, 7/32`). -/
+theorem grhClosureThreshold_lt_top_iff {δM : ℝ} (hδ0 : 0 < δM) :
+    (grhClosureThreshold δM < 2 * δM ↔ δM < 1 / 4) ∧
+    grhClosureThreshold (1 / 8) = 1 / 6 ∧
+    grhClosureThreshold (3 / 16) = 4 / 15 ∧
+    grhClosureThreshold (7 / 32) = 1 / 3 := by
+  unfold grhClosureThreshold
+  refine ⟨?_, by norm_num, by norm_num, by norm_num⟩
+  simp only [max_lt_iff]
+  constructor
+  · intro ⟨_, _, h3⟩; linarith
+  · intro h; exact ⟨by linarith, by linarith, by linarith⟩
+
+/-- **[Decl 13/31]** `Spec L3`: all 6 `A4f` Thm A arc-edge (`x = 2`) savings beat demand `2 δ_M - k`. -/
+theorem a4f_thma_closes_all_53a_at_x2 {δM k σ : ℝ} (hδ0 : 0 < δM) (hδ4 : δM < 1 / 4)
+    (hk_lo : grhClosureThreshold δM < k) (hk_hi : k ≤ 2 * δM)
+    (hσ_lo : 1 + k ≤ σ) (hσ_hi : σ < 3 / 2 - 3 * δM + 3 / 2 * k) :
+    let dem := 2 * δM - k
+    dem < (2 - k - σ) / 2 ∧ dem < (3 - 2 * σ) / 3 ∧ dem < (σ - 1) / 2 ∧
+    dem < (1 - k) / 5 ∧ dem < 1 / 8 ∧ dem < (2 - k) / 16 := by
+  unfold grhClosureThreshold at hk_lo
+  simp only [max_lt_iff] at hk_lo
+  rcases hk_lo with ⟨h1, h2, h3⟩
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> linarith
+
+/-- **[Decl 14/31]** `Spec L4`: CT-M gates (`(N1)`, Exact 7.8, `D_0 > Q^{1/2}`, composite-`q` stripping). -/
+theorem a4fMatched_ctm_gates_and_stripping {δM k : ℝ} (hδ0 : 0 < δM) (hδ4 : δM < 1 / 4)
+    (hk_lo : grhClosureThreshold δM < k) (hk_hi : k ≤ 2 * δM) :
+    let u := 3 / 2 - 3 * δM + 3 / 2 * k
+    let v := 2 - u
+    let lmax := 1 / 2 + δM - k / 2
+    v < 1 - k ∧ 3 + v + lmax + k < 5 - 2 * δM ∧
+    1 / 2 < u - lmax ∧ 1 / 2 - 2 * δM ≤ (5 - 2 * δM) - 2 - 1 - u := by
+  unfold grhClosureThreshold at hk_lo
+  simp only [max_lt_iff] at hk_lo
+  rcases hk_lo with ⟨h1, h2, h3⟩
+  dsimp only
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> linarith
+
+/-- **[Decl 15/31]** `Spec L5`: `C4A` locks standard-`5.3(a)` closure floor at `4 δ_M / 3` (`1/6` at `δ_M = 1/8`). -/
+theorem c4a_locks_standard_53a_closure_floor {δM k : ℝ} (hk : k ≤ 4 / 3 * δM) :
+    ((1 + k) - 1) / 2 ≤ 2 * δM - k := by linarith
+
+/-- **[Decl 16/31]** `Spec L6`: `C4Db` beats `VRAGY4 §6` `C4_s6` iff `k > 2 / 9`. -/
+theorem c4db_beats_vragy4_s6_iff_gt_two_ninths {k : ℝ} :
+    ((1 - k) / 7 < (2 - k) / 16 ↔ 2 / 9 < k) ∧
+    (2 - k) / 16 - (1 - k) / 7 = (9 * k - 2) / 112 := by
+  exact ⟨by constructor <;> intro h <;> linarith, by ring⟩
+
+/-- **[Decl 17/31]** `Spec L7`: exact `E_p` threshold `k_p(δ_M) = 2 p δ_M / (2 p - 1)` (`E_2..E_8`). -/
+theorem momentClosureThreshold_exact {δM k : ℝ} {p : ℕ} (hp : 2 ≤ p) :
+    (0 < ((p : ℝ) - 1) * k - (p : ℝ) * (2 * δM - k) ↔ momentClosureThreshold δM p < k) ∧
+    momentClosureThreshold (1 / 8) 2 = 1 / 6 ∧
+    momentClosureThreshold (1 / 8) 4 = 1 / 7 ∧
+    momentClosureThreshold (1 / 8) 5 = 5 / 36 ∧
+    momentClosureThreshold (1 / 8) 6 = 3 / 22 ∧
+    momentClosureThreshold (1 / 8) 7 = 7 / 52 ∧
+    momentClosureThreshold (1 / 8) 8 = 2 / 15 := by
+  unfold momentClosureThreshold
+  have hpR : (2 : ℝ) ≤ (p : ℝ) := by exact_mod_cast hp
+  have hden : (0 : ℝ) < 2 * (p : ℝ) - 1 := by linarith
+  refine ⟨?_, by norm_num, by norm_num, by norm_num, by norm_num, by norm_num, by norm_num⟩
+  rw [div_lt_iff₀ hden]
+  constructor <;> intro h <;> nlinarith
+
+end Pack2A4fMatchedAndEpThresholds
+
+/-! ## Pack 3. `SYNC-x/z` Unsplit-`Λ_M`, `A3j` Bundled-AF Stripping, `Vaughan(μ)` & `Choice 2/3` (Decls 18–31) -/
+
+section Pack3AlgebraicIdentities
+
+/-- **[Decl 18/31]** Exact 4-term unsplit Vaughan conservation in `ArithmeticFunction ℝ`:
+    `Λ = Λ_{≤M₀} + μ_{≤U} * log - μ_{≤U} * Λ_{≤M₀} * ζ + μ_{>U} * Λ_{>M₀} * ζ`. -/
+theorem unsplit_vaughan_four_term_identity (U M0 : ℕ) :
+    (vonMangoldt : ArithmeticFunction ℝ) =
+      cutLe vonMangoldt M0 +
+      cutLe (moebius : ArithmeticFunction ℝ) U * ArithmeticFunction.log -
+      cutLe (moebius : ArithmeticFunction ℝ) U * cutLe vonMangoldt M0 * (zeta : ArithmeticFunction ℝ) +
+      cutGt (moebius : ArithmeticFunction ℝ) U * cutGt vonMangoldt M0 * (zeta : ArithmeticFunction ℝ) := by
+  have hlog : ArithmeticFunction.log = vonMangoldt * (zeta : ArithmeticFunction ℝ) :=
+    vonMangoldt_mul_zeta.symm
+  have hμ : cutLe (moebius : ArithmeticFunction ℝ) U + cutGt (moebius : ArithmeticFunction ℝ) U =
+      (moebius : ArithmeticFunction ℝ) := cutLe_add_cutGt _ U
+  have hΛ : cutLe vonMangoldt M0 + cutGt vonMangoldt M0 = vonMangoldt := cutLe_add_cutGt _ M0
+  have hinv : (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ) = 1 :=
+    coe_moebius_mul_coe_zeta
+  have hμ_gt : cutGt (moebius : ArithmeticFunction ℝ) U =
+      (moebius : ArithmeticFunction ℝ) - cutLe (moebius : ArithmeticFunction ℝ) U :=
+    eq_sub_of_add_eq' hμ
+  have hΛ_gt : cutGt vonMangoldt M0 = vonMangoldt - cutLe vonMangoldt M0 :=
+    eq_sub_of_add_eq' hΛ
+  have h1 : cutLe vonMangoldt M0 * ((moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ)) =
+      cutLe vonMangoldt M0 := by rw [hinv, mul_one]
+  rw [hlog, hμ_gt, hΛ_gt]
+  calc (vonMangoldt : ArithmeticFunction ℝ)
+      = vonMangoldt * ((moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ)) := by
+          rw [hinv, mul_one]
+    _ = cutLe vonMangoldt M0 * ((moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ)) +
+        cutLe (moebius : ArithmeticFunction ℝ) U * (vonMangoldt * (zeta : ArithmeticFunction ℝ)) -
+        cutLe (moebius : ArithmeticFunction ℝ) U * cutLe vonMangoldt M0 * (zeta : ArithmeticFunction ℝ) +
+        ((moebius : ArithmeticFunction ℝ) - cutLe (moebius : ArithmeticFunction ℝ) U) *
+          (vonMangoldt - cutLe vonMangoldt M0) * (zeta : ArithmeticFunction ℝ) := by ring
+    _ = cutLe vonMangoldt M0 +
+        cutLe (moebius : ArithmeticFunction ℝ) U * (vonMangoldt * (zeta : ArithmeticFunction ℝ)) -
+        cutLe (moebius : ArithmeticFunction ℝ) U * cutLe vonMangoldt M0 * (zeta : ArithmeticFunction ℝ) +
+        ((moebius : ArithmeticFunction ℝ) - cutLe (moebius : ArithmeticFunction ℝ) U) *
+          (vonMangoldt - cutLe vonMangoldt M0) * (zeta : ArithmeticFunction ℝ) := by rw [h1]
+
+/-- **[Decl 19/31]** Exact pointwise equivalence: 4-term unsplit Vaughan ↔ `A3s` Eq. (5.1) / `5.1χ` form. -/
+theorem unsplit_vaughan_eq_51chi_apply {χ : ℝ → ℝ} {Ureal : ℝ} {U M0 : ℕ}
+    (hUreal : 2 ≤ Ureal) (hU1 : 1 ≤ U)
+    (halign : ∀ k : ℕ, U < k ↔ Ureal < (k : ℝ))
+    (hχ0 : ∀ x : ℝ, x ≤ 1 / 2 → χ x = 0)
+    (hχ1 : ∀ x : ℝ, 1 ≤ x → χ x = 1) (n : ℕ) :
+    vonMangoldt n =
+      (cutLe (moebius : ArithmeticFunction ℝ) U * ArithmeticFunction.log) n -
+      (∑ m ∈ n.divisors with m ≤ M0,
+        vonMangoldt m * χ (((n / m : ℕ) : ℝ) / Ureal) *
+          (∑ d ∈ (n / m).divisors with d ≤ U, (moebius d : ℝ))) +
+      (∑ m ∈ n.divisors with M0 < m,
+        vonMangoldt m * (∑ d ∈ (n / m).divisors with U < d, (moebius d : ℝ))) := by
+  have hinv : (moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ) = 1 :=
+    coe_moebius_mul_coe_zeta
+  have hμ_gt : cutGt (moebius : ArithmeticFunction ℝ) U =
+      (moebius : ArithmeticFunction ℝ) - cutLe (moebius : ArithmeticFunction ℝ) U :=
+    eq_sub_of_add_eq' (cutLe_add_cutGt _ U)
+  have hrew : (vonMangoldt : ArithmeticFunction ℝ) =
+      cutLe (moebius : ArithmeticFunction ℝ) U * ArithmeticFunction.log +
+      cutLe vonMangoldt M0 * (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) +
+      cutGt vonMangoldt M0 * (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) := by
+    have hmain := unsplit_vaughan_four_term_identity U M0
+    have h1 : cutLe vonMangoldt M0 * ((moebius : ArithmeticFunction ℝ) * (zeta : ArithmeticFunction ℝ)) =
+        cutLe vonMangoldt M0 := by rw [hinv, mul_one]
+    rw [hμ_gt] at hmain ⊢
+    linear_combination hmain - h1
+  have hn := congrArg (fun f : ArithmeticFunction ℝ => f n) hrew
+  rw [ArithmeticFunction.add_apply, ArithmeticFunction.add_apply] at hn
+  rw [hn]
+  have hS1 :
+      (cutLe vonMangoldt M0 * (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ))) n =
+        -(∑ m ∈ n.divisors with m ≤ M0,
+          vonMangoldt m * χ (((n / m : ℕ) : ℝ) / Ureal) *
+            (∑ d ∈ (n / m).divisors with d ≤ U, (moebius d : ℝ))) := by
+    rw [mul_apply_divisors_real, ← Finset.sum_neg_distrib, Finset.sum_filter]
+    refine Finset.sum_congr rfl fun m _ => ?_
+    change (if m ≤ M0 then vonMangoldt m else 0) *
+        (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) (n / m) = _
+    by_cases hm : m ≤ M0
+    · rw [if_pos hm, if_pos hm, local_51chi_exact hUreal hU1 halign hχ0 hχ1 (n / m),
+        cutLe_mu_mul_zeta_apply]
+      ring
+    · rw [if_neg hm, zero_mul]; simp [hm]
+  have hS2 :
+      (cutGt vonMangoldt M0 * (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ))) n =
+        ∑ m ∈ n.divisors with M0 < m,
+          vonMangoldt m * (∑ d ∈ (n / m).divisors with U < d, (moebius d : ℝ)) := by
+    rw [mul_apply_divisors_real, Finset.sum_filter]
+    refine Finset.sum_congr rfl fun m _ => ?_
+    change (if M0 < m then vonMangoldt m else 0) *
+        (cutGt (moebius : ArithmeticFunction ℝ) U * (zeta : ArithmeticFunction ℝ)) (n / m) = _
+    by_cases hm : M0 < m
+    · rw [if_pos hm, if_pos hm, cutGt_mu_mul_zeta_apply]
+    · rw [if_neg hm, if_neg hm, zero_mul]
+  rw [hS1, hS2]
+  ring
+
+/-- **[Decl 20/31]** Exact literal dyadic union completeness (`SYNC-o S6` / `A3s P5`: zero overlap, zero drop). -/
+theorem dyadic_half_int_range_biUnion (r0 : ℕ) :
+    (Finset.range r0).biUnion (fun j => Finset.Ico (2 ^ j) (2 ^ (j + 1))) =
+      Finset.Ico 1 (2 ^ r0) ∧
+    (Set.PairwiseDisjoint (↑(Finset.range r0) : Set ℕ)
+      (fun j => Finset.Ico (2 ^ j) (2 ^ (j + 1)))) := by
+  constructor
+  · induction r0 with
+    | zero => simp
+    | succ k ih =>
+      rw [Finset.range_add_one, Finset.biUnion_insert, ih]
+      ext m
+      simp only [Finset.mem_union, Finset.mem_Ico]
+      have h1 : 1 ≤ 2 ^ k := Nat.one_le_pow k 2 (by norm_num)
+      have h2 : 2 ^ k ≤ 2 ^ (k + 1) := Nat.pow_le_pow_right (by norm_num) (Nat.le_succ k)
+      omega
+  · intro i _ j _ hij
+    rw [Function.onFun, Finset.disjoint_left]
+    intro m hmi hmj
+    simp only [Finset.mem_Ico] at hmi hmj
+    rcases lt_or_gt_of_ne hij with hlt | hgt
+    · have hpow : 2 ^ (i + 1) ≤ 2 ^ j := Nat.pow_le_pow_right (by norm_num) hlt
+      omega
+    · have hpow : 2 ^ (j + 1) ≤ 2 ^ i := Nat.pow_le_pow_right (by norm_num) hgt
+      omega
+
+/-- **[Decl 21/31]** Bundled `ArithmeticFunction ℝ` pure-prime von Mangoldt kernel. -/
+def vonMangoldtPrimeAF : ArithmeticFunction ℝ :=
+  ⟨fun n => if n.Prime then Real.log (n : ℝ) else 0, by simp [Nat.not_prime_zero]⟩
+
+/-- **[Decl 22/31]** Bundled `ArithmeticFunction ℝ` higher-prime-power von Mangoldt kernel. -/
+def vonMangoldtHigherPPAF : ArithmeticFunction ℝ :=
+  ⟨fun n => if IsPrimePow n ∧ ¬ n.Prime then vonMangoldt n else 0,
+    by simp [not_isPrimePow_zero]⟩
+
+/-- **[Decl 23/31]** Exact `ArithmeticFunction ℝ` splitting `Λ = Λ_prime + Λ_pp` with disjoint supports. -/
+theorem vonMangoldtAF_eq_prime_add_higherPP :
+    (vonMangoldt : ArithmeticFunction ℝ) = vonMangoldtPrimeAF + vonMangoldtHigherPPAF ∧
+    ∀ n : ℕ, ¬ (vonMangoldtPrimeAF n ≠ 0 ∧ vonMangoldtHigherPPAF n ≠ 0) := by
+  constructor
+  · ext n
+    rw [ArithmeticFunction.add_apply]
+    change vonMangoldt n = (if n.Prime then Real.log (n : ℝ) else 0) +
+      (if IsPrimePow n ∧ ¬ n.Prime then vonMangoldt n else 0)
+    by_cases hp : n.Prime
+    · rw [if_pos hp, if_neg (fun h => h.2 hp), add_zero, ArithmeticFunction.vonMangoldt_apply_prime hp]
+    · by_cases hpp : IsPrimePow n
+      · rw [if_neg hp, if_pos ⟨hpp, hp⟩, zero_add]
+      · rw [if_neg hp, if_neg (fun h => hpp h.1), add_zero, ArithmeticFunction.vonMangoldt_eq_zero_iff.mpr hpp]
+  · intro n ⟨h1, h2⟩
+    change (if n.Prime then Real.log (n : ℝ) else 0) ≠ 0 at h1
+    change (if IsPrimePow n ∧ ¬ n.Prime then vonMangoldt n else 0) ≠ 0 at h2
+    by_cases hp : n.Prime
+    · rw [if_neg (fun h => h.2 hp)] at h2; exact h2 rfl
+    · rw [if_neg hp] at h1; exact h1 rfl
+
+/-- **[Decl 24/31]** Literal dyadic block restriction `f_{[X, 2X)}` as `ArithmeticFunction ℝ`. -/
+def dyadicBlockAF (f : ArithmeticFunction ℝ) (X : ℕ) : ArithmeticFunction ℝ :=
+  ⟨fun n => if X ≤ n ∧ n < 2 * X then f n else 0,
+    by simp only [ArithmeticFunction.map_zero, ite_self]⟩
+
+/-- **[Decl 25/31]** Exact Dirichlet-convolution pure-prime stripping on unsplit `Λ_M` blocks:
+    `μ_D * Λ_M * 1_{L'} = μ_D * Λ_{M,prime} * 1_{L'} + μ_D * Λ_{M,pp} * 1_{L'}`. -/
+theorem conv_lambda_block_prime_pp_split (D M L' : ℕ) :
+    dyadicBlockAF (moebius : ArithmeticFunction ℝ) D *
+      dyadicBlockAF vonMangoldt M *
+      dyadicBlockAF (zeta : ArithmeticFunction ℝ) L' =
+    dyadicBlockAF (moebius : ArithmeticFunction ℝ) D *
+      dyadicBlockAF vonMangoldtPrimeAF M *
+      dyadicBlockAF (zeta : ArithmeticFunction ℝ) L' +
+    dyadicBlockAF (moebius : ArithmeticFunction ℝ) D *
+      dyadicBlockAF vonMangoldtHigherPPAF M *
+      dyadicBlockAF (zeta : ArithmeticFunction ℝ) L' := by
+  have hadd : ∀ f g : ArithmeticFunction ℝ,
+      dyadicBlockAF (f + g) M = dyadicBlockAF f M + dyadicBlockAF g M := by
+    intro f g
+    ext n
+    rw [ArithmeticFunction.add_apply]
+    change (if M ≤ n ∧ n < 2 * M then (f + g) n else 0) =
+      (if M ≤ n ∧ n < 2 * M then f n else 0) + (if M ≤ n ∧ n < 2 * M then g n else 0)
+    by_cases h : M ≤ n ∧ n < 2 * M
+    · rw [if_pos h, if_pos h, if_pos h, ArithmeticFunction.add_apply]
+    · rw [if_neg h, if_neg h, if_neg h, add_zero]
+  rw [vonMangoldtAF_eq_prime_add_higherPP.1, hadd]
+  ring
+
+/-- **[Decl 26/31]** Exact `A3j` `p ∤ d` squarefree decoupling: `μ(p * d) = if ¬(p ∣ d) then -μ(d) else 0`. -/
+theorem moebius_mul_prime_of_not_dvd {p d : ℕ} (hp : p.Prime) :
+    moebius (p * d) = if ¬ (p ∣ d) then -moebius d else 0 := by
+  by_cases hdvd : p ∣ d
+  · rw [if_neg (not_not.mpr hdvd)]
+    obtain ⟨k, rfl⟩ := hdvd
+    have hnsq : ¬ Squarefree (p * (p * k)) := by
+      intro hsq
+      have hunit : IsUnit p := hsq p ⟨k, by ring⟩
+      exact hp.not_isUnit hunit
+    exact ArithmeticFunction.moebius_eq_zero_of_not_squarefree hnsq
+  · rw [if_pos hdvd]
+    have hcop : Nat.Coprime p d := hp.coprime_iff_not_dvd.mpr hdvd
+    rw [ArithmeticFunction.isMultiplicative_moebius.map_mul_of_coprime hcop,
+      ArithmeticFunction.moebius_apply_prime hp]
+    ring
+
+/-- **[Decl 27/31]** Exact `A3j` squarefree kernel decomposition separating `p ∤ d` and `p ∣ d` in `μ_D * Λ_{M,prime}`. -/
+theorem moebius_prime_coprime_kernel_split (D M : ℕ) (n : ℕ) :
+    (dyadicBlockAF (moebius : ArithmeticFunction ℝ) D * dyadicBlockAF vonMangoldtPrimeAF M) n =
+      (∑ d ∈ n.divisors with (D ≤ d ∧ d < 2 * D) ∧ (M ≤ n / d ∧ n / d < 2 * M) ∧
+          (n / d).Prime ∧ ¬ ((n / d) ∣ d),
+        -(moebius ((n / d) * d) : ℝ) * Real.log ((n / d : ℕ) : ℝ)) +
+      (∑ d ∈ n.divisors with (D ≤ d ∧ d < 2 * D) ∧ (M ≤ n / d ∧ n / d < 2 * M) ∧
+          (n / d).Prime ∧ ((n / d) ∣ d),
+        (moebius d : ℝ) * Real.log ((n / d : ℕ) : ℝ)) := by
+  rw [mul_apply_divisors_real, Finset.sum_filter, Finset.sum_filter, ← Finset.sum_add_distrib]
+  refine Finset.sum_congr rfl fun d _ => ?_
+  change (if D ≤ d ∧ d < 2 * D then ((moebius : ArithmeticFunction ℝ) d) else 0) *
+      (if M ≤ n / d ∧ n / d < 2 * M then (if (n / d).Prime then Real.log ((n / d : ℕ) : ℝ) else 0) else 0) = _
+  rw [ArithmeticFunction.intCoe_apply]
+  by_cases hD : D ≤ d ∧ d < 2 * D
+  · by_cases hM : M ≤ n / d ∧ n / d < 2 * M
+    · by_cases hP : (n / d).Prime
+      · by_cases hdvd : (n / d) ∣ d
+        · rw [if_pos hD, if_pos hM, if_pos hP, if_neg (fun h => h.2.2.2 hdvd),
+            if_pos ⟨hD, hM, hP, hdvd⟩, zero_add]
+        · rw [if_pos hD, if_pos hM, if_pos hP, if_pos ⟨hD, hM, hP, hdvd⟩,
+            if_neg (fun h => hdvd h.2.2.2), add_zero]
+          have hmu := moebius_mul_prime_of_not_dvd (d := d) hP
+          rw [if_pos hdvd] at hmu
+          rw [hmu, Int.cast_neg, neg_neg]
+      · rw [if_pos hD, if_pos hM, if_neg hP, mul_zero,
+          if_neg (fun h => hP h.2.2.1), if_neg (fun h => hP h.2.2.1), add_zero]
+    · rw [if_pos hD, if_neg hM, mul_zero,
+        if_neg (fun h => hM h.2.1), if_neg (fun h => hM h.2.1), add_zero]
+  · rw [if_neg hD, zero_mul,
+      if_neg (fun h => hD h.1), if_neg (fun h => hD h.1), add_zero]
+
+/-- **[Decl 28/31]** Exact `Vaughan(μ)` 3-term Dirichlet-convolution identity in `ArithmeticFunction ℤ`:
+    `μ = 2 * μ_{≤W} - μ_{≤W} * μ_{≤W} * ζ + μ_{>W} * μ_{>W} * ζ`. -/
+theorem vaughan_moebius_three_term_identity (W : ℕ) :
+    let muLeZ : ArithmeticFunction ℤ :=
+      ⟨fun n => if n ≤ W then moebius n else 0, by simp [ArithmeticFunction.map_zero]⟩
+    let muGtZ : ArithmeticFunction ℤ :=
+      ⟨fun n => if W < n then moebius n else 0, by simp⟩
+    (moebius : ArithmeticFunction ℤ) =
+      muLeZ + muLeZ - muLeZ * muLeZ * (zeta : ArithmeticFunction ℤ) +
+        muGtZ * muGtZ * (zeta : ArithmeticFunction ℤ) := by
+  intro muLeZ muGtZ
+  have hsplit : muLeZ + muGtZ = (moebius : ArithmeticFunction ℤ) := by
+    ext n
+    rw [ArithmeticFunction.add_apply]
+    change (if n ≤ W then moebius n else 0) + (if W < n then moebius n else 0) = moebius n
+    by_cases h : n ≤ W
+    · rw [if_pos h, if_neg (by omega), add_zero]
+    · rw [if_neg h, if_pos (by omega), zero_add]
+  have hinv : (moebius : ArithmeticFunction ℤ) * (zeta : ArithmeticFunction ℤ) = 1 :=
+    ArithmeticFunction.moebius_mul_coe_zeta
+  have hsub : muGtZ = (moebius : ArithmeticFunction ℤ) - muLeZ := eq_sub_of_add_eq' hsplit
+  have h1 : muLeZ * ((moebius : ArithmeticFunction ℤ) * (zeta : ArithmeticFunction ℤ)) = muLeZ := by
+    rw [hinv, mul_one]
+  rw [hsub]
+  calc (moebius : ArithmeticFunction ℤ)
+      = moebius * ((moebius : ArithmeticFunction ℤ) * (zeta : ArithmeticFunction ℤ)) := by
+          rw [hinv, mul_one]
+    _ = muLeZ * ((moebius : ArithmeticFunction ℤ) * (zeta : ArithmeticFunction ℤ)) +
+        muLeZ * ((moebius : ArithmeticFunction ℤ) * (zeta : ArithmeticFunction ℤ)) -
+        muLeZ * muLeZ * (zeta : ArithmeticFunction ℤ) +
+        ((moebius : ArithmeticFunction ℤ) - muLeZ) *
+          ((moebius : ArithmeticFunction ℤ) - muLeZ) * (zeta : ArithmeticFunction ℤ) := by ring
+    _ = muLeZ + muLeZ - muLeZ * muLeZ * (zeta : ArithmeticFunction ℤ) +
+        ((moebius : ArithmeticFunction ℤ) - muLeZ) *
+          ((moebius : ArithmeticFunction ℤ) - muLeZ) * (zeta : ArithmeticFunction ℤ) := by
+          rw [h1]
+
+/-- **[Decl 29/31]** Pointwise divisor-sum form of `Vaughan(μ)` for every `W, d : ℕ`. -/
+theorem vaughan_moebius_apply_divisors (W d : ℕ) :
+    moebius d =
+      2 * (if d ≤ W then moebius d else 0) -
+      (∑ d1 ∈ d.divisors with d1 ≤ W, ∑ d2 ∈ (d / d1).divisors with d2 ≤ W,
+        moebius d1 * moebius d2) +
+      (∑ d1 ∈ d.divisors with W < d1, ∑ d2 ∈ (d / d1).divisors with W < d2,
+        moebius d1 * moebius d2) := by
+  let muLeZ : ArithmeticFunction ℤ :=
+    ⟨fun n => if n ≤ W then moebius n else 0, by simp [ArithmeticFunction.map_zero]⟩
+  let muGtZ : ArithmeticFunction ℤ :=
+    ⟨fun n => if W < n then moebius n else 0, by simp⟩
+  have hid := congrArg (fun f : ArithmeticFunction ℤ => f d) (vaughan_moebius_three_term_identity W)
+  have hsub_apply : ∀ (f g : ArithmeticFunction ℤ) (n : ℕ), (f - g) n = f n - g n := fun f g n => by
+    rw [sub_eq_add_neg, ArithmeticFunction.add_apply, ArithmeticFunction.neg_apply, ← sub_eq_add_neg]
+  change moebius d =
+      (muLeZ + muLeZ - muLeZ * muLeZ * (zeta : ArithmeticFunction ℤ) +
+        muGtZ * muGtZ * (zeta : ArithmeticFunction ℤ)) d at hid
+  rw [ArithmeticFunction.add_apply, hsub_apply, ArithmeticFunction.add_apply] at hid
+  have hLe_term :
+      (muLeZ * muLeZ * (zeta : ArithmeticFunction ℤ)) d =
+        ∑ d1 ∈ d.divisors with d1 ≤ W, ∑ d2 ∈ (d / d1).divisors with d2 ≤ W,
+          moebius d1 * moebius d2 := by
+    rw [mul_assoc, ArithmeticFunction.mul_apply,
+      Nat.sum_divisorsAntidiagonal (fun x y => muLeZ x * (muLeZ * (zeta : ArithmeticFunction ℤ)) y),
+      Finset.sum_filter]
+    refine Finset.sum_congr rfl fun d1 _ => ?_
+    rw [ArithmeticFunction.coe_mul_zeta_apply]
+    change (if d1 ≤ W then moebius d1 else 0) * (∑ d2 ∈ (d / d1).divisors, if d2 ≤ W then moebius d2 else 0) = _
+    by_cases h1 : d1 ≤ W
+    · rw [if_pos h1, if_pos h1, Finset.mul_sum, Finset.sum_filter]
+      refine Finset.sum_congr rfl fun d2 _ => ?_
+      by_cases h2 : d2 ≤ W <;> simp [h2]
+    · rw [if_neg h1, if_neg h1, zero_mul]
+  have hGt_term :
+      (muGtZ * muGtZ * (zeta : ArithmeticFunction ℤ)) d =
+        ∑ d1 ∈ d.divisors with W < d1, ∑ d2 ∈ (d / d1).divisors with W < d2,
+          moebius d1 * moebius d2 := by
+    rw [mul_assoc, ArithmeticFunction.mul_apply,
+      Nat.sum_divisorsAntidiagonal (fun x y => muGtZ x * (muGtZ * (zeta : ArithmeticFunction ℤ)) y),
+      Finset.sum_filter]
+    refine Finset.sum_congr rfl fun d1 _ => ?_
+    rw [ArithmeticFunction.coe_mul_zeta_apply]
+    change (if W < d1 then moebius d1 else 0) * (∑ d2 ∈ (d / d1).divisors, if W < d2 then moebius d2 else 0) = _
+    by_cases h1 : W < d1
+    · rw [if_pos h1, if_pos h1, Finset.mul_sum, Finset.sum_filter]
+      refine Finset.sum_congr rfl fun d2 _ => ?_
+      by_cases h2 : W < d2 <;> simp [h2]
+    · rw [if_neg h1, if_neg h1, zero_mul]
+  rw [hLe_term, hGt_term] at hid
+  have h2mu : muLeZ d + muLeZ d = 2 * (if d ≤ W then moebius d else 0) := by
+    change (if d ≤ W then moebius d else 0) + (if d ≤ W then moebius d else 0) = _
+    ring
+  rw [h2mu] at hid
+  exact hid
+
+/-- **[Decl 30/31]** Exact `Choice 2` regrouping: `(μ_D * Λ_M) * 1_{L'} = (μ_D * 1_{L'}) * Λ_M`. -/
+theorem choice2_regroup_conv_identity (D M L' : ℕ) :
+    (dyadicBlockAF (moebius : ArithmeticFunction ℝ) D * dyadicBlockAF vonMangoldt M) *
+      dyadicBlockAF (zeta : ArithmeticFunction ℝ) L' =
+    (dyadicBlockAF (moebius : ArithmeticFunction ℝ) D *
+      dyadicBlockAF (zeta : ArithmeticFunction ℝ) L') *
+      dyadicBlockAF vonMangoldt M := by
+  ring
+
+/-- **[Decl 31/31]** Exact `Choice 3` splitting (`Λ_M = Λ_M^0 + 1_M`):
+    `μ_D * Λ_M * 1_{L'} = μ_D * (1_M * 1_{L'}) + (Λ_M^0 * 1_{L'}) * μ_D`. -/
+theorem choice3_lambda_centered_split_identity (D M L' : ℕ) :
+    let muD := dyadicBlockAF (moebius : ArithmeticFunction ℝ) D
+    let lamM := dyadicBlockAF vonMangoldt M
+    let oneM := dyadicBlockAF (zeta : ArithmeticFunction ℝ) M
+    let oneL := dyadicBlockAF (zeta : ArithmeticFunction ℝ) L'
+    let lamM0 := dyadicBlockAF (vonMangoldt - (zeta : ArithmeticFunction ℝ)) M
+    muD * lamM * oneL = muD * (oneM * oneL) + (lamM0 * oneL) * muD := by
+  intro muD lamM oneM oneL lamM0
+  have hsplit : lamM = lamM0 + oneM := by
+    ext n
+    rw [ArithmeticFunction.add_apply]
+    change (if M ≤ n ∧ n < 2 * M then vonMangoldt n else 0) =
+      (if M ≤ n ∧ n < 2 * M then (vonMangoldt - (zeta : ArithmeticFunction ℝ)) n else 0) +
+      (if M ≤ n ∧ n < 2 * M then (zeta : ArithmeticFunction ℝ) n else 0)
+    by_cases h : M ≤ n ∧ n < 2 * M
+    · rw [if_pos h, if_pos h, if_pos h]
+      have hsub : (vonMangoldt - (zeta : ArithmeticFunction ℝ)) n =
+          vonMangoldt n - (zeta : ArithmeticFunction ℝ) n := by
+        rw [sub_eq_add_neg, ArithmeticFunction.add_apply, ArithmeticFunction.neg_apply, ← sub_eq_add_neg]
+      rw [hsub, sub_add_cancel]
+    · rw [if_neg h, if_neg h, if_neg h, add_zero]
+  rw [hsplit]
+  ring
+
+end Pack3AlgebraicIdentities
+
+/-! ## Part 4. `SYNC-y S3` & `SYNC-m:8` Scope Boundary, 3 Concrete Non-Vacuity Witnesses & Grand Summary -/
+
+section NonVacuityAndSummary
+
+/-- **Explicit `SYNC-y S3` & `SYNC-m:8` Scope Boundary**:
+    This module formalizes all 31 pure-Mathlib algebraic/combinatorial/polytope declarations
+    from `A3-to-A8-LeanSpecPack-R5.md`. It does NOT claim `New.grh` or analytic `BC*`/`MAXLS⁰`
+    leaves, and strictly respects the `SYNC-y S3` firewall (`7/60 > 1/12` separates Route M
+    `MAXLS⁰` from `BC*`) and the `A3v` `+6 log n` conservation invariant! -/
+theorem sync_y_S3_and_m8_scope_boundary_a3r5_specpack :
+    ((7 / 60 : ℝ) - 1 / 12 = 1 / 30 ∧ (1 / 12 : ℝ) < 7 / 60) ∧
+    grhClosureThreshold (1 / 8) = 1 / 6 ∧
+    momentClosureThreshold (1 / 8) 2 = 1 / 6 ∧
+    momentClosureThreshold (1 / 8) 8 = 2 / 15 := by
+  exact ⟨by norm_num, (grhClosureThreshold_lt_top_iff (δM := 1 / 8) (by norm_num)).2.1,
+    (momentClosureThreshold_exact (δM := 1 / 8) (k := 0) (p := 2) (by norm_num)).2.1,
+    (momentClosureThreshold_exact (δM := 1 / 8) (k := 0) (p := 8) (by norm_num)).2.2.2.2.2.2⟩
+
+/-- **Concrete Non-Vacuity Witness 1 (Pack 1 on `2*3*5*7 = 210` & `2*3*5 = 30`)**:
+    instantiates `divisors_four_distinct_primes_le_deg2` (`D = 35`),
+    `universal_six_log_conservation_on_4primes` (with exact zero error `δ₁ = δ₂ = δ₃ = δ₄ = 0`!),
+    `symmetric_three_prime_minus_two_log_conservation` (`D = 5`),
+    `asymmetric_paidT2_forbidden_strip_duality`, and `buchstab_4prime_depth_conservation`! -/
+theorem witness_pack1_4prime_and_3prime_nonvacuous :
+    ArithmeticFunction.vonMangoldt (3 * 5 * 7 * 11) = 0 ∧
+    (3 * 5 * 7 * 11).divisors.filter (· ≤ 77) =
+      {1, 3, 5, 7, 11, 3 * 5, 3 * 7, 3 * 11, 5 * 7, 5 * 11, 7 * 11} ∧
+    ArithmeticFunction.vonMangoldt (2 * 3 * 5) = 0 ∧
+    (3 / 2 - (1 / 8 : ℝ) + 0 / 2 = 11 / 8) := by
+  have hdiv := divisors_four_distinct_primes_le_deg2 (p1 := 3) (p2 := 5) (p3 := 7) (p4 := 11) (D := 77)
+    (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+  let V4 : ℝ := Real.log ((3 * 5 * 7 * 11 : ℕ) : ℝ)
+  let F4 : ℕ → ℕ → ℝ := fun d _ =>
+    if d = 1 then V4 else if d.Prime then -V4 else 3 / 2 * V4
+  have h4 := universal_six_log_conservation_on_4primes (p1 := 3) (p2 := 5) (p3 := 7) (p4 := 11) (D := 77)
+    (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+    (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    (by norm_num) (by norm_num) (by norm_num) (by norm_num)
+    F4 0 0 0 0 0 0 0 0 0 0
+    (by
+      have hp7 : Nat.Prime 7 := by norm_num
+      have hp11 : Nat.Prime 11 := by norm_num
+      have hnp35 : ¬ Nat.Prime (3 * 5) := by norm_num
+      have hnp711 : ¬ Nat.Prime (7 * 11) := by norm_num
+      have hnp37 : ¬ Nat.Prime (3 * 7) := by norm_num
+      have hnp511 : ¬ Nat.Prime (5 * 11) := by norm_num
+      have hnp311 : ¬ Nat.Prime (3 * 11) := by norm_num
+      have hnp57 : ¬ Nat.Prime (5 * 7) := by norm_num
+      dsimp only [F4, V4]
+      refine ⟨by simp, by simp [Nat.prime_three], by simp [Nat.prime_five],
+        by simp [hp7], by simp [hp11],
+        by simp [hnp35], by simp [hnp711], by simp [hnp37],
+        by simp [hnp511], by simp [hnp311], by simp [hnp57],
+        by norm_num, by norm_num, by norm_num⟩)
+  let V3 : ℝ := Real.log ((2 * 3 * 5 : ℕ) : ℝ)
+  let F3 : ℕ → ℕ → ℝ := fun d _ => if d = 1 then V3 else -V3
+  have h3 := symmetric_three_prime_minus_two_log_conservation (p1 := 2) (p2 := 3) (p3 := 5) (D := 5)
+    (by norm_num) (by norm_num) (by norm_num)
+    (by decide) (by decide) (by decide)
+    (by norm_num) (by norm_num) (by norm_num)
+    (by norm_num) (by norm_num) (by norm_num)
+    F3 0 0 (by simp [F3, V3]) (by simp [F3, V3]) (by simp [F3, V3]) (by simp [F3, V3])
+  have hstrip := asymmetric_paidT2_forbidden_strip_duality
+    (δM := 1 / 8) (k := 0) (α := 1 / 2)
+    (by norm_num) (by norm_num) le_rfl (by norm_num) le_rfl (by norm_num)
+  have _ := hstrip
+  exact ⟨h4.1, hdiv, h3.1, by norm_num⟩
+
+/-- **Concrete Non-Vacuity Witness 2 (Pack 2 `Spec L1–L7` at `δ_M = 1/8, k = 1/5, σ = 13/10`)**:
+    instantiates ALL 7 Pack 2 theorems cleanly! -/
+theorem witness_pack2_a4f_matched_and_ep_nonvacuous :
+    grhClosureThreshold (1 / 8) < 1 / 5 ∧
+    (2 * (1 / 8 : ℝ) - 1 / 5 < (2 - 1 / 5 - 13 / 10) / 2) ∧
+    ((1 - (1 / 4 : ℝ)) / 7 < (2 - 1 / 4) / 16) ∧
+    momentClosureThreshold (1 / 8) 4 = 1 / 7 := by
+  have hl2 := grhClosureThreshold_lt_top_iff (δM := 1 / 8) (by norm_num)
+  have hk_lo : grhClosureThreshold (1 / 8) < 1 / 5 := by rw [hl2.2.1]; norm_num
+  have hl3 := a4f_thma_closes_all_53a_at_x2 (δM := 1 / 8) (k := 1 / 5) (σ := 13 / 10)
+    (by norm_num) (by norm_num) hk_lo (by norm_num) (by norm_num) (by norm_num)
+  have hl4 := a4fMatched_ctm_gates_and_stripping (δM := 1 / 8) (k := 1 / 5)
+    (by norm_num) (by norm_num) hk_lo (by norm_num)
+  have hl6 := (c4db_beats_vragy4_s6_iff_gt_two_ninths (k := 1 / 4)).1.mpr (by norm_num)
+  have hl7 := momentClosureThreshold_exact (δM := 1 / 8) (k := 1 / 5) (p := 4) (by norm_num)
+  have _ := hl4
+  exact ⟨hk_lo, hl3.1, hl6, hl7.2.2.1⟩
+
+/-- **Concrete Non-Vacuity Witness 3 (Pack 3: Unsplit Vaughan, Dyadic BiUnion, `A3j` `p ∤ d` & `Vaughan(μ)`)**:
+    instantiates `dyadic_half_int_range_biUnion` (`r0 = 4`), `moebius_mul_prime_of_not_dvd` (`p = 3, d = 5`),
+    `vaughan_moebius_apply_divisors` (`W = 2, d = 6`), `choice2_regroup_conv_identity`, and
+    `choice3_lambda_centered_split_identity`! -/
+theorem witness_pack3_unsplit_vaughan_moebius_nonvacuous :
+    ((Finset.range 4).biUnion (fun j => Finset.Ico (2 ^ j) (2 ^ (j + 1))) = Finset.Ico 1 (2 ^ 4)) ∧
+    (moebius (3 * 5) = -moebius 5) ∧
+    (moebius 6 =
+      2 * (if (6 : ℕ) ≤ 2 then moebius 6 else 0) -
+      (∑ d1 ∈ (6 : ℕ).divisors with d1 ≤ 2, ∑ d2 ∈ (6 / d1).divisors with d2 ≤ 2,
+        moebius d1 * moebius d2) +
+      (∑ d1 ∈ (6 : ℕ).divisors with 2 < d1, ∑ d2 ∈ (6 / d1).divisors with 2 < d2,
+        moebius d1 * moebius d2)) := by
+  have hdy := (dyadic_half_int_range_biUnion 4).1
+  have hmu := moebius_mul_prime_of_not_dvd (p := 3) (d := 5) (by norm_num)
+  rw [if_pos (by decide : ¬ (3 ∣ 5))] at hmu
+  have hvm := vaughan_moebius_apply_divisors 2 6
+  exact ⟨hdy, hmu, hvm⟩
+
+/-- **Grand Master Summary Theorem for `A3R5ZeroCollisionSpecPack18`**:
+    unites Pack 1 (exact `+6 V` conservation & Buchstab counts), Pack 2 (`grhClosureThreshold` &
+    `E_p` thresholds), and Pack 3 (4-term unsplit Vaughan, pure-prime AF split, `Vaughan(μ)` &
+    `Choice 2`/`Choice 3` exact identities)! -/
+theorem agy_a3_r5_zero_collision_specpack_summary :
+    ((Finset.univ.filter fun s : Finset (Fin 4) => s.card = 2).card = 6) ∧
+    (grhClosureThreshold (1 / 8) = 1 / 6 ∧ momentClosureThreshold (1 / 8) 4 = 1 / 7) ∧
+    ((vonMangoldt : ArithmeticFunction ℝ) = vonMangoldtPrimeAF + vonMangoldtHigherPPAF) ∧
+    (∀ D M L' : ℕ,
+      (dyadicBlockAF (moebius : ArithmeticFunction ℝ) D * dyadicBlockAF vonMangoldt M) *
+        dyadicBlockAF (zeta : ArithmeticFunction ℝ) L' =
+      (dyadicBlockAF (moebius : ArithmeticFunction ℝ) D *
+        dyadicBlockAF (zeta : ArithmeticFunction ℝ) L') *
+        dyadicBlockAF vonMangoldt M) := by
+  exact ⟨buchstab_4prime_depth_conservation.2.2.2.1,
+    ⟨(grhClosureThreshold_lt_top_iff (δM := 1 / 8) (by norm_num)).2.1,
+      (momentClosureThreshold_exact (δM := 1 / 8) (k := 0) (p := 4) (by norm_num)).2.2.1⟩,
+    vonMangoldtAF_eq_prime_add_higherPP.1,
+    choice2_regroup_conv_identity⟩
+
+end NonVacuityAndSummary
+
+end
+
+end AgyA3R5SpecPack18

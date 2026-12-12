@@ -1,0 +1,117 @@
+"""Small finite identity checks for C35. Scaled sizes are not asymptotic claims."""
+from fractions import Fraction as Fr
+from math import gcd, pi, log
+from itertools import product
+from cmath import exp
+from functools import cache
+from collections import defaultdict
+
+def mu(n):
+    sign = 1
+    i = 2
+    while i * i <= n:
+        if n % i == 0:
+            n //= i
+            if n % i == 0:
+                return 0
+            sign *= -1
+        i += 1
+    return sign if n == 1 else -sign
+
+def e(x):
+    return exp(2j*pi*float(x % 1))
+
+@cache
+def characters(s):
+    # Construct the full dual of the small unit group via cyclic generators.
+    gens = {1:[], 2:[], 3:[(2,2)], 4:[(3,2)], 5:[(2,4)], 6:[(5,2)],
+            8:[(5,2),(7,2)], 9:[(2,6)], 10:[(3,4)], 12:[(5,2),(7,2)],
+            15:[(2,4),(14,2)], 16:[(5,4),(15,2)], 18:[(5,6)],
+            20:[(3,4),(19,2)], 24:[(5,2),(7,2),(23,2)]}[s]
+    coords = {}
+    for powers in product(*(range(n) for _,n in gens)):
+        b = 1 % s
+        for power, (base,n) in zip(powers, gens):
+            b = (b * pow(base,power,s)) % s
+        coords[b] = powers
+    assert set(coords) == {b for b in range(s) if gcd(b,s)==1}
+    return [{b:e(sum(Fr(i*j,n) for i,j,(_,n) in zip(v,w,gens)))
+            for b,v in coords.items()} for w in coords.values()]
+
+def grid_check(coeffs, r, u):
+    left = sum(abs(sum(c*e(n*(Fr(a,r)+u)) for n,c in coeffs.items()))**2
+               for a in range(r))
+    right = 0
+    for d in range(1,r+1):
+        if r % d:
+            continue
+        s = r//d
+        chars = characters(s)
+        right += (r/len(chars))*sum(
+            abs(sum(c*e(n*u)*chi.get((n//d)%s,0)
+                for n,c in coeffs.items() if n%d==0))**2 for chi in chars)
+    return abs(left-right)/max(1,left)
+
+def gram_check(coeffs):
+    # Every m in the support for A=R/64. Unit weights suffice for this identity.
+    count,err=0,0
+    for m,k in product(range(2,13),repeat=2):
+        if m==k:
+            continue
+        g=gcd(m,k)
+        a,b=m//g,k//g
+        c=defaultdict(complex)
+        C=defaultdict(complex)
+        for n,y in coeffs.items():
+            for l,z in coeffs.items():
+                C[m*n-k*l]+=y*z.conjugate()
+                c[a*n-b*l]+=y*z.conjugate()
+        assert C=={g*h:x for h,x in c.items()}
+        theta=Fr(39,625)
+        f=lambda m:sum(x*e(n*m*theta) for n,x in coeffs.items())
+        w=f(m)*f(k).conjugate()
+        y=sum(x*e(g*h*theta) for h,x in c.items() if h)
+        err=max(err,abs(y-(w-c.get(0,0)))/max(1,abs(w)))
+        count+=1
+    return count,err
+
+def comb_check():
+    R=256
+    largest=0
+    count=0
+    for d in [1,2,3,6,10,17,25,45,64,128,144,252]:
+        B=max(64,d)
+        for v in [Fr(3,7),Fr(17,31),Fr(1,2),Fr(0)]:
+            points=[]
+            for q in range(R//2+1,R+1):
+                # At most one selected unit in each row.
+                for a in range(1,q):
+                    if gcd(a,q)==1 and abs((Fr(d*a,q)-v+Fr(1,2))%1-Fr(1,2))<=Fr(B,R**2):
+                        points.append(Fr(a,q))
+                        break
+            for m in [2,3,5,7,9,10,11,12,83,128,129,200,256]:
+                g=gcd(m,d)
+                bins=defaultdict(int)
+                for x in points:
+                    y=(m*x)%1
+                    assert abs((d//g*y-(m//g)*v+Fr(1,2))%1-Fr(1,2))<=Fr(B,g*R)
+                    bins[int(y*R)]+=1
+                    count+=1
+                largest=max(largest,max(bins.values(),default=0)/g)
+    return count,largest
+
+if __name__=='__main__':
+    r=256
+    errs=[]
+    for j in (0,-2,3):
+        t=2*pi*j/(log(4)+2)
+        coeffs={n:mu(n)*exp(1j*t*log(n/r)) for n in range(r,2*r) if mu(n)}
+        for modulus in (1,2,8,9,12,15,16,18,20,24):
+            for u in (Fr(0),Fr(5,667),Fr(-1,791)):
+                errs.append(grid_check(coeffs,modulus,u))
+    assert max(errs)<1e-11
+    print("grid",len(errs),"max relative error",max(errs))
+    n,err=gram_check(coeffs)
+    assert err<1e-10
+    print("gcd kernel",n,"max relative error",err)
+    print("translated grid, sample count and max bin size divided by gcd",comb_check())

@@ -1,0 +1,298 @@
+"""
+Exact rational exponent verification & finite-scale structural checks (pure stdlib) for:
+  A6l-DirectGRHTraceG0OffSq (Objective 1: Tr((G^{w,0})^2) under All-Moduli GRH;
+                             Objective 2: A6h Q1 ||F_{mu_D * 1_{L'}}||_4^4 vs D^2 B).
+Run with: python3 verify_a6l_trg2.py
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import random
+import time
+
+t0 = time.time()
+
+
+def fft_radix2(a):
+    """Iterative Cooley-Tukey radix-2 FFT in pure Python."""
+    n = len(a)
+    a = list(a)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    length = 2
+    while length <= n:
+        ang = -2.0 * math.pi / length
+        wlen = complex(math.cos(ang), math.sin(ang))
+        half = length >> 1
+        for i in range(0, n, length):
+            w = 1.0 + 0.0j
+            for k in range(half):
+                u = a[i + k]
+                v = a[i + k + half] * w
+                a[i + k] = u + v
+                a[i + k + half] = u - v
+                w *= wlen
+        length <<= 1
+    return a
+
+
+print("=== §1. EXACT RATIONAL EXPONENTS: OBJECTIVE 1 (Tr((G^{w,0})^2) & A5o L_gamma^chi) ===")
+
+blocks = {
+    "bal-(a)":     {"a": Fraction(1, 1),   "b": Fraction(1, 1),    "sigma": Fraction(1, 1),   "ell": Fraction(0, 1)},
+    "T*-v0.075":   {"a": Fraction(13, 20), "b": Fraction(27, 20),  "sigma": Fraction(27, 20), "ell": Fraction(0, 1)},
+    "smallD-(b)":  {"a": Fraction(5, 8),   "b": Fraction(11, 8),   "sigma": Fraction(3, 4),   "ell": Fraction(5, 8)},
+    "bal-(b)":     {"a": Fraction(1, 2),   "b": Fraction(3, 2),    "sigma": Fraction(1, 1),   "ell": Fraction(1, 2)},
+}
+
+for name, p in blocks.items():
+    a, b, sigma, ell = p["a"], p["b"], p["sigma"], p["ell"]
+    assert a + b == 2, f"{name}: a+b != 2"
+    assert sigma + ell == b, f"{name}: sigma+ell != b"
+    # Base R = Q (k=0), Tr(G^2) exponents written as 2*b + E_R
+    triv_E = Fraction(4, 1)
+    target_E = Fraction(7, 2)        # delta_S = 1/4 => 4 - 2*delta_S = 7/2
+    rank_floor_E = 2 + a             # A * B^2 * R^2 = B^2 * R^{2+a}
+    # Expansion A1 (Dual Large Sieve): B^2 R^3 (A + R) => 2b + 3 + max(a, 1) = 2b + 4
+    expA1_E = 3 + max(a, Fraction(1, 1))
+    assert expA1_E == 4
+    # Expansion A2 (A6b Conductor Collision + A2 full triangle): B^2 R^4 A => 2b + 4 + a
+    expA2_full_E = 4 + a
+    # Expansion C (X3 random-phase spike model, HS-F H = b/2):
+    H_hsf = b / 2
+    pairI_E = 3 + H_hsf              # B^2 R^3 H
+    pairII_off_E = 2 + a + H_hsf     # B^2 A R^2 H
+    # Verify Pairing II_off <= target 7/2 for ALL blocks!
+    assert pairII_off_E <= target_E, f"{name}: pairII_off={pairII_off_E} > 7/2"
+    if name == "bal-(a)":
+        assert pairI_E == target_E
+    else:
+        assert pairI_E > target_E
+    print(f"  [{name:10s}] a={str(a):5s} b={str(b):5s} | ExpA1=2b+{expA1_E} ExpA2=2b+{expA2_full_E} | "
+          f"X3: PairI=2b+{pairI_E}, PairII_off=2b+{pairII_off_E} (margin vs 7/2: {target_E - pairII_off_E})")
+
+# Check A5o L_gamma^chi phase transition for Expansion B (Prop. 7.6^0)
+for dS in [Fraction(1, 5), Fraction(1, 4), Fraction(1, 3)]:
+    R1_reach = Fraction(3, 2) - dS
+    iron_law = Fraction(1, 1) + dS
+    surplus = R1_reach - iron_law
+    assert surplus == Fraction(1, 2) - 2 * dS
+    print(f"  [ExpB dS={str(dS):3s}] R1(2)=Q^{R1_reach}, A5o_iron=Q^{iron_law}, surplus={surplus}")
+
+# Check higher-shell surplus at literal delta_M = 1/8: delta_S(k) = (1/4 - k)/(1 - k)
+for k in [Fraction(0, 1), Fraction(1, 16), Fraction(1, 8), Fraction(1, 6)]:
+    dS_k = (Fraction(1, 4) - k) / (1 - k)
+    R1_k = (1 - k) * (Fraction(3, 2) - dS_k)
+    iron_k = (1 - k) * (1 + dS_k)
+    assert R1_k == Fraction(5, 4) - k / 2
+    assert iron_k == Fraction(5, 4) - 2 * k
+    assert R1_k - iron_k == Fraction(3, 2) * k
+print("  [ExpB shell-k] Exact identity R1(2;k) - Q_K^{1+dS(k)} = (3/2)*k verified!")
+
+# Check small-D (b) trace saving vs X4 quantifier e > t - eta
+a_sd, b_sd, sig_sd, ell_sd = Fraction(5, 8), Fraction(11, 8), Fraction(3, 4), Fraction(5, 8)
+t_sd = b_sd - 1  # 3/8
+E_a6h = 2 * sig_sd + b_sd  # D^2 B = Q^{23/8}
+e_a6h = E_a6h - 2 * b_sd   # 23/8 - 22/8 = 1/8
+Delta_tr = (2 * ell_sd + 1 - 2) / 2  # 1/8
+assert t_sd == Fraction(3, 8)
+assert e_a6h == Fraction(1, 8)
+assert Delta_tr == Fraction(1, 8)
+assert e_a6h <= t_sd - Delta_tr  # 1/8 <= 1/4 => OUTSIDE X4 quantifier e > t - eta!
+S_hs_sd = 4 - 2 * Delta_tr       # 15/4
+S_diag_sd = 3 + b_sd / 2 - Delta_tr  # B^{5/2} R^{23/8} = B^2 R^{57/16}
+assert S_hs_sd == Fraction(15, 4)
+assert S_diag_sd == Fraction(57, 16)
+print(f"  [smallD-(b) Thm 2.2] t={t_sd}, e={e_a6h}, Delta={Delta_tr}: e <= t-Delta ({e_a6h}<={t_sd-Delta_tr}), "
+      f"Tr(G^2)<=B^2 Q^{S_hs_sd}, S_diag<=B^2 Q^{S_diag_sd}")
+
+
+print("\n=== §2. EXACT RATIONAL EXPONENTS: OBJECTIVE 2 (A6h Q1 ||F_{mu_D*1_{L'}}||_4^4) ===")
+D = Fraction(3, 4)
+L = Fraction(5, 8)
+B = D + L
+assert B == Fraction(11, 8)
+D2B = 2 * D + B            # 23/8
+B2 = 2 * B                 # 22/8
+BL2 = B + 2 * L            # 21/8
+Reg2_meas = 4 * D - B / 2  # D^4 / sqrt(B) = 37/16
+assert D2B == Fraction(23, 8)
+assert B2 == Fraction(22, 8)
+assert BL2 == Fraction(21, 8)
+assert Reg2_meas == Fraction(37, 16)
+assert Reg2_meas < B2
+piece2 = 2 * D + (L - D) + B
+assert piece2 == B2
+H0 = 2 * L - D
+assert H0 == Fraction(1, 2)
+assert 3 * D + H0 == B2
+M0 = B / 2 - L
+assert M0 == Fraction(1, 16)
+assert 2 * (M0 + L) + B == B2
+M_max_I = D - L
+assert M_max_I == Fraction(1, 8)
+bilin_wall = Fraction(3, 4) * B  # 33/32
+assert bilin_wall == Fraction(33, 32)
+assert bilin_wall - D == Fraction(9, 32)
+print(f"  D=Q^{D}, L'=Q^{L}, B=Q^{B} | D^2B=Q^{D2B}, B^2=Q^{B2}, BL'^2=Q^{BL2}")
+print(f"  Eliminated <= B^2: A_F=Q^{BL2}, Reg2(meas)=Q^{Reg2_meas}, E(q<=L')=Q^{piece2}, "
+      f"S_H(H<=Q^{H0})=Q^{3*D+H0}, TypeI(M1<=Q^{M0})=Q^{2*(M0+L)+B}")
+print(f"  Residual bottleneck: Type II U1 in [Q^{M0}, Q^{D/2}], q in [Q^{L}, 2Q^{D}], |r|<=2Q^{D-H0}")
+print(f"  Obstructions: Bilinear B^(3/4)=Q^{bilin_wall} (D+Q^{bilin_wall-D}); Cauchy diag < D iff U1 < Q^{M_max_I}")
+
+
+print("\n=== §3. FINITE-SCALE STRUCTURAL NUMERICAL CHECKS (Mertens-compliant) ===")
+
+def mobius_sieve(N):
+    mu = [1] * (N + 1)
+    mu[0] = 0
+    is_prime = [True] * (N + 1)
+    for p in range(2, N + 1):
+        if is_prime[p]:
+            for m in range(p, N + 1, p):
+                mu[m] = -mu[m]
+                if m > p:
+                    is_prime[m] = False
+            p2 = p * p
+            if p2 <= N:
+                for m in range(p2, N + 1, p2):
+                    mu[m] = 0
+    return mu
+
+# Check 3a: Objective 2 sharpness witness alpha(d) = e(-d*phi) vs mu(d)
+print("\n-- Check 3a: Objective 2 L^4 sharpness witness e(-d*phi) vs mu(d) --")
+phi = (math.sqrt(5.0) - 1.0) / 2.0
+mu_tab = mobius_sieve(300)
+for D_num, L_num in [(32, 16), (64, 32), (128, 48)]:
+    B_num = D_num * L_num
+    n_max = 4 * B_num
+    N_fft = 1 << (2 * n_max - 1).bit_length()
+    c_phi = [0.0j] * N_fft
+    c_mu = [0.0j] * N_fft
+    for d in range(D_num, 2 * D_num):
+        ph = cmath.exp(-2j * math.pi * phi * d)
+        mv = float(mu_tab[d])
+        for l in range(L_num, 2 * L_num):
+            idx = d * l
+            c_phi[idx] += ph
+            c_mu[idx] += mv
+    F_phi = fft_radix2(c_phi)
+    F_mu = fft_radix2(c_mu)
+    I4_phi = sum((abs(z) ** 4) for z in F_phi) / N_fft
+    I4_mu = sum((abs(z) ** 4) for z in F_mu) / N_fft
+    ratio_phi_D2B = I4_phi / (D_num ** 2 * B_num)
+    ratio_mu_B2 = I4_mu / (B_num ** 2)
+    ratio_mu_D2B = I4_mu / (D_num ** 2 * B_num)
+    assert ratio_phi_D2B > 0.15, f"Expected I4_phi >> D^2 B, got {ratio_phi_D2B}"
+    print(f"  D={D_num:3d}, L'={L_num:2d}, B={B_num:4d} (log B={math.log(B_num):.2f}): "
+          f"I4(e(-d*phi))/(D^2 B) = {ratio_phi_D2B:.4f} [Theta(1)!], "
+          f"I4(mu_D*1_L')/B^2 = {ratio_mu_B2:.4f}, I4(mu)/D^2B = {ratio_mu_D2B:.4f}")
+
+# Check 3b: Objective 1 Expansion C — Exact GCD Intersection Lemma & Pairing III <= Pairing II
+print("\n-- Check 3b: Expansion C Exact GCD Intersection Lemma & Tr(X^2) <= ||X||_F^2 --")
+rng = random.Random(20261211)
+for mode in ["random", "adversarial_phi"]:
+  for Q_num, A_num, B_num in [(48, 48, 48), (64, 16, 256)]:
+    qs = list(range(Q_num // 2 + 1, Q_num + 1))
+    thetas = []
+    for q in qs:
+        units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+        if mode == "random":
+            a_q = rng.choice(units)
+        else:
+            a_q = min(units, key=lambda a: abs((a / q) - phi))
+        thetas.append(a_q / q)
+    ms = list(range(A_num, 2 * A_num))
+    # cell_mat[q_idx][m_idx]
+    cell_mat = [[int(math.floor(B_num * ((th * m) % 1.0))) for m in ms] for th in thetas]
+    max_ratio = 0.0
+    worst_pair = None
+    tr_le_frob_ok = True
+    for i in range(len(ms)):
+        for j in range(i + 1, len(ms)):
+            g = math.gcd(ms[i], ms[j])
+            d_map = {}
+            for row in cell_mat:
+                key = (row[i], row[j])
+                d_map[key] = d_map.get(key, 0) + 1
+            mx = max(d_map.values())
+            if mx / g > max_ratio:
+                max_ratio = mx / g
+                worst_pair = (ms[i], ms[j], g, mx)
+            frob_sq = sum(v * v for v in d_map.values())
+            tr_sq = sum(v * d_map.get((b, a), 0) for (a, b), v in d_map.items())
+            if tr_sq > frob_sq:
+                tr_le_frob_ok = False
+    assert tr_le_frob_ok
+    assert max_ratio <= 8.0, f"Unexpectedly large max_ratio={max_ratio}"
+    print(f"  [{mode:15s}] Q={Q_num:2d}, A={A_num:2d}, B={B_num:3d} (log Q={math.log(Q_num):.2f}): "
+          f"max #(q)/gcd(m1,m2) = {max_ratio:.3f} (at m1,m2,g,cnt={worst_pair}), "
+          f"Tr(X^2)<=||X||_F^2: {tr_le_frob_ok}")
+
+# Check 3c: Single-spike badly approximable witness b_n = w(n/B) B^{-1/4} e(-n*phi)
+print("\n-- Check 3c: Single-spike All-Moduli HS-1 & HS-F witness b_n = w(n/B) B^{-1/4} e(-n*phi) --")
+for B_num in [64, 97]:
+    ns = list(range(B_num, 2 * B_num))
+    b_vec = []
+    for n in ns:
+        t_val = (n - B_num) / float(B_num)
+        w_val = math.sin(math.pi * t_val) ** 2
+        b_vec.append(w_val * (B_num ** -0.25) * cmath.exp(-2j * math.pi * phi * n))
+    # HS-F check via padded FFT
+    N_fft = 1 << (4 * B_num).bit_length()
+    padded = [0.0j] * N_fft
+    for n, val in zip(ns, b_vec):
+        padded[n] = val
+    sup_bhat = max(abs(z) for z in fft_radix2(padded))
+    hsf_ratio = sup_bhat / (B_num ** 0.75)
+    # All-moduli HS-1 over all primes r <= B_num (all characters chi mod r, t=0)
+    primes_r = [r for r in range(2, B_num + 1) if all(r % d != 0 for d in range(2, int(r ** 0.5) + 1))]
+    max_hs1_ratio = abs(sum(b_vec)) / math.sqrt(B_num)
+    worst_r = 1
+    for r in primes_r:
+        phi_r = r - 1
+        if r == 2:
+            g_root = 1
+        else:
+            divs = [d for d in range(1, phi_r) if phi_r % d == 0]
+            g_root = next(g for g in range(2, r) if all(pow(g, d, r) != 1 for d in divs))
+        dlog = [-1] * r
+        cur = 1
+        for e in range(phi_r):
+            dlog[cur] = e
+            cur = (cur * g_root) % r
+        bins = [0.0j] * phi_r
+        for n, val in zip(ns, b_vec):
+            m = n % r
+            if m != 0:
+                bins[dlog[m]] += val
+        # Direct DFT of length phi_r (phi_r <= 96, fast!)
+        mx_r = 0.0
+        for k in range(phi_r):
+            s = 0.0j
+            ang0 = -2.0 * math.pi * k / phi_r
+            for e, bv in enumerate(bins):
+                if bv != 0.0j:
+                    s += bv * cmath.exp(1j * ang0 * e)
+            av = abs(s)
+            if av > mx_r:
+                mx_r = av
+        ratio_r = mx_r / math.sqrt(B_num)
+        if ratio_r > max_hs1_ratio:
+            max_hs1_ratio = ratio_r
+            worst_r = r
+    assert 0.3 < hsf_ratio < 0.7
+    assert max_hs1_ratio < 2.5
+    print(f"  B={B_num:2d} (log B={math.log(B_num):.2f}): sup|b_hat|/B^(3/4) = {hsf_ratio:.4f} [HS-F!], "
+          f"max_{{r<=B prime, chi}} |sum b_n chi(n)|/sqrt(B) = {max_hs1_ratio:.4f} (worst r={worst_r})")
+
+elapsed = time.time() - t0
+print(f"\nALL ASSERTIONS PASSED in {elapsed:.2f}s!")

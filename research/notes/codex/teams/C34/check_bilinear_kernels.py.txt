@@ -1,0 +1,108 @@
+"""Exact constants and modular orientation tests for BILINEAR-KERNELS.md."""
+from fractions import Fraction as Q
+from math import comb, factorial as fac, gcd
+from random import Random
+
+eta = Q('.00001')
+for l,H,w in [(4,'1.600','1.099'),(5,'1.600','1.116'),
+              (6,'1.529','.947'),(7,'1.470','.877')]:
+    H, w = Q(H), Q(w)
+    I = sum(comb(l-1,i)*Q(fac(i)*fac(l-1),fac(l+i)) for i in range(l))
+    lead = (2*l-1)*(Q('2.5')*(1-I)-2*(1+eta-H/l))
+    C = Q(2*(2*l-1),l)
+    b = 2-Q('.42')*C
+    assert lead - w > Q('.0003')
+    assert w-Q('.5')-(2*H-Q('2.5'))/3 > Q('.19')
+    assert b>Q('1.16')/3
+    print(l,"leading at baseline",float(lead))
+    for j in range(4,l,2):
+        k = l-j
+        c = Q(k+1,2*k)
+        L = 2*H+j*(Q('.5')-w)
+        A = j*b+Q('.84')
+        assert L < Q('1.44') and A>2 and c*j>1
+        assert c*L < Q('.98')
+        assert c*L-1+Q('2.5')*max(0,2-c*A)<Q('.98')
+        print(" nullspace", j, float(L),float(c*L))
+    if l in (4,6):
+        T = (l-1)*(Q('.5')-w)+2*H
+        Tt,Tg=(l-1)*C-2,(l-1)*b+Q('.84')
+        assert Tg>2 and 3*Tg>4
+        if l==6:
+            assert T==Q('.823') and Q('2.5')-3*T==Q('.031')
+        else:
+            assert (T,Tt,Tg)==(Q('1.403'),Q('8.5'),Q('2.43'))
+            assert Q('2.5')-T-Tt*Q('.071')>Q('.49')
+            assert 2+2*H-4*w==Q('.804')
+            assert 4*C-2==12 and 4*b+Q('.84')-1==Q('1.96')
+            assert 2*H-2-w==Q('.101')
+            assert 3*Tg-4==Q('3.29')
+
+assert Q('1.9975')-Q('.125')*Q('2.5')>Q('1.5')
+assert Q('1.878')*Q(16,31)<Q('.970')
+assert -Q('1.0455')+2*Q('.067')+Q('.8335')<Q('-.077')
+assert -Q('.1675')+Q('1.375')*Q('.067')<Q('-.075')
+
+def transpose(A):
+    return list(map(list,zip(*A)))
+
+def dot(x,y):
+    return sum(a*b for a,b in zip(x,y))
+
+def mul(A,B):
+    return [[dot(row,col) for col in transpose(B)] for row in A]
+
+def det(A):
+    A=[row[:] for row in A]
+    r,d,n=1,1,len(A)
+    for j in range(n-1):
+        if not A[j][j]:
+            i=next((i for i in range(j+1,n) if A[i][j]),None)
+            if i is None:
+                return 0
+            A[i],A[j]=A[j],A[i]
+            r=-r
+        for i in range(j+1,n):
+            for k in range(j+1,n):
+                z=A[i][k]*A[j][j]-A[i][j]*A[j][k]
+                assert z % d == 0
+                A[i][k]=z//d
+        d=A[j][j]
+    return r*A[-1][-1]
+
+def complement(A):
+    return [(-1)**j*det(A[:j]+A[j+1:]) for j in range(len(A))]
+
+def cofactor(A):
+    return [[(-1)**j*v for v in complement(transpose(A[:j]+A[j+1:]))]
+            for j in range(len(A))]
+
+rng=Random(345221)
+total=0
+for l in (4,6):
+    I=range(l)
+    for D in (2,4,8,9,12,27,36,64,125,2**5*3**4):
+        for iteration in range(16):
+            G=[[int(i==j) for j in I] for i in I]
+            for _ in range(2*l):
+                i,j=rng.sample(list(I),2)
+                c=rng.randint(-4,4)
+                G[i]=[x+c*y for x,y in zip(G[i],G[j])]
+            A=[[rng.randint(-10,10) for j in I] for i in I]
+            A=[[A[i][j]-A[j][i]+D*rng.randint(-3,3) for j in I] for i in I]
+            K=mul(G,A)
+            J=cofactor(K)
+            Y=[[rng.randint(-10,10) for j in I] for i in range(3)]
+            h=rng.choices([u for u in range(1,D) if gcd(u,D)==1],k=3)
+            X=[[u*dot(row,y)+D*rng.randint(-8,8) for row in G] for u,y in zip(h,Y)]
+            L=mul(mul(X,J),transpose(Y))
+            for i in range(3):
+                assert L[i][i]%D==0
+                for j in range(3):
+                    assert (h[j]*L[i][j]+h[i]*L[j][i])%D==0
+            if l==4:
+                x,y=complement(transpose(X)),complement(transpose(Y))
+                short=dot(x,[dot(row,y) for row in K])
+                assert short%D==0 and det(L)==det(K)**2*short
+            total+=1
+print("modular samples",total)

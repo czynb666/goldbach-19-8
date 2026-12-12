@@ -1,0 +1,206 @@
+"""Exact one-mask checks for 44-check-bilinear.md. Standard library only."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from fractions import Fraction as F
+from functools import cache
+from math import ceil, factorial, floor, gcd, lcm
+
+
+R, A, Q, V, a, b = 65536, 2048, 34560, 36864, 17, 31
+PER, STEP, SCALE = 3840, 144, 10**30
+
+
+def mobius():
+    mu = [1] * (2 * R)
+    composite = bytearray(2 * R)
+    for p in range(2, 2 * R):
+        if composite[p]:
+            continue
+        composite[p::p] = b'\1' * ((2 * R - 1) // p)
+        for n in range(p, 2 * R, p):
+            mu[n] = -mu[n]
+        for n in range(p * p, 2 * R, p * p):
+            mu[n] = 0
+    return mu
+
+
+def endpoints():
+    g, mod = gcd(Q, V), lcm(Q, V)
+    assert R == 4**8 and R // 2 < Q < V <= R and gcd(a, Q) == gcd(b, V) == 1
+    assert mod == PER * STEP and (a * mod // Q, b * mod // V) == (272, 465)
+    # Product heights, not reduced heights. The determinant is nonzero.
+    basis = ((465, 272, 0), (1185, -496, 0), (53, 31, g))
+    assert (465 * (-496) - 1185 * 272) * g == -Q * V
+    for u, v, h in basis:
+        assert (a * V * u - b * Q * v - h) % (Q * V) == 0
+        assert u*u + v*v + h*h <= (2**14)**2
+    close = min(abs(272*u - 465*v) for u in range(-5, 6) for v in range(-5, 6) if u or v)
+    assert close == 35 and 5 * (272 + 465) + 5 < mod and (2*g)**2 < 2**27
+    for m in (2160, 2304):
+        assert A <= m < 2 * A
+        for lo, no in ((256, 4), (64, 16)):
+            assert any(m % n == 0 and lo <= m // n < 2*lo for n in range(no, 2*no))
+
+
+@dataclass(frozen=True)
+class Ball:
+    """Rational complex centre, rigorous Euclidean error radius."""
+
+    x: F = F(0)
+    y: F = F(0)
+    r: F = F(0)
+
+    def __add__(self, other):
+        return Ball(self.x + other.x, self.y + other.y, self.r + other.r)
+
+    def __mul__(self, other):
+        err = ((abs(self.x) + abs(self.y)) * other.r
+               + (abs(other.x) + abs(other.y)) * self.r + self.r * other.r)
+        return Ball(self.x*other.x - self.y*other.y, self.x*other.y + self.y*other.x, err)
+
+    def conj(self):
+        return Ball(self.x, -self.y, self.r)
+
+    def times(self, k):
+        return Ball(k*self.x, k*self.y, abs(k)*self.r)
+
+    def bounds(self):
+        lo, hi = floor(self.x - self.r), ceil(self.x + self.r)
+        assert lo < self.x - self.r and self.x + self.r < hi
+        return lo, hi
+
+
+def roots():
+    def atan_box(q):
+        v = sum(F((-1)**k, (2*k+1) * q**(2*k+1)) for k in range(24))
+        return v, v + F(1, 49*q**49)
+
+    l5, h5 = atan_box(5)
+    l239, h239 = atan_box(239)
+    # Machin's identity and alternating remainders, no floating-point pi.
+    pi_lo, pi_hi = 16*l5 - 4*h239, 16*h5 - 4*l239
+    x = 2*pi_lo/PER
+    assert 0 < x < 1 and 2*(pi_hi-pi_lo)/PER + x**14/factorial(14) < F(1, SCALE)
+    c = floor(SCALE * sum((-1)**k * x**(2*k) / factorial(2*k) for k in range(7)))
+    s = floor(SCALE * sum((-1)**k * x**(2*k+1) / factorial(2*k+1) for k in range(7)))
+    # Initial complex error <3/SCALE; each rotation rounds by <2/SCALE.
+    out = [(SCALE, 0)]
+    for _ in range(1, PER):
+        u, v = out[-1]
+        out.append(((u*c-v*s)//SCALE, (u*s+v*c)//SCALE))
+    return out  # Error <= 10*PER/SCALE: (1+3/SCALE)**PER < 2.
+
+
+def full_moments(mu):
+    tab = [[0]*PER for _ in range(2)]
+    for n in range(R, 2*R):
+        tab[0][n % PER] += mu[n]**2
+        tab[1][n % PER] += mu[n]
+    M, z = sum(tab[0]), roots()
+
+    @cache
+    def spec(s, k):
+        x = y = 0
+        for j, count in enumerate(tab[s]):
+            u, v = z[j*k % PER]
+            x += count*u
+            y += count*v
+        return Ball(F(x, SCALE), F(y, SCALE), F(10*PER*M, SCALE))
+
+    def parts(left, right, lam):
+        u, v = 272*left[0], 465*left[1]
+        u1, v1 = 272*right[0], 465*right[1]
+
+        def linear(u, v):
+            return ((u, 1, spec(1, v).conj()), (-v, 1, spec(1, u)), (u-v, 0, Ball(lam)))
+
+        lin = sum((z*w.conj()*spec(s^t, i-j) for i, s, z in linear(u, v)
+                   for j, t, w in linear(u1, v1)), Ball())
+        quad = (spec(0, u-u1)*spec(0, v1-v) + spec(0, u+v1)*spec(0, u1+v).conj()
+                + spec(0, (u-v)-(u1-v1)).times(-2))
+        return lin, quad
+
+    count = [sum(tab[0][i::240]) for i in range(240)]
+    cancelled = sum(count[i]*count[i+120] for i in range(120))
+    assert (M, cancelled) == (39844, 4579420) and gcd(16*(272+465), PER) == 16
+    print('full squarefrees / exactly cancelled unordered pairs:', M, cancelled)
+    for name, left, right, lam in [('HT', (16,16), (16,16), -1),
+                                   ('raw centred', (16,16), (16,16), 2),
+                                   ('HT cross', (16,16), (15,15), -1),
+                                   ('HT mixed slots', (16,15), (16,15), -1)]:
+        lin, quad = parts(left, right, lam)
+        cov = lin.times(3) + quad.times(9)
+        print(name, 'Re(linear, quadratic, centred covariance):',
+              lin.bounds(), quad.bounds(), cov.bounds())
+        if name == 'HT cross':
+            assert quad.bounds() == (-466819, -466818)
+            assert cov.bounds() == (-6239685578, -6239685577)
+        if name == 'HT':
+            assert quad.bounds()[1] < M*(M-1) and cov.bounds() == (22396867267, 22396867268)
+    d = spec(0, (272-465)*16)
+    print('raw squared bias:', (d*d.conj()).times(9).bounds())
+
+
+def mask_enumeration(mu):
+    # Exact Laurent coefficient lists with z**240=1 and conjugation z -> z**-1.
+    # Zero Mobius sites integrate out; a particular mask has mass 3**(h-|S|)/4**h.
+    nodes = [n for n in range(R, R+16) if mu[n]]
+    h, d = len(nodes), 240
+    weights = [3**(h-v.bit_count()) for v in range(1 << h)]
+    marg = weights[:]
+    for i in range(h):
+        for v in range(1 << h):
+            if not (v >> i & 1):
+                marg[v] += marg[v | (1 << i)]
+    assert all(c == 4**(h-v.bit_count()) for v, c in enumerate(marg))
+    support = {1 << i | 1 << j for i in range(h) for j in range(h)}
+    for u in support:
+        for v in support:
+            k = (u & v).bit_count()
+            assert marg[u | v]*4**(u.bit_count()+v.bit_count()) == 4**h*(1+3*k+9*(k == 2))
+
+    atoms = [(i, j, (32*n-225*l) % d, mu[n]*mu[l]) for i, n in enumerate(nodes)
+             for j, l in enumerate(nodes)]
+
+    def add_square(out, poly, mult):
+        for k, x in poly.items():
+            for l, y in poly.items():
+                out[(k-l) % d] += mult*x*y
+
+    for label, diag in [('HT', 4), ('raw', 16)]:
+        mean, direct, expected = ([0]*d for _ in range(3))
+        linear = [defaultdict(int) for _ in nodes]
+        quadratic, bias = defaultdict(lambda: defaultdict(int)), defaultdict(int)
+        for i, j, k, sign in atoms:
+            if i == j:
+                linear[i][k] += diag//4*sign
+                bias[k] += (diag//4-1)*sign
+            else:
+                linear[i][k] += sign
+                linear[j][k] += sign
+                quadratic[tuple(sorted((i,j)))][k] += sign
+        for v, weight in enumerate(weights):
+            error = defaultdict(int)
+            for i, j, k, sign in atoms:
+                present = (v >> i & 1) * (v >> j & 1)
+                error[k] += sign*((diag if i == j else 16)*present - 1)
+            for k, x in error.items():
+                mean[k] += weight*x
+            add_square(direct, error, weight)
+        add_square(expected, bias, 1)
+        for poly in linear:
+            add_square(expected, poly, 3)
+        for poly in quadratic.values():
+            add_square(expected, poly, 9)
+        assert mean == [4**h*bias[k] for k in range(d)]
+        assert direct == [4**h*c for c in expected]
+        print('prefix', label, 'masks / probability denominator / support pairs / MSE[z^0]:',
+              1 << h, 4**h, len(support)**2, expected[0])
+
+
+if __name__ == '__main__':
+    endpoints()
+    values = mobius()
+    full_moments(values)
+    mask_enumeration(values)

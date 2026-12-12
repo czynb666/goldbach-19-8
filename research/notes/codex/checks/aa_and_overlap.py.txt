@@ -1,0 +1,87 @@
+"""Finite sign, width, overlap and reduced-fraction checks; not asymptotic estimates."""
+
+from collections import Counter
+from fractions import Fraction as F
+from math import gcd, isqrt
+
+
+def prime(n):
+    return n >= 2 and all(n % p for p in range(2, isqrt(n) + 1))
+
+
+def cramer():
+    alpha, beta = F(3, 11), F(7, 19)
+    count = 0
+    for u in range(1, 5):
+        for v in range(1, 5):
+            for x in range(1, 5):
+                for y in range(1, 5):
+                    d = u*y - x*v
+                    if not d:
+                        continue
+                    w, z = round(u*alpha-v*beta), round(x*alpha-y*beta)
+                    e1, e2 = u*alpha-v*beta-w, x*alpha-y*beta-z
+                    sign = 1 if d > 0 else -1
+                    assert abs(d)*alpha-sign*(y*w-v*z) == sign*(y*e1-v*e2)
+                    assert abs(d)*beta-sign*(x*w-u*z) == sign*(x*e1-u*e2)
+                    count += 1
+    assert count > 0
+    for rho in (F(1), F(11, 8), F(17, 3)):
+        for kappa in (rho, F(3, 4)):
+            for j in range(9):
+                w = 2**j / (18*rho)
+                assert (1+16*w)*(1+36*kappa*w) <= 70*rho*w+576*kappa*w**2
+    return count
+
+
+def overlap():
+    scale = 65536
+    l, m = isqrt(scale)//4, isqrt(scale)//8
+    assert 4*l*m == scale//8
+    families = [[h*p for p in range(scale//h+1)
+                 if 7*scale < 10*h*p < 8*scale and prime(p)] for h in (2, 15)]
+    first, second = set(), set()
+    kept = 0
+    for q in families[0]:
+        assert all(scale*l//2 <= q*b < scale*l for b in range(l, (6*l+4)//5))
+        for s in families[1]:
+            assert gcd(q, s) == 1
+            a = pow(s, -1, q)
+            b = (a*s-1)//q
+            assert a*s-b*q == 1 and gcd(b, s) == 1
+            left = max(F(a, q)-F(1, q*scale), F(b, s)-F(1, s*scale))
+            right = min(F(a, q)+F(1, q*scale), F(b, s)+F(1, s*scale))
+            assert right-left == F(q+s-scale, q*s*scale) > 0
+            assert (q, a) not in first and (s, b) not in second
+            first.add((q, a)); second.add((s, b))
+            # C0=2: the only possible nonzero determinant magnitudes are 1.
+            if abs(q-s)**32 > scale**23:
+                kept += 1
+    assert len(first) == len(second) == 16422 and kept == 5048
+    return len(first), kept
+
+
+def sieve_multiplicity():
+    checked = 0
+    for r in (23, 48, 75):
+        for length in (r//3, r-1, 2*r+1):
+            counts = Counter()
+            for q in range(r//2+1, r+1):
+                a = next(b for b in range(q//3, q) if gcd(b, q) == 1)
+                for s in range(1, length+1):
+                    z = F((s*a) % q, q)
+                    assert z.denominator*length >= q
+                    counts[z] += 1
+            for z, count in counts.items():
+                assert count <= (r//z.denominator)*(1+2*length//r)
+                checked += 1
+    assert F(223,64)-F(1098,320) == F(17,320)
+    assert F(223,64)-F(83,24) == F(5,192)
+    assert 1-5*F(13,240) == F(35,48) and F(95,128)-F(35,48) == F(5,384)
+    return checked
+
+
+if __name__ == '__main__':
+    print('Signed nonzero Cramer configurations:', cramer())
+    print('Original composite arcs: pairs, double-unhosted:', overlap())
+    print('Reduced sample fibers including zero:', sieve_multiplicity())

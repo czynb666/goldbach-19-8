@@ -1,0 +1,169 @@
+"""Finite algebra checks for RMF-FAR-SQUARE; no asymptotic or GRH test."""
+
+import cmath
+from collections import defaultdict
+from fractions import Fraction
+from functools import cache
+from math import gcd, log, pi
+
+
+def e(x):
+    return cmath.exp(2j * pi * float(x % 1))
+
+
+def close(left, right):
+    assert abs(left - right) < 2e-9 * max(1, abs(left), abs(right)), (left, right)
+
+
+Q, L, T, P, G = 25, 5, 128, 131, 12
+bases = {5: 5, 7: 7, 8: 2, 9: 3}
+q0, a0, beta0 = 24, 5, Fraction(2, 5 * 24 * Q)
+q, a, beta = 22, 17, Fraction(-2, 5 * 22 * Q)
+x = Fraction(a, q) + beta
+long = range(Q, 2 * Q)
+short = range(L, 2 * L)
+eligible = lambda n: 800 <= n < 2250
+H = Q**0.59
+roots = [e(Fraction(j, T)) for j in range(T)]
+far = {j for j in range(T) if all(min((j * t) % T, (-j * t) % T) > t
+                                   for t in (1, 2, 3))}
+blocks = [set(range(T)) - far, {j for j in far if j % 2}, {j for j in far if j % 2 == 0}]
+
+
+def atom(d, theta):
+    return sum(log(p) * e(d * ell * m * theta) for m, p in bases.items()
+               for ell in short if eligible(d * ell * m))
+
+
+def centered_atom(d, modulus, numerator, drift):
+    units = [u for u in range(modulus) if gcd(u, modulus) == 1]
+    return atom(d, Fraction(numerator, modulus) + drift) - sum(
+        atom(d, Fraction(u, modulus) + drift) for u in units) / len(units)
+
+
+source = {d: centered_atom(d, q0, a0, beta0) for d in long}
+u = {d: z.conjugate() / H if abs(z) <= H else 0j for d, z in source.items()}
+assert 0 < sum(abs(z) > H for z in source.values()) < Q
+target = sum(u[d] * centered_atom(d, q, a, beta) for d in long)
+assert abs(target) > Q**(1 + 1/16)
+theta0 = Fraction(a0, q0) + beta0
+for den in (1, 2):
+    for r in range(1, 3 // den + 1):
+        for s in range(1, 3 // den + 1):
+            height = den * max(r, s)
+            if height > Q**0.25:
+                continue
+            for num in range(den):
+                t = (s * x - r * theta0 - Fraction(num, den)) % 1
+                assert float(min(t, 1 - t)) > Q**0.02 * height / Q**2
+
+
+def coeff(m):
+    row = defaultdict(complex)
+    for d, value in u.items():
+        for ell in short:
+            if eligible(d * ell * m) and ell % bases[m] and abs(ell - m) > 1:
+                row[d * ell] += log(bases[m]) * value
+    return {k: v for k, v in row.items() if abs(v) > 1e-12}
+
+
+@cache
+def divisors(n):
+    return [d for d in range(1, n + 1) if n % d == 0]
+
+
+@cache
+def gate_coeff(g):
+    return int(g <= G) - sum(gate_coeff(d) for d in divisors(g) if d < g)
+
+
+rows = {m: coeff(m) for m in bases}
+products = defaultdict(lambda: [0j] * P)
+kernels = [[sum(roots[j * r % T] for j in block) / T for r in range(T)] for block in blocks]
+lines = inversions = masked = 0
+for m in bases:
+    for b in bases:
+        if abs(m - b) <= 1:
+            continue
+        for h in range(-83, 84):
+            if (abs(h) <= 3 or gcd(h, m*b) > 1 or
+                    (2*h-1) % bases[m] == 0 or (2*h+1) % bases[b] == 0):
+                continue
+            k0 = (pow(m, -1, b) * h) % b
+            l0 = (m*k0-h) // b
+            left = [(k, (k-k0)//b, v) for k, v in rows[m].items() if (k-k0) % b == 0]
+            right = [(l, (l-l0)//m, v) for l, v in rows[b].items() if (l-l0) % m == 0]
+            if not left or not right:
+                continue
+            lines += 1
+            masked += sum(gcd(k, h) > G for k, _, _ in left)
+            direct = []
+            for j in range(T):
+                z1 = sum(v * roots[j*s % T] for k, s, v in left if gcd(k,h) <= G)
+                z2 = sum(v * roots[j*s % T] for _, s, v in right)
+                direct.append(z1 * z2.conjugate() / T)
+            close(sum(direct), sum(v * w.conjugate() for k, s, v in left
+                                    for _, t, w in right if s == t and gcd(k,h) <= G))
+            for block, kernel in zip(blocks, kernels):
+                extracted = 0j
+                for k, v in rows[m].items():
+                    weight = sum(gate_coeff(g) for g in divisors(gcd(k,h)))
+                    assert weight == (gcd(k,h) <= G)
+                    for l, w in rows[b].items():
+                        d, rem = divmod(m*k-b*l-h, m*b)
+                        if not rem:
+                            extracted += weight * kernel[d % T] * v * w.conjugate()
+                close(extracted, sum(direct[j] for j in block))
+                inversions += 1
+            phase = e(h*x)
+            for j in far:
+                products[m*b][j] += phase * direct[j]
+
+assert len(products) >= 2 and all(any(abs(z) > 1e-10 for z in zs) for zs in products.values())
+assert masked > 0
+full = sum(sum(row) for row in products.values())
+diag = sum(abs(sum(row))**2 for row in products.values())
+for width in (1, 13):
+    scale = P / width
+    windows = {d: [sum(row[(t+i) % P] for i in range(width)) for t in range(P)]
+               for d, row in products.items()}
+    square = variance = signed = 0.0
+    mean = 0j
+    for slope in range(P):
+        for offset in range(P):
+            vals = [row[(slope*d+offset) % P] for d, row in windows.items()]
+            estimate = scale * sum(vals)
+            mean += estimate
+            square += abs(estimate)**2
+            variance += abs(estimate-full)**2
+            signed += abs(estimate)**2-scale**2 * sum(abs(v)**2 for v in vals)
+    close(mean / P**2, full)
+    close(square / P**2, abs(full)**2 + variance / P**2)
+    close(variance / P**2, sum(scale**2/P * sum(abs(v)**2 for v in row)
+                                for row in windows.values()) - diag)
+    close(signed / P**2, abs(full)**2 - diag)
+
+
+def separated(j, k):
+    return j < T and k < T and min((j-k) % T, (k-j) % T) > 2
+
+
+keys = sorted(products)
+survivors = [(d, b) for d in keys for b in keys if d < b and
+             abs(((d-b)*x + Fraction(1, 2)) % 1 - Fraction(1, 2)) > Fraction(4,Q)]
+assert 0 < len(survivors) < len(keys)*(len(keys)-1)//2
+direct = sum(2 * (products[d][j]*products[b][k].conjugate()).real
+             for d, b in survivors for j in far for k in far if separated(j,k))
+table = 0.0
+for slope in range(P):
+    for offset in range(P):
+        for d, b in survivors:
+            j, k = (slope*d+offset) % P, (slope*b+offset) % P
+            if separated(j,k):
+                table += 2 * (products[d][j]*products[b][k].conjugate()).real
+close(table, direct)
+
+print(f'{lines} ordered CRT lines, {inversions} block comparisons, {masked} nonzero '
+      f'gcd-deleted first entries, {len(products)} products, {2*P**2} affine tables: passed')
+print(f'one-mode double-exclusion check: {len(survivors)} surviving unordered product pairs')
+print(f'target q={q}, physical |F^0|={abs(target):.5f}, toy high threshold={Q**(1+1/16):.5f}')

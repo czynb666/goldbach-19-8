@@ -1,0 +1,147 @@
+"""Finite consistency checks for direct-audit.md and balanced-dilation.md."""
+from collections import defaultdict
+from fractions import Fraction as F
+from itertools import product
+from math import gcd, prod
+import cmath
+
+def direct_prices():
+    count=short=0
+    for va in range(0,21):
+        v=F(va,160)
+        for aa in range(0,41-2*va):
+            a=F(aa,160)
+            upper=1+a-2*v
+            lower=F(1,2)-a
+            for p in {F(2,5)-a,F(2,5),F(1,2),F(4,5),F(5,8),lower,(lower+upper)/2,upper-F(1,1000)}:
+                if not 0<=p<upper: continue
+                Z=2-a-p
+                V=F(3,2)-v
+                base=2*Z-2*V
+                cutoff=-base
+                assert 2*p-Z<cutoff
+                for t in {max(F(0),cutoff),max(F(0),cutoff)+F(1,10),p}:
+                    if t<max(0,cutoff): continue
+                    U1=1-(Z+t)/2
+                    U2=1+p-Z-t
+                    assert p+(Z-t)/2<=1+U1
+                    assert 2*p-t<=1+U2
+                    assert U1<=F(1,4)+v/2
+                    assert U2<=2*v-a
+                    assert max(U1,U2)<F(1,3)
+                    for U in (U1,U2):
+                        n1=base+t+3*U+2*v
+                        n2=base+t+2*U+4*v
+                        if U==U1:
+                            assert n1==1-(a+p)/2+4*v-t/2
+                            assert n2==1-p-a+6*v
+                        else:
+                            assert n1<=8*v-3*a and n2<=8*v-2*a
+                        moment=max(n1,n2)+4-4*v
+                        if lower<p<upper: assert moment<F(19,4)
+                        if a+2*v<=F(1,5) and p>=F(2,5)-a:
+                            assert moment<=F(24,5)
+                        count+=1
+                        short+=a>0
+    print("direct exponent branches",count,"at X of smaller exponent than Y",short)
+
+def triple_prices():
+    count=0
+    for va in range(0,51):
+        v=F(va,400)
+        z=max(F(1,2),F(3,5)-v)
+        bound=max(F(7,10)+4*v,F(1,2)+6*v)
+        assert 3*z<2 and z<1-2*v
+        assert max(4*z-3+2*v,2*z-2+4*v)<=-F(1,2)
+        assert 1+2*v<=F(3,2)-v-F(1,8)
+        for bb,dd,gg in product(range(7),repeat=3):
+            b=v*F(bb,6)
+            Delta=v-b
+            delta=Delta*F(dd,6)
+            g=delta*F(gg,6)
+            j=delta-g
+            n=F(1,2)+z+2*b
+            def costs(S):
+                lhs=S-F(1,2)-v-b+S+2*z-Delta-delta-2*g
+                nz=2*j+n+1+2*v
+                zero=3*j+2*n+S+2*z-2
+                return lhs,nz,zero
+            n1=(2-z+3*v+3*b+Delta+3*delta)/2
+            n2=2*z-F(1,2)+v+5*b+Delta+4*delta-g
+            assert costs(n1)[0]==costs(n1)[1]
+            assert costs(n2)[0]==costs(n2)[2]
+            assert max(n1,n2)<=bound
+            assert bound+4-4*v==F(19,4)-min(F(1,20),F(1,4)-2*v)
+            count+=1
+    print("dilated triples",count)
+
+def arithmetic():
+    units=principal=0
+    def mu(n):
+        x=1
+        for d in range(2,n+1):
+            if n%d==0:
+                n//=d
+                x=-x
+                if n%d==0: return 0
+        return x
+    def phi(h):
+        return sum(gcd(h,a)==1 for a in range(h))
+    for h in range(1,81):
+        for b in range(h):
+            r=h//gcd(h,b)
+            c=sum(cmath.exp(2j*cmath.pi*a*b/h) for a in range(h) if gcd(h,a)==1)
+            assert abs(c*phi(r)-mu(r)*phi(h))<1.e-8
+            units+=1
+            principal+=r==1
+    print("Ramanujan lifts",units,"reducing to denominator one",principal)
+    samples=hits=0
+    for Q in (36,56,80):
+        Y=Q*Q+Q
+        rationals=sorted(F(a,q) for q in range(1,Q+1) for a in range(q) if gcd(a,q)==1)
+        for c,cp in zip(rationals,rationals[1:]+[F(1)]):
+            q,qp=c.denominator,cp.denominator
+            m=F(c.numerator+cp.numerator,q+qp)
+            assert m-c==F(1,q*(q+qp))
+            assert F(1,2*q*Q)<=m-c and (m-c)**2*q*q*Y<=1
+            for x in [c,m,(m+c)/2]:
+                if q**10<=Q**7: continue
+                H=min(h+Y*abs(h*x-round(h*x)) for h in range(1,2*Q+1))
+                assert 2*H>=q
+                for h in (1,4,9,12,Q,2*Q):
+                    b=round(x*h)
+                    r=h//gcd(b,h)
+                    den=r+Y*abs(x-b/h)*r
+                    assert den+1.e-7>=float(H)
+                    hits+=1
+                samples+=1
+    print("Farey high-cell samples",samples,"auxiliary denominators",hits)
+
+def dilation():
+    total=multi=0
+    for A,B,T in [(17,720,4),(20,1800,8),(32,4096,8)]:
+        N=B//T
+        out=defaultdict(set)
+        pre=defaultdict(set)
+        for q in range(16,65):
+            for a in range(1,q,7):
+                if gcd(a,q)>1: continue
+                theta=F(a,q)+F(q%3-1,q*200)
+                for m in range(A,2*A):
+                    x=(theta*m%1)*B
+                    for t in range(T,2*T):
+                        y=theta*(t*m)%1
+                        out[int(x),t].add(int(y*N))
+                        pre[q,a,t*m].add((m,t))
+                        total+=1
+        assert max(map(len,out.values()))<=3
+        for (_,_,w),vals in pre.items():
+            assert len(vals)<=sum(w%d==0 for d in range(1,w+1))
+            multi+=len(vals)>1
+    print("dilation incidences",total,"with repeated products",multi)
+
+if __name__=="__main__":
+    direct_prices()
+    triple_prices()
+    arithmetic()
+    dilation()

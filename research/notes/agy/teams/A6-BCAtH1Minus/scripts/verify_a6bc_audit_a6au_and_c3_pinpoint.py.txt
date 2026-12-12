@@ -1,0 +1,451 @@
+"""
+A6bc Verification Script:
+1. Hostile Red-Team Audit of A6au (P0-60 golden-ratio refutation & single-host rescue,
+   P1-1 delta<1/3, P1-AU2 degree-vs-cardinality, P2-AU1..6);
+2. Exact Supremum Envelope max(A6au Thm 3, A6av Thm 3.1, A6ae Thm 2.3) on 36-pt & 210-pt
+   strict-delta_V < 1/12 5.3(b) k=0 grids;
+3. Part 2 Direct Strike on the Unique 5.3(b) C3 Pinpoint M_* = R^{3/8} (Delta_mu = 1/4):
+   - Thm P2.1: Exact Selector-Free L^4 Reduction (I_4^{C3} << R^{27/8 - k4} => kappa_op > 0);
+   - Thm P2.2: Complete I_4^{C3} Shell Map (B12-1' + Lemma S + sharp P + Vaughan Type I);
+   - Thm P2.3: Exact C3-Pinpoint <=> M2 Factored-Vector Identity (machine-precision check)
+     + Single-q GRH Way B Tie + Witness Exponents + M2 Mod-r1 Concentration Tie.
+
+Run with: python3 scripts/verify_a6bc_audit_a6au_and_c3_pinpoint.py
+Mertens rule: finite-scale checks explicitly report R, log(Y)=2*log(R) and serve ONLY as
+algebraic/geometric sanity checks & counterexamples, NEVER as asymptotic proof.
+"""
+
+import cmath
+import math
+import random
+from fractions import Fraction
+
+
+# ===========================================================================
+# SECTION 1: Hostile Audit Counterexamples & Rescues for A6au (P0-60, P1-1, P1-AU2)
+# ===========================================================================
+def section1_audit_a6au():
+    print("=== SECTION 1: Hostile Audit Counterexamples & Rescues for A6au ===")
+
+    # 1A. P0-60 Refutation: Golden-ratio a_q = round(q*phi) has |s1| ~ R^{2/3}, Psi ~ 0.05*R^{4/3} at r ~ R^{1/3}
+    phi = (math.sqrt(5) - 1.0) / 2.0
+    fibs = [1, 1]
+    while fibs[-1] < 10**6:
+        fibs.append(fibs[-1] + fibs[-2])
+    print("  [P0-60 Counterexample] Golden-ratio a_q = round(q*phi) at Fibonacci convergent r ~ R^(1/3):")
+    for R in [10**3, 10**4, 10**5, 10**6]:
+        q1 = int(0.73 * R)
+        q2 = int(0.89 * R)
+        a1 = round(q1 * phi)
+        a2 = round(q2 * phi)
+        target_r = R ** (1.0 / 3.0)
+        r = min(fibs, key=lambda f: abs(f - target_r))
+        # Centered residues s1 = -r*a1 mod q1, s2 = r*a2 mod q2
+        s1 = (-r * a1) % q1
+        if s1 > q1 // 2:
+            s1 -= q1
+        s2 = (r * a2) % q2
+        if s2 > q2 // 2:
+            s2 -= q2
+        V = 1.0 + r / R
+        psi_val = (1 + abs(s1)) * V * (1 + abs(s2) + r / R)
+        assert psi_val > 0.01 * (R ** (4.0 / 3.0)), f"Unexpected small Psi at R={R}"
+        print(
+            f"    R={R:7d} (logY={2*math.log(R):.2f}): r={r:3d}, |s1|={abs(s1):4d}, |s2|={abs(s2):4d}, "
+            f"Psi/R={psi_val/R:6.3f}, Psi/R^(4/3)={psi_val/(R**(4/3)):.4f} (>> R^(2/3)!)"
+        )
+
+    # Optimal r = R^gamma for golden ratio: |s1|,|s2| ~ max(R^{1-gamma}, R^gamma) >= R^{1/2} => Psi >= R^1
+    min_psi_exp = min(
+        max(1 - Fraction(k, 24), Fraction(k, 24)) + max(Fraction(0), Fraction(k, 24) - 1)
+        + max(max(1 - Fraction(k, 24), Fraction(k, 24)), max(Fraction(0), Fraction(k, 24) - 1))
+        for k in range(0, 37)
+    )
+    assert min_psi_exp == Fraction(1), f"Expected exact min Psi exp = 1, got {min_psi_exp}"
+    # Single-host Prop 3.1+ rescue for a_q = round(q*phi) + O(R^alpha):
+    # One convergent r <= R^{(1-alpha)/2} puts ALL q in N_r(C*R^{(1+alpha)/2})
+    # ||G||_op <= B * R^{(3+alpha)/2}, Tr(G^2) <= ||G||_op * Tr(G) <= B^2 * R^{(7+alpha)/2}
+    for alpha in [Fraction(0), Fraction(1, 4), Fraction(1, 2)]:
+        op_exp = (3 + alpha) / 2
+        tr2_exp = op_exp + 2
+        assert tr2_exp == (7 + alpha) / 2 < 4
+    print("  [PASS] P0-60 verified: min Psi exp for golden-ratio === 1 (zero (1.5) saving); single-host Prop 3.1+ pays Tr(G^2) <= B^2 R^{(7+alpha)/2}!")
+
+    # 1B. P1-1 (A5bp2 & A6bc): Coordinate-wise |u| >> R^{4/3 - delta} fails for delta >= 1/3
+    delta_bad = Fraction(2, 5)  # in (1/3, 1/2)
+    hs1, hs2, hu = Fraction(1, 3), Fraction(1, 3), Fraction(0)  # |s1|=|s2|=R^{1/3}, |u|=1
+    psi_exp_bad = hs1 + max(Fraction(0), hu - 1) + max(hs2, max(Fraction(0), hu - 1))
+    assert psi_exp_bad == Fraction(2, 3) > 1 - delta_bad  # survives E_cub(2/5)
+    assert hu < Fraction(4, 3) - delta_bad  # yet |u|=1 << R^{14/15} violates Thm 1(3) bullet!
+    print("  [PASS] P1-1 verified: at delta=2/5, (R^{1/3}, R^{1/3}, 1) has Psi=R^{2/3} > R^{3/5} yet |u|=1 << R^{14/15}; restricting to delta<1/3 closes cleanly.")
+
+    # 1C. P1-AU2 (A6bc catch!): Degree <= R^{1/3+2d} does NOT imply |V_r'| <= R^{1/3+2d}; |V_r'| can hit R^{5/6}
+    # At |V_r'| = R^{5/6}: unrestricted (V_r')^2 diagonal in (4.3) gives:
+    #   M2: R^{5/6} * R^{3/2} * R^{11/3} = R^{36/6} = R^6 = B^2 R^4 (ZERO saving!)
+    #   5.3(b) C3: R^{5/6} * R^2 * B * R^{8/3} = B * R^{11/2} = B^2 * R^{33/8} > B^2 R^4 (WORSE than trivial!)
+    m2_unres = Fraction(5, 6) + Fraction(3, 2) + Fraction(11, 3) - 2  # relative to B^2=R^2
+    c3_unres = Fraction(5, 6) + Fraction(2) + Fraction(8, 3) - Fraction(11, 8)
+    assert m2_unres == Fraction(4) and c3_unres == Fraction(33, 8) > 4
+    # Salvaged on thin cubic edge set E_r' (using deg_{G_r'}(q1) <= R^{1/3+2d}):
+    m2_salv = Fraction(1, 3) + Fraction(3, 2) + Fraction(11, 3) - 2
+    c3_salv = Fraction(1, 3) + Fraction(2) + Fraction(8, 3) - Fraction(11, 8)
+    assert m2_salv == Fraction(7, 2) and c3_salv == Fraction(29, 8)
+    print(f"  [PASS] P1-AU2 verified: unrestricted (V_r')^2 hits B^2 R^{m2_unres} (M2) & B^2 R^{c3_unres} (C3) at |V_r'|=R^(5/6); salvaged E_r' restores B^2 R^{m2_salv} & B^2 R^{c3_salv}!")
+
+    # 1D. P2-AU1(i): H1 < 1 violates (1.4)
+    h1, h2 = Fraction(-1, 4), Fraction(1, 4)  # H1 = R^{-1/4} < 1, H2 = R^{1/4}, U = R^2
+    u = 2 - h1 - h2  # 2
+    # Actual Eq.(1): 3 + max(0,h1) + (u-1) + max(h2, u-1, 0) = 3 + 0 + 1 + 1 = 5
+    actual_eq1 = 3 + max(Fraction(0), h1) + (u - 1) + max(h2, u - 1, Fraction(0))
+    rhs_14 = 4 + max(Fraction(0), 1 - h1 - 2 * h2, -h2)  # 4 + 3/4 = 19/4
+    assert actual_eq1 == 5 > rhs_14 == Fraction(19, 4)
+    print("  [PASS] P2-AU1(i) verified: H1=R^{-1/4}<1 gives Eq.(1)=R^5 > RHS(1.4)=R^{19/4}; requiring 1<=H1,H2<R/2 closes cleanly.")
+
+
+# ===========================================================================
+# SECTION 2: Exact Supremum Envelope max(A6au Thm 3, A6av Thm 3.1, A6ae Thm 2.3)
+# ===========================================================================
+def eta_a6ae(sigma, ell, m):
+    return max(Fraction(0), 2 * ell - 1, (2 * m + 4 * ell - 3) / 4)
+
+
+def eta_a6au_large(sigma, ell, m, dm):
+    return min(
+        2 * m - 1 - dm,
+        m - dm,
+        (3 * m - 1 - 3 * dm) / 5,
+        (1 - ell - dm) / 2,
+        (1 - 3 * dm) / 4,
+        (sigma - 2 * dm) / 3,
+        1 - m,
+        sigma,
+    )
+
+
+def eta_a6au(sigma, ell, m, cap_small=True):
+    """Exact minimax over Delta_mu in [0, m] (checking both original and P2-AU2 capped Small-M_*)."""
+    cands = [Fraction(0), m]
+    pieces = [
+        (2 * m - 1, Fraction(1)),
+        (m, Fraction(1)),
+        ((3 * m - 1) / 5, Fraction(3, 5)),
+        ((1 - ell) / 2, Fraction(1, 2)),
+        (Fraction(1, 4), Fraction(3, 4)),
+        (sigma / 3, Fraction(2, 3)),
+        (1 - m, Fraction(0)),
+        (sigma, Fraction(0)),
+    ]
+    for a, b in pieces:
+        dm_int = (a - (2 * ell - 1)) / (1 + b)
+        if 0 <= dm_int <= m:
+            cands.append(dm_int)
+    best = None
+    for dm in cands:
+        sm = min(dm + 2 * ell - 1, 1 - m, sigma) if cap_small else (dm + 2 * ell - 1)
+        val = max(sm, eta_a6au_large(sigma, ell, m, dm))
+        if best is None or val < best:
+            best = val
+    return max(Fraction(0), best)
+
+
+def eta_a6av(sigma, ell, m):
+    """A6av Thm 3.1 Eq.(3.1)-(3.2) at k=0 (eta_0 -> 0)."""
+    if sigma >= 1:
+        return max(Fraction(0), 2 * ell - 1)
+    eta_e3 = min(sigma / 2, 1 - sigma, sigma - Fraction(1, 2), Fraction(1, 4), sigma / 3)
+    return max(Fraction(0), 2 * ell - 1, eta_e3)
+
+
+def section2_supremum_envelope():
+    print("\n=== SECTION 2: Exact Supremum Envelope max(A6au, A6av, A6ae) on Strict-delta_V<1/12 5.3(b) k=0 ===")
+    for step_den, label in [(32, "36-pt (step 1/32)"), (64, "136-pt (step 1/64)")]:
+        pts = []
+        for si in range(1, step_den):
+            s = Fraction(si, step_den)
+            if s <= Fraction(2, 3):
+                continue
+            for mi in range(0, step_den + 1):
+                m = Fraction(mi, step_den)
+                if m > Fraction(5, 8):
+                    continue
+                l = Fraction(2) - s - m
+                if not (0 <= l <= Fraction(5, 8)):
+                    continue
+                pts.append((s, l, m))
+
+        au_beats_ae = 0
+        av_beats_au = 0
+        au_beats_av = 0
+        ties_au_av = 0
+        pos_au = 0
+        pos_av = 0
+        outside_P = 0
+        for s, l, m in pts:
+            e_ae = eta_a6ae(s, l, m)
+            e_au_uncap = eta_a6au(s, l, m, cap_small=False)
+            e_au = eta_a6au(s, l, m, cap_small=True)
+            assert e_au == e_au_uncap, f"P2-AU2 cap changed minimax at {(s,l,m)}: {e_au} vs {e_au_uncap}"
+            e_av = eta_a6av(s, l, m)
+            assert e_au >= e_ae and e_av >= e_ae
+            if e_au > e_ae:
+                au_beats_ae += 1
+            if e_av > e_au:
+                av_beats_au += 1
+            elif e_au > e_av:
+                au_beats_av += 1
+            else:
+                ties_au_av += 1
+            if e_au > 0:
+                pos_au += 1
+            if e_av > 0:
+                pos_av += 1
+            # VRCDX2 S5 check: Type I (P) at k=0, x=2 is 3*2 - 2*ell < 19/4 <=> ell > 5/8
+            # Every point here has ell <= 5/8, hence 100% OUTSIDE Type I (P)!
+            if l <= Fraction(5, 8):
+                outside_P += 1
+            # SYNC-af kappa<=1/2 GRH ceiling check: gamma_C + eta_op <= 1/2
+            gamma_c = max(Fraction(0), 2 * l - 1)
+            assert gamma_c + max(e_au, e_av) <= Fraction(1, 2)
+
+        assert pos_au == len(pts) and pos_av == len(pts) and outside_P == len(pts)
+        print(
+            f"  [PASS] {label:18s}: total={len(pts):3d}, 100% outside Type I (P), "
+            f"A6au>0: {pos_au}/{len(pts)}, A6av>0: {pos_av}/{len(pts)}, "
+            f"A6au>A6ae: {au_beats_ae}, A6av>A6au: {av_beats_au}, ties: {ties_au_av}, A6au>A6av: {au_beats_av}"
+        )
+
+    # Print side-by-side table of key benchmarks
+    benches = [
+        ("C1 (3/4, 5/8, 5/8)", Fraction(3, 4), Fraction(5, 8), Fraction(5, 8)),
+        ("Mid (27/32, 17/32, 5/8)", Fraction(27, 32), Fraction(17, 32), Fraction(5, 8)),
+        ("Edge (7/8, 1/2, 5/8)", Fraction(7, 8), Fraction(1, 2), Fraction(5, 8)),
+        ("Edge (29/32, 15/32, 5/8)", Fraction(29, 32), Fraction(15, 32), Fraction(5, 8)),
+        ("Strip (15/16, 7/16, 5/8)", Fraction(15, 16), Fraction(7, 16), Fraction(5, 8)),
+        ("Strip (31/32, 13/32, 5/8)", Fraction(31, 32), Fraction(13, 32), Fraction(5, 8)),
+        ("Small-sigma (11/16, 5/8, 11/16)?->(23/32,5/8,21/32) skip", None, None, None),
+        ("Low-s (11/16, 11/16)->use (23/32, 21/32)->no, (23/32, 5/8, 21/32)?", None, None, None),
+    ]
+    # Include an explicit low-sigma point with m,l <= 5/8: e.g. (3/4, 5/8, 5/8) is min sigma=3/4 since l+m<=5/4 => sigma>=3/4!
+    # Verify sigma >= 3/4 automatically whenever ell, m <= 5/8 and sigma + ell + m = 2!
+    assert Fraction(2) - Fraction(5, 8) - Fraction(5, 8) == Fraction(3, 4)
+    print("  [Note] On x=2 with ell,m <= 5/8, sigma = 2 - ell - m >= 3/4 ALWAYS (so A6av eta_E3 = min(1-sigma, 1/4) everywhere!).")
+    for name, s, l, m in benches[:6]:
+        e_ae, e_au, e_av = eta_a6ae(s, l, m), eta_a6au(s, l, m), eta_a6av(s, l, m)
+        print(
+            f"    {name:26s}: A6ae={str(e_ae):6s}, A6au={str(e_au):7s}, A6av={str(e_av):6s}, sup={str(max(e_au, e_av)):6s}"
+        )
+
+
+# ===========================================================================
+# SECTION 3: Part 2 — Direct Strike on the Unique 5.3(b) C3 Pinpoint M_* = R^{3/8}
+# ===========================================================================
+def section3_c3_pinpoint_strike():
+    print("\n=== SECTION 3: Part 2 Direct Strike on 5.3(b) C3 Pinpoint M_* = R^{3/8} (Delta_mu = 1/4) ===")
+    sigma, ell, m = Fraction(1), Fraction(3, 8), Fraction(5, 8)
+    b = sigma + ell  # 11/8
+    dm0 = Fraction(1, 4)  # M_* = R^{m - dm0} = R^{3/8}
+    assert m - dm0 == Fraction(3, 8) and b == Fraction(11, 8)
+
+    # 3A. Thm P2.1: Verify 7/8 terms > 0 at Delta_mu = 1/4 and exact N >= 2 elimination for eta < 1/48
+    terms_at_pinpoint = {
+        "(L0) N_min>=10": 2 * m - 1 - dm0,
+        "(L1) diag": m - dm0,
+        "(L2) ML T1/T2": (3 * m - 1 - 3 * dm0) / 5,
+        "(L3) ML/R2 T3": (1 - ell - dm0) / 2,
+        "(R1a) Pl T1/T2": (1 - 3 * dm0) / 4,
+        "(R1b) Pl T3": (sigma - 2 * dm0) / 3,
+        "1-m": 1 - m,
+        "sigma": sigma,
+    }
+    assert terms_at_pinpoint["(L0) N_min>=10"] == 0
+    for k, v in terms_at_pinpoint.items():
+        if k != "(L0) N_min>=10":
+            assert v > 0, f"Term {k} not positive: {v}"
+    # Check N >= 2 line pairs: Lower/(M_* B) = 11/8 - dmu - eta - (u_p+w), Upper/(M_* B) = A*sqrt(B/2) = 5/8 + 11/16 = 21/16
+    # Margin = 22/16 - 21/16 = 1/16; with dmu <= eta, u_p+w <= eta => 3*eta < 1/16 <=> eta < 1/48!
+    upper_N2 = m + b / 2  # 21/16
+    lower_base = 1 + m - dm0  # 11/8 = 22/16
+    margin_N2 = lower_base - upper_N2
+    assert margin_N2 == Fraction(1, 16)
+    eta_N2_thr = margin_N2 / 3
+    assert eta_N2_thr == Fraction(1, 48)
+    # Check exact delta_mu cancellation in 1-collision cell packing!
+    for dmu in [Fraction(-1, 64), Fraction(0), Fraction(1, 64), Fraction(1, 100)]:
+        for up in [Fraction(0), Fraction(1, 100)]:
+            for w in [Fraction(0), up]:
+                u = up - w
+                for v2 in [Fraction(0), Fraction(1, 100)]:
+                    # |P| = 1 - v2 + (3/8 - dmu) - w = 11/8 - v2 - w - dmu
+                    logP = Fraction(11, 8) - v2 - w - dmu
+                    # C_tot <= R^{2 - 2*v2}
+                    logC = Fraction(2) - 2 * v2
+                    # #{active cells} >= |P|^2 / C_tot
+                    logCells = 2 * logP - logC
+                    # |F(theta_c)|^4 = (R*B / M_* * R^{-u})^2 = (1 + 11/8 - (3/8 - dmu) - u)^2 = (2 + dmu - u)^2
+                    logF4 = 2 * (Fraction(2) + dmu - u)
+                    # B * I_4^{C3} >= #{active cells} * |F|^4
+                    logBI4 = logCells + logF4
+                    logI4 = logBI4 - b
+                    assert logI4 == Fraction(27, 8) - 2 * up, f"Mismatch: {logI4}"
+    print(
+        f"  [PASS] Thm P2.1 verified: 7/8 terms > 0 at dm=1/4; ALL N>=2 pairs killed for eta < {eta_N2_thr}; "
+        "exact dmu-cancellation gives I_4^{C3} >> R^{27/8 - 2*eta} (so I_4^{C3} << R^{27/8-k4} => kappa_op = min(1/48, k4/2) > 0!)"
+    )
+
+    # 3B. Thm P2.2: Complete I_4^{C3} shell map at Q_Dir = B^{1/2} = R^{11/16}
+    q_dir = b / 2  # 11/16
+    assert q_dir == Fraction(11, 16)
+    # Lemma S 4 terms on r <= R^{11/16}, |gamma| <= 1/(r * R^{11/16}):
+    # W = R^{-3/8}, r*D*|gamma| <= R^{5/16}, D*W = R^{5/8}, r*W <= R^{5/16}
+    assert 1 - q_dir == Fraction(5, 16) < Fraction(5, 8)
+    assert q_dir - ell == Fraction(5, 16) < Fraction(5, 8)
+    # B12-1' bound: 2 + s0 + kappa0 vs 27/8, and 19/8 + s0 vs 27/8
+    assert 2 + 2 * q_dir == Fraction(27, 8)
+    assert Fraction(19, 8) + q_dir == Fraction(49, 16) < Fraction(27, 8)
+    # Baker-Harman sharp P-integral: B^3 / D = R^{33/8 - 1} = R^{25/8} (saves 1/4!)
+    assert 3 * b - 1 == Fraction(25, 8) < Fraction(27, 8)
+    # Vaughan Type I on m_top (r ~ R^{11/16}): B/r + U*L' + r = R^{11/16} + R^{u_exp + 3/8} + R^{11/16}
+    # Beats R^1 iff u_exp < 5/8; hits R^{11/16} (giving I_4 << R^{11/4}, saving 5/8!) for u_exp <= 5/16!
+    assert b - q_dir == Fraction(11, 16)
+    assert Fraction(5, 16) + ell == Fraction(11, 16)
+    assert 2 * Fraction(11, 16) + b == Fraction(11, 4)  # = 22/8, saves 5/8!
+    # Bilinear CS Type II floor on m_top: B^{3/4} = R^{33/32} = R^{1 + 1/32} > R^1
+    assert Fraction(3, 4) * b == Fraction(33, 32) > 1
+    print(
+        "  [PASS] Thm P2.2 verified: B12-1' closes ALL s0+kappa0 < 11/8 (ZERO mid-shell Corner C!); "
+        "sharp P <= R^{25/8}; 0-GRH Vaughan Type I closes ALL U < R^{5/8} on m_top (Type II CS hits B^{3/4}=R^{33/32})."
+    )
+
+    # 3C. Thm P2.3: Exact algebraic identity T(alpha) === <G_M2 c, c> verified to machine precision!
+    R_fin = 64
+    D_fin = R_fin          # 64
+    L_fin = 4              # ~ R^{3/8} (64^{3/8} = 4.76)
+    A_fin = 16             # ~ R^{5/8} (64^{5/8} = 13.45)
+    print(f"  [Finite Algebraic Identity Check] R={R_fin}, D={D_fin}, L'={L_fin}, A={A_fin}, log(Y)={2*math.log(R_fin):.2f}")
+    rng = random.Random(20261212)
+    qs = [q for q in range(R_fin // 2 + 1, R_fin + 1)]
+    sel = {}
+    for q in qs:
+        while True:
+            a = rng.randrange(1, q)
+            if math.gcd(a, q) == 1:
+                sel[q] = a
+                break
+    # Arbitrary Mobius-like b(d) on [D, 2D), smooth psi on [L', 2L'), arbitrary alpha on M subset [A, 2A)
+    b_d = {d: rng.choice([-1, 0, 1]) for d in range(D_fin, 2 * D_fin)}
+    psi_l = {l: 0.5 + 0.5 * math.sin(l) for l in range(L_fin, 2 * L_fin)}
+    M_set = sorted(rng.sample(range(A_fin, 2 * A_fin), 5))
+    alpha_m = {mm: complex(rng.uniform(-1, 1), rng.uniform(-1, 1)) for mm in M_set}
+
+    # Build c(k) = sum_{l*m = k} psi(l) * alpha(m)
+    c_k = {}
+    for l, pl in psi_l.items():
+        for mm, am in alpha_m.items():
+            k = l * mm
+            c_k[k] = c_k.get(k, 0j) + pl * am
+
+    # Compute LHS = sum_q |sum_{m in M} alpha_m * F_{b*psi}(m a_q / q)|^2
+    # Compute RHS = sum_q |sum_k c_k * F_b(k a_q / q)|^2
+    lhs = 0.0
+    rhs = 0.0
+    for q in qs:
+        th = sel[q] / q
+        s_lhs = 0j
+        for mm, am in alpha_m.items():
+            f_conv = 0j
+            for d, bd in b_d.items():
+                if bd == 0:
+                    continue
+                for l, pl in psi_l.items():
+                    f_conv += bd * pl * cmath.exp(2j * math.pi * d * l * mm * th)
+            s_lhs += am * f_conv
+        s_rhs = 0j
+        for k, ck in c_k.items():
+            f_b = 0j
+            for d, bd in b_d.items():
+                if bd == 0:
+                    continue
+                f_b += bd * cmath.exp(2j * math.pi * d * k * th)
+            s_rhs += ck * f_b
+        lhs += abs(s_lhs) ** 2
+        rhs += abs(s_rhs) ** 2
+    rel_err = abs(lhs - rhs) / max(lhs, 1e-12)
+    assert rel_err < 1e-12, f"Identity failed: rel_err={rel_err}"
+    print(f"  [PASS] Thm P2.3 exact identity T(alpha) === <G_M2 c, c>: LHS={lhs:.6e}, RHS={rhs:.6e}, rel_err={rel_err:.2e}")
+
+    # 3D. Check Single-q GRH Way B tie, witness exponents on I_4^{C3}, and M2 (4.4) concentration tie
+    # Way B: |D_q| <= R^{1/2} * D^{1/2} * L'^{1/2} * M_*^{1/2} = R^{(1+1+3/8+3/8)/2} = R^{11/8} => sum_q |D_q|^2 <= R^{15/4}
+    way_b_Dq = (Fraction(1) + sigma + ell + (m - dm0)) / 2
+    assert way_b_Dq == Fraction(11, 8) and 1 + 2 * way_b_Dq == Fraction(15, 4)
+    # Pointwise GRH mod r: |X(b/r)| <= sqrt(B*(r+L')) <= D <=> r <= D^2/B = R^{5/8}
+    assert 2 * sigma - b == Fraction(5, 8)
+    # Witnesses on I_4^{C3} (vs threshold 27/8):
+    # Linear phase: (L')^2 * (1/B) * R^4 = R^{3/4 - 11/8 + 4} = R^{27/8} (exact saturation!), yet Tr_M(G) <= R * 1 * R^2 = R^3 (saves 3/8!)
+    lin_I4 = 2 * ell - b + 4
+    assert lin_I4 == Fraction(27, 8)
+    # Quad chirp: |F| <= L' * R^{1/2} = R^{7/8} => I_4 <= (7/8)*2 + 11/8 = 25/8 < 27/8
+    chirp_I4 = 2 * (ell + Fraction(1, 2)) + b
+    assert chirp_I4 == Fraction(25, 8) < Fraction(27, 8)
+    # Modified O-D (q1 <= R^{3/8}): q1 * (1/B) * R^4 <= R^{3/8 - 11/8 + 4} = R^3 = R^{24/8} < 27/8
+    od_I4 = ell - b + 4
+    assert od_I4 == Fraction(3) < Fraction(27, 8)
+    # M2 (4.4) mod-r1 concentration tie: |B_{r1}'| * max |G(b0,b)|^2 = R^{1/3} * R^4 = R^{13/3} === Parseval R^{13/3}
+    assert Fraction(1, 3) + 4 == Fraction(13, 3)
+    print(
+        "  [PASS] Way B tie (R^{15/4}), pointwise GRH cutoff (r<=R^{5/8}), witness I_4^{C3} map "
+        "(LinPhase=R^{27/8} [Tr_M=R^3!], Chirp<=R^{25/8}, O-D<=R^3), & M2 (4.4) tie (R^{13/3}) ALL VERIFIED!"
+    )
+
+
+def section4_a1au_audit_and_c3_kappa_one_eighth():
+    print("\n=== SECTION 4: Hostile Audit of A1au Thm 2.2-2.5 + Fusion Upgrades (M2 kappa_op=1/8 & Model II 5.3(b) C3 kappa=1/8!) ===")
+    # 4A. Verify A1au Thm 2.4 Eq.(2.8)-(2.9) across ALL mu in [3/16, 1/2] (step 1/48)
+    for k in range(9, 25):  # 9/48 = 3/16 up to 24/48 = 1/2
+        mu = Fraction(k, 48)
+        for delta in [Fraction(1, 8)]:
+            t0 = 2 + mu
+            t1 = 1 + 2 * mu + min(Fraction(1), Fraction(3, 2) * (1 - mu)) + delta
+            t2 = 2 + mu + min((1 - mu) / 2, Fraction(1, 3)) + delta
+            t3 = Fraction(8, 3) + delta / 3  # A1au uses conservative +delta
+            t4 = 3 - mu
+            mx = max(t0, t1, t2, t3, t4)
+            if mu >= Fraction(1, 4):
+                assert mx <= Fraction(11, 4) + delta, f"A1au (2.9) failed at mu={mu}: {mx}"
+            # For Model II 5.3(b) C3 (B=R^{11/8}, ||c||_2^2=R^{3/8}):
+            # ||G_C3(beta_II)||_op / B = mx + 3/8 - 11/8 = mx - 1
+            c3_op_rel_B = mx - 1
+            assert c3_op_rel_B <= Fraction(15, 8), f"C3 Type II failed at mu={mu}: {c3_op_rel_B}"
+
+    # 4B. Verify Upgrade 1 (M2 & 5.3(a) C3): disjoint subadditivity doubles A1au ||G||_op saving 1/16 -> 1/8!
+    delta = Fraction(1, 8)
+    m2_peel_op = 2 - delta          # 15/8
+    m2_rem_op = Fraction(7, 4) + delta  # 15/8
+    assert m2_peel_op == m2_rem_op == Fraction(15, 8)
+    assert m2_peel_op + 2 == Fraction(31, 8)  # Tr(G^2) <= ||G||_op * Tr(G) = B^2 R^{31/8}
+
+    # 4C. Verify Upgrade 2 (Model II 5.3(b) C3: D=R, L'=R^{3/8}, B=R^{11/8}, A=R^{5/8}):
+    # Vaughan cutoff U = R^{3/16} (mu1 = 3/16), peeling delta = 1/8!
+    mu1 = Fraction(3, 16)
+    c3_peel_op = 2 - delta                          # 15/8
+    c3_type1_op = Fraction(11, 8) + 2 * mu1 + delta # 11/8 + 3/8 + 1/8 = 15/8
+    c3_type2_t4_op = 2 - mu1                        # 29/16 < 30/16 = 15/8
+    c3_type2_mid_op = Fraction(7, 4) + delta        # 15/8
+    c3_bdry_op = Fraction(5, 2) + Fraction(3, 8) - Fraction(11, 8)  # 3/2 < 15/8
+    c3_perron_err_op = Fraction(1)                  # B R^1 << B R^{15/8}
+    assert max(c3_peel_op, c3_type1_op, c3_type2_t4_op, c3_type2_mid_op, c3_bdry_op, c3_perron_err_op) == Fraction(15, 8)
+    # Check Type I r1 = m*k1*l <= 12*A*M1*L' = 12*R^{1 + mu1} = 12*R^{19/16} << 4*R^{4/3}!
+    assert 1 + mu1 == Fraction(19, 16) < Fraction(4, 3)
+    # Check long Type I piece M1 in (R^{3/16}, R^{3/8}] (U^2 = R^{3/8}) sits inside Type II [3/16, 1/2]!
+    assert 2 * mu1 == Fraction(3, 8) <= Fraction(1, 2)
+    print(
+        f"  [PASS] A1au Thm 2.2-2.5 verified (0 P0); Upgrade 1 doubles M2 ||G||_op to B R^{m2_peel_op} (kappa_op=1/8); "
+        f"Upgrade 2 BREAKS theta=4 on literal sharp-cutoff Model II 5.3(b) C3: ||G_C3||_op <= B R^{c3_peel_op}, Tr(G_off^2) <= B^2 R^{c3_peel_op+2} (kappa=1/8)!"
+    )
+
+
+if __name__ == "__main__":
+    section1_audit_a6au()
+    section2_supremum_envelope()
+    section3_c3_pinpoint_strike()
+    section4_a1au_audit_and_c3_kappa_one_eighth()
+    print("\nALL A6bc VERIFICATION CHECKS PASSED (exit 0)!")

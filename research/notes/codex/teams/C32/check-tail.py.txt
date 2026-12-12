@@ -1,0 +1,175 @@
+"""Finite checks for nonunit-tail.md, using only the Python standard library."""
+import cmath
+import math
+from collections import defaultdict
+from fractions import Fraction
+
+def units(q):
+    return [a for a in range(1,q+1) if math.gcd(a,q)==1]
+
+def exponential(x):
+    return cmath.exp((2j*math.pi)*(x%1))
+
+def sinc(x):
+    return math.sin(x)/x if x else 1.0
+
+def mangoldt(n):
+    for p in range(2,n+1):
+        if n%p==0:
+            v=n
+            while v%p==0:
+                v//=p
+            return math.log(p) if v==1 else 0
+    return 0
+
+Q=72
+L=8
+mvals=[(m,mangoldt(m)) for m in range(L,2*L) if mangoldt(m)]
+triples=[(d,l,m,w) for d in range(Q,2*Q) for l in range(L,2*L)
+         for m,w in mvals if 791<=d*l<=1694 and 6537<=d*l*m<=18500]
+def coeff(d,l,m,w):
+    k=d*l
+    N=k*m
+    return (w*d**(-.17j)*l**(.31j)*m**(-.26j)
+            *min(1,max(0,(k-743)/286))*min(1,max(0,(19800-N)/3100)))
+def row(q,a,beta):
+    z=defaultdict(complex)
+    for d,l,m,w in triples:
+        z[d]+=coeff(d,l,m,w)*exponential((a/q+beta)*(d*l*m))
+    return z
+
+q0=70
+r0=row(q0,19,1/(q0*Q))
+rs=[row(q0,v,1/(q0*Q)) for v in units(q0)]
+u={}
+for d,z in r0.items():
+    z-=sum(r[d] for r in rs)/len(rs)
+    u[d]=z.conjugate()/8 if abs(z)<=8 else 0
+assert 0<sum(v!=0 for v in u.values())<len(u)
+overlap=0
+maxerr=0
+samples=0
+for q in range(Q//2+1,Q+1):
+    if q==q0:
+        continue
+    U=units(q)
+    av=[sum(exponential(a*k/q) for a in U)/len(U) for k in range(q)]
+    idx=defaultdict(list)
+    for d,l,m,w in triples:
+        if math.gcd(m,q)>1:
+            continue
+        e=math.gcd(d,q)
+        f=math.gcd(l,q//e)
+        g=e*f
+        s=q//g
+        x=d//e
+        y=l//f
+        assert g==math.gcd(d*l*m,q) and math.gcd(x,f)==math.gcd(x*y,s)==1
+        overlap+=math.gcd(g,s)>1
+        idx[e,f].append((d*l*m,u[d]*coeff(d,l,m,w)))
+    for (e,f),pairs in idx.items():
+        g=e*f
+        s=q//g
+        b=len(U)//len(units(s))
+        assert b*len(units(s))==len(U)
+        assert all(sum(a%s==v%s for a in U)==b for v in units(s))
+        err=max(abs(av[n%q]-av[g%q]) for n,_ in pairs)
+        maxerr=max(maxerr,err)
+        sup2=defaultdict(float)
+        for beta in (-1/(Q*q),0,.18/(Q*q)):
+            z=defaultdict(complex)
+            for n,w in pairs:
+                z[n%q]+=w*exponential(beta*n)
+            for a in U:
+                value=sum(w*(exponential(a*n/q)-av[n]) for n,w in z.items())
+                reduced=sum(w*(exponential(a*(n//g)/s)-av[g%q]) for n,w in z.items())
+                maxerr=max(maxerr,abs(value-reduced))
+                sup2[a]=max(sup2[a],abs(value)**2)
+                samples+=1
+        assert b*sum(v*v for v in sup2.values())<=sum(sup2.values())**2+1e-7
+assert maxerr<1e-8 and overlap
+print('centered labels tested',samples,'noncoprime g,s occurrences',overlap,'max error',maxerr)
+tested=0
+maxerr=0
+for e in range(1,13):
+    for f in range(1,13):
+        g=e*f
+        w={d//e:z for d,z in u.items() if d%e==0 and math.gcd(d//e,f)==1}
+        for V in (1,2,32,500):
+            C=defaultdict(complex)
+            for x,z in w.items():
+                for y,t in w.items():
+                    C[x-y]+=z*t.conjugate()*sinc(2*V*math.log(x/y))
+            total=0
+            bound=0
+            for s in range(Q//(2*g)+1,Q//g+1):
+                B=sum(z*t.conjugate()*sinc(2*V*math.log(x/y))
+                      for x,z in w.items() for y,t in w.items() if x%s==y%s)
+                maxerr=max(maxerr,abs(B-sum(z for n,z in C.items() if n%s==0)))
+                total+=abs(B-C[0])**2
+                lags=[n for n in C if n!=0 and n%s==0]
+                bound+=len(lags)*sum(abs(C[n])**2 for n in lags)
+                tested+=1
+            assert total<=bound+1e-8
+assert maxerr<1e-8
+print('Mellin residue moments tested',tested,'max error',maxerr)
+assert Fraction(5)-3*Fraction(9,32)==4+Fraction(5,32)
+
+def divisors(q):
+    return [r for r in range(1,q+1) if q%r==0]
+
+def mobius(q):
+    ans=1
+    d=2
+    while d*d<=q:
+        if q%d==0:
+            q//=d
+            ans=-ans
+            if q%d==0:
+                return 0
+        d+=1
+    return -ans if q>1 else ans
+
+def average(v,q,r):
+    groups=defaultdict(list)
+    for a,y in v.items():
+        groups[a%r].append(y)
+    return {a:sum(groups[a%r])/len(groups[a%r]) for a in v}
+
+def project(v,q,r):
+    out=dict.fromkeys(v,0j)
+    for b in divisors(r):
+        z=average(v,q,b)
+        for a in v:
+            out[a]+=mobius(r//b)*z[a]
+    return out
+
+pchecks=0
+cchecks=0
+for q in range(3,97):
+    vq={a:exponential(a/q) for a in units(q)}
+    avg=sum(vq.values())/len(vq)
+    v={a:0j for a in units(q)}
+    for d,l,m,w in triples:
+        if math.gcd(m,q)==1:
+            k=(d*l*m)%q
+            v[k+q]=v.get(k+q,0j)+u[d]*coeff(d,l,m,w)*exponential((d*l*m)*.36/(q*Q))
+    vv={a:sum(w*exponential(a*k/q) for k,w in v.items()) for a in units(q)}
+    avg=sum(vv.values())/len(vv)
+    vv={a:z-avg for a,z in vv.items()}
+    out={r:project(vv,q,r) for r in divisors(q)}
+    assert all(abs(sum(z[a] for z in out.values())-vv[a])<1e-9 for a in vv)
+    for r,z in out.items():
+        for b in divisors(q):
+            zz=average(z,q,b)
+            assert all(abs(zz[a]-(z[a] if b%r==0 else 0))<1e-9 for a in vv)
+            pchecks+=1
+        t=q//r
+        lift=average(vq,q,r)
+        for a,y in lift.items():
+            pred=0
+            if math.gcd(t,r)==1:
+                pred=mobius(t)/len(units(t))*exponential(a*pow(t,-1,r)/r)
+            assert abs(pred-y)<1e-10
+            cchecks+=1
+print('projector comparisons',pchecks,'CRT lift character checks',cchecks)

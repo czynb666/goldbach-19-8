@@ -1,0 +1,107 @@
+"""Exact matrix tests of the inverse-row transformation."""
+from math import gcd
+from itertools import product
+from random import Random
+from collections import Counter
+from fractions import Fraction
+
+def tr(M):
+    return tuple(zip(*M))
+def det(M):
+    (a,b),(c,d)=M
+    return a*d-b*c
+def adj(M):
+    (a,b),(c,d)=M
+    return (d,-b),(-c,a)
+def mul(M,x):
+    return tuple(r[0]*x[0]+r[1]*x[1] for r in M)
+def prod(M,N):
+    return tr(tuple(mul(M,col) for col in tr(N)))
+def prime(n):
+    return n>1 and all(n%j for j in range(2,int(n**.5)+1))
+def row(M,l):
+    v=mul(tr(adj(M)),l)
+    p=det(M)
+    assert all(x%p==0 for x in v)
+    a,b=(x//p for x in v)
+    assert gcd(a,b)==1
+    if b:
+        d=pow(a,-1,abs(b))
+        c=(a*d-1)//b
+    else:
+        d,c=a,0
+    return (a,b),(c,d)
+def adjust(R,x):
+    h,U=mul(R,x)
+    k=U//h
+    S=prod(((1,0),(-k,1)),R)
+    assert det(S)==1
+    return S,U%h
+def recover(v,B,h,U):
+    b=pow(B,-1,v)
+    alpha=pow(U,-1,h)
+    delta=alpha*v-b*h
+    delta-=round(Fraction(delta,v*h))*v*h
+    j=(h+delta*B)//v
+    s=(v-delta*U)//h
+    l=(U-s*B)//v
+    return ((j,-delta),(l,s))
+
+random=Random(33129)
+counts=Counter()
+for size in (3,4,5):
+    labels={}
+    for a,b,c,d in product(range(-size,size+1),repeat=4):
+        p=a*d-b*c
+        if size*size//2<p<2*size*size and prime(p):
+            labels.setdefault(p,[]).append(((a,b),(c,d)))
+    for _ in range(1600):
+        q=random.randrange(size**3,2*size**3)
+        u=random.randrange(1,q)
+        if gcd(q,u)>1:
+            continue
+        z=q,u
+        p,t=random.sample(sorted(labels),2)
+        Ms=[]
+        for r in (p,t):
+            good=[M for M in labels[r] if 0<mul(M,z)[1]<mul(M,z)[0] and gcd(*mul(M,z))==1]
+            if good: Ms.append(random.choice(good))
+        if len(Ms)<2:
+            continue
+        M,N=Ms
+        x,x2=mul(M,z),mul(N,z)
+        assert det(M)==p and det(N)==t
+        for i,j in product(range(-size,size+1),repeat=2):
+            l=mul(tr(M),(i,j))
+            h=l[0]*q+l[1]*u
+            if h<=max(x[0],x2[0]) or gcd(h,p*t)>1 or gcd(*l)!=1:
+                continue
+            if any(y%t for y in mul(tr(adj(N)),l)):
+                continue
+            R,U=adjust(row(M,l),x)
+            S,V=adjust(row(N,l),x2)
+            if R!=recover(*x,h,U) or S!=recover(*x2,h,V):
+                continue
+            assert mul(R,x)==(h,U) and mul(S,x2)==(h,V)
+            assert gcd(U,h)==gcd(V,h)==1
+            assert (p*pow(U,-1,h)-t*pow(V,-1,h))%h==0
+            counts["contacts"]+=1
+            counts["composite h"]+=not prime(h)
+            counts["common physical gcd"]+=gcd(h,x[0])>1
+            for a,b in [(1,1),(2,-1),(-3,5),(3,3),(-4,-6),(7,2)]:
+                d=round(Fraction(a*V-b*U,h))
+                G=prod(prod(adj(R),((b,0),(-d,a))),S)
+                assert det(G)==a*b
+                T=prod(G,N)
+                Z=tuple(tuple(b*M[r][s]-T[r][s] for s in (0,1)) for r in (0,1))
+                assert det(Z)==0 and mul(tr(Z),R[0])==(0,0)
+                for col in (0,1):
+                    for idx in (0,1):
+                        scale=b*x[idx]*S[0][col]
+                        rem=(a*V-b*U-d*h)*S[0][col]+a*(-x2[1],x2[0])[col]
+                        assert G[idx][col]*h==scale+adj(R)[idx][1]*rem
+                counts["forced determinant tests"]+=1
+                counts["coefficient shares factor with h"]+=gcd(h,a*b)>1
+                counts["short residuals"]+=abs(a*V-b*U-d*h)*size**2<=h
+for k,v in sorted(counts.items()):
+    print(k,v)

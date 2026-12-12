@@ -1,0 +1,506 @@
+import Mathlib
+
+/-!
+# Unit-Centering Projection, L²/L⁴ Contraction, and Cross-Window Ramanujan Parseval Identity
+
+Formalizes core 1/8 support lemmas for centered exponential sums over reduced residue classes:
+1. `unit_centering_inner_eq`, `unit_centering_pythagorean`, `unit_centering_l2_le`:
+   mean-centering projection orthogonality and `‖x - avg‖₂ ≤ ‖x‖₂`.
+2. `unit_centering_l4_jensen`:
+   fourth-moment centering bound `∑ ‖f a - μ‖⁴ ≤ 16 ∑ ‖f a‖⁴` (`audit-unified-balanced-boundary-domain.md:100`,
+   `audit-centered-nonzero-aliases.md:100`).
+3. `unit_centered_cross_window_parseval`:
+   exact cross-window Ramanujan Parseval identity (`audit-boundary-window-unit-parseval.md` (1))
+   for arbitrary composite or prime moduli `q ≥ 1`.
+4. `centered_fourth_kernel_expansion`:
+   the 16-subset expansion of the centered 4th-moment unit kernel (`audit-centered-nonzero-aliases.md:20-23`).
+-/
+
+open Complex Finset
+
+namespace BCleafOneEighth
+
+/-- Additive character `e(x) = exp(2πix)`. -/
+noncomputable def ePhase (x : ℝ) : ℂ :=
+  Complex.exp (((2 * Real.pi * x : ℝ) : ℂ) * Complex.I)
+
+theorem ePhase_zero : ePhase 0 = 1 := by
+  simp [ePhase]
+
+theorem ePhase_add (x y : ℝ) : ePhase (x + y) = ePhase x * ePhase y := by
+  unfold ePhase
+  rw [← Complex.exp_add]
+  congr 1
+  push_cast
+  ring
+
+theorem ePhase_sub (x y : ℝ) : ePhase (x - y) = ePhase x * starRingEnd ℂ (ePhase y) := by
+  have hconj : starRingEnd ℂ (ePhase y) = ePhase (-y) := by
+    unfold ePhase
+    rw [← Complex.exp_conj]
+    congr 1
+    simp only [map_mul, Complex.conj_ofReal, Complex.conj_I]
+    push_cast
+    ring
+  rw [hconj, ← ePhase_add, sub_eq_add_neg]
+
+theorem ePhase_conj (x : ℝ) : starRingEnd ℂ (ePhase x) = ePhase (-x) := by
+  unfold ePhase
+  rw [← Complex.exp_conj]
+  congr 1
+  simp only [map_mul, Complex.conj_ofReal, Complex.conj_I]
+  push_cast
+  ring
+
+theorem ePhase_int (m : ℤ) : ePhase (m : ℝ) = 1 := by
+  unfold ePhase
+  have h : (((2 * Real.pi * (m : ℝ) : ℝ) : ℂ) * Complex.I) =
+      (m : ℂ) * (2 * (Real.pi : ℂ) * Complex.I) := by
+    push_cast
+    ring
+  rw [h, Complex.exp_int_mul_two_pi_mul_I]
+
+theorem norm_ePhase (x : ℝ) : ‖ePhase x‖ = 1 := by
+  unfold ePhase
+  exact Complex.norm_exp_ofReal_mul_I _
+
+/-- Reduced residue system `U_q = {a ∈ [0, q) : gcd(a, q) = 1}`. -/
+def unitResidues (q : ℕ) : Finset ℕ :=
+  (Finset.range q).filter (fun a => a.Coprime q)
+
+theorem unitResidues_card (q : ℕ) : (unitResidues q).card = q.totient := by
+  rw [Nat.totient_eq_card_coprime]
+  unfold unitResidues
+  congr 1
+  ext a
+  simp [Nat.coprime_comm]
+
+theorem unitResidues_nonempty {q : ℕ} (hq : 1 ≤ q) : (unitResidues q).Nonempty := by
+  refine ⟨if q = 1 then 0 else 1, ?_⟩
+  unfold unitResidues
+  split_ifs with h1
+  · subst h1
+    simp
+  · simp only [Finset.mem_filter, Finset.mem_range]
+    exact ⟨by omega, Nat.coprime_one_left q⟩
+
+/-- Ramanujan sum `c_q(k) = ∑_{a ∈ U_q} e(ak/q)` for `k : ℤ`. -/
+noncomputable def ramanujanSum (q : ℕ) (k : ℤ) : ℂ :=
+  ∑ a ∈ unitResidues q, ePhase ((a : ℝ) * (k : ℝ) / (q : ℝ))
+
+theorem ramanujanSum_neg (q : ℕ) (hq : 1 ≤ q) (k : ℤ) :
+    ramanujanSum q (-k) = ramanujanSum q k := by
+  classical
+  by_cases hq1 : q = 1
+  · subst hq1
+    unfold ramanujanSum unitResidues
+    have hset : (Finset.range 1).filter (fun a => a.Coprime 1) = {0} := by
+      ext a
+      simp
+    rw [hset]
+    simp [ePhase_zero]
+  · have hq2 : 2 ≤ q := by omega
+    unfold ramanujanSum
+    refine Finset.sum_bij (fun a _ => q - a) ?_ ?_ ?_ ?_
+    · intro a ha
+      unfold unitResidues at ha ⊢
+      rw [Finset.mem_filter, Finset.mem_range] at ha ⊢
+      have ha0 : a ≠ 0 := by
+        intro h0
+        subst h0
+        rw [Nat.coprime_zero_left] at ha
+        omega
+      refine ⟨by omega, ?_⟩
+      refine Nat.coprime_of_dvd fun p hp hpa hpq => ?_
+      have hp_a : p ∣ a := by
+        have hsub : q - (q - a) = a := by omega
+        rw [← hsub]
+        exact Nat.dvd_sub hpq hpa
+      exact hp.not_dvd_one (ha.2.symm.gcd_eq_one ▸ Nat.dvd_gcd hpq hp_a)
+    · intro a₁ ha₁ a₂ ha₂ h
+      unfold unitResidues at ha₁ ha₂
+      rw [Finset.mem_filter, Finset.mem_range] at ha₁ ha₂
+      omega
+    · intro b hb
+      unfold unitResidues at hb
+      rw [Finset.mem_filter, Finset.mem_range] at hb
+      have hb0 : b ≠ 0 := by
+        intro h0
+        subst h0
+        rw [Nat.coprime_zero_left] at hb
+        omega
+      refine ⟨q - b, ?_, by omega⟩
+      unfold unitResidues
+      rw [Finset.mem_filter, Finset.mem_range]
+      refine ⟨by omega, ?_⟩
+      refine Nat.coprime_of_dvd fun p hp hpb hpq => ?_
+      have hp_b : p ∣ b := by
+        have hsub : q - (q - b) = b := by omega
+        rw [← hsub]
+        exact Nat.dvd_sub hpq hpb
+      exact hp.not_dvd_one (hb.2.symm.gcd_eq_one ▸ Nat.dvd_gcd hpq hp_b)
+    · intro a ha
+      unfold unitResidues at ha
+      rw [Finset.mem_filter, Finset.mem_range] at ha
+      have hqR : (q : ℝ) ≠ 0 := by exact_mod_cast (by omega : q ≠ 0)
+      have hsub : (((q - a : ℕ) : ℝ) * (k : ℝ) / (q : ℝ)) =
+          (k : ℝ) + ((a : ℝ) * ((-k : ℤ) : ℝ) / (q : ℝ)) := by
+        rw [Nat.cast_sub ha.1.le]
+        push_cast
+        field_simp [hqR]
+        ring
+      rw [hsub, ePhase_add, ePhase_int, one_mul]
+
+theorem ramanujanSum_conj (q : ℕ) (hq : 1 ≤ q) (k : ℤ) :
+    starRingEnd ℂ (ramanujanSum q k) = ramanujanSum q k := by
+  have hneg : starRingEnd ℂ (ramanujanSum q k) = ramanujanSum q (-k) := by
+    unfold ramanujanSum
+    rw [map_sum]
+    refine Finset.sum_congr rfl fun a _ => ?_
+    rw [ePhase_conj]
+    congr 1
+    push_cast
+    ring
+  rw [hneg, ramanujanSum_neg q hq k]
+
+/-- Mean of `f` on a finite set `S`. -/
+noncomputable def finsetMean {α : Type*} (S : Finset α) (f : α → ℂ) : ℂ :=
+  (∑ a ∈ S, f a) / (S.card : ℂ)
+
+/-- Centered function `f a - mean_S(f)`. -/
+noncomputable def centeredOn {α : Type*} (S : Finset α) (f : α → ℂ) (a : α) : ℂ :=
+  f a - finsetMean S f
+
+theorem sum_centeredOn {α : Type*} (S : Finset α) (hS : S.Nonempty) (f : α → ℂ) :
+    ∑ a ∈ S, centeredOn S f a = 0 := by
+  have hcard : (S.card : ℂ) ≠ 0 := by exact_mod_cast hS.card_ne_zero
+  unfold centeredOn finsetMean
+  rw [Finset.sum_sub_distrib, Finset.sum_const, nsmul_eq_mul]
+  field_simp [hcard]
+  ring
+
+/-- Exact inner product identity for centered sequences on any finite nonempty set. -/
+theorem unit_centering_inner_eq {α : Type*} (S : Finset α) (hS : S.Nonempty)
+    (f g : α → ℂ) :
+    ∑ a ∈ S, centeredOn S f a * starRingEnd ℂ (centeredOn S g a) =
+      (∑ a ∈ S, f a * starRingEnd ℂ (g a)) -
+        (S.card : ℂ) * finsetMean S f * starRingEnd ℂ (finsetMean S g) := by
+  have hcard : (S.card : ℂ) ≠ 0 := by exact_mod_cast hS.card_ne_zero
+  have hsum_f : ∑ a ∈ S, f a = (S.card : ℂ) * finsetMean S f := by
+    unfold finsetMean
+    field_simp [hcard]
+  have hsum_g : ∑ a ∈ S, starRingEnd ℂ (g a) = (S.card : ℂ) * starRingEnd ℂ (finsetMean S g) := by
+    have h2 : ∑ a ∈ S, g a = (S.card : ℂ) * finsetMean S g := by
+      unfold finsetMean
+      field_simp [hcard]
+    have h3 := congrArg (starRingEnd ℂ) h2
+    simp only [map_sum, map_mul, Complex.conj_natCast] at h3
+    exact h3
+  have hpt : ∀ a : α, centeredOn S f a * starRingEnd ℂ (centeredOn S g a) =
+      f a * starRingEnd ℂ (g a) - f a * starRingEnd ℂ (finsetMean S g) -
+        finsetMean S f * starRingEnd ℂ (g a) +
+        finsetMean S f * starRingEnd ℂ (finsetMean S g) := by
+    intro a
+    unfold centeredOn
+    rw [map_sub]
+    ring
+  simp_rw [hpt]
+  rw [Finset.sum_add_distrib, Finset.sum_sub_distrib, Finset.sum_sub_distrib,
+    ← Finset.sum_mul, ← Finset.mul_sum, Finset.sum_const, nsmul_eq_mul, hsum_f, hsum_g]
+  ring
+
+/-- Pythagorean identity `∑ ‖f - μ‖² + |S| ‖μ‖² = ∑ ‖f‖²`. -/
+theorem unit_centering_pythagorean {α : Type*} (S : Finset α) (hS : S.Nonempty)
+    (f : α → ℂ) :
+    ∑ a ∈ S, ‖centeredOn S f a‖ ^ 2 + (S.card : ℝ) * ‖finsetMean S f‖ ^ 2 =
+      ∑ a ∈ S, ‖f a‖ ^ 2 := by
+  have hC := unit_centering_inner_eq S hS f f
+  have hsq : ∀ z : ℂ, ((‖z‖ ^ 2 : ℝ) : ℂ) = z * starRingEnd ℂ z := fun z => by
+    rw [Complex.mul_conj, Complex.normSq_eq_norm_sq, Complex.ofReal_pow]
+  have hre : ((∑ a ∈ S, ‖centeredOn S f a‖ ^ 2 : ℝ) : ℂ) =
+      ((∑ a ∈ S, ‖f a‖ ^ 2 : ℝ) : ℂ) - ((S.card : ℝ) * ‖finsetMean S f‖ ^ 2 : ℝ) := by
+    rw [Complex.ofReal_sum, Complex.ofReal_sum, Complex.ofReal_mul, Complex.ofReal_natCast]
+    simp_rw [hsq]
+    rw [hC]
+    ring
+  have hre' := congrArg Complex.re hre
+  simp only [Complex.ofReal_re, Complex.sub_re] at hre'
+  linarith
+
+/-- Mean-projection L² contraction `‖x - avg‖₂² ≤ ‖x‖₂²`. -/
+theorem unit_centering_l2_le {α : Type*} (S : Finset α) (hS : S.Nonempty)
+    (f : α → ℂ) :
+    ∑ a ∈ S, ‖centeredOn S f a‖ ^ 2 ≤ ∑ a ∈ S, ‖f a‖ ^ 2 := by
+  have hpy := unit_centering_pythagorean S hS f
+  have hnonneg : 0 ≤ (S.card : ℝ) * ‖finsetMean S f‖ ^ 2 := by positivity
+  linarith
+
+/-- Fourth-moment centering inequality `∑ ‖f a - μ‖⁴ ≤ 16 ∑ ‖f a‖⁴`
+(`audit-unified-balanced-boundary-domain.md:100`, `audit-centered-nonzero-aliases.md:100`). -/
+theorem unit_centering_l4_jensen {α : Type*} (S : Finset α) (hS : S.Nonempty)
+    (f : α → ℂ) :
+    ∑ a ∈ S, ‖centeredOn S f a‖ ^ 4 ≤ 16 * ∑ a ∈ S, ‖f a‖ ^ 4 := by
+  have hcard_pos : (0 : ℝ) < (S.card : ℝ) := by exact_mod_cast hS.card_pos
+  have hcard_ne : (S.card : ℝ) ≠ 0 := hcard_pos.ne'
+  have hpt : ∀ a : α, ‖centeredOn S f a‖ ^ 4 ≤ 8 * (‖f a‖ ^ 4 + ‖finsetMean S f‖ ^ 4) := by
+    intro a
+    unfold centeredOn
+    have htri : ‖f a - finsetMean S f‖ ≤ ‖f a‖ + ‖finsetMean S f‖ := norm_sub_le _ _
+    have h1 : ‖f a - finsetMean S f‖ ^ 4 ≤ (‖f a‖ + ‖finsetMean S f‖) ^ 4 :=
+      pow_le_pow_left₀ (norm_nonneg _) htri 4
+    have halg : (‖f a‖ + ‖finsetMean S f‖) ^ 4 ≤ 8 * (‖f a‖ ^ 4 + ‖finsetMean S f‖ ^ 4) := by
+      nlinarith [sq_nonneg (‖f a‖ - ‖finsetMean S f‖),
+        sq_nonneg (‖f a‖ ^ 2 - ‖finsetMean S f‖ ^ 2),
+        norm_nonneg (f a), norm_nonneg (finsetMean S f)]
+    exact h1.trans halg
+  have hcs1 : (∑ a ∈ S, ‖f a‖) ^ 2 ≤ (S.card : ℝ) * ∑ a ∈ S, ‖f a‖ ^ 2 :=
+    sq_sum_le_card_mul_sum_sq
+  have hcs2 : (∑ a ∈ S, ‖f a‖ ^ 2) ^ 2 ≤ (S.card : ℝ) * ∑ a ∈ S, (‖f a‖ ^ 2) ^ 2 :=
+    sq_sum_le_card_mul_sum_sq
+  have hsum4 : (∑ a ∈ S, ‖f a‖) ^ 4 ≤ (S.card : ℝ) ^ 3 * ∑ a ∈ S, ‖f a‖ ^ 4 := by
+    have hsq1 : ((∑ a ∈ S, ‖f a‖) ^ 2) ^ 2 ≤ ((S.card : ℝ) * ∑ a ∈ S, ‖f a‖ ^ 2) ^ 2 :=
+      pow_le_pow_left₀ (sq_nonneg _) hcs1 2
+    have hpow4 : (∑ a ∈ S, ‖f a‖) ^ 4 = ((∑ a ∈ S, ‖f a‖) ^ 2) ^ 2 := by ring
+    have hpow4_rhs : ∑ a ∈ S, (‖f a‖ ^ 2) ^ 2 = ∑ a ∈ S, ‖f a‖ ^ 4 := by
+      refine Finset.sum_congr rfl fun a _ => by ring
+    rw [hpow4]
+    calc ((∑ a ∈ S, ‖f a‖) ^ 2) ^ 2
+        ≤ ((S.card : ℝ) * ∑ a ∈ S, ‖f a‖ ^ 2) ^ 2 := hsq1
+      _ = (S.card : ℝ) ^ 2 * (∑ a ∈ S, ‖f a‖ ^ 2) ^ 2 := by ring
+      _ ≤ (S.card : ℝ) ^ 2 * ((S.card : ℝ) * ∑ a ∈ S, (‖f a‖ ^ 2) ^ 2) :=
+          mul_le_mul_of_nonneg_left hcs2 (sq_nonneg _)
+      _ = (S.card : ℝ) ^ 3 * ∑ a ∈ S, ‖f a‖ ^ 4 := by rw [hpow4_rhs]; ring
+  have hmean4 : (S.card : ℝ) * ‖finsetMean S f‖ ^ 4 ≤ ∑ a ∈ S, ‖f a‖ ^ 4 := by
+    unfold finsetMean
+    rw [norm_div, Complex.norm_natCast, div_pow]
+    have hnorm_sum : ‖∑ a ∈ S, f a‖ ^ 4 ≤ (∑ a ∈ S, ‖f a‖) ^ 4 :=
+      pow_le_pow_left₀ (norm_nonneg _) (norm_sum_le S f) 4
+    have h1 : (S.card : ℝ) * (‖∑ a ∈ S, f a‖ ^ 4 / (S.card : ℝ) ^ 4) ≤
+        (S.card : ℝ) * (((S.card : ℝ) ^ 3 * ∑ a ∈ S, ‖f a‖ ^ 4) / (S.card : ℝ) ^ 4) := by
+      refine mul_le_mul_of_nonneg_left ?_ hcard_pos.le
+      exact div_le_div_of_nonneg_right (hnorm_sum.trans hsum4) (pow_nonneg hcard_pos.le 4)
+    have h2 : (S.card : ℝ) * (((S.card : ℝ) ^ 3 * ∑ a ∈ S, ‖f a‖ ^ 4) / (S.card : ℝ) ^ 4) =
+        ∑ a ∈ S, ‖f a‖ ^ 4 := by
+      field_simp [hcard_ne]
+    exact h1.trans_eq h2
+  calc ∑ a ∈ S, ‖centeredOn S f a‖ ^ 4
+      ≤ ∑ a ∈ S, 8 * (‖f a‖ ^ 4 + ‖finsetMean S f‖ ^ 4) :=
+        Finset.sum_le_sum fun a _ => hpt a
+    _ = 8 * (∑ a ∈ S, ‖f a‖ ^ 4 + (S.card : ℝ) * ‖finsetMean S f‖ ^ 4) := by
+        rw [← Finset.mul_sum, Finset.sum_add_distrib, Finset.sum_const, nsmul_eq_mul]
+    _ ≤ 16 * ∑ a ∈ S, ‖f a‖ ^ 4 := by linarith
+
+/-- Window trigonometric polynomial `P(a/q) = ∑_{n < N} c_n e(an/q)`. -/
+noncomputable def windowPoly (N : ℕ) (c : ℕ → ℂ) (q a : ℕ) : ℂ :=
+  ∑ n ∈ Finset.range N, c n * ePhase ((a : ℝ) * (n : ℝ) / (q : ℝ))
+
+theorem finsetMean_windowPoly (N : ℕ) (c : ℕ → ℂ) (q : ℕ) :
+    finsetMean (unitResidues q) (windowPoly N c q) =
+      (∑ n ∈ Finset.range N, c n * ramanujanSum q (n : ℤ)) / (q.totient : ℂ) := by
+  unfold finsetMean windowPoly ramanujanSum
+  rw [unitResidues_card q]
+  congr 1
+  rw [Finset.sum_comm]
+  refine Finset.sum_congr rfl fun n _ => ?_
+  rw [← Finset.mul_sum]
+  refine congrArg (fun z => c n * z) ?_
+  refine Finset.sum_congr rfl fun a _ => ?_
+  rfl
+
+/-- **Cross-window unit-centered Ramanujan Parseval identity**
+(`audit-boundary-window-unit-parseval.md` (1), valid for all prime or composite `q ≥ 1`):
+`∑_{a ∈ U_q} D₁⁰(a/q) conj(D₂⁰(a/q)) = ∑_{n,n'} c₁(n) conj(c₂(n')) (c_q(n - n') - c_q(n) c_q(n') / φ(q))`. -/
+theorem unit_centered_cross_window_parseval (q : ℕ) (hq : 1 ≤ q)
+    (N₁ N₂ : ℕ) (c₁ c₂ : ℕ → ℂ) :
+    ∑ a ∈ unitResidues q,
+      centeredOn (unitResidues q) (windowPoly N₁ c₁ q) a *
+        starRingEnd ℂ (centeredOn (unitResidues q) (windowPoly N₂ c₂ q) a) =
+      ∑ n ∈ Finset.range N₁, ∑ n' ∈ Finset.range N₂,
+        c₁ n * starRingEnd ℂ (c₂ n') *
+          (ramanujanSum q ((n : ℤ) - (n' : ℤ)) -
+            ramanujanSum q (n : ℤ) * ramanujanSum q (n' : ℤ) / (q.totient : ℂ)) := by
+  have hU : (unitResidues q).Nonempty := unitResidues_nonempty hq
+  have hphi_pos : 0 < q.totient := Nat.totient_pos.mpr hq
+  have hphi_ne : (q.totient : ℂ) ≠ 0 := by exact_mod_cast hphi_pos.ne'
+  rw [unit_centering_inner_eq (unitResidues q) hU, unitResidues_card q]
+  rw [finsetMean_windowPoly, finsetMean_windowPoly]
+  have hraw :
+      ∑ a ∈ unitResidues q,
+        windowPoly N₁ c₁ q a * starRingEnd ℂ (windowPoly N₂ c₂ q a) =
+      ∑ n ∈ Finset.range N₁, ∑ n' ∈ Finset.range N₂,
+        c₁ n * starRingEnd ℂ (c₂ n') * ramanujanSum q ((n : ℤ) - (n' : ℤ)) := by
+    unfold windowPoly
+    have hpt : ∀ a ∈ unitResidues q,
+        (∑ n ∈ Finset.range N₁, c₁ n * ePhase ((a : ℝ) * (n : ℝ) / (q : ℝ))) *
+          starRingEnd ℂ (∑ n' ∈ Finset.range N₂, c₂ n' * ePhase ((a : ℝ) * (n' : ℝ) / (q : ℝ))) =
+        ∑ n ∈ Finset.range N₁, ∑ n' ∈ Finset.range N₂,
+          c₁ n * starRingEnd ℂ (c₂ n') *
+            ePhase ((a : ℝ) * (((n : ℤ) - (n' : ℤ) : ℤ) : ℝ) / (q : ℝ)) := by
+      intro a _
+      rw [map_sum, Finset.sum_mul_sum]
+      refine Finset.sum_congr rfl fun n _ => Finset.sum_congr rfl fun n' _ => ?_
+      rw [map_mul, ePhase_conj]
+      have harg : (a : ℝ) * (n : ℝ) / (q : ℝ) + -((a : ℝ) * (n' : ℝ) / (q : ℝ)) =
+          (a : ℝ) * (((n : ℤ) - (n' : ℤ) : ℤ) : ℝ) / (q : ℝ) := by
+        push_cast
+        ring
+      calc
+        c₁ n * ePhase ((a : ℝ) * (n : ℝ) / (q : ℝ)) *
+            (starRingEnd ℂ (c₂ n') * ePhase (-((a : ℝ) * (n' : ℝ) / (q : ℝ))))
+            = c₁ n * starRingEnd ℂ (c₂ n') *
+                (ePhase ((a : ℝ) * (n : ℝ) / (q : ℝ)) *
+                  ePhase (-((a : ℝ) * (n' : ℝ) / (q : ℝ)))) := by ring
+        _ = c₁ n * starRingEnd ℂ (c₂ n') *
+              ePhase ((a : ℝ) * (((n : ℤ) - (n' : ℤ) : ℤ) : ℝ) / (q : ℝ)) := by
+            rw [← ePhase_add, harg]
+    rw [Finset.sum_congr rfl hpt, Finset.sum_comm]
+    refine Finset.sum_congr rfl fun n _ => ?_
+    rw [Finset.sum_comm]
+    refine Finset.sum_congr rfl fun n' _ => ?_
+    rw [← Finset.mul_sum]
+    rfl
+  have hmean :
+      (q.totient : ℂ) *
+        ((∑ n ∈ Finset.range N₁, c₁ n * ramanujanSum q (n : ℤ)) / (q.totient : ℂ)) *
+        starRingEnd ℂ
+          ((∑ n' ∈ Finset.range N₂, c₂ n' * ramanujanSum q (n' : ℤ)) / (q.totient : ℂ)) =
+      ∑ n ∈ Finset.range N₁, ∑ n' ∈ Finset.range N₂,
+        c₁ n * starRingEnd ℂ (c₂ n') *
+          (ramanujanSum q (n : ℤ) * ramanujanSum q (n' : ℤ) / (q.totient : ℂ)) := by
+    rw [map_div₀, map_sum, Complex.conj_natCast]
+    have hconj2 :
+        (∑ n' ∈ Finset.range N₂, starRingEnd ℂ (c₂ n' * ramanujanSum q (n' : ℤ))) =
+          ∑ n' ∈ Finset.range N₂, starRingEnd ℂ (c₂ n') * ramanujanSum q (n' : ℤ) := by
+      refine Finset.sum_congr rfl fun n' _ => ?_
+      rw [map_mul, ramanujanSum_conj q hq]
+    rw [hconj2]
+    have hfact :
+        (q.totient : ℂ) *
+          ((∑ n ∈ Finset.range N₁, c₁ n * ramanujanSum q (n : ℤ)) / (q.totient : ℂ)) *
+          ((∑ n' ∈ Finset.range N₂, starRingEnd ℂ (c₂ n') * ramanujanSum q (n' : ℤ)) /
+            (q.totient : ℂ)) =
+        (∑ n ∈ Finset.range N₁, c₁ n * ramanujanSum q (n : ℤ)) *
+          (∑ n' ∈ Finset.range N₂, starRingEnd ℂ (c₂ n') * ramanujanSum q (n' : ℤ)) /
+          (q.totient : ℂ) := by
+      field_simp [hphi_ne]
+    rw [hfact, Finset.sum_mul_sum, Finset.sum_div]
+    refine Finset.sum_congr rfl fun n _ => ?_
+    rw [Finset.sum_div]
+    refine Finset.sum_congr rfl fun n' _ => ?_
+    ring
+  rw [hraw, hmean, ← Finset.sum_sub_distrib]
+  refine Finset.sum_congr rfl fun n _ => ?_
+  rw [← Finset.sum_sub_distrib]
+  refine Finset.sum_congr rfl fun n' _ => ?_
+  ring
+
+/-- Alternating signs `(1, -1, 1, -1)` for the four slots of the fourth-moment kernel. -/
+def altSign4 (i : Fin 4) : ℤ :=
+  if i = 0 ∨ i = 2 then 1 else -1
+
+/-- Unit-centered 4th-moment expansion (`audit-centered-nonzero-aliases.md:20-23`):
+summing `(e(a n₁/q) - μ_q(n₁)) * conj(...) * ...` over `a ∈ U_q` equals the 16-subset expansion
+over `S ⊆ {0, 1, 2, 3}` with Ramanujan factors `c_q(Δ_S)` and missing-slot averages `c_q(n_i)/φ(q)`. -/
+theorem centered_fourth_kernel_expansion (q : ℕ) (hq : 1 ≤ q) (n : Fin 4 → ℕ) :
+    (∑ a ∈ unitResidues q, ∏ i : Fin 4,
+      (if altSign4 i = 1 then
+        ePhase ((a : ℝ) * (n i : ℝ) / (q : ℝ)) - ramanujanSum q (n i : ℤ) / (q.totient : ℂ)
+      else
+        starRingEnd ℂ (ePhase ((a : ℝ) * (n i : ℝ) / (q : ℝ)) -
+          ramanujanSum q (n i : ℤ) / (q.totient : ℂ)))) =
+      ∑ S : Finset (Fin 4),
+        ((-1 : ℂ) ^ (4 - S.card)) *
+          (∏ i ∈ Finset.univ \ S, (ramanujanSum q (n i : ℤ) / (q.totient : ℂ))) *
+          ramanujanSum q (∑ i ∈ S, altSign4 i * (n i : ℤ)) := by
+  classical
+  have hterm_eq : ∀ (i : Fin 4) (a : ℕ),
+      (if altSign4 i = 1 then
+        ePhase ((a : ℝ) * (n i : ℝ) / (q : ℝ)) - ramanujanSum q (n i : ℤ) / (q.totient : ℂ)
+      else
+        starRingEnd ℂ (ePhase ((a : ℝ) * (n i : ℝ) / (q : ℝ)) -
+          ramanujanSum q (n i : ℤ) / (q.totient : ℂ))) =
+      ePhase ((a : ℝ) * ((altSign4 i * (n i : ℤ) : ℤ) : ℝ) / (q : ℝ)) +
+        -(ramanujanSum q (n i : ℤ) / (q.totient : ℂ)) := by
+    intro i a
+    fin_cases i <;> dsimp
+    · have hs : altSign4 0 = 1 := by decide
+      simp [hs, sub_eq_add_neg]
+    · have hs1 : altSign4 1 = -1 := by decide
+      have hμ1 : starRingEnd ℂ (ramanujanSum q (n 1 : ℤ) / (q.totient : ℂ)) =
+          ramanujanSum q (n 1 : ℤ) / (q.totient : ℂ) := by
+        rw [map_div₀, ramanujanSum_conj q hq, Complex.conj_natCast]
+      simp [hs1, ePhase_conj, hμ1, sub_eq_add_neg]
+      congr 2
+      ring
+    · have hs : altSign4 2 = 1 := by decide
+      simp [hs, sub_eq_add_neg]
+    · have hs3 : altSign4 3 = -1 := by decide
+      have hμ3 : starRingEnd ℂ (ramanujanSum q (n 3 : ℤ) / (q.totient : ℂ)) =
+          ramanujanSum q (n 3 : ℤ) / (q.totient : ℂ) := by
+        rw [map_div₀, ramanujanSum_conj q hq, Complex.conj_natCast]
+      simp [hs3, ePhase_conj, hμ3, sub_eq_add_neg]
+      congr 2
+      ring
+  have hprod_sum : ∀ a ∈ unitResidues q,
+      (∏ i : Fin 4,
+        (if altSign4 i = 1 then
+          ePhase ((a : ℝ) * (n i : ℝ) / (q : ℝ)) - ramanujanSum q (n i : ℤ) / (q.totient : ℂ)
+        else
+          starRingEnd ℂ (ePhase ((a : ℝ) * (n i : ℝ) / (q : ℝ)) -
+            ramanujanSum q (n i : ℤ) / (q.totient : ℂ)))) =
+        ∑ S ∈ (Finset.univ : Finset (Fin 4)).powerset,
+          (∏ i ∈ S, ePhase ((a : ℝ) * ((altSign4 i * (n i : ℤ) : ℤ) : ℝ) / (q : ℝ))) *
+            (∏ i ∈ Finset.univ \ S, -(ramanujanSum q (n i : ℤ) / (q.totient : ℂ))) := by
+    intro a _
+    have hp : (∏ i : Fin 4,
+        (if altSign4 i = 1 then
+          ePhase ((a : ℝ) * (n i : ℝ) / (q : ℝ)) - ramanujanSum q (n i : ℤ) / (q.totient : ℂ)
+        else
+          starRingEnd ℂ (ePhase ((a : ℝ) * (n i : ℝ) / (q : ℝ)) -
+            ramanujanSum q (n i : ℤ) / (q.totient : ℂ)))) =
+        ∏ i ∈ (Finset.univ : Finset (Fin 4)),
+          (ePhase ((a : ℝ) * ((altSign4 i * (n i : ℤ) : ℤ) : ℝ) / (q : ℝ)) +
+            -(ramanujanSum q (n i : ℤ) / (q.totient : ℂ))) :=
+      Finset.prod_congr rfl fun i _ => hterm_eq i a
+    rw [hp, Finset.prod_add]
+  have heprod : ∀ (S : Finset (Fin 4)) (a : ℕ),
+      (∏ i ∈ S, ePhase ((a : ℝ) * ((altSign4 i * (n i : ℤ) : ℤ) : ℝ) / (q : ℝ))) =
+        ePhase ((a : ℝ) * ((∑ i ∈ S, altSign4 i * (n i : ℤ) : ℤ) : ℝ) / (q : ℝ)) := by
+    intro S a
+    induction S using Finset.induction_on with
+    | empty => simp [ePhase_zero]
+    | @insert x s hx ih =>
+      rw [Finset.prod_insert hx, Finset.sum_insert hx, ih, ← ePhase_add]
+      congr 1
+      push_cast
+      ring
+  rw [Finset.sum_congr rfl hprod_sum, Finset.sum_comm, Finset.powerset_univ]
+  refine Finset.sum_congr rfl fun S _ => ?_
+  have hmiss : (∏ i ∈ Finset.univ \ S, -(ramanujanSum q (n i : ℤ) / (q.totient : ℂ))) =
+      (-1 : ℂ) ^ (4 - S.card) *
+        ∏ i ∈ Finset.univ \ S, (ramanujanSum q (n i : ℤ) / (q.totient : ℂ)) := by
+    have hcard_sdiff : (Finset.univ \ S).card = 4 - S.card := by
+      rw [Finset.card_sdiff, Finset.inter_univ, Finset.card_fin]
+    calc (∏ i ∈ Finset.univ \ S, -(ramanujanSum q (n i : ℤ) / (q.totient : ℂ)))
+        = ∏ i ∈ Finset.univ \ S, (-1 : ℂ) * (ramanujanSum q (n i : ℤ) / (q.totient : ℂ)) := by
+          refine Finset.prod_congr rfl fun i _ => by ring
+      _ = (∏ _i ∈ Finset.univ \ S, (-1 : ℂ)) *
+            ∏ i ∈ Finset.univ \ S, (ramanujanSum q (n i : ℤ) / (q.totient : ℂ)) :=
+          Finset.prod_mul_distrib
+      _ = (-1 : ℂ) ^ (4 - S.card) *
+            ∏ i ∈ Finset.univ \ S, (ramanujanSum q (n i : ℤ) / (q.totient : ℂ)) := by
+          rw [Finset.prod_const, hcard_sdiff]
+  have hsum_a :
+      (∑ a ∈ unitResidues q,
+        (∏ i ∈ S, ePhase ((a : ℝ) * ((altSign4 i * (n i : ℤ) : ℤ) : ℝ) / (q : ℝ))) *
+          (∏ i ∈ Finset.univ \ S, -(ramanujanSum q (n i : ℤ) / (q.totient : ℂ)))) =
+      (∑ a ∈ unitResidues q,
+        ePhase ((a : ℝ) * ((∑ i ∈ S, altSign4 i * (n i : ℤ) : ℤ) : ℝ) / (q : ℝ))) *
+          (∏ i ∈ Finset.univ \ S, -(ramanujanSum q (n i : ℤ) / (q.totient : ℂ))) := by
+    rw [← Finset.sum_mul]
+    refine congrArg (fun z => z * _) (Finset.sum_congr rfl fun a _ => heprod S a)
+  rw [hsum_a, hmiss]
+  unfold ramanujanSum
+  ring
+
+end BCleafOneEighth

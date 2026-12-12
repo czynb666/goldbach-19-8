@@ -1,0 +1,65 @@
+"""Finite checks of class alignment, divided lifts and the costs in cycle-class.md."""
+from random import Random
+from collections import Counter,defaultdict
+from itertools import combinations
+from math import gcd
+rand=Random(362367)
+ct=Counter()
+for step in range(90):
+    b=rand.choice([2,3,5])
+    p=rand.randint(1,7)
+    A=rand.randint(30,51)
+    den=173
+    W=rand.randint(4,6)
+    edges=defaultdict(list)
+    seen=defaultdict(set)
+    for x in range(den):
+        classes=defaultdict(list)
+        for i in range(A,2*A):
+            if i%b==0:continue
+            z=(2*i*p*x+den)//(2*den)
+            if W*abs(i*p*x-z*den)>den:continue
+            a=(z*pow(i,-1,b))%b
+            t=(z-a*i)//b
+            assert W*abs(i*(p*x-den*a)-b*den*t)<=den
+            classes[a].append((i,z,t))
+        assert sum(map(len,classes.values()))**2<=b*sum(len(row)**2 for row in classes.values())
+        for a,row in classes.items():
+            for (i,z,s),(j,v,t) in combinations(row,2):
+                D=i*v-j*z
+                if D==0:continue
+                assert D==b*(i*t-j*s)
+                assert D%(b*gcd(i,j))==0 and D%(b*gcd(i,z))==0
+                seen[a,i,z].add(j)
+                seen[a,j,v].add(i)
+                edges[a,i,j].append((z,v,D))
+                edges[a,j,i].append((v,z,-D))
+                ct['edges']+=1
+    assert all(len(row)*b*W<=8*A for row in seen.values())
+    for _ in range(200):
+        a,i,j=rand.choice(list(edges))
+        k,l=rand.randrange(A,2*A),rand.randrange(A,2*A)
+        if len({i,j,k,l})!=4:continue
+        if not all((a,v,w) in edges for v,w in [(j,k),(k,l),(l,i)]):continue
+        Q=[i,j,k,l]
+        rows=[rand.choice(edges[a,Q[h],Q[(h+1)%4]]) for h in range(4)]
+        D=[row[2]//b for row in rows]
+        U=[rows[h-1][1] for h in range(4)]
+        Z=[(rows[h][0]-U[h])//b for h in range(4)]
+        if any(z==0 for z in Z):continue
+        assert (k*D[0]+i*D[1]+i*k*Z[1])%j==0
+        assert (i*D[2]+k*D[3]+i*k*Z[3])%l==0
+        G=gcd(*Q)
+        ns=0
+        for u in range(-p*G,p*G+1):
+            if not all(0<=U[h]+Q[h]*u//G<=p*Q[h] and
+                       0<=U[h]+Q[h]*u//G+b*Z[h]<=p*Q[h] for h in range(4)):
+                continue
+            ok=all((U[h]+Q[h]*u//G-a*Q[h])%b==0 for h in range(4))
+            assert ok==(u%b==0)
+            ns+=int(ok)
+        assert 1<=ns and (ns-1)*b<=p*G
+        ct['cycles']+=1
+        ct['lifts']+=ns
+print(dict(ct))
+assert ct['cycles']>500

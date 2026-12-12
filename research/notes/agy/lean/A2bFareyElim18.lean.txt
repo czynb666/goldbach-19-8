@@ -1,0 +1,1561 @@
+import Mathlib
+/-! # `A2b` Farey Elimination, `A2f` `4SB + 2S^2`, `g`-Stratification & Unconditional `T₂`/`E₂⁺`/`T₃` (`AgyA2bFareyElim18`, zero gaps) -/
+open Finset
+open scoped BigOperators Classical
+namespace AgyA2bFareyElim18
+noncomputable section
+def torusDist (x : ℝ) : ℝ := |x - (round x : ℝ)|
+def QShell (R : ℝ) : Finset ℕ := Icc (Nat.floor (R / 2) + 1) (Nat.floor R)
+def MBox (M : ℝ) : Finset ℕ := (range (Nat.ceil (2 * M) + 1)).filter (fun m : ℕ => M ≤ (m : ℝ) ∧ (m : ℝ) < 2 * M)
+def subBox (M M' : ℝ) (α : ℕ) : Finset ℕ := (MBox M).filter (fun m : ℕ => M + (α : ℝ) * M' ≤ (m : ℝ) ∧ (m : ℝ) < M + ((α + 1 : ℕ) : ℝ) * M')
+structure AdmissibleSelector (R Q : ℝ) where
+ a : ℕ → ℤ
+ β : ℕ → ℝ
+ coprime : ∀ q ∈ QShell R, Int.gcd (a q) (q : ℤ) = 1
+ drift : ∀ q ∈ QShell R, |β q| ≤ 1 / ((q : ℝ) * Q)
+def AdmissibleSelector.θ {R Q : ℝ} (sel : AdmissibleSelector R Q) (q : ℕ) : ℝ := (sel.a q : ℝ) / (q : ℝ) + sel.β q
+def KernelDecay3 (D CK : ℝ) (K : ℝ → ℂ) : Prop := ∀ x : ℝ, ‖K x‖ ≤ CK * D / (1 + D * torusDist x) ^ 3
+def HPlus {R Q : ℝ} (M : ℝ) (sel : AdmissibleSelector R Q)
+  (α : ℕ → ℂ) (K : ℝ → ℂ) (q1 q2 : ℕ) : ℝ := ∑ m ∈ MBox M, ∑ m' ∈ MBox M, ‖α m‖ * ‖α m'‖ * ‖K ((m : ℝ) * sel.θ q1 - (m' : ℝ) * sel.θ q2)‖
+def T2Abs (R Q M : ℝ) (sel : AdmissibleSelector R Q) (α : ℕ → ℂ) (K : ℝ → ℂ) : ℝ := ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, (HPlus M sel α K q1 q2) ^ 4
+def E2Plus (R Q M : ℝ) (sel : AdmissibleSelector R Q) (α : ℕ → ℂ) (K : ℝ → ℂ) (q1 : ℕ) : ℝ := ∑ q2 ∈ (QShell R).erase q1, (HPlus M sel α K q1 q2) ^ 2
+def collisionSet {R Q : ℝ} (M M' D Δ : ℝ) (sel : AdmissibleSelector R Q)
+  (α β q1 q2 : ℕ) : Finset (ℕ × ℕ) := (subBox M M' α ×ˢ subBox M M' β).filter (fun p =>
+  torusDist ((p.1 : ℝ) * sel.θ q1 - (p.2 : ℝ) * sel.θ q2) ≤ Δ / D)
+def bodyNorm (t1 t2 M' η : ℝ) (v : Fin 3 → ℝ) : ℝ := max (|v 0| / M') (max (|v 1| / M') (|v 0 * t1 - v 1 * t2 - v 2| / η))
+def castVec (v : Fin 3 → ℤ) : Fin 3 → ℝ := fun i => (v i : ℝ)
+def bodyLatticePts (t1 t2 M' η : ℝ) : Finset (Fin 3 → ℤ) :=
+ let Bm : ℤ := Int.ceil M'
+ let Bz : ℤ := Int.ceil (M' * (|t1| + |t2|) + η)
+ ((Icc (-Bm) Bm ×ˢ (Icc (-Bm) Bm ×ˢ Icc (-Bz) Bz)).image
+  (fun t : ℤ × ℤ × ℤ => ![t.1, t.2.1, t.2.2])).filter
+  (fun v => bodyNorm t1 t2 M' η (castVec v) ≤ 1)
+structure SuccessiveMinima3D (t1 t2 M' η : ℝ) where
+ b₁ : Fin 3 → ℤ
+ b₂ : Fin 3 → ℤ
+ lam1 : ℝ
+ lam2 : ℝ
+ lam3 : ℝ
+ hlp : 0 < lam1
+ hlam_ord : lam1 ≤ lam2 ∧ lam2 ≤ lam3
+ hb₁_norm : bodyNorm t1 t2 M' η (castVec b₁) = lam1
+ hb₂_norm : bodyNorm t1 t2 M' η (castVec b₂) = lam2
+ hli : ∀ t : ℝ, castVec b₂ ≠ t • castVec b₁
+structure T2T3Foundations where
+ dyadic_p4 : ∀ {R Q D M M' CK Bi : ℝ}, 4 ≤ D → 1 ≤ M' → 0 ≤ CK → 0 ≤ Bi →
+  ∀ (sel : AdmissibleSelector R Q) (w : ℕ → ℂ), (∀ m ∈ MBox M, ‖w m‖ ≤ Bi) →
+  ∀ (K : ℝ → ℂ), KernelDecay3 D CK K → ∀ (α β q1 q2 : ℕ),
+   let jC := Nat.clog 2 (Nat.ceil (D / 4))
+   (∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+     ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q1 - (m' : ℝ) * sel.θ q2)‖) ^ 4 ≤ 163840 * CK ^ 4 * D ^ 4 * Bi ^ 8 * (∑ j ∈ range jC, (2 : ℝ) ^ (-(8 * (j : ℤ))) *
+     ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q1 q2).card : ℝ) ^ 4) + (2 : ℝ) ^ 31 * CK ^ 4 * Bi ^ 8 * M' ^ 8
+ dyadic_p2 : ∀ {R Q D M M' CK Bi : ℝ}, 4 ≤ D → 1 ≤ M' → 0 ≤ CK → 0 ≤ Bi →
+  ∀ (sel : AdmissibleSelector R Q) (w : ℕ → ℂ), (∀ m ∈ MBox M, ‖w m‖ ≤ Bi) →
+  ∀ (K : ℝ → ℂ), KernelDecay3 D CK K → ∀ (α β q1 q2 : ℕ),
+   let jC := Nat.clog 2 (Nat.ceil (D / 4))
+   (∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β,
+     ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q1 - (m' : ℝ) * sel.θ q2)‖) ^ 2 ≤ 256 * CK ^ 2 * D ^ 2 * Bi ^ 4 * (∑ j ∈ range jC, (2 : ℝ) ^ (-(4 * (j : ℤ))) *
+     ((collisionSet M M' D ((2 : ℝ) ^ j) sel α β q1 q2).card : ℝ) ^ 2) + 32768 * CK ^ 2 * Bi ^ 4 * M' ^ 4
+ exists_minima : ∀ {t1 t2 M' η : ℝ}, 0 < M' → 0 < η → Nonempty (SuccessiveMinima3D t1 t2 M' η)
+ collision_le : ∀ {R Q M M' D Δ : ℝ}, 0 < D → 0 < Δ → 2 * Δ / D < 1 / 2 →
+  ∀ (sel : AdmissibleSelector R Q) (α β q1 q2 : ℕ),
+   (collisionSet M M' D Δ sel α β q1 q2).card ≤ (bodyLatticePts (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)).card
+ four_case : ∀ {t1 t2 M' η : ℝ}, 0 < M' → 0 < η → ∀ (sm : SuccessiveMinima3D t1 t2 M' η),
+  let N := ((bodyLatticePts t1 t2 M' η).card : ℝ)
+  (1 < sm.lam1 → N = 1) ∧ (sm.lam1 ≤ 1 ∧ 1 < sm.lam2 → N ≤ 2 / sm.lam1 + 1) ∧ (sm.lam1 ≤ 1 ∧ sm.lam2 ≤ 1 ∧ 1 < sm.lam3 → N ≤ 15 / (sm.lam1 * sm.lam2)) ∧ (sm.lam3 ≤ 1 → N ≤ (11 / 4 : ℝ) ^ 3 * (8 * M' ^ 2 * η))
+lemma iAbsR (n : ℤ) : (n.natAbs : ℝ) = |(n : ℝ)| := by rw [← Int.cast_natCast, Int.natCast_natAbs, Int.cast_abs]
+lemma iGe1 {z : ℤ} (hz : z ≠ 0) : (1 : ℝ) ≤ |(z : ℝ)| := by
+ have h1 : (1 : ℝ) ≤ ((|z| : ℤ) : ℝ) := by exact_mod_cast Int.one_le_abs hz
+ simpa [Int.cast_abs] using h1
+lemma tdSub (x : ℝ) (k : ℤ) : torusDist x ≤ |x - (k : ℝ)| := by
+ have hhf : torusDist x ≤ 1 / 2 := abs_sub_round x; unfold torusDist at hhf ⊢
+ by_cases h : k = round x
+ · subst h; exact le_rfl
+ ·
+  have hds : (1 : ℝ) ≤ |(round x : ℝ) - (k : ℝ)| := by simpa using iGe1 (sub_ne_zero.mpr (Ne.symm h))
+  have htr : |(round x : ℝ) - (k : ℝ)| ≤ |x - (round x : ℝ)| + |x - (k : ℝ)| := by
+   rw [show (round x : ℝ) - (k : ℝ) = (x - (k : ℝ)) + (-(x - (round x : ℝ))) by ring]
+   linarith [abs_add_le (x - (k : ℝ)) (-(x - (round x : ℝ))), abs_neg (x - (round x : ℝ))]
+  linarith
+lemma tdAbs (x : ℝ) : torusDist x ≤ |x| := by simpa using tdSub x 0
+lemma tdNeg (x : ℝ) : torusDist (-x) = torusDist x := by
+ refine le_antisymm ?_ ?_
+ ·
+  have h := tdSub (-x) (-(round x))
+  rw [show -x - ((-(round x) : ℤ) : ℝ) = -(x - (round x : ℝ)) by push_cast; ring, abs_neg] at h; exact h
+ ·
+  have h := tdSub x (-(round (-x)))
+  rw [show x - ((-(round (-x)) : ℤ) : ℝ) = -(-x - (round (-x) : ℝ)) by push_cast; ring, abs_neg] at h; exact h
+lemma tdSubGe (x y : ℝ) : torusDist x - torusDist y ≤ torusDist (x - y) := by
+ have h := tdSub ((x - y) + y) (round (x - y) + round y)
+ rw [sub_add_cancel, show x - ((round (x - y) + round y : ℤ) : ℝ) = (x - y - (round (x - y) : ℝ)) + (y - (round y : ℝ)) by push_cast; ring] at h
+ unfold torusDist at h ⊢
+ linarith [h.trans (abs_add_le _ _)]
+lemma tdRat {a u : ℤ} {q : ℕ} (hq : 0 < q)
+  (hcop : Int.gcd a (q : ℤ) = 1) (hu0 : u ≠ 0) (huq : u.natAbs < q) :
+  1 / (q : ℝ) ≤ torusDist ((u : ℝ) * (a : ℝ) / (q : ℝ)) := by
+ set w : ℤ := round ((u : ℝ) * (a : ℝ) / (q : ℝ))
+ have hqpos : (0 : ℝ) < (q : ℝ) := by exact_mod_cast hq
+ have hne : u * a - w * (q : ℤ) ≠ 0 := fun h0 => by
+  have hcop' : Int.gcd (q : ℤ) a = 1 := by change Nat.gcd (q : ℤ).natAbs a.natAbs = 1; rw [Nat.gcd_comm]; exact hcop
+  have hnt : q ∣ u.natAbs := Int.natCast_dvd.mp (Int.dvd_of_dvd_mul_left_of_gcd_one ⟨w, by linarith⟩ hcop')
+  have := Nat.le_of_dvd (Int.natAbs_pos.mpr hu0) hnt; omega
+ have h1r : (1 : ℝ) ≤ |(u : ℝ) * (a : ℝ) - (w : ℝ) * (q : ℝ)| := by simpa using iGe1 hne
+ have hdiv : (u : ℝ) * (a : ℝ) / (q : ℝ) - (w : ℝ) = ((u : ℝ) * (a : ℝ) - (w : ℝ) * (q : ℝ)) / (q : ℝ) := by field_simp [hqpos.ne']
+ unfold torusDist; change 1 / (q : ℝ) ≤ |(u : ℝ) * (a : ℝ) / (q : ℝ) - (w : ℝ)|
+ rw [hdiv, abs_div, abs_of_pos hqpos]; exact div_le_div_of_nonneg_right h1r hqpos.le
+lemma bnLe {t1 t2 M' η B : ℝ} (hM' : 0 < M') (hη : 0 < η) (v : Fin 3 → ℝ) :
+  bodyNorm t1 t2 M' η v ≤ B ↔ |v 0| ≤ B * M' ∧ |v 1| ≤ B * M' ∧ |v 0 * t1 - v 1 * t2 - v 2| ≤ B * η := by
+ unfold bodyNorm; rw [max_le_iff, max_le_iff, div_le_iff₀ hM', div_le_iff₀ hM', div_le_iff₀ hη]
+lemma bnZero {t1 t2 M' η : ℝ} (hM' : 0 < M') (hη : 0 < η) (v : Fin 3 → ℝ) :
+  bodyNorm t1 t2 M' η v = 0 ↔ v = 0 := by
+ constructor
+ ·
+  intro h0; have hle := (bnLe hM' hη v).mp h0.le; rw [zero_mul, zero_mul] at hle
+  have hv0 := abs_nonpos_iff.mp hle.1; have hv1 := abs_nonpos_iff.mp hle.2.1
+  have hv2 : v 2 = 0 := by have := abs_nonpos_iff.mp hle.2.2; rw [hv0, hv1] at this; linarith
+  ext i; fin_cases i <;> simp [hv0, hv1, hv2]
+ · rintro rfl; unfold bodyNorm; simp
+lemma cv0 : castVec 0 = 0 := by ext i; simp [castVec]
+lemma memQ {R : ℝ} (hR : 0 ≤ R) {q : ℕ} : q ∈ QShell R ↔ R / 2 < (q : ℝ) ∧ (q : ℝ) ≤ R := by
+ unfold QShell; rw [mem_Icc]; constructor
+ · rintro ⟨h1, h2⟩; exact ⟨(Nat.floor_lt (by linarith)).mp (by omega), (Nat.le_floor_iff hR).mp h2⟩
+ · rintro ⟨h1, h2⟩; have := (Nat.floor_lt (by linarith)).mpr h1; exact ⟨by omega, (Nat.le_floor_iff hR).mpr h2⟩
+lemma qCardMem {R : ℝ} (hR : 1 ≤ R) {q1 : ℕ} (hq1 : q1 ∈ QShell R) : (QShell R).card ≤ q1 := by
+ unfold QShell at hq1 ⊢; rw [mem_Icc] at hq1; rw [Nat.card_Icc]
+ have hlt := Nat.lt_floor_add_one (R / 2)
+ have hfl : Nat.floor R < 2 * Nat.floor (R / 2) + 2 := (Nat.floor_lt (by linarith)).mpr (by push_cast; linarith)
+ omega
+lemma qCardR {R : ℝ} (hR : 2 ≤ R) : ((QShell R).card : ℝ) ≤ R := by
+ unfold QShell; rw [Nat.card_Icc]
+ have hlt := Nat.lt_floor_add_one (R / 2)
+ have hfl : Nat.floor R < 2 * Nat.floor (R / 2) + 2 := (Nat.floor_lt (by linarith)).mpr (by push_cast; linarith)
+ have hle_real : ((Nat.floor R + 1 - (Nat.floor (R / 2) + 1) : ℕ) : ℝ) ≤ (Nat.floor (R / 2) : ℝ) + 1 := by exact_mod_cast (by omega : Nat.floor R + 1 - (Nat.floor (R / 2) + 1) ≤ Nat.floor (R / 2) + 1)
+ linarith [Nat.floor_le (by linarith : 0 ≤ R / 2)]
+lemma memM {M : ℝ} (hM : 0 ≤ M) {m : ℕ} : m ∈ MBox M ↔ M ≤ (m : ℝ) ∧ (m : ℝ) < 2 * M := by
+ unfold MBox; rw [mem_filter, mem_range]; constructor
+ · exact fun h => h.2
+ · rintro ⟨h1, h2⟩; have := Nat.lt_ceil.mpr h2; exact ⟨by omega, h1, h2⟩
+lemma memS {M M' : ℝ} (hM : 0 ≤ M) {α m : ℕ} :
+  m ∈ subBox M M' α ↔ (M ≤ (m : ℝ) ∧ (m : ℝ) < 2 * M) ∧ (M + (α : ℝ) * M' ≤ (m : ℝ) ∧ (m : ℝ) < M + ((α + 1 : ℕ) : ℝ) * M') := by
+ unfold subBox; rw [mem_filter, memM hM]
+lemma sumMBox {M : ℝ} (hM : 0 < M) {J : ℕ} (hJ : 1 ≤ J) (f : ℕ → ℝ) :
+  ∑ m ∈ MBox M, f m = ∑ α ∈ range J, ∑ m ∈ subBox M (M / (J : ℝ)) α, f m := by
+ have hJp : (0 : ℝ) < (J : ℝ) := by exact_mod_cast (by omega : 0 < J)
+ have hM'p : 0 < M / (J : ℝ) := div_pos hM hJp
+ have hbU : MBox M = (range J).biUnion (subBox M (M / (J : ℝ))) := by
+  ext m; rw [mem_biUnion, memM hM.le]; constructor
+  ·
+   rintro ⟨hm1, hm2⟩
+   set α : ℕ := Nat.floor ((m - M) / (M / (J : ℝ)))
+   have hqn : 0 ≤ ((m : ℝ) - M) / (M / (J : ℝ)) := div_nonneg (by linarith) hM'p.le
+   have hql : ((m : ℝ) - M) / (M / (J : ℝ)) < (J : ℝ) := by rw [div_lt_iff₀ hM'p, show (J : ℝ) * (M / (J : ℝ)) = M by field_simp [hJp.ne']]; linarith
+   refine ⟨α, mem_range.mpr ((Nat.floor_lt hqn).mpr hql), (memS hM.le).mpr ⟨⟨hm1, hm2⟩, ?_, ?_⟩⟩
+   ·
+    have hfl : (α : ℝ) ≤ ((m : ℝ) - M) / (M / (J : ℝ)) := Nat.floor_le hqn
+    have := (le_div_iff₀ hM'p).mp hfl; linarith
+   ·
+    have hfl : ((m : ℝ) - M) / (M / (J : ℝ)) < (α : ℝ) + 1 := Nat.lt_floor_add_one _
+    have := (div_lt_iff₀ hM'p).mp hfl; push_cast; linarith
+  · rintro ⟨_, _, hmem⟩; exact ((memS hM.le).mp hmem).1
+ rw [hbU]
+ refine sum_biUnion fun α _ β _ hne => disjoint_left.mpr fun m hmα hmβ => ?_
+ have h1 := ((memS hM.le).mp hmα).2; have h2 := ((memS hM.le).mp hmβ).2
+ rcases Nat.lt_or_gt_of_ne hne with hlt | hgt
+ · linarith [mul_le_mul_of_nonneg_right (by exact_mod_cast hlt : ((α + 1 : ℕ) : ℝ) ≤ (β : ℝ)) hM'p.le]
+ · linarith [mul_le_mul_of_nonneg_right (by exact_mod_cast hgt : ((β + 1 : ℕ) : ℝ) ≤ (α : ℝ)) hM'p.le]
+lemma gSumLe {r : ℝ} (hr0 : 0 ≤ r) (hr1 : r < 1) (n : ℕ) :
+  ∑ j ∈ range n, r ^ j ≤ 1 / (1 - r) := by
+ rw [geom_sum_eq (ne_of_lt hr1)]
+ have hpos : 0 < 1 - r := by linarith
+ rw [show (r ^ n - 1) / (r - 1) = (1 - r ^ n) / (1 - r) by
+  field_simp [hpos.ne', sub_ne_zero.mpr (ne_of_lt hr1)] <;> ring]
+ exact div_le_div_of_nonneg_right (by linarith [pow_nonneg hr0 n]) hpos.le
+lemma twoZpow (k j : ℕ) : (2 : ℝ) ^ (-((k : ℤ) * (j : ℤ))) = (1 / (2 : ℝ) ^ k) ^ j := by rw [show -((k : ℤ) * (j : ℤ)) = -((k * j : ℕ) : ℤ) by push_cast; ring, zpow_neg, zpow_natCast, one_div, inv_pow, pow_mul]
+lemma harmLe (n : ℕ) (hn : 1 ≤ n) :
+  ∑ d ∈ Icc 1 n, (1 / (d : ℝ)) ≤ 1 + Real.log (n : ℝ) := by
+ induction n with
+ | zero => omega
+ | succ m ih =>
+  rcases Nat.eq_zero_or_pos m with rfl | hm
+  · simp
+  ·
+   rw [sum_Icc_succ_top (by omega : 1 ≤ m + 1)]
+   have hmR : (0 : ℝ) < (m : ℝ) := by exact_mod_cast hm
+   have hm1 : (0 : ℝ) < ((m + 1 : ℕ) : ℝ) := by positivity
+   have h1 : (m : ℝ) / ((m + 1 : ℕ) : ℝ) ≤ Real.exp (-(1 / ((m + 1 : ℕ) : ℝ))) := by
+    have hexp := Real.add_one_le_exp (-(1 / ((m + 1 : ℕ) : ℝ)))
+    have heq : -(1 / ((m + 1 : ℕ) : ℝ)) + 1 = (m : ℝ) / ((m + 1 : ℕ) : ℝ) := by push_cast; field_simp [hm1.ne'] <;> ring
+    linarith
+   have hlog := Real.log_le_log (div_pos hmR hm1) h1
+   rw [Real.log_div hmR.ne' hm1.ne', Real.log_exp] at hlog; linarith [ih hm]
+lemma sumP4Le {ι : Type*} (s : Finset ι) (x : ι → ℝ) :
+  (∑ i ∈ s, x i) ^ 4 ≤ (s.card : ℝ) ^ 3 * ∑ i ∈ s, (x i) ^ 4 := by
+ have hc1 : (∑ i ∈ s, x i) ^ 2 ≤ (s.card : ℝ) * ∑ i ∈ s, (x i) ^ 2 := by simpa using sum_mul_sq_le_sq_mul_sq s (fun _ => (1 : ℝ)) x
+ have hc2 : (∑ i ∈ s, (x i) ^ 2) ^ 2 ≤ (s.card : ℝ) * ∑ i ∈ s, (x i) ^ 4 := by
+  have h := sum_mul_sq_le_sq_mul_sq s (fun _ => (1 : ℝ)) (fun i => (x i) ^ 2)
+  have hr : ∑ i ∈ s, ((x i) ^ 2) ^ 2 = ∑ i ∈ s, (x i) ^ 4 := sum_congr rfl fun _ _ => by ring
+  simpa [hr] using h
+ calc (∑ i ∈ s, x i) ^ 4 = ((∑ i ∈ s, x i) ^ 2) ^ 2 := by ring
+  _ ≤ ((s.card : ℝ) * ∑ i ∈ s, (x i) ^ 2) ^ 2 := pow_le_pow_left₀ (sq_nonneg _) hc1 2
+  _ = (s.card : ℝ) ^ 2 * (∑ i ∈ s, (x i) ^ 2) ^ 2 := by ring
+  _ ≤ (s.card : ℝ) ^ 2 * ((s.card : ℝ) * ∑ i ∈ s, (x i) ^ 4) := mul_le_mul_of_nonneg_left hc2 (sq_nonneg _)
+  _ = (s.card : ℝ) ^ 3 * ∑ i ∈ s, (x i) ^ 4 := by ring
+lemma sumP2Le {ι : Type*} (s : Finset ι) (x : ι → ℝ) :
+  (∑ i ∈ s, x i) ^ 2 ≤ (s.card : ℝ) * ∑ i ∈ s, (x i) ^ 2 := by
+ simpa using sum_mul_sq_le_sq_mul_sq s (fun _ => (1 : ℝ)) x
+lemma sBiU {ι α : Type*} [DecidableEq α] (s : Finset ι) (t : ι → Finset α) (f : α → ℝ)
+  (hf : ∀ x, 0 ≤ f x) : ∑ x ∈ s.biUnion t, f x ≤ ∑ i ∈ s, ∑ x ∈ t i, f x := by
+ induction s using Finset.induction_on with
+ | empty => simp
+ | insert a s ha ih =>
+  rw [biUnion_insert, sum_insert ha]
+  have hunion : ∑ x ∈ t a ∪ s.biUnion t, f x ≤ ∑ x ∈ t a, f x + ∑ x ∈ s.biUnion t, f x := by rw [← sum_union_inter]; linarith [sum_nonneg (s := t a ∩ s.biUnion t) (fun x _ => hf x)]
+  linarith
+lemma sUn {α : Type*} [DecidableEq α] (s₁ s₂ : Finset α) (f : α → ℝ) (hf : ∀ x, 0 ≤ f x) :
+  ∑ x ∈ s₁ ∪ s₂, f x ≤ ∑ x ∈ s₁, f x + ∑ x ∈ s₂, f x := by
+ rw [← sum_union_inter]; linarith [sum_nonneg (s := s₁ ∩ s₂) (fun x _ => hf x)]
+lemma p4Add {a b : ℝ} (ha : 0 ≤ a) (hb : 0 ≤ b) : (a + b) ^ 4 ≤ 8 * (a ^ 4 + b ^ 4) := by
+ have h : 8 * (a ^ 4 + b ^ 4) - (a + b) ^ 4 = (a - b) ^ 2 * (7 * a ^ 2 + 10 * a * b + 7 * b ^ 2) := by ring
+ nlinarith [sq_nonneg (a - b), mul_nonneg ha hb, sq_nonneg a, sq_nonneg b]
+lemma sqAdd (a b : ℝ) : (a + b) ^ 2 ≤ 2 * (a ^ 2 + b ^ 2) := by nlinarith [sq_nonneg (a - b)]
+lemma twoPowLt {x : ℝ} {j : ℕ} (hj : j < Nat.clog 2 (Nat.ceil x)) : (2 : ℝ) ^ j < x := by simpa using (Nat.lt_ceil.mp (Nat.pow_lt_of_lt_clog hj))
+lemma clogLe5 {M' M : ℝ} (hM' : 1 ≤ M') (hMM : M' ≤ M) :
+  ((Nat.clog 2 (Nat.ceil M') + 1 : ℕ) : ℝ) ≤ 5 * Real.log (2 * M) := by
+ set c := Nat.clog 2 (Nat.ceil M')
+ have hlog2 : (0.6931471803 : ℝ) < Real.log 2 := Real.log_two_gt_d9
+ have hlm : Real.log 2 ≤ Real.log (2 * M) := Real.log_le_log (by norm_num) (by linarith)
+ by_cases hc : c = 0
+ · rw [hc]; push_cast; linarith
+ ·
+  have hc1 : 1 ≤ c := Nat.pos_of_ne_zero hc
+  have hrl : (2 : ℝ) ^ (c - 1) < 2 * M := by
+   have h1 : (2 : ℝ) ^ (c - 1) < M' := by simpa using Nat.lt_ceil.mp (Nat.pow_lt_of_lt_clog (Nat.sub_lt hc1 Nat.one_pos))
+   linarith
+  have hlp : ((c - 1 : ℕ) : ℝ) * Real.log 2 ≤ Real.log (2 * M) := by rw [← Real.log_pow]; exact Real.log_le_log (by positivity) hrl.le
+  have hcs : ((c + 1 : ℕ) : ℝ) = ((c - 1 : ℕ) : ℝ) + 2 := by exact_mod_cast (by omega : c + 1 = (c - 1) + 2)
+  rw [hcs]; nlinarith
+lemma exSubbox {R M C0 : ℝ} (hR : 16 ≤ R) (hC0 : 1 ≤ C0) (hM1 : 1 ≤ M) (hMR : M ≤ C0 * R) :
+  ∃ J : ℕ, 1 ≤ J ∧ (J : ℝ) ≤ (Nat.ceil (8 * C0) : ℝ) ∧ 1 ≤ M / (J : ℝ) ∧ M / (J : ℝ) ≤ R / 8 ∧ M / (J : ℝ) ≤ M := by
+ set J : ℕ := max 1 (Nat.ceil (8 * M / R))
+ have hJ1 : 1 ≤ J := le_max_left _ _
+ have hJp : (0 : ℝ) < (J : ℝ) := by exact_mod_cast hJ1
+ have hRp : 0 < R := by linarith
+ have hJC : J ≤ Nat.ceil (8 * C0) := max_le (Nat.one_le_iff_ne_zero.mpr fun h0 => by linarith [Nat.ceil_eq_zero.mp h0])
+   (Nat.ceil_mono (by rw [div_le_iff₀ hRp]; nlinarith))
+ have hMR8 : M / (J : ℝ) ≤ R / 8 := by
+  rw [div_le_iff₀ hJp]
+  have hcl : 8 * M / R ≤ (J : ℝ) := (Nat.le_ceil _).trans (by exact_mod_cast le_max_right 1 _)
+  linarith [(div_le_iff₀ hRp).mp hcl]
+ have hM1' : 1 ≤ M / (J : ℝ) := by
+  rw [one_le_div hJp]
+  by_cases hsm : M ≤ R / 8
+  ·
+   have hJe : J = 1 := le_antisymm (max_le le_rfl (Nat.ceil_le.mpr (by rw [Nat.cast_one, div_le_iff₀ hRp]; linarith))) hJ1
+   rw [hJe]; simpa using hM1
+  ·
+   push_neg at hsm
+   have hgt1 : 1 < 8 * M / R := by rw [one_lt_div hRp]; linarith
+   have hJe : J = Nat.ceil (8 * M / R) := max_eq_right (Nat.one_le_iff_ne_zero.mpr fun h0 => by linarith [Nat.ceil_eq_zero.mp h0])
+   have h16e : 8 * M / R + 8 * M / R = 16 * M / R := by ring
+   have hJl : (J : ℝ) < 16 * M / R := by rw [hJe]; linarith [Nat.ceil_lt_add_one (by linarith : (0 : ℝ) ≤ 8 * M / R)]
+   have h16 : 16 * M / R ≤ M := by rw [div_le_iff₀ hRp]; nlinarith
+   linarith
+ exact ⟨J, hJ1, by exact_mod_cast hJC, hM1', hMR8, div_le_self (by linarith) (by exact_mod_cast hJ1)⟩
+lemma hpSumSub {R Q M : ℝ} (hM : 0 < M) {J : ℕ} (hJ : 1 ≤ J)
+  (sel : AdmissibleSelector R Q) (w : ℕ → ℂ) (K : ℝ → ℂ) (q1 q2 : ℕ) :
+  HPlus M sel w K q1 q2 = ∑ p ∈ range J ×ˢ range J,
+   ∑ m ∈ subBox M (M / (J : ℝ)) p.1, ∑ m' ∈ subBox M (M / (J : ℝ)) p.2,
+    ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q1 - (m' : ℝ) * sel.θ q2)‖ := by
+ unfold HPlus
+ rw [sumMBox hM hJ]
+ trans ∑ α ∈ range J, ∑ β ∈ range J,
+   ∑ m ∈ subBox M (M / (J : ℝ)) α, ∑ m' ∈ subBox M (M / (J : ℝ)) β,
+    ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q1 - (m' : ℝ) * sel.θ q2)‖
+ · refine sum_congr rfl fun α _ => ?_
+   trans ∑ m ∈ subBox M (M / (J : ℝ)) α, ∑ β ∈ range J, ∑ m' ∈ subBox M (M / (J : ℝ)) β,
+     ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q1 - (m' : ℝ) * sel.θ q2)‖
+   · exact sum_congr rfl fun m _ => sumMBox hM hJ _
+   · exact Finset.sum_comm
+ · exact (Finset.sum_product' _ _ _).symm
+lemma fourCov (s : Finset ℕ) (l1 l2 l3 f : ℕ → ℝ) (hf : ∀ x, 0 ≤ f x) :
+  ∑ x ∈ s, f x ≤ ∑ x ∈ s.filter (fun x => 1 < l1 x), f x + ∑ x ∈ s.filter (fun x => l1 x ≤ 1 ∧ 1 < l2 x), f x + ∑ x ∈ s.filter (fun x => l1 x ≤ 1 ∧ l2 x ≤ 1 ∧ 1 < l3 x), f x + ∑ x ∈ s.filter (fun x => l3 x ≤ 1), f x := by
+ have h0 := sum_filter_add_sum_filter_not s (fun x => 1 < l1 x) f
+ have h1 := sum_filter_add_sum_filter_not (s.filter (fun x => ¬ 1 < l1 x)) (fun x => 1 < l2 x) f
+ have h2 := sum_filter_add_sum_filter_not ((s.filter (fun x => ¬ 1 < l1 x)).filter (fun x => ¬ 1 < l2 x))
+  (fun x => 1 < l3 x) f
+ have he1 : (s.filter (fun x => ¬ 1 < l1 x)).filter (fun x => 1 < l2 x) = s.filter (fun x => l1 x ≤ 1 ∧ 1 < l2 x) := by ext x; simp [not_lt, and_assoc]
+ have he2 : ((s.filter (fun x => ¬ 1 < l1 x)).filter (fun x => ¬ 1 < l2 x)).filter (fun x => 1 < l3 x) = s.filter (fun x => l1 x ≤ 1 ∧ l2 x ≤ 1 ∧ 1 < l3 x) := by ext x; simp [not_lt, and_assoc]
+ have he3 : ((s.filter (fun x => ¬ 1 < l1 x)).filter (fun x => ¬ 1 < l2 x)).filter (fun x => ¬ 1 < l3 x) ⊆
+   s.filter (fun x => l3 x ≤ 1) := fun x hx => by
+  simp only [mem_filter, not_lt] at hx ⊢; exact ⟨hx.1.1.1, hx.2⟩
+ have hle3 := sum_le_sum_of_subset_of_nonneg he3 (fun x _ _ => hf x)
+ rw [he1] at h1; rw [he2] at h2; linarith
+private abbrev bC (t1 t2 M' η : ℝ) : ℝ := ((bodyLatticePts t1 t2 M' η).card : ℝ)
+private abbrev cC {R Q : ℝ} (M M' D Δ : ℝ) (sel : AdmissibleSelector R Q) (α β q1 q2 : ℕ) : ℝ := ((collisionSet M M' D Δ sel α β q1 q2).card : ℝ)
+lemma c3Card (F : T2T3Foundations) {t1 t2 M' D Δ : ℝ} (hM' : 0 < M') (hD : 0 < D) (hΔ : 0 < Δ)
+  (sm : SuccessiveMinima3D t1 t2 M' (2 * Δ / D)) (hc3 : sm.lam3 ≤ 1) :
+  bC t1 t2 M' (2 * Δ / D) ≤ 333 * Δ * M' ^ 2 / D := by
+ have hN := (F.four_case hM' (by positivity) sm).2.2.2 hc3
+ have h1 : (11 / 4 : ℝ) ^ 3 * (8 * M' ^ 2 * (2 * Δ / D)) = (1331 / 4 : ℝ) * (Δ * M' ^ 2 / D) := by ring
+ have h2 : (1331 / 4 : ℝ) * (Δ * M' ^ 2 / D) ≤ 333 * (Δ * M' ^ 2 / D) := mul_le_mul_of_nonneg_right (by norm_num) (by positivity)
+ linarith [show 333 * (Δ * M' ^ 2 / D) = 333 * Δ * M' ^ 2 / D by ring]
+lemma qSubR {R : ℝ} (hR : 2 ≤ R) {s : Finset ℕ} (hs : s ⊆ QShell R) : (s.card : ℝ) ≤ R := (by exact_mod_cast card_le_card hs : (s.card : ℝ) ≤ ((QShell R).card : ℝ)).trans (qCardR hR)
+lemma sRMul {R C : ℝ} (hR : 2 ≤ R) (hC : 0 ≤ C) {s : Finset ℕ} (hs : s ⊆ QShell R) {f : ℕ → ℝ}
+  (hf : ∀ x ∈ s, f x ≤ C) : ∑ x ∈ s, f x ≤ R * C := ((sum_le_sum hf).trans_eq (by simp)).trans (mul_le_mul_of_nonneg_right (qSubR hR hs) hC)
+private lemma mf1 {α : Type*} {s : Finset α} {p : α → Prop} [DecidablePred p] {a : α} (h : a ∈ s.filter p) : a ∈ s ∧ p a := mem_filter.mp h
+private lemma mf2 {α : Type*} {s : Finset α} {p : α → Prop} [DecidablePred p] {a : α} (h : a ∈ s ∧ p a) : a ∈ s.filter p := mem_filter.mpr h
+private lemma meM {α : Type*} [DecidableEq α] {s : Finset α} {a b : α} (h : b ∈ s.erase a) : b ∈ s := mem_of_mem_erase h
+private lemma sLe {α : Type*} {s : Finset α} {f g : α → ℝ} (h : ∀ x ∈ s, f x ≤ g x) : ∑ x ∈ s, f x ≤ ∑ x ∈ s, g x := sum_le_sum h
+private lemma mL {a b c : ℝ} (h : a ≤ b) (hc : 0 ≤ c) : c * a ≤ c * b := mul_le_mul_of_nonneg_left h hc
+private lemma mR {a b c : ℝ} (h : a ≤ b) (hc : 0 ≤ c) : a * c ≤ b * c := mul_le_mul_of_nonneg_right h hc
+private lemma pL {a b : ℝ} (ha : 0 ≤ a) (h : a ≤ b) (n : ℕ) : a ^ n ≤ b ^ n := pow_le_pow_left₀ ha h n
+private lemma nnR (n : ℕ) : (0 : ℝ) ≤ (n : ℝ) := Nat.cast_nonneg (α := ℝ) n
+private lemma c1iiEx {t1 t2 M' η : ℝ} (hM' : 0 < M') (hη : 0 < η)
+  (sm : SuccessiveMinima3D t1 t2 M' η) (hl1 : sm.lam1 ≤ 1) (hu0 : sm.b₁ 0 ≠ 0) :
+  ∃ k : ℕ, k ≤ Nat.log 2 (Nat.floor M') ∧ (2 : ℝ) ^ k ≤ 1 / sm.lam1 ∧ 1 / sm.lam1 < 2 * (2 : ℝ) ^ k := by
+ have hlp := sm.hlp
+ have hb1 := (bnLe hM' hη (castVec sm.b₁)).mp sm.hb₁_norm.le
+ have hb10 : |(sm.b₁ 0 : ℝ)| ≤ sm.lam1 * M' := hb1.1
+ have hil : 1 / sm.lam1 ≤ M' := by
+  rw [div_le_iff₀ hlp, mul_comm]; linarith [iGe1 hu0, hb10]
+ set n : ℕ := Nat.floor (1 / sm.lam1)
+ have hn1 : 1 ≤ n := (Nat.one_le_floor_iff _).mpr ((one_le_div hlp).mpr hl1)
+ refine ⟨Nat.log 2 n, Nat.log_mono_right (Nat.floor_mono hil),
+  (by exact_mod_cast Nat.pow_log_le_self 2 (by omega) : (2 : ℝ) ^ Nat.log 2 n ≤ (n : ℝ)).trans (Nat.floor_le (by positivity)), ?_⟩
+ have h1 : (n : ℝ) + 1 ≤ (2 : ℝ) ^ (Nat.log 2 n + 1) := by exact_mod_cast Nat.lt_pow_succ_log_self Nat.one_lt_two n
+ linarith [Nat.lt_floor_add_one (1 / sm.lam1), pow_succ' (2 : ℝ) (Nat.log 2 n)]
+private lemma gDyad {r C : ℝ} {n : ℕ} {g : ℕ → ℝ} (hr0 : 0 ≤ r) (hr : r ≤ 1 / 2) (hC : 0 ≤ C)
+    (hg : ∀ j < n, g j ≤ r ^ j * C) : ∑ j ∈ range n, g j ≤ 2 * C := ((sLe fun j hj => hg j (mem_range.mp hj)).trans_eq (sum_mul _ _ _).symm).trans (mR ((gSumLe hr0 (by linarith) n).trans (by rw [div_le_iff₀ (by linarith)]; linarith)) hC)
+private lemma qMulθ {R Q : ℝ} (hR : 0 ≤ R) (sel : AdmissibleSelector R Q) {q : ℕ} (hq : q ∈ QShell R) (hRp : 0 < R) :
+    (q : ℝ) * sel.θ q = (sel.a q : ℝ) + (q : ℝ) * sel.β q := by
+  have := (memQ hR).mp hq; unfold AdmissibleSelector.θ; field_simp [(by linarith : (q : ℝ) ≠ 0)]
+private lemma qMulβ {R Q : ℝ} (hR : 0 < R) (sel : AdmissibleSelector R Q) {q : ℕ} (hq : q ∈ QShell R) :
+    |(q : ℝ) * sel.β q| ≤ 1 / Q := by
+  have hB := (memQ hR.le).mp hq
+  rw [abs_mul, abs_of_pos (by linarith)]
+  exact (mL (sel.drift q hq) (by linarith)).trans_eq (by field_simp [(by linarith : (q : ℝ) ≠ 0)])
+private lemma sSub {α : Type*} {s₁ s₂ : Finset α} {f : α → ℝ} (h : s₁ ⊆ s₂) (hf : ∀ x, 0 ≤ f x) :
+  ∑ x ∈ s₁, f x ≤ ∑ x ∈ s₂, f x := sum_le_sum_of_subset_of_nonneg h fun x _ _ => hf x
+private lemma fEr {s : Finset ℕ} {a : ℕ} {p : ℕ → Prop} [DecidablePred p] : (s.erase a).filter p ⊆ s := (filter_subset _ _).trans (erase_subset _ _)
+private lemma ffEr {s : Finset ℕ} {a : ℕ} {p q : ℕ → Prop} [DecidablePred p] [DecidablePred q] :
+  ((s.erase a).filter p).filter q ⊆ s := (filter_subset _ _).trans fEr
+theorem lemma6_congruence_4SB_2S2 {R S B : ℝ} (hR : 16 ≤ R) (hS : 1 ≤ S) (hB : 0 ≤ B)
+  {q1 : ℕ} (hq1 : q1 ∈ QShell R) {a1 : ℤ} (hcop : Int.gcd a1 (q1 : ℤ) = 1) :
+  let Ns : Finset ℕ := ((QShell R).erase q1).filter (fun q2 : ℕ =>
+   ∃ u1 : ℤ, u1 ≠ 0 ∧ |(u1 : ℝ)| ≤ S ∧ ∃ h : ℤ, |(h : ℝ)| ≤ B ∧ ((q1 : ℤ) ∣ (q2 : ℤ) * u1 * a1 - h))
+  (Ns.card : ℝ) ≤ 4 * S * B + 2 * S ^ 2 := by
+ intro Ns
+ have h1B := (memQ (by linarith)).mp hq1
+ have hq1p : 0 < q1 := by exact_mod_cast (by linarith : (0 : ℝ) < q1)
+ have hQc : (QShell R).card ≤ q1 := qCardMem (by linarith) hq1
+ let Er := (QShell R).erase q1
+ set lo : ℕ := Nat.floor (R / 2) + 1; set Ks : ℕ := Nat.floor S
+ set Us : Finset ℤ := (Icc (-(Ks : ℤ)) (Ks : ℤ)).erase 0
+ let F : ℤ → Finset ℕ := fun u1 => Er.filter (fun q2 : ℕ =>
+  ∃ h : ℤ, |(h : ℝ)| ≤ B ∧ ((q1 : ℤ) ∣ (q2 : ℤ) * u1 * a1 - h))
+ have hNs : Ns ⊆ Us.biUnion F := by
+  intro q2 hq2
+  dsimp only [Ns] at hq2
+  obtain ⟨h2e, u1, hu0, huS, h, hhB, hdvd⟩ := mem_filter.mp hq2
+  have hum : u1 ∈ Us := mem_erase.mpr ⟨hu0, mem_Icc.mpr (abs_le.mp (by
+   rw [← Int.natCast_natAbs]; exact_mod_cast (Nat.le_floor_iff (by linarith)).mpr (by rwa [iAbsR])))⟩
+  rw [mem_biUnion]
+  refine ⟨u1, hum, ?_⟩
+  dsimp only [F, Er]
+  exact mem_filter.mpr ⟨h2e, h, hhB, hdvd⟩
+ have hFb : ∀ u1 ∈ Us, ((F u1).card : ℝ) ≤ 2 * B + S := fun u1 hu₁ => by
+  have hun : u1 ≠ 0 := (mem_erase.mp hu₁).1
+  have hui := mem_Icc.mp (mem_erase.mp hu₁).2
+  have huS : (u1.natAbs : ℝ) ≤ S := (by exact_mod_cast (by omega : u1.natAbs ≤ Ks) : (u1.natAbs : ℝ) ≤ (Ks : ℝ)).trans (Nat.floor_le (by linarith))
+  set g : ℕ := Int.gcd u1 (q1 : ℤ)
+  have hgp : 0 < g := Nat.gcd_pos_of_pos_right u1.natAbs hq1p
+  have hgq : g ∣ q1 := by simpa [g, Int.gcd] using Nat.gcd_dvd_right u1.natAbs q1
+  have hgu : (g : ℤ) ∣ u1 := Int.gcd_dvd_left u1 (q1 : ℤ)
+  have hgS : (g : ℝ) ≤ S := (by exact_mod_cast Nat.le_of_dvd (Int.natAbs_pos.mpr hun) (by simpa [g, Int.gcd] using Nat.gcd_dvd_left u1.natAbs q1) : (g : ℝ) ≤ (u1.natAbs : ℝ)).trans huS
+  set q1' : ℕ := q1 / g
+  have hgq1' : g * q1' = q1 := Nat.mul_div_cancel' hgq
+  have hq1'p : 0 < q1' := by nlinarith
+  set u1' : ℤ := u1 / (g : ℤ)
+  have hgu1' : (g : ℤ) * u1' = u1 := Int.mul_ediv_cancel' hgu
+  have hcop_u' : Int.gcd (q1' : ℤ) u1' = 1 := by
+   change Nat.gcd (q1' : ℤ).natAbs u1'.natAbs = 1; rw [Int.natAbs_natCast, Nat.gcd_comm]
+   have hu'_abs : u1'.natAbs = u1.natAbs / g := Nat.eq_div_of_mul_eq_right hgp.ne'
+    (by have := congrArg Int.natAbs hgu1'; simpa [Int.natAbs_mul] using this)
+   rw [hu'_abs]; exact Nat.coprime_div_gcd_div_gcd hgp
+  have hcop_a' : Int.gcd (q1' : ℤ) a1 = 1 := by
+   change Nat.gcd (q1' : ℤ).natAbs a1.natAbs = 1; rw [Int.natAbs_natCast, Nat.gcd_comm]
+   have hcn : Nat.Coprime a1.natAbs q1 := hcop
+   exact hcn.coprime_dvd_right (Nat.div_dvd_of_dvd hgq)
+  set Kb : ℕ := Nat.floor (B / (g : ℝ)); set Ks : Finset ℤ := Icc (-(Kb : ℤ)) (Kb : ℤ)
+  set G : ℤ → Finset ℕ := fun k => Er.filter (fun q2 : ℕ => (q1 : ℤ) ∣ (q2 : ℤ) * u1 * a1 - (g : ℤ) * k)
+  have hFs : F u1 ⊆ Ks.biUnion G := fun q2 hq2 => by
+   dsimp only [F] at hq2
+   obtain ⟨h2e, h, hhB, hdvd⟩ := mem_filter.mp hq2
+   have hgh : (g : ℤ) ∣ h := by
+    have h3 := dvd_sub (dvd_mul_of_dvd_left (dvd_mul_of_dvd_right hgu (q2 : ℤ)) a1) ((Int.natCast_dvd_natCast.mpr hgq).trans hdvd)
+    rwa [sub_sub_cancel] at h3
+   set k : ℤ := h / (g : ℤ); have hgk : (g : ℤ) * k = h := Int.mul_ediv_cancel' hgh
+   have hgR : (0 : ℝ) < (g : ℝ) := by exact_mod_cast hgp
+   have hkl : |(k : ℝ)| ≤ B / (g : ℝ) := by
+    rw [le_div_iff₀ hgR, mul_comm]
+    have : (g : ℝ) * |(k : ℝ)| = |(h : ℝ)| := by rw [← hgk, Int.cast_mul, Int.cast_natCast, abs_mul, abs_of_pos hgR]
+    linarith
+   exact mem_biUnion.mpr ⟨k, mem_Icc.mpr (abs_le.mp (by
+    rw [← Int.natCast_natAbs]; exact_mod_cast (Nat.le_floor_iff (by positivity)).mpr (by rwa [iAbsR]))),
+    mem_filter.mpr ⟨h2e, hgk.symm ▸ hdvd⟩⟩
+  have hcc : ∀ (k : ℤ) (S : Finset ℕ), S ⊆ QShell R →
+    (∀ q2 ∈ S, (q1 : ℤ) ∣ (q2 : ℤ) * u1 * a1 - (g : ℤ) * k) → S.card ≤ g := fun k S hSQ hcong => by
+   rw [← card_range g]
+   refine card_le_card_of_injOn (fun q2 => (q2 - lo) / q1') (fun q2 hq2 => ?_) (fun x hx y hy heq => ?_)
+   ·
+    rw [Finset.mem_coe, mem_range]
+    have hmem := mem_Icc.mp (hSQ hq2)
+    have hlt : q2 - lo < g * q1' := by
+     rw [hgq1']; have hc : Nat.floor R + 1 - lo ≤ q1 := by simpa [QShell, lo, Nat.card_Icc] using hQc
+     omega
+    exact (Nat.div_lt_iff_lt_mul hq1'p).mpr (by linarith)
+   ·
+    have hxI := mem_Icc.mp (hSQ hx); have hyI := mem_Icc.mp (hSQ hy)
+    have hdf : (q1 : ℤ) ∣ ((x : ℤ) - (y : ℤ)) * u1 * a1 := by
+     have := dvd_sub (hcong x hx) (hcong y hy)
+     rwa [show ((x : ℤ) * u1 * a1 - (g : ℤ) * k) - ((y : ℤ) * u1 * a1 - (g : ℤ) * k) = ((x : ℤ) - (y : ℤ)) * u1 * a1 by ring] at this
+    have hdf' : (q1' : ℤ) ∣ ((x : ℤ) - (y : ℤ)) * u1' * a1 := by
+     rcases hdf with ⟨t, ht⟩
+     refine ⟨t, mul_left_cancel₀ (by exact_mod_cast hgp.ne' : (g : ℤ) ≠ 0) ?_⟩
+     have hq1_cast : (q1 : ℤ) = (g : ℤ) * (q1' : ℤ) := by exact_mod_cast hgq1'.symm
+     linear_combination ((x : ℤ) - (y : ℤ)) * a1 * hgu1' + ht + t * hq1_cast
+    have hd2 : (q1' : ℤ) ∣ (x : ℤ) - (y : ℤ) := Int.dvd_of_dvd_mul_left_of_gcd_one (Int.dvd_of_dvd_mul_left_of_gcd_one hdf' hcop_a') hcop_u'
+    have hmd : (x - lo) % q1' = (y - lo) % q1' := by
+     have hsb : ((x - lo : ℕ) : ℤ) - ((y - lo : ℕ) : ℤ) = (x : ℤ) - (y : ℤ) := by rw [Nat.cast_sub hxI.1, Nat.cast_sub hyI.1]; ring
+     rw [← hsb] at hd2; exact (Nat.modEq_iff_dvd.mpr hd2).symm
+    have h1 := Nat.div_add_mod (x - lo) q1'; have h2 := Nat.div_add_mod (y - lo) q1'
+    dsimp at heq; rw [heq, hmd] at h1; omega
+  have hGk : ∀ k, (G k).card ≤ g := fun k => hcc k (G k) (by dsimp only [G, Er]; exact fEr)
+   (fun q2 hq2 => (mem_filter.mp (show q2 ∈ Er.filter _ from hq2)).2)
+  have hg0 : (G 0).card + 1 ≤ g := by
+   have hnot : q1 ∉ G 0 := fun h => (mem_erase.mp (mem_filter.mp (show q1 ∈ Er.filter _ from h)).1).1 rfl
+   rw [← card_insert_of_notMem hnot]
+   refine hcc 0 (insert q1 (G 0)) (insert_subset hq1 (by dsimp only [G, Er]; exact fEr)) ?_
+   intro q2 hq2; rcases mem_insert.mp hq2 with rfl | hmem
+   · simp [mul_assoc]
+   · exact (mem_filter.mp (show q2 ∈ Er.filter _ from hmem)).2
+  have hK0 : (0 : ℤ) ∈ Ks := mem_Icc.mpr ⟨by omega, by omega⟩
+  have hK_er : (Ks.erase 0).card = 2 * Kb := by dsimp [Ks]; rw [card_erase_of_mem hK0, Int.card_Icc]; omega
+  have hF_nat : (F u1).card ≤ (g - 1) + 2 * Kb * g := by
+   have h1 : (F u1).card ≤ (G 0).card + ∑ k ∈ Ks.erase 0, (G k).card := by
+    rw [add_sum_erase Ks (fun k => (G k).card) hK0]; exact (card_le_card hFs).trans card_biUnion_le
+   have h2 : ∑ k ∈ Ks.erase 0, (G k).card ≤ 2 * Kb * g := by
+    rw [← hK_er]; exact (Finset.sum_le_sum fun k _ => hGk k).trans_eq (by simp)
+   omega
+  have hFr : ((F u1).card : ℝ) ≤ (g : ℝ) + 2 * (Kb : ℝ) * (g : ℝ) := by
+   have h1 : ((F u1).card : ℝ) ≤ ((g - 1 + 2 * Kb * g : ℕ) : ℝ) := by exact_mod_cast hF_nat
+   have h2 : ((g - 1 : ℕ) : ℝ) ≤ (g : ℝ) := by exact_mod_cast Nat.sub_le g 1
+   push_cast at h1; linarith
+  have hkb : (Kb : ℝ) * (g : ℝ) ≤ B := by
+   have hgR : (0 : ℝ) < (g : ℝ) := by exact_mod_cast hgp
+   exact (mR (Nat.floor_le (by positivity)) hgR.le).trans_eq (div_mul_cancel₀ B hgR.ne')
+  linarith
+ have hUc : (Us.card : ℝ) ≤ 2 * S := by
+  have hU : Us.card = 2 * Ks := by dsimp [Us]; rw [card_erase_of_mem (mem_Icc.mpr ⟨by omega, by omega⟩), Int.card_Icc]; omega
+  rw [hU, Nat.cast_mul, Nat.cast_ofNat]; linarith [Nat.floor_le (by linarith : 0 ≤ S)]
+ have hNle : (Ns.card : ℝ) ≤ ∑ u1 ∈ Us, ((F u1).card : ℝ) := by
+  exact_mod_cast (card_le_card hNs).trans card_biUnion_le
+ have hFsum : ∑ u1 ∈ Us, ((F u1).card : ℝ) ≤ (Us.card : ℝ) * (2 * B + S) :=
+  (sLe hFb).trans_eq (by simp only [sum_const, nsmul_eq_mul])
+ calc (Ns.card : ℝ) ≤ (Us.card : ℝ) * (2 * B + S) := hNle.trans hFsum
+  _ ≤ (2 * S) * (2 * B + S) := mR hUc (by linarith)
+  _ = 4 * S * B + 2 * S ^ 2 := by ring
+private lemma lemma6_case1ii_elem {R Q D M' Δ L : ℝ}
+  (hR : 16 ≤ R) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hΔ1 : 1 ≤ Δ) (hL1 : 1 ≤ L) (hQp : 0 < Q)
+  (sel : AdmissibleSelector R Q) {q1 q2 : ℕ} (hq1 : q1 ∈ QShell R) (hq2 : q2 ∈ QShell R)
+  (sm : SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D))
+  (hL_le : L ≤ 1 / sm.lam1) (hu0 : sm.b₁ 0 ≠ 0) :
+  ∃ u1 : ℤ, u1 ≠ 0 ∧ |(u1 : ℝ)| ≤ M' / L ∧
+    ∃ h : ℤ, |(h : ℝ)| ≤ 2 * Δ * R ^ 2 / (D * L) + 3 * R * M' / (L * Q) ∧
+      ((q1 : ℤ) ∣ (q2 : ℤ) * u1 * sel.a q1 - h) := by
+ have hLp : 0 < L := by linarith
+ have hM'p : 0 < M' := by linarith
+ have hDp : 0 < D := by linarith
+ have h1B := (memQ (by linarith)).mp hq1; have h2B := (memQ (by linarith)).mp hq2
+ have hq1p : (0 : ℝ) < (q1 : ℝ) := by linarith
+ have hq2p : (0 : ℝ) < (q2 : ℝ) := by linarith
+ have hlLe : sm.lam1 ≤ 1 / L := by rw [le_div_iff₀ hLp, mul_comm]; exact (le_div_iff₀ sm.hlp).mp hL_le
+ have hb1 := (bnLe hM'p (by positivity) (castVec sm.b₁)).mp sm.hb₁_norm.le
+ set u1 := sm.b₁ 0; set v1 := sm.b₁ 1; set w1 := sm.b₁ 2
+ have huS : |(u1 : ℝ)| ≤ M' / L := hb1.1.trans ((mR hlLe hM'p.le).trans_eq (by ring))
+ have hvS : |(v1 : ℝ)| ≤ M' / L := hb1.2.1.trans ((mR hlLe hM'p.le).trans_eq (by ring))
+ set e1 : ℝ := (u1 : ℝ) * sel.θ q1 - (v1 : ℝ) * sel.θ q2 - (w1 : ℝ)
+ have hε₁ : |e1| ≤ 2 * Δ / (D * L) := hb1.2.2.trans ((mR hlLe (by positivity)).trans_eq (by ring))
+ set h : ℤ := (q2 : ℤ) * u1 * sel.a q1 - (v1 * sel.a q2 + (q2 : ℤ) * w1) * (q1 : ℤ)
+ have hdvd : (q1 : ℤ) ∣ (q2 : ℤ) * u1 * sel.a q1 - h := ⟨v1 * sel.a q2 + (q2 : ℤ) * w1, by dsimp [h]; ring⟩
+ have hhe : (h : ℝ) = (q1 : ℝ) * (q2 : ℝ) * e1 + (q1 : ℝ) * ((v1 : ℝ) * ((q2 : ℝ) * sel.β q2)) +
+   -((q2 : ℝ) * ((u1 : ℝ) * ((q1 : ℝ) * sel.β q1))) := by
+  have h1 := qMulθ (by linarith) sel hq1 (by linarith)
+  have h2 := qMulθ (by linarith) sel hq2 (by linarith)
+  dsimp [h, e1]; push_cast; linear_combination -(q2 : ℝ) * (u1 : ℝ) * h1 + (q1 : ℝ) * (v1 : ℝ) * h2
+ have hq2b := qMulβ (by linarith) sel hq2
+ have hq1b := qMulβ (by linarith) sel hq1
+ have hhB : |(h : ℝ)| ≤ 2 * Δ * R ^ 2 / (D * L) + 3 * R * M' / (L * Q) := by
+  rw [hhe]
+  have hta1 := abs_add_le ((q1 : ℝ) * (q2 : ℝ) * e1 + (q1 : ℝ) * ((v1 : ℝ) * ((q2 : ℝ) * sel.β q2)))
+   (-((q2 : ℝ) * ((u1 : ℝ) * ((q1 : ℝ) * sel.β q1))))
+  have hta2 := abs_add_le ((q1 : ℝ) * (q2 : ℝ) * e1) ((q1 : ℝ) * ((v1 : ℝ) * ((q2 : ℝ) * sel.β q2)))
+  have habs1 : |(q1 : ℝ) * (q2 : ℝ) * e1| = (q1 : ℝ) * (q2 : ℝ) * |e1| := by
+   rw [abs_mul, abs_mul, abs_of_pos hq1p, abs_of_pos hq2p]
+  have habs2 : |(q1 : ℝ) * ((v1 : ℝ) * ((q2 : ℝ) * sel.β q2))| = (q1 : ℝ) * (|(v1 : ℝ)| * |(q2 : ℝ) * sel.β q2|) := by
+   rw [abs_mul, abs_mul, abs_of_pos hq1p]
+  have habs3 : |-((q2 : ℝ) * ((u1 : ℝ) * ((q1 : ℝ) * sel.β q1)))| = (q2 : ℝ) * (|(u1 : ℝ)| * |(q1 : ℝ) * sel.β q1|) := by
+   rw [abs_neg, abs_mul, abs_mul, abs_of_pos hq2p]
+  have ht1 : (q1 : ℝ) * (q2 : ℝ) * |e1| ≤ 2 * Δ * R ^ 2 / (D * L) :=
+   (mul_le_mul (by nlinarith : (q1 : ℝ) * (q2 : ℝ) ≤ R ^ 2) hε₁ (abs_nonneg _) (by positivity)).trans_eq (by ring)
+  have ht2 : (q1 : ℝ) * (|(v1 : ℝ)| * |(q2 : ℝ) * sel.β q2|) ≤ R * M' / (L * Q) :=
+   (mul_le_mul h1B.2 (mul_le_mul hvS hq2b (abs_nonneg _) (by positivity)) (by positivity) (by positivity)).trans_eq (by ring)
+  have ht3 : (q2 : ℝ) * (|(u1 : ℝ)| * |(q1 : ℝ) * sel.β q1|) ≤ R * M' / (L * Q) :=
+   (mul_le_mul h2B.2 (mul_le_mul huS hq1b (abs_nonneg _) (by positivity)) (by positivity) (by positivity)).trans_eq (by ring)
+  have h3e : 3 * R * M' / (L * Q) = 3 * (R * M' / (L * Q)) := by ring
+  rw [habs1, habs2] at hta2; rw [habs3] at hta1
+  linarith [show 0 ≤ R * M' / (L * Q) by positivity]
+ exact ⟨u1, hu0, huS, h, hhB, hdvd⟩
+theorem lemma6_farey_denom_elim_case1ii {R Q D M' Δ L : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8)
+  (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4) (hL1 : 1 ≤ L) (hLM' : L ≤ M')
+  (sel : AdmissibleSelector R Q) {q1 : ℕ} (hq1 : q1 ∈ QShell R)
+  (sm : ∀ q2, SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)) :
+  let N1 := ((QShell R).erase q1).filter (fun q2 =>
+   (sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2 ∧ L ≤ 1 / (sm q2).lam1 ∧ 1 / (sm q2).lam1 < 2 * L ∧ (sm q2).b₁ 0 ≠ 0)
+  (N1.card : ℝ) ≤ 8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2 := by
+ intro N1
+ have hLp : 0 < L := by linarith
+ have hDp : 0 < D := by linarith
+ have hQp : 0 < Q := by linarith
+ set S : ℝ := M' / L; set B : ℝ := 2 * Δ * R ^ 2 / (D * L) + 3 * R * M' / (L * Q)
+ have hS1 : 1 ≤ S := (one_le_div hLp).mpr hLM'
+ let Ns : Finset ℕ := ((QShell R).erase q1).filter (fun q2 : ℕ =>
+  ∃ u1 : ℤ, u1 ≠ 0 ∧ |(u1 : ℝ)| ≤ S ∧ ∃ h : ℤ, |(h : ℝ)| ≤ B ∧ ((q1 : ℤ) ∣ (q2 : ℤ) * u1 * sel.a q1 - h))
+ have hsb : N1 ⊆ Ns := by
+  intro q2 hq2
+  dsimp only [N1] at hq2
+  obtain ⟨h2e, _, _, hL_le, _, hu0⟩ := mem_filter.mp hq2
+  dsimp only [Ns, S, B]
+  exact mem_filter.mpr ⟨h2e, lemma6_case1ii_elem hR hD hM'1 hΔ1 hL1 hQp sel hq1 (meM h2e) (sm q2) hL_le hu0⟩
+ calc (N1.card : ℝ) ≤ (Ns.card : ℝ) := by exact_mod_cast card_le_card hsb
+  _ ≤ 4 * S * B + 2 * S ^ 2 := lemma6_congruence_4SB_2S2 hR hS1 (by positivity) hq1 (sel.coprime q1 hq1)
+  _ = 8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2 := by dsimp [S, B]; field_simp [hLp.ne', hDp.ne', hQp.ne'] <;> ring
+theorem lcm_gt_three_halves_R {R : ℝ} (hR : 0 < R) {q1 q2 : ℕ}
+  (hq1 : q1 ∈ QShell R) (hq2 : q2 ∈ QShell R) (hne : q1 ≠ q2) :
+  (3 / 2 : ℝ) * R < (Nat.lcm q1 q2 : ℝ) := by
+ have hax : ∀ a b : ℕ, a ∈ QShell R → b ∈ QShell R → a < b → (3 / 2 : ℝ) * R < (Nat.lcm a b : ℝ) := by
+  intro a b ha hb hab
+  have haB := (memQ hR.le).mp ha; have hbB := (memQ hR.le).mp hb
+  have hap : 0 < a := by exact_mod_cast (by linarith : (0 : ℝ) < a)
+  set g := Nat.gcd a b; set r1 := a / g; set r2 := b / g
+  have hgp : 0 < g := Nat.gcd_pos_of_pos_left b hap
+  have hae : g * r1 = a := Nat.mul_div_cancel' (Nat.gcd_dvd_left a b)
+  have hbe : g * r2 = b := Nat.mul_div_cancel' (Nat.gcd_dvd_right a b)
+  have hr12 : r1 < r2 := Nat.lt_of_mul_lt_mul_left (by rw [hae, hbe]; exact hab)
+  have hb2a : b < 2 * a := by exact_mod_cast (by push_cast; linarith : (b : ℝ) < ((2 * a : ℕ) : ℝ))
+  have hr3 : 3 ≤ r2 := by
+   have : r2 < 2 * r1 := Nat.lt_of_mul_lt_mul_left (by rw [hbe, show g * (2 * r1) = 2 * (g * r1) by ring, hae]; exact hb2a)
+   omega
+  have hle : Nat.lcm a b = a * r2 := Nat.eq_of_mul_eq_mul_left hgp (by
+   calc g * Nat.lcm a b = a * b := Nat.gcd_mul_lcm a b
+    _ = a * (g * r2) := by rw [hbe]
+    _ = g * (a * r2) := by ring)
+  have hge : 3 * (a : ℝ) ≤ (Nat.lcm a b : ℝ) := by rw [hle, Nat.cast_mul]; nlinarith [show (3 : ℝ) ≤ (r2 : ℝ) by exact_mod_cast hr3]
+  linarith
+ rcases lt_or_gt_of_ne hne with h | h
+ · exact hax q1 q2 hq1 hq2 h
+ · rw [Nat.lcm_comm]; exact hax q2 q1 hq2 hq1 h
+lemma c1iInv {R Q D M' Δ : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q)
+  (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4)
+  (sel : AdmissibleSelector R Q) {q1 q2 : ℕ} (hq1 : q1 ∈ QShell R) (hq2 : q2 ∈ QShell R)
+  (sm : SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D))
+  (hc1 : sm.lam1 ≤ 1 ∧ 1 < sm.lam2) (hzero : sm.b₁ 0 = 0 ∨ sm.b₁ 1 = 0) :
+  1 / sm.lam1 ≤ 16 * Δ * R / (7 * D) := by
+ have hM'p : 0 < M' := by linarith
+ have hQp : 0 < Q := by linarith
+ have hηp : 0 < 2 * Δ / D := by positivity
+ have hηh : 2 * Δ / D < 1 / 2 := by rw [div_lt_iff₀ (by linarith)]; linarith
+ have hb1 := (bnLe hM'p hηp (castVec sm.b₁)).mp sm.hb₁_norm.le
+ have hb1n : sm.b₁ ≠ 0 := fun h0 => by
+  have := sm.hb₁_norm; rw [h0, cv0, (bnZero hM'p hηp 0).mpr rfl] at this; linarith [sm.hlp]
+ have hnb : ¬ (sm.b₁ 0 = 0 ∧ sm.b₁ 1 = 0) := by
+  rintro ⟨h0, h1⟩
+  have hw0 : sm.b₁ 2 = 0 := by
+   by_contra hne; have h2 := hb1.2.2; simp only [castVec, h0, h1, Int.cast_zero, zero_mul, sub_zero, zero_sub, abs_neg] at h2
+   nlinarith [iGe1 hne, sm.hlp, hc1.1]
+  exact hb1n (by ext i; fin_cases i <;> simp [h0, h1, hw0])
+ have hone : ∀ (q : ℕ) (hq : q ∈ QShell R) (u w : ℤ),
+   u ≠ 0 → |(u : ℝ)| ≤ sm.lam1 * M' → |(u : ℝ) * sel.θ q - (w : ℝ)| ≤ sm.lam1 * (2 * Δ / D) →
+   1 / sm.lam1 ≤ 16 * Δ * R / (7 * D) := fun q hq u w hu0 hu_le hdf => by
+  have hqB := (memQ (by linarith)).mp hq
+  have hq_pos : 0 < q := by exact_mod_cast (by linarith : (0 : ℝ) < q)
+  have hqR : (0 : ℝ) < (q : ℝ) := by exact_mod_cast hq_pos
+  have hu_lt_q : u.natAbs < q := by exact_mod_cast (by rw [iAbsR]; nlinarith [sm.hlp, hc1.1] : (u.natAbs : ℝ) < q)
+  have hrat := tdRat hq_pos (sel.coprime q hq) hu0 hu_lt_q
+  have hdrift : |(u : ℝ) * sel.β q| ≤ 1 / (8 * (q : ℝ)) := by
+   rw [abs_mul]
+   calc |(u : ℝ)| * |sel.β q| ≤ (R / 8) * (1 / ((q : ℝ) * Q)) := mul_le_mul (by nlinarith [sm.hlp, hc1.1]) (sel.drift q hq) (abs_nonneg _) (by positivity)
+    _ ≤ 1 / (8 * (q : ℝ)) := by rw [div_mul_div_comm, div_le_div_iff₀ (by positivity) (by positivity)]; nlinarith
+  have htd_lo : 7 / (8 * R) ≤ torusDist ((u : ℝ) * sel.θ q) := by
+   rw [show (u : ℝ) * sel.θ q = (u : ℝ) * (sel.a q : ℝ) / (q : ℝ) - (-((u : ℝ) * sel.β q)) by unfold AdmissibleSelector.θ; ring]
+   have hge := tdSubGe ((u : ℝ) * (sel.a q : ℝ) / (q : ℝ)) (-((u : ℝ) * sel.β q)); rw [tdNeg] at hge
+   have h78 : 7 / (8 * R) ≤ 1 / (q : ℝ) - 1 / (8 * (q : ℝ)) := by
+    rw [show 1 / (q : ℝ) - 1 / (8 * (q : ℝ)) = 7 / (8 * (q : ℝ)) by field_simp [hqR.ne'] <;> ring,
+     div_le_div_iff₀ (by positivity) (by positivity)]; linarith
+   linarith [tdAbs ((u : ℝ) * sel.β q)]
+  have h1 : 7 / (8 * R) ≤ sm.lam1 * (2 * Δ / D) := htd_lo.trans ((tdSub _ w).trans hdf)
+  have hm := mR h1 (by positivity : 0 ≤ 8 * R * D)
+  rw [show 7 / (8 * R) * (8 * R * D) = 7 * D by field_simp [(by linarith : R ≠ 0)] <;> ring,
+   show sm.lam1 * (2 * Δ / D) * (8 * R * D) = 16 * Δ * R * sm.lam1 by field_simp [(by linarith : D ≠ 0)] <;> ring] at hm
+  rw [div_le_iff₀ sm.hlp, div_mul_eq_mul_div, le_div_iff₀ (by positivity)]; linarith
+ rcases hzero with hu0 | hv0
+ ·
+  refine hone q2 hq2 (sm.b₁ 1) (-sm.b₁ 2) (fun h => hnb ⟨hu0, h⟩) hb1.2.1 ?_
+  have h2 := hb1.2.2; simp only [castVec, hu0, Int.cast_zero, zero_mul, zero_sub] at h2
+  rwa [show (sm.b₁ 1 : ℝ) * sel.θ q2 - ((-sm.b₁ 2 : ℤ) : ℝ) = -(-((sm.b₁ 1 : ℝ) * sel.θ q2) - (sm.b₁ 2 : ℝ)) by push_cast; ring, abs_neg]
+ ·
+  refine hone q1 hq1 (sm.b₁ 0) (sm.b₁ 2) (fun h => hnb ⟨h, hv0⟩) hb1.1 ?_
+  have h2 := hb1.2.2; simp only [castVec, hv0, Int.cast_zero, zero_mul, sub_zero] at h2; exact h2
+lemma case1i_pointwise_bound (F : T2T3Foundations) {R Q D M' Δ : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q)
+  (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4)
+  (sel : AdmissibleSelector R Q) {q1 q2 : ℕ} (hq1 : q1 ∈ QShell R) (hq2 : q2 ∈ QShell R)
+  (sm : SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D))
+  (hc1 : sm.lam1 ≤ 1 ∧ 1 < sm.lam2) (hzero : sm.b₁ 0 = 0 ∨ sm.b₁ 1 = 0) :
+  bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ≤ 7 * Δ * R / D := by
+ have hinv := c1iInv hR hRQ hD hM'1 hMR hΔ1 hDd sel hq1 hq2 sm hc1 hzero
+ have hcount := (F.four_case (by linarith) (by positivity) sm).2.1 hc1
+ have h1le : 1 ≤ 1 / sm.lam1 := (one_le_div sm.hlp).mpr hc1.1
+ have h2e : 2 / sm.lam1 = 2 * (1 / sm.lam1) := by ring
+ have h48 : 3 * (16 * Δ * R / (7 * D)) ≤ 7 * Δ * R / D := by
+  rw [show 3 * (16 * Δ * R / (7 * D)) = 48 * Δ * R / (7 * D) by ring, div_le_div_iff₀ (by positivity) (by positivity)]
+  have : 0 ≤ Δ * R * D := by positivity
+  linarith [show 7 * Δ * R * (7 * D) - 48 * Δ * R * D = Δ * R * D by ring]
+ linarith
+private lemma lemma3_case1ii_row_p4 (F : T2T3Foundations) {R Q D M' Δ : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q)
+  (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4)
+  (sel : AdmissibleSelector R Q) {q1 : ℕ} (hq1 : q1 ∈ QShell R)
+  (sm : ∀ q2, SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)) :
+  D ^ 4 * ∑ q2 ∈ ((QShell R).erase q1).filter
+    (fun q2 => ((sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2) ∧ ((sm q2).b₁ 0 ≠ 0 ∧ (sm q2).b₁ 1 ≠ 0)),
+    bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 4 ≤
+    25000 * D ^ 4 * M' ^ 4 + 20000 * Δ * R ^ 2 * D ^ 3 * M' ^ 3 := by
+ have hM'p : 0 < M' := by linarith
+ have hηp : 0 < 2 * Δ / D := by positivity
+ have hDp : 0 < D := by linarith
+ have hQp : 0 < Q := by linarith
+ set f : ℕ → ℝ := fun q2 => bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 4
+ have hf_nn : ∀ q2, 0 ≤ f q2 := fun _ => pow_nonneg (nnR _) 4
+ set k0 : ℕ := Nat.log 2 (Nat.floor M')
+ set Sh : ℕ → Finset ℕ := fun k => ((QShell R).erase q1).filter (fun q2 =>
+  (sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2 ∧ (2 : ℝ) ^ k ≤ 1 / (sm q2).lam1 ∧ 1 / (sm q2).lam1 < 2 * (2 : ℝ) ^ k ∧ (sm q2).b₁ 0 ≠ 0)
+ have hcov : ((QShell R).erase q1).filter
+   (fun q2 => ((sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2) ∧ ((sm q2).b₁ 0 ≠ 0 ∧ (sm q2).b₁ 1 ≠ 0)) ⊆
+   (range (k0 + 1)).biUnion Sh := fun q2 hq2 => by
+  obtain ⟨h2e, hc1, hu0, _⟩ := mem_filter.mp hq2
+  obtain ⟨k, hk, hlo, hhi⟩ := c1iiEx hM'p hηp (sm q2) hc1.1 hu0
+  exact mem_biUnion.mpr ⟨k, mem_range.mpr (by omega), mem_filter.mpr ⟨h2e, hc1.1, hc1.2, hlo, hhi, hu0⟩⟩
+ have hpk : ∀ k ∈ range (k0 + 1), D ^ 4 * ∑ q2 ∈ Sh k, f q2 ≤
+   (10368 * Δ * R ^ 2 * D ^ 3 * M' + 18144 * D ^ 4 * M' ^ 2) * (4 : ℝ) ^ k := fun k hk => by
+  set L : ℝ := (2 : ℝ) ^ k
+  have hL1 : 1 ≤ L := one_le_pow₀ (by norm_num)
+  have hLM' : L ≤ M' := by
+   have hkl : k ≤ k0 := Nat.lt_succ_iff.mp (mem_range.mp hk)
+   have hf1 : 1 ≤ Nat.floor M' := (Nat.one_le_floor_iff _).mpr hM'1
+   have h1 : 2 ^ k ≤ Nat.floor M' := (Nat.pow_le_pow_right (by norm_num) hkl).trans (Nat.pow_log_le_self 2 (by omega))
+   have h1r : L ≤ (Nat.floor M' : ℝ) := by dsimp only [L]; exact_mod_cast h1
+   exact h1r.trans (Nat.floor_le hM'p.le)
+  have hcd : ((Sh k).card : ℝ) ≤ 8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2 :=
+   lemma6_farey_denom_elim_case1ii hR hRQ hD hM'1 hMR hΔ1 hDd hL1 hLM' sel hq1 sm
+  have hpt : ∀ q2 ∈ Sh k, f q2 ≤ 1296 * L ^ 4 := fun q2 hq2 => by
+   dsimp only [Sh] at hq2
+   obtain ⟨_, hl1, hl2, _, hlt, _⟩ := mem_filter.mp hq2
+   have hN := (F.four_case hM'p hηp (sm q2)).2.1 ⟨hl1, hl2⟩
+   have h1le : 1 ≤ 1 / (sm q2).lam1 := (one_le_div (sm q2).hlp).mpr hl1
+   have hN6 : bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ≤ 6 * L := by
+    have h2e : 2 / (sm q2).lam1 = 2 * (1 / (sm q2).lam1) := by ring
+    linarith
+   exact (pL (nnR _) hN6 4).trans_eq (by ring)
+  have hL4 : L ^ 2 = (4 : ℝ) ^ k := by dsimp only [L]; rw [← pow_mul, mul_comm, pow_mul]; norm_num
+  have hRq : 15552 * R * D ^ 4 * M' ^ 2 * L ^ 2 / Q ≤ 15552 * D ^ 4 * M' ^ 2 * L ^ 2 := by
+   rw [div_le_iff₀ hQp]; nlinarith [show (0 : ℝ) ≤ D ^ 4 * M' ^ 2 * L ^ 2 by positivity]
+  have hsum_le : D ^ 4 * ∑ q2 ∈ Sh k, f q2 ≤
+    D ^ 4 * ((8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2) * (1296 * L ^ 4)) :=
+   mL (((sLe hpt).trans_eq (by simp only [sum_const, nsmul_eq_mul])).trans (mR hcd (by positivity))) (by positivity)
+  have heq : D ^ 4 * ((8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2) * (1296 * L ^ 4)) =
+    10368 * Δ * R ^ 2 * D ^ 3 * M' * L ^ 2 + 15552 * R * D ^ 4 * M' ^ 2 * L ^ 2 / Q + 2592 * D ^ 4 * M' ^ 2 * L ^ 2 := by
+   field_simp [(by linarith : L ≠ 0), hDp.ne', hQp.ne'] <;> ring
+  rw [← hL4]; linarith
+ have h4s : ∑ k ∈ range (k0 + 1), (4 : ℝ) ^ k ≤ (4 / 3 : ℝ) * M' ^ 2 := by
+  have hf1 : 1 ≤ Nat.floor M' := (Nat.one_le_floor_iff _).mpr hM'1
+  have h2k : (2 : ℝ) ^ k0 ≤ M' :=
+   (by exact_mod_cast Nat.pow_log_le_self 2 (by omega) : (2 : ℝ) ^ k0 ≤ (Nat.floor M' : ℝ)).trans (Nat.floor_le hM'p.le)
+  have hgm : ∑ k ∈ range (k0 + 1), (4 : ℝ) ^ k = ((4 : ℝ) ^ (k0 + 1) - 1) / 3 := by
+   have := geom_sum_mul (4 : ℝ) (k0 + 1); linarith
+  have h4k : (4 : ℝ) ^ k0 ≤ M' ^ 2 := by
+   rw [show (4 : ℝ) ^ k0 = ((2 : ℝ) ^ k0) ^ 2 by rw [← pow_mul, mul_comm, pow_mul]; norm_num]
+   exact pL (by positivity) h2k 2
+  rw [hgm, pow_succ]; linarith
+ have hs1 : D ^ 4 * ∑ q2 ∈ ((QShell R).erase q1).filter
+   (fun q2 => ((sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2) ∧ ((sm q2).b₁ 0 ≠ 0 ∧ (sm q2).b₁ 1 ≠ 0)), f q2 ≤
+   ∑ k ∈ range (k0 + 1), D ^ 4 * ∑ q2 ∈ Sh k, f q2 := by
+  rw [← mul_sum]
+  exact mL ((sSub hcov hf_nn).trans (sBiU _ Sh f hf_nn)) (by positivity)
+ have hs2 : ∑ k ∈ range (k0 + 1), D ^ 4 * ∑ q2 ∈ Sh k, f q2 ≤
+   (10368 * Δ * R ^ 2 * D ^ 3 * M' + 18144 * D ^ 4 * M' ^ 2) * ((4 / 3 : ℝ) * M' ^ 2) :=
+  ((sLe hpk).trans_eq (mul_sum _ _ _).symm).trans (mL h4s (by positivity))
+ have hs3 : (10368 * Δ * R ^ 2 * D ^ 3 * M' + 18144 * D ^ 4 * M' ^ 2) * ((4 / 3 : ℝ) * M' ^ 2) ≤
+   25000 * D ^ 4 * M' ^ 4 + 20000 * Δ * R ^ 2 * D ^ 3 * M' ^ 3 := by
+  have heq : (10368 * Δ * R ^ 2 * D ^ 3 * M' + 18144 * D ^ 4 * M' ^ 2) * ((4 / 3 : ℝ) * M' ^ 2) =
+    24192 * D ^ 4 * M' ^ 4 + 13824 * Δ * R ^ 2 * D ^ 3 * M' ^ 3 := by ring
+  linarith [show (0 : ℝ) ≤ D ^ 4 * M' ^ 4 by positivity, show (0 : ℝ) ≤ Δ * R ^ 2 * D ^ 3 * M' ^ 3 by positivity]
+ exact hs1.trans (hs2.trans hs3)
+theorem lemma3_case1_p4 (F : T2T3Foundations) {R Q D M' Δ : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q)
+  (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4)
+  (sel : AdmissibleSelector R Q)
+  (sm : ∀ q1 q2, SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)) :
+  D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter
+    (fun q2 => (sm q1 q2).lam1 ≤ 1 ∧ 1 < (sm q1 q2).lam2),
+   ((bodyLatticePts (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)).card : ℝ) ^ 4 ≤ 2401 * Δ ^ 4 * R ^ 6 + 25000 * R * D ^ 4 * M' ^ 4 + 20000 * Δ * R ^ 3 * D ^ 3 * M' ^ 3 := by
+ have hDp : 0 < D := by linarith
+ have hRc : ((QShell R).card : ℝ) ≤ R := qCardR (by linarith)
+ set f : ℕ → ℕ → ℝ := fun q1 q2 => bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 4
+ set S1i : ℕ → Finset ℕ := fun q1 => ((QShell R).erase q1).filter
+  (fun q2 => ((sm q1 q2).lam1 ≤ 1 ∧ 1 < (sm q1 q2).lam2) ∧ ((sm q1 q2).b₁ 0 = 0 ∨ (sm q1 q2).b₁ 1 = 0))
+ set S1ii : ℕ → Finset ℕ := fun q1 => ((QShell R).erase q1).filter
+  (fun q2 => ((sm q1 q2).lam1 ≤ 1 ∧ 1 < (sm q1 q2).lam2) ∧ ((sm q1 q2).b₁ 0 ≠ 0 ∧ (sm q1 q2).b₁ 1 ≠ 0))
+ have hsp : ∀ q1, ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => (sm q1 q2).lam1 ≤ 1 ∧ 1 < (sm q1 q2).lam2), f q1 q2 =
+   ∑ q2 ∈ S1i q1, f q1 q2 + ∑ q2 ∈ S1ii q1, f q1 q2 := fun q1 => by
+  rw [← sum_filter_add_sum_filter_not (((QShell R).erase q1).filter (fun q2 => (sm q1 q2).lam1 ≤ 1 ∧ 1 < (sm q1 q2).lam2))
+   (fun q2 => (sm q1 q2).b₁ 0 = 0 ∨ (sm q1 q2).b₁ 1 = 0) (f q1)]
+  congr 1 <;> (refine sum_congr ?_ fun _ _ => rfl; ext q2; simp [S1i, S1ii, not_or, and_assoc])
+ have h1i : D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ S1i q1, f q1 q2 ≤ 2401 * Δ ^ 4 * R ^ 6 := by
+  have hpt : ∀ q1 ∈ QShell R, ∑ q2 ∈ S1i q1, f q1 q2 ≤ R * (7 * Δ * R / D) ^ 4 := fun q1 hq1 => by
+   have ht : ∀ q2 ∈ S1i q1, f q1 q2 ≤ (7 * Δ * R / D) ^ 4 := fun q2 hq2 => by
+    dsimp only [S1i] at hq2
+    have hm := mem_filter.mp hq2
+    exact pL (nnR _) (case1i_pointwise_bound F hR hRQ hD hM'1 hMR hΔ1 hDd sel
+     hq1 (meM hm.1) (sm q1 q2) hm.2.1 hm.2.2) 4
+   have hsub : S1i q1 ⊆ QShell R := by dsimp only [S1i]; exact fEr
+   exact ((sLe ht).trans_eq (by simp only [sum_const, nsmul_eq_mul])).trans (mR (qSubR (by linarith) hsub) (by positivity))
+  have h1 : D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ S1i q1, f q1 q2 ≤ D ^ 4 * (R * (R * (7 * Δ * R / D) ^ 4)) :=
+   mL (((sLe hpt).trans_eq (by simp only [sum_const, nsmul_eq_mul])).trans (mR hRc (by positivity))) (by positivity)
+  exact h1.trans_eq (by field_simp [hDp.ne'] <;> ring)
+ have h2i : D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ S1ii q1, f q1 q2 ≤ 25000 * R * D ^ 4 * M' ^ 4 + 20000 * Δ * R ^ 3 * D ^ 3 * M' ^ 3 := by
+  rw [mul_sum]
+  have h1r : ∀ q1 ∈ QShell R, D ^ 4 * ∑ q2 ∈ S1ii q1, f q1 q2 ≤ 25000 * D ^ 4 * M' ^ 4 + 20000 * Δ * R ^ 2 * D ^ 3 * M' ^ 3 :=
+   fun q1 hq1 => lemma3_case1ii_row_p4 F hR hRQ hD hM'1 hMR hΔ1 hDd sel hq1 (sm q1)
+  have hsum : ∑ q1 ∈ QShell R, D ^ 4 * ∑ q2 ∈ S1ii q1, f q1 q2 ≤
+    ((QShell R).card : ℝ) * (25000 * D ^ 4 * M' ^ 4 + 20000 * Δ * R ^ 2 * D ^ 3 * M' ^ 3) :=
+   (sLe h1r).trans_eq (by simp only [sum_const, nsmul_eq_mul])
+  exact hsum.trans ((mR hRc (by positivity)).trans_eq (by ring))
+ change D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter
+   (fun q2 => (sm q1 q2).lam1 ≤ 1 ∧ 1 < (sm q1 q2).lam2), f q1 q2 ≤ _
+ simp_rw [hsp, sum_add_distrib, mul_add]; linarith
+private lemma lemma4_det_zero {R Q D M' Δ : ℝ} (hD : 4 ≤ D) (hM'1 : 1 ≤ M')
+  (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4) (sel : AdmissibleSelector R Q) {q1 q2 : ℕ}
+  (sm : SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D))
+  (hc2 : sm.lam1 ≤ 1 ∧ sm.lam2 ≤ 1 ∧ 1 < sm.lam3)
+  (hd0 : sm.b₁ 0 * sm.b₂ 1 - sm.b₂ 0 * sm.b₁ 1 = 0) :
+  1 / (sm.lam1 * sm.lam2) ≤ 4 * M' * Δ / D := by
+ have hM'p : 0 < M' := by linarith
+ have hηp : 0 < 2 * Δ / D := by positivity
+ have hηh : 2 * Δ / D < 1 / 2 := by rw [div_lt_iff₀ (by linarith)]; linarith
+ have hl1p := sm.hlp
+ have hl2p : 0 < sm.lam2 := lt_of_lt_of_le hl1p sm.hlam_ord.1
+ have hb1 := (bnLe hM'p hηp (castVec sm.b₁)).mp sm.hb₁_norm.le
+ have hb2 := (bnLe hM'p hηp (castVec sm.b₂)).mp sm.hb₂_norm.le
+ set u1 := sm.b₁ 0; set v1 := sm.b₁ 1; set w1 := sm.b₁ 2
+ set u2 := sm.b₂ 0; set v2 := sm.b₂ 1; set w2 := sm.b₂ 2
+ set e1 : ℝ := (u1 : ℝ) * sel.θ q1 - (v1 : ℝ) * sel.θ q2 - (w1 : ℝ)
+ set e2 : ℝ := (u2 : ℝ) * sel.θ q1 - (v2 : ℝ) * sel.θ q2 - (w2 : ℝ)
+ have hε1 : |e1| ≤ sm.lam1 * (2 * Δ / D) := hb1.2.2
+ have hε2 : |e2| ≤ sm.lam2 * (2 * Δ / D) := hb2.2.2
+ have hn0 : ¬ (u1 = 0 ∧ v1 = 0) := by
+  rintro ⟨hu0, hv0⟩
+  have hw0 : w1 = 0 := by
+   by_contra hne0; have h2 := hε1; dsimp [e1] at h2
+   rw [hu0, hv0] at h2; simp only [Int.cast_zero, zero_mul, sub_zero, zero_sub, abs_neg] at h2
+   nlinarith [iGe1 hne0, hc2.1]
+  have hb0 : sm.b₁ = 0 := by ext i; fin_cases i <;> simp [u1, v1, w1, hu0, hv0, hw0]
+  have := sm.hb₁_norm; rw [hb0, cv0, (bnZero hM'p hηp 0).mpr rfl] at this; linarith
+ set d1 : ℕ := Int.gcd u1 v1
+ have hd1p : 0 < d1 := by
+  by_contra h0; have heq : d1 = 0 := by omega
+  exact hn0 ⟨Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp heq).1, Int.natAbs_eq_zero.mp (Nat.gcd_eq_zero_iff.mp heq).2⟩
+ have hd1n : (d1 : ℤ) ≠ 0 := by exact_mod_cast (by omega : d1 ≠ 0)
+ set u0 := u1 / (d1 : ℤ); set v0 := v1 / (d1 : ℤ)
+ have hdu : (d1 : ℤ) * u0 = u1 := Int.mul_ediv_cancel' (Int.gcd_dvd_left u1 v1)
+ have hdv : (d1 : ℤ) * v0 = v1 := Int.mul_ediv_cancel' (Int.gcd_dvd_right u1 v1)
+ have hbez : u0 * Int.gcdA u1 v1 + v0 * Int.gcdB u1 v1 = 1 := mul_left_cancel₀ hd1n (by
+  have h := Int.gcd_eq_gcd_ab u1 v1; change (d1 : ℤ) = u1 * Int.gcdA u1 v1 + v1 * Int.gcdB u1 v1 at h
+  linear_combination -h + Int.gcdA u1 v1 * hdu + Int.gcdB u1 v1 * hdv)
+ set d2 : ℤ := u2 * Int.gcdA u1 v1 + v2 * Int.gcdB u1 v1
+ have hd0' : u1 * v2 - u2 * v1 = 0 := hd0
+ have huv : u0 * v2 = u2 * v0 := mul_left_cancel₀ hd1n (by linear_combination hd0' + v2 * hdu - u2 * hdv)
+ have hu2e : d2 * u0 = u2 := by dsimp [d2]; linear_combination u2 * hbez + Int.gcdB u1 v1 * huv
+ have hv2e : d2 * v0 = v2 := by dsimp [d2]; linear_combination v2 * hbez - Int.gcdA u1 v1 * huv
+ have hmx : 1 ≤ max |(u0 : ℝ)| |(v0 : ℝ)| := by
+  by_cases hu0 : u0 = 0
+  · exact (iGe1 fun h => hn0 ⟨by rw [← hdu, hu0, mul_zero], by rw [← hdv, h, mul_zero]⟩).trans (le_max_right _ _)
+  · exact (iGe1 hu0).trans (le_max_left _ _)
+ have hd1l : (d1 : ℝ) ≤ sm.lam1 * M' := by
+  have hm : (d1 : ℝ) * max |(u0 : ℝ)| |(v0 : ℝ)| ≤ sm.lam1 * M' := by
+   rw [mul_max_of_nonneg _ _ (nnR d1), max_le_iff]
+   have h1 : (d1 : ℝ) * |(u0 : ℝ)| = |(u1 : ℝ)| := by rw [← hdu, Int.cast_mul, Int.cast_natCast, abs_mul, abs_of_nonneg (nnR d1)]
+   have h2 : (d1 : ℝ) * |(v0 : ℝ)| = |(v1 : ℝ)| := by rw [← hdv, Int.cast_mul, Int.cast_natCast, abs_mul, abs_of_nonneg (nnR d1)]
+   exact ⟨by rw [h1]; exact hb1.1, by rw [h2]; exact hb1.2.1⟩
+  nlinarith [nnR d1]
+ have hd2l : |(d2 : ℝ)| ≤ sm.lam2 * M' := by
+  have hm : |(d2 : ℝ)| * max |(u0 : ℝ)| |(v0 : ℝ)| ≤ sm.lam2 * M' := by
+   rw [mul_max_of_nonneg _ _ (abs_nonneg _), max_le_iff]
+   have h1 : |(d2 : ℝ)| * |(u0 : ℝ)| = |(u2 : ℝ)| := by rw [← hu2e, Int.cast_mul, abs_mul]
+   have h2 : |(d2 : ℝ)| * |(v0 : ℝ)| = |(v2 : ℝ)| := by rw [← hv2e, Int.cast_mul, abs_mul]
+   exact ⟨by rw [h1]; exact hb2.1, by rw [h2]; exact hb2.2.1⟩
+  nlinarith [abs_nonneg (d2 : ℝ)]
+ have hwn : d2 * w1 - (d1 : ℤ) * w2 ≠ 0 := fun hw0 => sm.hli ((d2 : ℝ) / (d1 : ℝ)) (by
+  ext i; have hdR : (0 : ℝ) < (d1 : ℝ) := by exact_mod_cast hd1p
+  fin_cases i
+  ·
+   simp only [castVec, Pi.smul_apply, smul_eq_mul]; change (u2 : ℝ) = (d2 : ℝ) / (d1 : ℝ) * (u1 : ℝ)
+   have hmu : (d1 : ℝ) * (u2 : ℝ) = (d2 : ℝ) * (u1 : ℝ) := by exact_mod_cast (by linear_combination d2 * hdu - (d1 : ℤ) * hu2e : (d1 : ℤ) * u2 = d2 * u1)
+   field_simp [hdR.ne']; linear_combination hmu
+  ·
+   simp only [castVec, Pi.smul_apply, smul_eq_mul]; change (v2 : ℝ) = (d2 : ℝ) / (d1 : ℝ) * (v1 : ℝ)
+   have hmv : (d1 : ℝ) * (v2 : ℝ) = (d2 : ℝ) * (v1 : ℝ) := by exact_mod_cast (by linear_combination d2 * hdv - (d1 : ℤ) * hv2e : (d1 : ℤ) * v2 = d2 * v1)
+   field_simp [hdR.ne']; linear_combination hmv
+  ·
+   simp only [castVec, Pi.smul_apply, smul_eq_mul]; change (w2 : ℝ) = (d2 : ℝ) / (d1 : ℝ) * (w1 : ℝ)
+   have hmw : (d1 : ℝ) * (w2 : ℝ) = (d2 : ℝ) * (w1 : ℝ) := by exact_mod_cast (by linarith : (d1 : ℤ) * w2 = d2 * w1)
+   field_simp [hdR.ne']; linear_combination hmw)
+ have heqe : (d2 : ℝ) * e1 - (d1 : ℝ) * e2 = -(((d2 * w1 - (d1 : ℤ) * w2 : ℤ) : ℝ)) := by
+  have h1 : (d2 : ℝ) * (u1 : ℝ) = (d1 : ℝ) * (u2 : ℝ) := by exact_mod_cast (by linear_combination -d2 * hdu + (d1 : ℤ) * hu2e : d2 * u1 = (d1 : ℤ) * u2)
+  have h2 : (d2 : ℝ) * (v1 : ℝ) = (d1 : ℝ) * (v2 : ℝ) := by exact_mod_cast (by linear_combination -d2 * hdv + (d1 : ℤ) * hv2e : d2 * v1 = (d1 : ℤ) * v2)
+  dsimp [e1, e2]; push_cast; linear_combination sel.θ q1 * h1 - sel.θ q2 * h2
+ have htr : |(d2 : ℝ) * e1 - (d1 : ℝ) * e2| ≤ |(d2 : ℝ)| * |e1| + (d1 : ℝ) * |e2| := by rw [sub_eq_add_neg]; simpa [abs_neg, abs_mul, abs_of_nonneg (nnR d1)] using abs_add_le ((d2 : ℝ) * e1) (-((d1 : ℝ) * e2))
+ have h1_le : (1 : ℝ) ≤ |(d2 : ℝ) * e1 - (d1 : ℝ) * e2| := by rw [heqe, abs_neg]; exact iGe1 hwn
+ have hm1 := (mul_le_mul hd2l hε1 (abs_nonneg _) (by positivity)).trans_eq (by ring : sm.lam2 * M' * (sm.lam1 * (2 * Δ / D)) = sm.lam1 * sm.lam2 * (2 * M' * Δ / D))
+ have hm2 := (mul_le_mul hd1l hε2 (abs_nonneg _) (by positivity)).trans_eq (by ring : sm.lam1 * M' * (sm.lam2 * (2 * Δ / D)) = sm.lam1 * sm.lam2 * (2 * M' * Δ / D))
+ have h4e : sm.lam1 * sm.lam2 * (2 * M' * Δ / D) + sm.lam1 * sm.lam2 * (2 * M' * Δ / D) = (4 * M' * Δ / D) * (sm.lam1 * sm.lam2) := by ring
+ rw [div_le_iff₀ (mul_pos hl1p hl2p)]
+ exact h1_le.trans (htr.trans ((add_le_add hm1 hm2).trans_eq h4e))
+private lemma lemma4_det_nz_step {R Q D M' Δ l1 l2 e1 e2 : ℝ}
+  (hR : 16 ≤ R) (hD : 0 < D) (hQ : 0 < Q) (hM' : 0 < M') (hΔ : 0 < Δ) (hl1 : 0 < l1) (hl2 : 0 < l2)
+  (sel : AdmissibleSelector R Q) {q : ℕ} (hq : q ∈ QShell R) {Dt a1 a2 p c : ℤ}
+  (hcne : c ≠ 0) (ha1 : |(a1 : ℝ)| ≤ l1 * M') (ha2 : |(a2 : ℝ)| ≤ l2 * M')
+  (hε1 : |e1| ≤ l1 * (2 * Δ / D)) (hε2 : |e2| ≤ l2 * (2 * Δ / D))
+  (hDl : |(Dt : ℝ)| ≤ 2 * l1 * l2 * M' ^ 2)
+  (hcr : (a2 : ℝ) * e1 - (a1 : ℝ) * e2 = (Dt : ℝ) * sel.θ q - (p : ℝ))
+  (hcd : c = Dt * sel.a q - p * (q : ℤ)) :
+  1 / (l1 * l2) ≤ 4 * Δ * R * M' / D + 2 * M' ^ 2 / Q := by
+ have hqB := (memQ (by linarith)).mp hq
+ have hqp : (0 : ℝ) < (q : ℝ) := by linarith
+ have hce : (c : ℝ) = (q : ℝ) * ((a2 : ℝ) * e1 - (a1 : ℝ) * e2) - (Dt : ℝ) * ((q : ℝ) * sel.β q) := by
+  have hcR : (c : ℝ) = (Dt : ℝ) * (sel.a q : ℝ) - (p : ℝ) * (q : ℝ) := by exact_mod_cast hcd
+  have hth := qMulθ (by linarith) sel hq (by linarith)
+  linear_combination hcR - (q : ℝ) * hcr - (Dt : ℝ) * hth
+ have hqβ := qMulβ (by linarith) sel hq
+ have htr : |(c : ℝ)| ≤ (q : ℝ) * (|(a2 : ℝ)| * |e1| + |(a1 : ℝ)| * |e2|) + |(Dt : ℝ)| * (1 / Q) := by
+  rw [hce, sub_eq_add_neg]
+  have h1 := abs_add_le ((q : ℝ) * ((a2 : ℝ) * e1 - (a1 : ℝ) * e2)) (-((Dt : ℝ) * ((q : ℝ) * sel.β q)))
+  rw [abs_neg, abs_mul, abs_of_pos hqp, abs_mul] at h1
+  have h2 : |(a2 : ℝ) * e1 - (a1 : ℝ) * e2| ≤ |(a2 : ℝ)| * |e1| + |(a1 : ℝ)| * |e2| := by
+   rw [sub_eq_add_neg]; simpa [abs_neg, abs_mul] using abs_add_le ((a2 : ℝ) * e1) (-((a1 : ℝ) * e2))
+  exact h1.trans (add_le_add (mL h2 hqp.le) (mL hqβ (abs_nonneg (Dt : ℝ))))
+ have hbe : (q : ℝ) * (|(a2 : ℝ)| * |e1| + |(a1 : ℝ)| * |e2|) ≤ l1 * l2 * (4 * Δ * R * M' / D) := by
+  have hm1 := (mul_le_mul ha2 hε1 (abs_nonneg _) (by positivity)).trans_eq (by ring : l2 * M' * (l1 * (2 * Δ / D)) = l1 * l2 * (2 * Δ * M' / D))
+  have hm2 := (mul_le_mul ha1 hε2 (abs_nonneg _) (by positivity)).trans_eq (by ring : l1 * M' * (l2 * (2 * Δ / D)) = l1 * l2 * (2 * Δ * M' / D))
+  have h4e : l1 * l2 * (2 * Δ * M' / D) + l1 * l2 * (2 * Δ * M' / D) = l1 * l2 * (4 * Δ * M' / D) := by ring
+  have hsum : |(a2 : ℝ)| * |e1| + |(a1 : ℝ)| * |e2| ≤ l1 * l2 * (4 * Δ * M' / D) := (add_le_add hm1 hm2).trans_eq h4e
+  exact (mul_le_mul hqB.2 hsum (by positivity) (by positivity)).trans_eq (by ring)
+ have hbD : |(Dt : ℝ)| * (1 / Q) ≤ l1 * l2 * (2 * M' ^ 2 / Q) := (mR hDl (by positivity)).trans_eq (by ring)
+ have hdist : l1 * l2 * (4 * Δ * R * M' / D) + l1 * l2 * (2 * M' ^ 2 / Q) =
+   (4 * Δ * R * M' / D + 2 * M' ^ 2 / Q) * (l1 * l2) := by ring
+ rw [div_le_iff₀ (mul_pos hl1 hl2)]
+ exact (iGe1 hcne).trans (htr.trans ((add_le_add hbe hbD).trans_eq hdist))
+theorem lemma4_case2_pointwise {R Q D M' Δ : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q)
+  (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4)
+  (sel : AdmissibleSelector R Q) {q1 q2 : ℕ}
+  (hq1 : q1 ∈ QShell R) (hq2 : q2 ∈ QShell R) (hne : q1 ≠ q2)
+  (sm : SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D))
+  (hc2 : sm.lam1 ≤ 1 ∧ sm.lam2 ≤ 1 ∧ 1 < sm.lam3) :
+  let Dt : ℤ := sm.b₁ 0 * sm.b₂ 1 - sm.b₂ 0 * sm.b₁ 1
+  let g := Nat.gcd q1 q2
+  (Dt = 0 → 1 / (sm.lam1 * sm.lam2) ≤ 4 * M' * Δ / D) ∧ (Dt ≠ 0 →
+   (1 / (sm.lam1 * sm.lam2) ≤ 8 * (g : ℝ) * M' ^ 2 / R ^ 2) ∨
+   (1 / (sm.lam1 * sm.lam2) ≤ 4 * Δ * R * M' / D + 2 * M' ^ 2 / Q)) := by
+ intro Dt g
+ refine ⟨lemma4_det_zero hD hM'1 hΔ1 hDd sel sm hc2, fun hDne => ?_⟩
+ have hM'p : 0 < M' := by linarith
+ have hDp : 0 < D := by linarith
+ have hQp : 0 < Q := by linarith
+ have hΔp : 0 < Δ := by linarith
+ have hηp : 0 < 2 * Δ / D := by positivity
+ have hl1p := sm.hlp
+ have hl2p : 0 < sm.lam2 := lt_of_lt_of_le hl1p sm.hlam_ord.1
+ have hb1 := (bnLe hM'p hηp (castVec sm.b₁)).mp sm.hb₁_norm.le
+ have hb2 := (bnLe hM'p hηp (castVec sm.b₂)).mp sm.hb₂_norm.le
+ set u1 := sm.b₁ 0; set v1 := sm.b₁ 1; set w1 := sm.b₁ 2
+ set u2 := sm.b₂ 0; set v2 := sm.b₂ 1; set w2 := sm.b₂ 2
+ set e1 : ℝ := (u1 : ℝ) * sel.θ q1 - (v1 : ℝ) * sel.θ q2 - (w1 : ℝ)
+ set e2 : ℝ := (u2 : ℝ) * sel.θ q1 - (v2 : ℝ) * sel.θ q2 - (w2 : ℝ)
+ have hε1 : |e1| ≤ sm.lam1 * (2 * Δ / D) := hb1.2.2
+ have hε2 : |e2| ≤ sm.lam2 * (2 * Δ / D) := hb2.2.2
+ have h1B := (memQ (by linarith)).mp hq1; have h2B := (memQ (by linarith)).mp hq2
+ have hq1p : 0 < q1 := by exact_mod_cast (by linarith : (0 : ℝ) < q1)
+ have hDl : |(Dt : ℝ)| ≤ 2 * sm.lam1 * sm.lam2 * M' ^ 2 := by
+  change |((u1 * v2 - u2 * v1 : ℤ) : ℝ)| ≤ _
+  push_cast; rw [sub_eq_add_neg]
+  have htr : |(u1 : ℝ) * (v2 : ℝ) + -((u2 : ℝ) * (v1 : ℝ))| ≤ |(u1 : ℝ)| * |(v2 : ℝ)| + |(u2 : ℝ)| * |(v1 : ℝ)| := by simpa [abs_neg, abs_mul] using abs_add_le ((u1 : ℝ) * (v2 : ℝ)) (-((u2 : ℝ) * (v1 : ℝ)))
+  have hp1 : |(u1 : ℝ)| * |(v2 : ℝ)| ≤ sm.lam1 * sm.lam2 * M' ^ 2 := (mul_le_mul hb1.1 hb2.2.1 (abs_nonneg _) (by positivity)).trans_eq (by ring)
+  have hp2 : |(u2 : ℝ)| * |(v1 : ℝ)| ≤ sm.lam1 * sm.lam2 * M' ^ 2 := (mul_le_mul hb2.1 hb1.2.1 (abs_nonneg _) (by positivity)).trans_eq (by ring)
+  linarith
+ set p1 := v2 * w1 - v1 * w2; set p2 := u2 * w1 - u1 * w2
+ set c1 := Dt * sel.a q1 - p1 * (q1 : ℤ); set c2 := Dt * sel.a q2 - p2 * (q2 : ℤ)
+ by_cases hc0 : c1 = 0 ∧ c2 = 0
+ ·
+  left
+  have hc1' : Int.gcd (q1 : ℤ) (sel.a q1) = 1 := by change Nat.gcd (q1 : ℤ).natAbs (sel.a q1).natAbs = 1; rw [Nat.gcd_comm]; exact sel.coprime q1 hq1
+  have hc2' : Int.gcd (q2 : ℤ) (sel.a q2) = 1 := by change Nat.gcd (q2 : ℤ).natAbs (sel.a q2).natAbs = 1; rw [Nat.gcd_comm]; exact sel.coprime q2 hq2
+  have hd1 : q1 ∣ Dt.natAbs := Int.natCast_dvd.mp (Int.dvd_of_dvd_mul_left_of_gcd_one ⟨p1, by linarith [hc0.1]⟩ hc1')
+  have hd2 : q2 ∣ Dt.natAbs := Int.natCast_dvd.mp (Int.dvd_of_dvd_mul_left_of_gcd_one ⟨p2, by linarith [hc0.2]⟩ hc2')
+  have hlcm_le : (Nat.lcm q1 q2 : ℝ) ≤ |(Dt : ℝ)| := by rw [← iAbsR]; exact_mod_cast Nat.le_of_dvd (Int.natAbs_pos.mpr hDne) (Nat.lcm_dvd hd1 hd2)
+  have hmul_lcm : (g : ℝ) * (Nat.lcm q1 q2 : ℝ) = (q1 : ℝ) * (q2 : ℝ) := by exact_mod_cast Nat.gcd_mul_lcm q1 q2
+  have hR2 : R ^ 2 / 4 < (g : ℝ) * (Nat.lcm q1 q2 : ℝ) := by rw [hmul_lcm]; nlinarith [h1B.1, h2B.1]
+  have hgp : (0 : ℝ) < (g : ℝ) := by exact_mod_cast Nat.gcd_pos_of_pos_left q2 hq1p
+  have h1 : R ^ 2 ≤ 8 * (g : ℝ) * sm.lam1 * sm.lam2 * M' ^ 2 := by nlinarith
+  have heq : 8 * (g : ℝ) * M' ^ 2 * (sm.lam1 * sm.lam2) = 8 * (g : ℝ) * sm.lam1 * sm.lam2 * M' ^ 2 := by ring
+  rw [div_le_iff₀ (mul_pos hl1p hl2p), div_mul_eq_mul_div, le_div_iff₀ (by positivity)]; linarith
+ ·
+  right
+  by_cases hc1 : c1 ≠ 0
+  · exact lemma4_det_nz_step hR hDp hQp hM'p hΔp hl1p hl2p sel hq1 hc1 hb1.2.1 hb2.2.1 hε1 hε2 hDl (by dsimp [e1, e2, Dt, p1]; push_cast; ring) rfl
+  · push_neg at hc1; exact lemma4_det_nz_step hR hDp hQp hM'p hΔp hl1p hl2p sel hq2 (fun h => hc0 ⟨hc1, h⟩) hb1.1 hb2.1 hε1 hε2 hDl (by dsimp [e1, e2, Dt, p2]; push_cast; ring) rfl
+theorem lemma4_case2_uniform {R Q D M' Δ : ℝ} (hR : 16 ≤ R) (hRQ : R ≤ Q)
+  (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4)
+  (sel : AdmissibleSelector R Q) {q1 q2 : ℕ}
+  (hq1 : q1 ∈ QShell R) (hq2 : q2 ∈ QShell R) (hne : q1 ≠ q2)
+  (sm : SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D))
+  (hc2 : sm.lam1 ≤ 1 ∧ sm.lam2 ≤ 1 ∧ 1 < sm.lam3) :
+  1 / (sm.lam1 * sm.lam2) ≤ 4 * M' ^ 2 / R + 4 * Δ * R * M' / D := by
+ have hpt := lemma4_case2_pointwise hR hRQ hD hM'1 hMR hΔ1 hDd sel hq1 hq2 hne sm hc2
+ by_cases hd0 : sm.b₁ 0 * sm.b₂ 1 - sm.b₂ 0 * sm.b₁ 1 = 0
+ ·
+  have h2 : 4 * M' * Δ / D ≤ 4 * Δ * R * M' / D := by
+   rw [div_le_div_iff₀ (by linarith) (by linarith)]
+   have : 0 ≤ Δ * M' * D := by positivity
+   nlinarith
+  linarith [hpt.1 hd0, show 0 ≤ 4 * M' ^ 2 / R by positivity]
+ ·
+  rcases hpt.2 hd0 with hL | hR'
+  ·
+   have hgl' : (Nat.gcd q1 q2 : ℝ) ≤ R / 2 := by
+    have h1B := (memQ (by linarith)).mp hq1; have h2B := (memQ (by linarith)).mp hq2
+    have hnd : ¬ (q1 ∣ q2) := fun ⟨k, hk⟩ => by
+     have hk0 : k ≠ 0 := fun h0 => by rw [h0, mul_zero] at hk; linarith [h2B.1, (by exact_mod_cast hk : (q2 : ℝ) = 0)]
+     have hk1 : k ≠ 1 := fun h1 => hne (by rw [h1, mul_one] at hk; exact hk.symm)
+     have h2q : 2 * q1 ≤ q2 := by
+      have := Nat.mul_le_mul_left q1 (by omega : 2 ≤ k)
+      rw [mul_comm, ← hk] at this; exact this
+     have : (2 : ℝ) * (q1 : ℝ) ≤ (q2 : ℝ) := by exact_mod_cast h2q
+     linarith
+    have hgl : Nat.gcd q1 q2 < q1 := lt_of_le_of_ne (Nat.le_of_dvd (by exact_mod_cast (by linarith : (0 : ℝ) < q1)) (Nat.gcd_dvd_left q1 q2))
+     fun heq => hnd (heq ▸ Nat.gcd_dvd_right q1 q2)
+    have hmul := Nat.mul_div_cancel' (Nat.gcd_dvd_left q1 q2)
+    have hq2 : 2 ≤ q1 / Nat.gcd q1 q2 := by
+     have h0 : q1 / Nat.gcd q1 q2 ≠ 0 := fun h0 => by rw [h0, mul_zero] at hmul; linarith [h1B.1, (by exact_mod_cast hmul.symm : (q1 : ℝ) = 0)]
+     have h1 : q1 / Nat.gcd q1 q2 ≠ 1 := fun h1 => by rw [h1, mul_one] at hmul; omega
+     have h2of : ∀ m : ℕ, m ≠ 0 → m ≠ 1 → 2 ≤ m := fun m a b => by omega
+     exact h2of _ h0 h1
+    have h2g : 2 * Nat.gcd q1 q2 ≤ q1 := by
+     have := Nat.mul_le_mul_left (Nat.gcd q1 q2) hq2
+     rw [hmul, mul_comm] at this; exact this
+    have : 2 * (Nat.gcd q1 q2 : ℝ) ≤ (q1 : ℝ) := by exact_mod_cast h2g
+    linarith
+   have h1 : 8 * (Nat.gcd q1 q2 : ℝ) * M' ^ 2 / R ^ 2 ≤ 4 * M' ^ 2 / R := by
+    rw [div_le_div_iff₀ (by positivity) (by positivity)]
+    have : 0 ≤ M' ^ 2 * R := by positivity
+    nlinarith
+   linarith [show 0 ≤ 4 * Δ * R * M' / D by positivity]
+  ·
+   have h2q : 2 * M' ^ 2 / Q ≤ 4 * M' ^ 2 / R := by
+    rw [div_le_div_iff₀ (by linarith) (by linarith)]
+    nlinarith [sq_nonneg M']
+   linarith
+theorem lemma7_case2_gcd_stratification_p2 (F : T2T3Foundations) {R Q D M' Δ : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8)
+  (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4) (sel : AdmissibleSelector R Q)
+  {q1 : ℕ} (hq1 : q1 ∈ QShell R)
+  (sm : ∀ q2, SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)) :
+  D ^ 2 * ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 =>
+    (sm q2).lam1 ≤ 1 ∧ (sm q2).lam2 ≤ 1 ∧ 1 < (sm q2).lam3 ∧ 1 / ((sm q2).lam1 * (sm q2).lam2) ≤ 8 * (Nat.gcd q1 q2 : ℝ) * M' ^ 2 / R ^ 2),
+   ((bodyLatticePts (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)).card : ℝ) ^ 2 ≤ 14400 * (1 + Real.log R) * D ^ 2 * M' ^ 4 / R ^ 2 := by
+ have hRp : 0 < R := by linarith
+ have hM'p : 0 < M' := by linarith
+ have hηp : 0 < 2 * Δ / D := by positivity
+ have h1B := (memQ (by linarith)).mp hq1
+ have hq1p : 0 < q1 := by exact_mod_cast (by linarith : (0 : ℝ) < q1)
+ set S := ((QShell R).erase q1).filter (fun q2 =>
+  (sm q2).lam1 ≤ 1 ∧ (sm q2).lam2 ≤ 1 ∧ 1 < (sm q2).lam3 ∧ 1 / ((sm q2).lam1 * (sm q2).lam2) ≤ 8 * (Nat.gcd q1 q2 : ℝ) * M' ^ 2 / R ^ 2)
+ have hmp : ∀ q2 ∈ S, Nat.gcd q1 q2 ∈ q1.divisors := fun q2 _ => Nat.mem_divisors.mpr ⟨Nat.gcd_dvd_left q1 q2, hq1p.ne'⟩
+ have hfb : ∀ g ∈ q1.divisors,
+   D ^ 2 * ∑ q2 ∈ S.filter (fun q2 => Nat.gcd q1 q2 = g),
+    bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 ≤ 14400 * D ^ 2 * M' ^ 4 / R ^ 3 * (g : ℝ) := fun g hg => by
+  have hgp : 0 < g := Nat.pos_of_mem_divisors hg
+  have hgR : (0 : ℝ) < (g : ℝ) := by exact_mod_cast hgp
+  have hpt : ∀ q2 ∈ S.filter (fun q2 => Nat.gcd q1 q2 = g),
+    bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 ≤ 14400 * (g : ℝ) ^ 2 * M' ^ 4 / R ^ 4 := fun q2 hq2 => by
+   have hm1 := mem_filter.mp hq2
+   have hm2 := mem_filter.mp (show q2 ∈ ((QShell R).erase q1).filter _ from hm1.1)
+   have hN := (F.four_case hM'p hηp (sm q2)).2.2.1 ⟨hm2.2.1, hm2.2.2.1, hm2.2.2.2.1⟩
+   have h8 := hm2.2.2.2.2; rw [hm1.2] at h8
+   have h15 : 15 / ((sm q2).lam1 * (sm q2).lam2) = 15 * (1 / ((sm q2).lam1 * (sm q2).lam2)) := by ring
+   have h120 : 15 * (8 * (g : ℝ) * M' ^ 2 / R ^ 2) = 120 * (g : ℝ) * M' ^ 2 / R ^ 2 := by ring
+   have hN' : bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ≤ 120 * (g : ℝ) * M' ^ 2 / R ^ 2 := by linarith
+   exact (pL (nnR _) hN' 2).trans_eq (by ring)
+  have hcg : ((S.filter (fun q2 => Nat.gcd q1 q2 = g)).card : ℝ) ≤ R / (g : ℝ) := by
+   set M_g : ℕ := Nat.floor (R / (g : ℝ))
+   have hnt : (S.filter (fun q2 => Nat.gcd q1 q2 = g)).card ≤ M_g := by
+    rw [← (by rw [Nat.card_Icc]; omega : (Icc 1 M_g).card = M_g)]
+    refine card_le_card_of_injOn (fun q2 => q2 / g) (fun q2 hq2 => ?_) (fun x hx y hy heq => ?_)
+    ·
+     rw [Finset.mem_coe, mem_Icc]
+     have hm1 := mem_filter.mp hq2
+     have hm2 := mem_filter.mp (show q2 ∈ ((QShell R).erase q1).filter _ from hm1.1)
+     have h2B := (memQ hRp.le).mp (meM hm2.1)
+     have hgd : g ∣ q2 := hm1.2 ▸ Nat.gcd_dvd_right q1 q2
+     have hq2p : 0 < q2 := by exact_mod_cast (by linarith : (0 : ℝ) < q2)
+     have hdp : 1 ≤ q2 / g := Nat.div_pos (Nat.le_of_dvd hq2p hgd) hgp
+     have hdl : q2 / g ≤ M_g := (Nat.le_floor_iff (by positivity)).mpr (by
+      rw [le_div_iff₀ hgR]
+      have : ((q2 / g : ℕ) : ℝ) * (g : ℝ) = (q2 : ℝ) := by exact_mod_cast (by rw [mul_comm]; exact Nat.mul_div_cancel' hgd)
+      linarith)
+     exact ⟨hdp, hdl⟩
+    ·
+     have hx_d : g ∣ x := (mem_filter.mp hx).2 ▸ Nat.gcd_dvd_right q1 x
+     have hy_d : g ∣ y := (mem_filter.mp hy).2 ▸ Nat.gcd_dvd_right q1 y
+     rw [← Nat.mul_div_cancel' hx_d, ← Nat.mul_div_cancel' hy_d]; dsimp at heq; rw [heq]
+   exact (by exact_mod_cast hnt : ((S.filter (fun q2 => Nat.gcd q1 q2 = g)).card : ℝ) ≤ (M_g : ℝ)).trans (Nat.floor_le (by positivity))
+  have hle1 : D ^ 2 * ∑ q2 ∈ S.filter (fun q2 => Nat.gcd q1 q2 = g), bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 ≤
+    D ^ 2 * ((R / (g : ℝ)) * (14400 * (g : ℝ) ^ 2 * M' ^ 4 / R ^ 4)) :=
+   mL (((sLe hpt).trans_eq (by simp only [sum_const, nsmul_eq_mul])).trans (mR hcg (by positivity))) (by positivity)
+  exact hle1.trans_eq (by field_simp [hRp.ne', hgR.ne'] <;> ring)
+ have hsd : ∑ g ∈ q1.divisors, (g : ℝ) ≤ R * (1 + Real.log R) := by
+  have hbj : ∑ g ∈ q1.divisors, (g : ℝ) = (q1 : ℝ) * ∑ d ∈ q1.divisors, (1 / (d : ℝ)) := by
+   rw [mul_sum]
+   refine sum_nbij' (fun g => q1 / g) (fun d => q1 / d)
+    (fun g hg => Nat.mem_divisors.mpr ⟨Nat.div_dvd_of_dvd (Nat.dvd_of_mem_divisors hg), hq1p.ne'⟩)
+    (fun d hd => Nat.mem_divisors.mpr ⟨Nat.div_dvd_of_dvd (Nat.dvd_of_mem_divisors hd), hq1p.ne'⟩)
+    (fun g hg => Nat.div_div_self (Nat.dvd_of_mem_divisors hg) hq1p.ne')
+    (fun d hd => Nat.div_div_self (Nat.dvd_of_mem_divisors hd) hq1p.ne') (fun g hg => ?_)
+   have hgd : g ∣ q1 := Nat.dvd_of_mem_divisors hg
+   have hmul : ((q1 / g : ℕ) : ℝ) * (g : ℝ) = (q1 : ℝ) := by exact_mod_cast (by rw [mul_comm]; exact Nat.mul_div_cancel' hgd)
+   have hdgp : (0 : ℝ) < ((q1 / g : ℕ) : ℝ) := by exact_mod_cast Nat.div_pos (Nat.le_of_dvd hq1p hgd) (Nat.pos_of_mem_divisors hg)
+   field_simp [hdgp.ne']; linarith
+  have hsI : q1.divisors ⊆ Icc 1 q1 := fun d hd =>
+   mem_Icc.mpr ⟨Nat.pos_of_mem_divisors hd, Nat.le_of_dvd hq1p (Nat.dvd_of_mem_divisors hd)⟩
+  have hha : ∑ d ∈ q1.divisors, (1 / (d : ℝ)) ≤ 1 + Real.log R := (sSub hsI (fun _ => by positivity)).trans ((harmLe q1 hq1p).trans (by linarith [Real.log_le_log (by exact_mod_cast hq1p) h1B.2]))
+  rw [hbj]; exact mul_le_mul h1B.2 hha (sum_nonneg fun _ _ => by positivity) hRp.le
+ have hfib : D ^ 2 * ∑ q2 ∈ S, bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 =
+   ∑ g ∈ q1.divisors, D ^ 2 * ∑ q2 ∈ S.filter (fun q2 => Nat.gcd q1 q2 = g), bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 := by
+  rw [← mul_sum, ← sum_fiberwise_of_maps_to hmp]
+ have hle1 : ∑ g ∈ q1.divisors, D ^ 2 * ∑ q2 ∈ S.filter (fun q2 => Nat.gcd q1 q2 = g), bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 ≤
+   (14400 * D ^ 2 * M' ^ 4 / R ^ 3) * ∑ g ∈ q1.divisors, (g : ℝ) := by
+  rw [mul_sum]; exact sLe hfb
+ have hle2 : (14400 * D ^ 2 * M' ^ 4 / R ^ 3) * ∑ g ∈ q1.divisors, (g : ℝ) ≤
+   (14400 * D ^ 2 * M' ^ 4 / R ^ 3) * (R * (1 + Real.log R)) := mL hsd (by positivity)
+ change D ^ 2 * ∑ q2 ∈ S, bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 ≤ _
+ rw [hfib]; exact (hle1.trans hle2).trans_eq (by field_simp [hRp.ne'] <;> ring)
+lemma leΔPow {a b Δ : ℝ} (ha : 0 ≤ a) (hab : a ≤ b) {k : ℕ} (hΔ : 1 ≤ Δ) : a ≤ Δ ^ k * b := hab.trans (le_mul_of_one_le_left (ha.trans hab) (one_le_pow₀ hΔ))
+private lemma t2_shell_p4_bound (F : T2T3Foundations) {R Q D M M' Δ : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hMM : M' ≤ M)
+  (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4) (sel : AdmissibleSelector R Q) (α β : ℕ) :
+  D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, cC M M' D Δ sel α β q1 q2 ^ 4 ≤
+    Δ ^ 4 * (15000000000 * (R ^ 2 * D ^ 4 + R ^ 6 + R * D ^ 4 * M ^ 4 + R ^ 3 * D ^ 3 * M ^ 3 +
+      D ^ 4 * M ^ 8 / R ^ 2 + R ^ 6 * M ^ 4 + R ^ 2 * M ^ 8)) := by
+ have hM'p : 0 < M' := by linarith
+ have hMp : 0 < M := by linarith
+ have hRp : 0 < R := by linarith
+ have hDp : 0 < D := by linarith
+ have hηp : 0 < 2 * Δ / D := by positivity
+ have hηh : 2 * Δ / D < 1 / 2 := by rw [div_lt_iff₀ hDp]; linarith
+ let sm : ∀ q1 q2 : ℕ, SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) :=
+  fun _ _ => Classical.choice (F.exists_minima hM'p hηp)
+ set f : ℕ → ℕ → ℝ := fun q1 q2 => bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 4
+ have hf_nn : ∀ q1 q2, 0 ≤ f q1 q2 := fun _ _ => pow_nonneg (nnR _) 4
+ have hcl : D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, cC M M' D Δ sel α β q1 q2 ^ 4 ≤
+   D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, f q1 q2 :=
+  mL (sLe fun q1 _ => sLe fun q2 _ =>
+   pL (nnR _) (by exact_mod_cast F.collision_le hDp (by positivity) hηh sel α β q1 q2) 4) (by positivity)
+ have hcov := sLe fun q1 (_ : q1 ∈ QShell R) =>
+  fourCov ((QShell R).erase q1) (fun q2 => (sm q1 q2).lam1) (fun q2 => (sm q1 q2).lam2)
+   (fun q2 => (sm q1 q2).lam3) (f q1) (hf_nn q1)
+ simp only [sum_add_distrib] at hcov
+ have hc0 : D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => 1 < (sm q1 q2).lam1), f q1 q2 ≤ R ^ 2 * D ^ 4 := by
+  have h1 : ∀ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => 1 < (sm q1 q2).lam1), f q1 q2 ≤ R := fun q1 _ => by
+   simpa using sRMul (by linarith) zero_le_one fEr fun q2 hq2 => by
+    dsimp only [f, bC]; rw [(F.four_case hM'p hηp (sm q1 q2)).1 (mem_filter.mp hq2).2]; norm_num
+  exact (mL (sRMul (by linarith) hRp.le subset_rfl h1) (by positivity)).trans_eq (by ring)
+ have hc1 : D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter
+   (fun q2 => (sm q1 q2).lam1 ≤ 1 ∧ 1 < (sm q1 q2).lam2), f q1 q2 ≤
+   2401 * Δ ^ 4 * R ^ 6 + 25000 * R * D ^ 4 * M' ^ 4 + 20000 * Δ * R ^ 3 * D ^ 3 * M' ^ 3 :=
+  lemma3_case1_p4 F hR hRQ hD hM'1 hMR hΔ1 hDd sel sm
+ have hc2 : D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter
+   (fun q2 => (sm q1 q2).lam1 ≤ 1 ∧ (sm q1 q2).lam2 ≤ 1 ∧ 1 < (sm q1 q2).lam3), f q1 q2 ≤
+   103680000 * (D ^ 4 * M' ^ 8 / R ^ 2 + Δ ^ 4 * R ^ 6 * M' ^ 4) := by
+  set C2 := 103680000 * (D ^ 4 * M' ^ 8 / R ^ 4 + Δ ^ 4 * R ^ 4 * M' ^ 4)
+  have hrw : ∀ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter
+    (fun q2 => (sm q1 q2).lam1 ≤ 1 ∧ (sm q1 q2).lam2 ≤ 1 ∧ 1 < (sm q1 q2).lam3), D ^ 4 * f q1 q2 ≤ R * C2 := fun q1 hq1 =>
+   sRMul (by linarith) (by dsimp [C2]; positivity) fEr fun q2 hq2 => by
+    obtain ⟨h2e, hc2⟩ := mem_filter.mp hq2
+    have hN := (F.four_case hM'p hηp (sm q1 q2)).2.2.1 hc2
+    have hu := lemma4_case2_uniform hR hRQ hD hM'1 hMR hΔ1 hDd sel hq1 (meM h2e) (ne_of_mem_erase h2e).symm (sm q1 q2) hc2
+    have h15 : 15 / ((sm q1 q2).lam1 * (sm q1 q2).lam2) = 15 * (1 / ((sm q1 q2).lam1 * (sm q1 q2).lam2)) := by ring
+    have h60 : 15 * (4 * M' ^ 2 / R + 4 * Δ * R * M' / D) = 60 * M' ^ 2 / R + 60 * Δ * R * M' / D := by ring
+    have hNl : bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ≤ 60 * M' ^ 2 / R + 60 * Δ * R * M' / D := by linarith
+    have h1 : D ^ 4 * f q1 q2 ≤ D ^ 4 * (8 * ((60 * M' ^ 2 / R) ^ 4 + (60 * Δ * R * M' / D) ^ 4)) :=
+     mL ((pL (nnR _) hNl 4).trans (p4Add (by positivity) (by positivity))) (by positivity)
+    exact h1.trans_eq (by dsimp [C2]; field_simp [hRp.ne', hDp.ne'] <;> ring)
+  rw [mul_sum]; simp_rw [mul_sum]
+  exact (sRMul (by linarith) (by dsimp [C2]; positivity) subset_rfl hrw).trans_eq (by dsimp [C2]; field_simp [hRp.ne'] <;> ring)
+ have hc3 : D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => (sm q1 q2).lam3 ≤ 1), f q1 q2 ≤
+   13000000000 * Δ ^ 4 * R ^ 2 * M' ^ 8 := by
+  have hrw : ∀ q1 ∈ QShell R, ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => (sm q1 q2).lam3 ≤ 1),
+    D ^ 4 * f q1 q2 ≤ R * (13000000000 * Δ ^ 4 * M' ^ 8) := fun q1 _ =>
+   sRMul (by linarith) (by positivity) fEr fun q2 hq2 => by
+    have hN := c3Card F hM'p hDp (by positivity) (sm q1 q2) (mem_filter.mp hq2).2
+    have h1 : D ^ 4 * f q1 q2 ≤ D ^ 4 * (333 * Δ * M' ^ 2 / D) ^ 4 := mL (pL (nnR _) hN 4) (by positivity)
+    have h2 : D ^ 4 * (333 * Δ * M' ^ 2 / D) ^ 4 = (333 : ℝ) ^ 4 * (Δ ^ 4 * M' ^ 8) := by field_simp [hDp.ne'] <;> ring
+    have h3 : (333 : ℝ) ^ 4 * (Δ ^ 4 * M' ^ 8) ≤ 13000000000 * Δ ^ 4 * M' ^ 8 :=
+     (mR (by norm_num : (333 : ℝ) ^ 4 ≤ 13000000000) (by positivity)).trans_eq (by ring)
+    linarith
+  rw [mul_sum]; simp_rw [mul_sum]
+  exact (sRMul (by linarith) (by positivity) subset_rfl hrw).trans_eq (by ring)
+ have hmul := mL hcov (by positivity : (0 : ℝ) ≤ D ^ 4)
+ have hM3 := pL hM'p.le hMM 3
+ have hM4 := pL hM'p.le hMM 4
+ have hM8 := pL hM'p.le hMM 8
+ have hΔ14 : Δ ≤ Δ ^ 4 := by have : 1 ≤ Δ ^ 3 := one_le_pow₀ hΔ1; nlinarith
+ have ht0 := leΔPow (by positivity) (le_refl (R ^ 2 * D ^ 4)) (k := 4) hΔ1
+ have ht2 := leΔPow (by positivity) (mL hM4 (by positivity : (0 : ℝ) ≤ R * D ^ 4)) (k := 4) hΔ1
+ have ht3 : Δ * R ^ 3 * D ^ 3 * M' ^ 3 ≤ Δ ^ 4 * (R ^ 3 * D ^ 3 * M ^ 3) :=
+  ((mL hM3 (by positivity : 0 ≤ Δ * R ^ 3 * D ^ 3)).trans_eq (by ring)).trans
+   ((mR hΔ14 (by positivity : 0 ≤ R ^ 3 * D ^ 3 * M ^ 3)).trans_eq (by ring))
+ have ht4 := leΔPow (by positivity) (div_le_div_of_nonneg_right (mL hM8 (by positivity : (0 : ℝ) ≤ D ^ 4)) (sq_nonneg R)) (k := 4) hΔ1
+ have ht5 : Δ ^ 4 * R ^ 6 * M' ^ 4 ≤ Δ ^ 4 * (R ^ 6 * M ^ 4) := (mL hM4 (by positivity : (0 : ℝ) ≤ Δ ^ 4 * R ^ 6)).trans_eq (by ring)
+ have ht6 : Δ ^ 4 * R ^ 2 * M' ^ 8 ≤ Δ ^ 4 * (R ^ 2 * M ^ 8) := (mL hM8 (by positivity : (0 : ℝ) ≤ Δ ^ 4 * R ^ 2)).trans_eq (by ring)
+ have hrm : 0 ≤ 14999999999 * (Δ ^ 4 * (R ^ 2 * D ^ 4)) + 14999997599 * (Δ ^ 4 * R ^ 6) +
+   14999975000 * (Δ ^ 4 * (R * D ^ 4 * M ^ 4)) + 14999980000 * (Δ ^ 4 * (R ^ 3 * D ^ 3 * M ^ 3)) +
+   14896320000 * (Δ ^ 4 * (D ^ 4 * M ^ 8 / R ^ 2)) + 14896320000 * (Δ ^ 4 * (R ^ 6 * M ^ 4)) +
+   2000000000 * (Δ ^ 4 * (R ^ 2 * M ^ 8)) := by positivity
+ have hrhs : Δ ^ 4 * (15000000000 * (R ^ 2 * D ^ 4 + R ^ 6 + R * D ^ 4 * M ^ 4 + R ^ 3 * D ^ 3 * M ^ 3 +
+   D ^ 4 * M ^ 8 / R ^ 2 + R ^ 6 * M ^ 4 + R ^ 2 * M ^ 8)) =
+   15000000000 * (Δ ^ 4 * (R ^ 2 * D ^ 4)) + 15000000000 * (Δ ^ 4 * R ^ 6) +
+   15000000000 * (Δ ^ 4 * (R * D ^ 4 * M ^ 4)) + 15000000000 * (Δ ^ 4 * (R ^ 3 * D ^ 3 * M ^ 3)) +
+   15000000000 * (Δ ^ 4 * (D ^ 4 * M ^ 8 / R ^ 2)) + 15000000000 * (Δ ^ 4 * (R ^ 6 * M ^ 4)) +
+   15000000000 * (Δ ^ 4 * (R ^ 2 * M ^ 8)) := by ring
+ linarith
+theorem T2_abs_unconditional_bound (F : T2T3Foundations) {R Q D M C0 CK Bi : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hC0 : 1 ≤ C0) (hM1 : 1 ≤ M) (hMR : M ≤ C0 * R)
+  (hCK : 0 ≤ CK) (hB : 0 ≤ Bi)
+  (sel : AdmissibleSelector R Q) (w : ℕ → ℂ) (hw : ∀ m ∈ MBox M, ‖w m‖ ≤ Bi)
+  (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) :
+  T2Abs R Q M sel w K ≤ (5 * (10 : ℝ) ^ 15 * (Nat.ceil (8 * C0) : ℝ) ^ 8) * CK ^ 4 * Bi ^ 8 *
+    (R ^ 2 * D ^ 4 + R ^ 6 + R * D ^ 4 * M ^ 4 + R ^ 3 * D ^ 3 * M ^ 3 + D ^ 4 * M ^ 8 / R ^ 2 + R ^ 6 * M ^ 4 + R ^ 2 * M ^ 8) := by
+ obtain ⟨J, hJ1, hJC0, hM'1, hMR', hMM⟩ := exSubbox hR hC0 hM1 hMR
+ set M' : ℝ := M / (J : ℝ)
+ have hMp : 0 < M := by linarith
+ have hM'p : 0 < M' := by linarith
+ have hJp : (0 : ℝ) < (J : ℝ) := by exact_mod_cast hJ1
+ set jC := Nat.clog 2 (Nat.ceil (D / 4))
+ set B7 : ℝ := R ^ 2 * D ^ 4 + R ^ 6 + R * D ^ 4 * M ^ 4 + R ^ 3 * D ^ 3 * M ^ 3 + D ^ 4 * M ^ 8 / R ^ 2 + R ^ 6 * M ^ 4 + R ^ 2 * M ^ 8
+ set P := range J ×ˢ range J
+ set Sb : ℕ → ℕ → ℕ → ℕ → ℝ := fun α β q1 q2 =>
+  ∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β, ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q1 - (m' : ℝ) * sel.θ q2)‖
+ have hHs : ∀ q1 q2, (HPlus M sel w K q1 q2) ^ 4 ≤ (J : ℝ) ^ 6 * ∑ p ∈ P, (Sb p.1 p.2 q1 q2) ^ 4 := fun q1 q2 => by
+  rw [hpSumSub hMp hJ1]
+  have h4 := sumP4Le P (fun p => Sb p.1 p.2 q1 q2)
+  have hcd : (P.card : ℝ) ^ 3 = (J : ℝ) ^ 6 := by dsimp [P]; rw [card_product, card_range]; push_cast; ring
+  rwa [hcd] at h4
+ have hsh : ∀ α β (j : ℕ), j < jC →
+   (2 : ℝ) ^ (-(8 * (j : ℤ))) * (D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1,
+     cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 4) ≤ ((1 / 16 : ℝ) ^ j) * (15000000000 * B7) := fun α β j hj => by
+  have htot := t2_shell_p4_bound F hR hRQ hD hM'1 hMR' hMM (one_le_pow₀ (by norm_num)) (twoPowLt hj) sel α β
+  have hpw : (2 : ℝ) ^ (-(8 * (j : ℤ))) * ((2 : ℝ) ^ j) ^ 4 = (1 / 16 : ℝ) ^ j := by
+   have h1 : (2 : ℝ) ^ (-(8 * (j : ℤ))) = (1 / (2 : ℝ) ^ 8) ^ j := by simpa using twoZpow 8 j
+   rw [h1, pow_right_comm, ← mul_pow]; norm_num
+  exact (mL htot (by positivity)).trans_eq (by rw [← mul_assoc, hpw])
+ have hbox : ∀ α β, ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, (Sb α β q1 q2) ^ 4 ≤ 5 * (10 : ℝ) ^ 15 * CK ^ 4 * Bi ^ 8 * B7 := fun α β => by
+  have hs1 := sLe fun q1 (_ : q1 ∈ QShell R) => sLe fun q2 (_ : q2 ∈ (QShell R).erase q1) =>
+   F.dyadic_p4 hD hM'1 hCK hB sel w hw K hK α β q1 q2
+  simp only [sum_add_distrib] at hs1
+  have hp1 : ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, 163840 * CK ^ 4 * D ^ 4 * Bi ^ 8 *
+    (∑ j ∈ range jC, (2 : ℝ) ^ (-(8 * (j : ℤ))) * cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 4) =
+    163840 * CK ^ 4 * Bi ^ 8 * ∑ j ∈ range jC, (2 : ℝ) ^ (-(8 * (j : ℤ))) *
+     (D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 4) := by
+   have h1 : ∀ q1, ∑ q2 ∈ (QShell R).erase q1, 163840 * CK ^ 4 * D ^ 4 * Bi ^ 8 *
+     (∑ j ∈ range jC, (2 : ℝ) ^ (-(8 * (j : ℤ))) * cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 4) =
+     163840 * CK ^ 4 * D ^ 4 * Bi ^ 8 * ∑ j ∈ range jC, ∑ q2 ∈ (QShell R).erase q1,
+       (2 : ℝ) ^ (-(8 * (j : ℤ))) * cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 4 := fun q1 => by
+    rw [← mul_sum, sum_comm]
+   simp_rw [h1, ← mul_sum]; rw [sum_comm, mul_sum, mul_sum]
+   refine sum_congr rfl fun j _ => ?_
+   simp_rw [← mul_sum]; ring
+  have hp2 : ∑ q1 ∈ QShell R, ∑ _q₂ ∈ (QShell R).erase q1, (2 : ℝ) ^ 31 * CK ^ 4 * Bi ^ 8 * M' ^ 8 ≤ (2 : ℝ) ^ 31 * CK ^ 4 * Bi ^ 8 * B7 := by
+   have h1 : R ^ 2 * M' ^ 8 ≤ B7 := by
+    have := mL (pL hM'p.le hMM 8) (sq_nonneg R)
+    dsimp [B7]; linarith [show (0 : ℝ) ≤ R ^ 2 * D ^ 4 + R ^ 6 + R * D ^ 4 * M ^ 4 + R ^ 3 * D ^ 3 * M ^ 3 + D ^ 4 * M ^ 8 / R ^ 2 + R ^ 6 * M ^ 4 by positivity]
+   exact (sRMul (by linarith) (by positivity) subset_rfl fun q1 _ =>
+    sRMul (by linarith) (by positivity) (erase_subset _ _) fun _ _ => le_rfl).trans ((by ring : R * (R * ((2 : ℝ) ^ 31 * CK ^ 4 * Bi ^ 8 * M' ^ 8)) = (2 : ℝ) ^ 31 * CK ^ 4 * Bi ^ 8 * (R ^ 2 * M' ^ 8)).le.trans (mL h1 (by positivity)))
+  have hgm : ∑ j ∈ range jC, (2 : ℝ) ^ (-(8 * (j : ℤ))) * (D ^ 4 * ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1,
+    cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 4) ≤ 2 * (15000000000 * B7) :=
+   gDyad (by norm_num) (by norm_num) (by dsimp [B7]; positivity) (hsh α β)
+  have h1 := mL hgm (by positivity : (0 : ℝ) ≤ 163840 * CK ^ 4 * Bi ^ 8)
+  have hBn : 0 ≤ CK ^ 4 * Bi ^ 8 * B7 := by dsimp [B7]; positivity
+  have hcoef : 163840 * CK ^ 4 * Bi ^ 8 * (2 * (15000000000 * B7)) + (2 : ℝ) ^ 31 * CK ^ 4 * Bi ^ 8 * B7 ≤
+    5 * (10 : ℝ) ^ 15 * CK ^ 4 * Bi ^ 8 * B7 := by
+   have heq : 5 * (10 : ℝ) ^ 15 * CK ^ 4 * Bi ^ 8 * B7 -
+     (163840 * CK ^ 4 * Bi ^ 8 * (2 * (15000000000 * B7)) + (2 : ℝ) ^ 31 * CK ^ 4 * Bi ^ 8 * B7) =
+     (5 * (10 : ℝ) ^ 15 - 163840 * 30000000000 - (2 : ℝ) ^ 31) * (CK ^ 4 * Bi ^ 8 * B7) := by ring
+   have hpos : (0 : ℝ) ≤ 5 * (10 : ℝ) ^ 15 - 163840 * 30000000000 - (2 : ℝ) ^ 31 := by norm_num
+   linarith [mul_nonneg hpos hBn]
+  rw [hp1] at hs1; linarith
+ unfold T2Abs
+ have hstep1 : ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, (HPlus M sel w K q1 q2) ^ 4 ≤
+   (J : ℝ) ^ 6 * ∑ p ∈ P, ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, (Sb p.1 p.2 q1 q2) ^ 4 := by
+  have hle := sLe fun q1 (_ : q1 ∈ QShell R) => sLe fun q2 (_ : q2 ∈ (QShell R).erase q1) => hHs q1 q2
+  have heq : ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, (J : ℝ) ^ 6 * ∑ p ∈ P, (Sb p.1 p.2 q1 q2) ^ 4 =
+    (J : ℝ) ^ 6 * ∑ p ∈ P, ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, (Sb p.1 p.2 q1 q2) ^ 4 := by
+   simp_rw [← mul_sum]; congr 1
+   exact (sum_congr rfl fun q1 _ => sum_comm).trans sum_comm
+  exact hle.trans_eq heq
+ have hstep2 : (J : ℝ) ^ 6 * ∑ p ∈ P, ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, (Sb p.1 p.2 q1 q2) ^ 4 ≤
+   (J : ℝ) ^ 8 * (5 * (10 : ℝ) ^ 15 * CK ^ 4 * Bi ^ 8 * B7) := by
+  have hsum : ∑ p ∈ P, ∑ q1 ∈ QShell R, ∑ q2 ∈ (QShell R).erase q1, (Sb p.1 p.2 q1 q2) ^ 4 ≤
+    (J : ℝ) ^ 2 * (5 * (10 : ℝ) ^ 15 * CK ^ 4 * Bi ^ 8 * B7) := by
+   refine (sLe fun p _ => hbox p.1 p.2).trans_eq ?_
+   dsimp only [P]
+   simp only [Finset.sum_const, Finset.card_product, Finset.card_range, nsmul_eq_mul]
+   push_cast; ring
+  exact (mL hsum (by positivity)).trans_eq (by ring)
+ have hstep3 : (J : ℝ) ^ 8 * (5 * (10 : ℝ) ^ 15 * CK ^ 4 * Bi ^ 8 * B7) ≤
+   (5 * (10 : ℝ) ^ 15 * (Nat.ceil (8 * C0) : ℝ) ^ 8) * CK ^ 4 * Bi ^ 8 * B7 :=
+  (mR (pL hJp.le hJC0 8) (by dsimp [B7]; positivity : 0 ≤ 5 * (10 : ℝ) ^ 15 * CK ^ 4 * Bi ^ 8 * B7)).trans_eq (by ring)
+ exact hstep1.trans (hstep2.trans hstep3)
+private lemma e2_case1_row_p2 (F : T2T3Foundations) {R Q D M M' Δ : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hMM : M' ≤ M)
+  (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4) (sel : AdmissibleSelector R Q) {q1 : ℕ} (hq1 : q1 ∈ QShell R)
+  (sm : ∀ q2, SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)) :
+  D ^ 2 * ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => (sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2),
+    bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 ≤
+    49 * Δ ^ 2 * R ^ 3 + 2520 * Real.log (2 * M) * (Δ * R ^ 2 * D * M' + D ^ 2 * M' ^ 2) := by
+ have hM'p : 0 < M' := by linarith
+ have hQp : 0 < Q := by linarith
+ have hDp : 0 < D := by linarith
+ have hηp : 0 < 2 * Δ / D := by positivity
+ set f : ℕ → ℝ := fun q2 => bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2
+ have hf_nn : ∀ q2, 0 ≤ f q2 := fun _ => sq_nonneg _
+ set S1 := ((QShell R).erase q1).filter (fun q2 => (sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2)
+ set S1i := S1.filter (fun q2 => (sm q2).b₁ 0 = 0 ∨ (sm q2).b₁ 1 = 0)
+ set S1ii := S1.filter (fun q2 => ¬ ((sm q2).b₁ 0 = 0 ∨ (sm q2).b₁ 1 = 0))
+ have hsp := sum_filter_add_sum_filter_not S1 (fun q2 => (sm q2).b₁ 0 = 0 ∨ (sm q2).b₁ 1 = 0) f
+ have h1i : D ^ 2 * ∑ q2 ∈ S1i, f q2 ≤ 49 * Δ ^ 2 * R ^ 3 := by
+  rw [mul_sum]
+  have hsub : S1i ⊆ QShell R := by dsimp only [S1i, S1]; exact ffEr
+  exact (sRMul (C := 49 * Δ ^ 2 * R ^ 2) (by linarith) (by positivity) hsub fun q2 hq2 => by
+   dsimp only [S1i] at hq2
+   obtain ⟨hq2_1, hz⟩ := mem_filter.mp hq2
+   obtain ⟨h2e, hc1⟩ := mem_filter.mp (show q2 ∈ ((QShell R).erase q1).filter _ from hq2_1)
+   have hN := case1i_pointwise_bound F hR hRQ hD hM'1 hMR hΔ1 hDd sel hq1 (meM h2e) (sm q2) hc1 hz
+   exact (mL (pL (nnR _) hN 2) (by positivity)).trans_eq (by field_simp [hDp.ne'] <;> ring)).trans_eq (by ring)
+ have h2i : D ^ 2 * ∑ q2 ∈ S1ii, f q2 ≤ 2520 * Real.log (2 * M) * (Δ * R ^ 2 * D * M' + D ^ 2 * M' ^ 2) := by
+  set k0 := Nat.log 2 (Nat.floor M')
+  set Ks := k0 + 1
+  set Sh : ℕ → Finset ℕ := fun k => ((QShell R).erase q1).filter (fun q2 =>
+   (sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2 ∧ (2 : ℝ) ^ k ≤ 1 / (sm q2).lam1 ∧ 1 / (sm q2).lam1 < 2 * (2 : ℝ) ^ k ∧ (sm q2).b₁ 0 ≠ 0)
+  have hcv1 : S1ii ⊆ (range Ks).biUnion Sh := by
+   intro q2 hq2
+   dsimp only [S1ii] at hq2
+   obtain ⟨hq2_1, hnz⟩ := mem_filter.mp hq2
+   obtain ⟨h2e, hc1⟩ := mem_filter.mp (show q2 ∈ ((QShell R).erase q1).filter _ from hq2_1)
+   have hu0 : (sm q2).b₁ 0 ≠ 0 := fun h => hnz (Or.inl h)
+   obtain ⟨k, hk, hlo, hhi⟩ := c1iiEx hM'p hηp (sm q2) hc1.1 hu0
+   rw [mem_biUnion]; refine ⟨k, mem_range.mpr (by omega), ?_⟩
+   dsimp only [Sh]; exact mem_filter.mpr ⟨h2e, hc1.1, hc1.2, hlo, hhi, hu0⟩
+  have hpk : ∀ k ∈ range Ks, D ^ 2 * ∑ q2 ∈ Sh k, f q2 ≤ 504 * (Δ * R ^ 2 * D * M' + D ^ 2 * M' ^ 2) := fun k hk => by
+   set L : ℝ := (2 : ℝ) ^ k
+   have hL1 : 1 ≤ L := one_le_pow₀ (by norm_num)
+   have hLM' : L ≤ M' := by
+    have hkl : k ≤ k0 := Nat.lt_succ_iff.mp (mem_range.mp hk)
+    have hf1 : 1 ≤ Nat.floor M' := (Nat.one_le_floor_iff _).mpr hM'1
+    have h1 : 2 ^ k ≤ Nat.floor M' := (Nat.pow_le_pow_right (by norm_num) hkl).trans (Nat.pow_log_le_self 2 (by omega))
+    have h1r : L ≤ (Nat.floor M' : ℝ) := by dsimp only [L]; exact_mod_cast h1
+    exact h1r.trans (Nat.floor_le hM'p.le)
+   have hcd : ((Sh k).card : ℝ) ≤ 8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2 :=
+    lemma6_farey_denom_elim_case1ii hR hRQ hD hM'1 hMR hΔ1 hDd hL1 hLM' sel hq1 sm
+   have hpt : ∀ q2 ∈ Sh k, f q2 ≤ 36 * L ^ 2 := fun q2 hq2 => by
+    dsimp only [Sh] at hq2
+    obtain ⟨_, hl1, hl2, _, hlt, _⟩ := mem_filter.mp hq2
+    have hN := (F.four_case hM'p hηp (sm q2)).2.1 ⟨hl1, hl2⟩
+    have h1le : 1 ≤ 1 / (sm q2).lam1 := (one_le_div (sm q2).hlp).mpr hl1
+    have h2e : 2 / (sm q2).lam1 = 2 * (1 / (sm q2).lam1) := by ring
+    have hN6 : bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ≤ 6 * L := by linarith
+    exact (pL (nnR _) hN6 2).trans_eq (by ring)
+   have hRq : 432 * R * D ^ 2 * M' ^ 2 / Q ≤ 432 * D ^ 2 * M' ^ 2 := by
+    rw [div_le_iff₀ hQp]; nlinarith [show (0 : ℝ) ≤ D ^ 2 * M' ^ 2 by positivity]
+   have hs_le : D ^ 2 * ∑ q2 ∈ Sh k, f q2 ≤
+     D ^ 2 * ((8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2) * (36 * L ^ 2)) :=
+    mL (((sLe hpt).trans_eq (by simp only [sum_const, nsmul_eq_mul])).trans (mR hcd (by positivity))) (by positivity)
+   have heq : D ^ 2 * ((8 * Δ * R ^ 2 * M' / (L ^ 2 * D) + 12 * R * M' ^ 2 / (L ^ 2 * Q) + 2 * M' ^ 2 / L ^ 2) * (36 * L ^ 2)) =
+     288 * Δ * R ^ 2 * D * M' + 432 * R * D ^ 2 * M' ^ 2 / Q + 72 * D ^ 2 * M' ^ 2 := by
+    field_simp [(by linarith : L ≠ 0), hDp.ne', hQp.ne'] <;> ring
+   linarith [show (0 : ℝ) ≤ Δ * R ^ 2 * D * M' by positivity]
+  have ha1 : D ^ 2 * ∑ q2 ∈ S1ii, f q2 ≤ ∑ k ∈ range Ks, D ^ 2 * ∑ q2 ∈ Sh k, f q2 := by
+   rw [← mul_sum]; exact mL ((sSub hcv1 hf_nn).trans (sBiU _ Sh f hf_nn)) (by positivity)
+  have ha2 : ∑ k ∈ range Ks, D ^ 2 * ∑ q2 ∈ Sh k, f q2 ≤
+    (5 * Real.log (2 * M)) * (504 * (Δ * R ^ 2 * D * M' + D ^ 2 * M' ^ 2)) :=
+   ((sLe hpk).trans_eq (by simp only [sum_const, card_range, nsmul_eq_mul])).trans
+    (mR ((by exact_mod_cast Nat.succ_le_succ ((Nat.log_mono_right (Nat.floor_le_ceil M')).trans (Nat.log_le_clog 2 _)) : (Ks : ℝ) ≤ ((Nat.clog 2 (Nat.ceil M') + 1 : ℕ) : ℝ)).trans (clogLe5 hM'1 hMM)) (by positivity))
+  exact (ha1.trans ha2).trans_eq (by ring)
+ change D ^ 2 * ∑ q2 ∈ S1, f q2 ≤ _
+ rw [show D ^ 2 * ∑ q2 ∈ S1, f q2 = D ^ 2 * ∑ q2 ∈ S1i, f q2 + D ^ 2 * ∑ q2 ∈ S1ii, f q2 by rw [← mul_add, hsp]]; linarith
+private lemma e2_case2_row_p2 (F : T2T3Foundations) {R Q D M' Δ : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8)
+  (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4) (sel : AdmissibleSelector R Q) {q1 : ℕ} (hq1 : q1 ∈ QShell R)
+  (sm : ∀ q2, SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D)) :
+  D ^ 2 * ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => (sm q2).lam1 ≤ 1 ∧ (sm q2).lam2 ≤ 1 ∧ 1 < (sm q2).lam3),
+    bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2 ≤
+    10800 * Δ ^ 2 * R ^ 3 * M' ^ 2 + 1800 * R * D ^ 2 * M' ^ 4 / Q ^ 2 + 14400 * (1 + Real.log R) * D ^ 2 * M' ^ 4 / R ^ 2 := by
+ have hM'p : 0 < M' := by linarith
+ have hQp : 0 < Q := by linarith
+ have hDp : 0 < D := by linarith
+ have hηp : 0 < 2 * Δ / D := by positivity
+ set f : ℕ → ℝ := fun q2 => bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2
+ have hf_nn : ∀ q2, 0 ≤ f q2 := fun _ => sq_nonneg _
+ set S2 := ((QShell R).erase q1).filter (fun q2 => (sm q2).lam1 ≤ 1 ∧ (sm q2).lam2 ≤ 1 ∧ 1 < (sm q2).lam3)
+ set S2A := S2.filter (fun q2 => 1 / ((sm q2).lam1 * (sm q2).lam2) ≤ 4 * M' * Δ / D)
+ set S2B := ((QShell R).erase q1).filter (fun q2 => (sm q2).lam1 ≤ 1 ∧ (sm q2).lam2 ≤ 1 ∧ 1 < (sm q2).lam3 ∧ 1 / ((sm q2).lam1 * (sm q2).lam2) ≤ 8 * (Nat.gcd q1 q2 : ℝ) * M' ^ 2 / R ^ 2)
+ set S2C := S2.filter (fun q2 => 1 / ((sm q2).lam1 * (sm q2).lam2) ≤ 4 * Δ * R * M' / D + 2 * M' ^ 2 / Q)
+ have hcv2 : S2 ⊆ S2A ∪ (S2B ∪ S2C) := by
+  intro q2 hq2
+  obtain ⟨h2e, hc2⟩ := mem_filter.mp (show q2 ∈ ((QShell R).erase q1).filter _ from hq2)
+  have hpt := lemma4_case2_pointwise hR hRQ hD hM'1 hMR hΔ1 hDd sel hq1 (meM h2e) (ne_of_mem_erase h2e).symm (sm q2) hc2
+  by_cases hd0 : (sm q2).b₁ 0 * (sm q2).b₂ 1 - (sm q2).b₂ 0 * (sm q2).b₁ 1 = 0
+  · refine mem_union_left _ ?_; dsimp only [S2A]; exact mem_filter.mpr ⟨hq2, hpt.1 hd0⟩
+  ·
+   rcases hpt.2 hd0 with hB | hC
+   · refine mem_union_right _ (mem_union_left _ ?_); dsimp only [S2B]; exact mem_filter.mpr ⟨h2e, hc2.1, hc2.2.1, hc2.2.2, hB⟩
+   · refine mem_union_right _ (mem_union_right _ ?_); dsimp only [S2C]; exact mem_filter.mpr ⟨hq2, hC⟩
+ have hsc : ∑ q2 ∈ S2, f q2 ≤ ∑ q2 ∈ S2A, f q2 + ∑ q2 ∈ S2B, f q2 + ∑ q2 ∈ S2C, f q2 := by
+  have h1 := sSub hcv2 hf_nn
+  have h2 := sUn S2A (S2B ∪ S2C) f hf_nn
+  have h3 := sUn S2B S2C f hf_nn
+  linarith
+ have h2A : D ^ 2 * ∑ q2 ∈ S2A, f q2 ≤ 3600 * Δ ^ 2 * R ^ 3 * M' ^ 2 := by
+  rw [mul_sum]
+  have hsub : S2A ⊆ QShell R := by dsimp only [S2A, S2]; exact ffEr
+  exact (sRMul (C := 3600 * Δ ^ 2 * R ^ 2 * M' ^ 2) (by linarith) (by positivity) hsub fun q2 hq2 => by
+   dsimp only [S2A] at hq2
+   obtain ⟨hq2_2, hle⟩ := mem_filter.mp hq2
+   have hN := (F.four_case hM'p hηp (sm q2)).2.2.1 (mem_filter.mp (show q2 ∈ ((QShell R).erase q1).filter _ from hq2_2)).2
+   have h15 : 15 / ((sm q2).lam1 * (sm q2).lam2) = 15 * (1 / ((sm q2).lam1 * (sm q2).lam2)) := by ring
+   have h60 : 15 * (4 * M' * Δ / D) = 60 * M' * Δ / D := by ring
+   have hNl : bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ≤ 60 * M' * Δ / D := by linarith
+   have h1 : D ^ 2 * f q2 ≤ 3600 * Δ ^ 2 * M' ^ 2 := (mL (pL (nnR _) hNl 2) (by positivity)).trans_eq (by field_simp [hDp.ne'] <;> ring)
+   have h1R : (1 : ℝ) ≤ R ^ 2 := by nlinarith
+   exact (h1.trans_eq (mul_one _).symm).trans ((mL h1R (by positivity : 0 ≤ 3600 * Δ ^ 2 * M' ^ 2)).trans_eq (by ring))).trans_eq (by ring)
+ have h2B : D ^ 2 * ∑ q2 ∈ S2B, f q2 ≤ 14400 * (1 + Real.log R) * D ^ 2 * M' ^ 4 / R ^ 2 :=
+  lemma7_case2_gcd_stratification_p2 F hR hRQ hD hM'1 hMR hΔ1 hDd sel hq1 sm
+ have h2C : D ^ 2 * ∑ q2 ∈ S2C, f q2 ≤ 7200 * Δ ^ 2 * R ^ 3 * M' ^ 2 + 1800 * R * D ^ 2 * M' ^ 4 / Q ^ 2 := by
+  rw [mul_sum]
+  have hsub : S2C ⊆ QShell R := by dsimp only [S2C, S2]; exact ffEr
+  exact (sRMul (C := 7200 * Δ ^ 2 * R ^ 2 * M' ^ 2 + 1800 * D ^ 2 * M' ^ 4 / Q ^ 2) (by linarith) (by positivity) hsub fun q2 hq2 => by
+   dsimp only [S2C] at hq2
+   obtain ⟨hq2_2, hle⟩ := mem_filter.mp hq2
+   have hN := (F.four_case hM'p hηp (sm q2)).2.2.1 (mem_filter.mp (show q2 ∈ ((QShell R).erase q1).filter _ from hq2_2)).2
+   have h15 : 15 / ((sm q2).lam1 * (sm q2).lam2) = 15 * (1 / ((sm q2).lam1 * (sm q2).lam2)) := by ring
+   have h60 : 15 * (4 * Δ * R * M' / D + 2 * M' ^ 2 / Q) = 60 * Δ * R * M' / D + 30 * M' ^ 2 / Q := by ring
+   have hNl : bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ≤ 60 * Δ * R * M' / D + 30 * M' ^ 2 / Q := by linarith
+   exact (mL ((pL (nnR _) hNl 2).trans (sqAdd _ _)) (by positivity)).trans_eq (by field_simp [hDp.ne', hQp.ne'] <;> ring)).trans_eq (by ring)
+ change D ^ 2 * ∑ q2 ∈ S2, f q2 ≤ _
+ linarith [mL hsc (by positivity : (0 : ℝ) ≤ D ^ 2)]
+private lemma e2_shell_p2_bound (F : T2T3Foundations) {R Q D M M' Δ : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hM'1 : 1 ≤ M') (hMR : M' ≤ R / 8) (hMM : M' ≤ M)
+  (hΔ1 : 1 ≤ Δ) (hDd : Δ < D / 4) (sel : AdmissibleSelector R Q) {q1 : ℕ} (hq1 : q1 ∈ QShell R) (α β : ℕ) :
+  D ^ 2 * ∑ q2 ∈ (QShell R).erase q1, cC M M' D Δ sel α β q1 q2 ^ 2 ≤
+    Δ ^ 2 * (150000 * (R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) +
+      R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 + (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 + R * M ^ 4)) := by
+ have hM'p : 0 < M' := by linarith
+ have hMp : 0 < M := by linarith
+ have hRp : 0 < R := by linarith
+ have hQp : 0 < Q := by linarith
+ have hDp : 0 < D := by linarith
+ have hlRn : 0 ≤ Real.log R := Real.log_nonneg (by linarith)
+ have hlMn : 0 ≤ Real.log (2 * M) := Real.log_nonneg (by linarith)
+ have hηp : 0 < 2 * Δ / D := by positivity
+ have hηh : 2 * Δ / D < 1 / 2 := by rw [div_lt_iff₀ hDp]; linarith
+ let sm : ∀ q2 : ℕ, SuccessiveMinima3D (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) :=
+  fun _ => Classical.choice (F.exists_minima hM'p hηp)
+ set f : ℕ → ℝ := fun q2 => bC (sel.θ q1) (sel.θ q2) M' (2 * Δ / D) ^ 2
+ have hf_nn : ∀ q2, 0 ≤ f q2 := fun _ => sq_nonneg _
+ have hcl : D ^ 2 * ∑ q2 ∈ (QShell R).erase q1, cC M M' D Δ sel α β q1 q2 ^ 2 ≤
+   D ^ 2 * ∑ q2 ∈ (QShell R).erase q1, f q2 :=
+  mL (sLe fun q2 _ => pL (nnR _) (by exact_mod_cast F.collision_le hDp (by positivity) hηh sel α β q1 q2) 2) (by positivity)
+ have hcov := fourCov ((QShell R).erase q1) (fun q2 => (sm q2).lam1) (fun q2 => (sm q2).lam2)
+  (fun q2 => (sm q2).lam3) f hf_nn
+ have hc0 : D ^ 2 * ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => 1 < (sm q2).lam1), f q2 ≤ R * D ^ 2 := by
+  have h1 : ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => 1 < (sm q2).lam1), f q2 ≤ R := by
+   simpa using sRMul (by linarith) zero_le_one fEr fun q2 hq2 => by
+    dsimp only [f, bC]; rw [(F.four_case hM'p hηp (sm q2)).1 (mem_filter.mp hq2).2]; norm_num
+  exact (mL h1 (by positivity)).trans_eq (by ring)
+ have hc1 : D ^ 2 * ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => (sm q2).lam1 ≤ 1 ∧ 1 < (sm q2).lam2), f q2 ≤
+   49 * Δ ^ 2 * R ^ 3 + 2520 * Real.log (2 * M) * (Δ * R ^ 2 * D * M' + D ^ 2 * M' ^ 2) :=
+  e2_case1_row_p2 F hR hRQ hD hM'1 hMR hMM hΔ1 hDd sel hq1 sm
+ have hc2 : D ^ 2 * ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => (sm q2).lam1 ≤ 1 ∧ (sm q2).lam2 ≤ 1 ∧ 1 < (sm q2).lam3), f q2 ≤
+   10800 * Δ ^ 2 * R ^ 3 * M' ^ 2 + 1800 * R * D ^ 2 * M' ^ 4 / Q ^ 2 + 14400 * (1 + Real.log R) * D ^ 2 * M' ^ 4 / R ^ 2 :=
+  e2_case2_row_p2 F hR hRQ hD hM'1 hMR hΔ1 hDd sel hq1 sm
+ have hc3 : D ^ 2 * ∑ q2 ∈ ((QShell R).erase q1).filter (fun q2 => (sm q2).lam3 ≤ 1), f q2 ≤ 111000 * Δ ^ 2 * R * M' ^ 4 := by
+  rw [mul_sum]
+  exact (sRMul (C := 111000 * Δ ^ 2 * M' ^ 4) (by linarith) (by positivity) fEr fun q2 hq2 => by
+   have hN := c3Card F hM'p hDp (by positivity) (sm q2) (mem_filter.mp hq2).2
+   have h1 : D ^ 2 * f q2 ≤ (333 : ℝ) ^ 2 * (Δ ^ 2 * M' ^ 4) :=
+    (mL (pL (nnR _) hN 2) (by positivity)).trans_eq (by field_simp [hDp.ne'] <;> ring)
+   exact h1.trans ((mR (by norm_num : (333 : ℝ) ^ 2 ≤ 111000) (by positivity)).trans_eq (by ring))).trans_eq (by ring)
+ have hmul := mL hcov (by positivity : (0 : ℝ) ≤ D ^ 2)
+ rw [mul_add, mul_add, mul_add] at hmul
+ have hM2 := pL hM'p.le hMM 2
+ have hM4 := pL hM'p.le hMM 4
+ have hΔ12 : Δ ≤ Δ ^ 2 := by nlinarith
+ have h1l : Δ * R ^ 2 * D * M' + D ^ 2 * M' ^ 2 ≤ Δ ^ 2 * (R ^ 2 * D * M + D ^ 2 * M ^ 2) := by
+  have ha : Δ * R ^ 2 * D * M' ≤ Δ ^ 2 * (R ^ 2 * D * M) :=
+   ((mL hMM (by positivity : 0 ≤ Δ * R ^ 2 * D)).trans_eq (by ring)).trans
+    ((mR hΔ12 (by positivity : 0 ≤ R ^ 2 * D * M)).trans_eq (by ring))
+  have hb := leΔPow (by positivity) (mL hM2 (sq_nonneg D)) (k := 2) hΔ1
+  linarith
+ have hlt : 2520 * Real.log (2 * M) * (Δ * R ^ 2 * D * M' + D ^ 2 * M' ^ 2) ≤
+   2520 * (Δ ^ 2 * (Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2))) := by
+  rw [mul_assoc]; exact (mL (mL h1l hlMn) (by norm_num)).trans_eq (by ring)
+ have h0_t := leΔPow (by positivity) (le_refl (R * D ^ 2)) (k := 2) hΔ1
+ have h1a_t : 49 * Δ ^ 2 * R ^ 3 = 49 * (Δ ^ 2 * R ^ 3) := by ring
+ have h2_t : 10800 * Δ ^ 2 * R ^ 3 * M' ^ 2 ≤ 10800 * (Δ ^ 2 * (R ^ 3 * M ^ 2)) :=
+  (mL hM2 (by positivity : (0 : ℝ) ≤ 10800 * Δ ^ 2 * R ^ 3)).trans_eq (by ring)
+ have hQ_t : 1800 * R * D ^ 2 * M' ^ 4 / Q ^ 2 ≤ 1800 * (Δ ^ 2 * (R * D ^ 2 * M ^ 4 / Q ^ 2)) := by
+  have hbase := leΔPow (by positivity) (div_le_div_of_nonneg_right (mL hM4 (by positivity : (0 : ℝ) ≤ R * D ^ 2)) (sq_nonneg Q)) (k := 2) hΔ1
+  have hl : 1800 * R * D ^ 2 * M' ^ 4 / Q ^ 2 = 1800 * (R * D ^ 2 * M' ^ 4 / Q ^ 2) := by ring
+  rw [hl]; exact mL hbase (by norm_num)
+ have hR_t : 14400 * (1 + Real.log R) * D ^ 2 * M' ^ 4 / R ^ 2 ≤ 14400 * (Δ ^ 2 * ((1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2)) := by
+  have hbase := leΔPow (by positivity) (div_le_div_of_nonneg_right (mL hM4 (by positivity : (0 : ℝ) ≤ (1 + Real.log R) * D ^ 2)) (sq_nonneg R)) (k := 2) hΔ1
+  have hl : 14400 * (1 + Real.log R) * D ^ 2 * M' ^ 4 / R ^ 2 = 14400 * ((1 + Real.log R) * D ^ 2 * M' ^ 4 / R ^ 2) := by ring
+  rw [hl]; exact mL hbase (by norm_num)
+ have h3_t : 111000 * Δ ^ 2 * R * M' ^ 4 ≤ 111000 * (Δ ^ 2 * (R * M ^ 4)) :=
+  (mL hM4 (by positivity : (0 : ℝ) ≤ 111000 * Δ ^ 2 * R)).trans_eq (by ring)
+ have hrm : 0 ≤ 149999 * (Δ ^ 2 * (R * D ^ 2)) + 149951 * (Δ ^ 2 * R ^ 3) +
+   147480 * (Δ ^ 2 * (Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2))) +
+   139200 * (Δ ^ 2 * (R ^ 3 * M ^ 2)) + 148200 * (Δ ^ 2 * (R * D ^ 2 * M ^ 4 / Q ^ 2)) +
+   135600 * (Δ ^ 2 * ((1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2)) + 39000 * (Δ ^ 2 * (R * M ^ 4)) := by positivity
+ have hrhs : Δ ^ 2 * (150000 * (R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) +
+   R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 + (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 + R * M ^ 4)) =
+   150000 * (Δ ^ 2 * (R * D ^ 2)) + 150000 * (Δ ^ 2 * R ^ 3) +
+   150000 * (Δ ^ 2 * (Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2))) +
+   150000 * (Δ ^ 2 * (R ^ 3 * M ^ 2)) + 150000 * (Δ ^ 2 * (R * D ^ 2 * M ^ 4 / Q ^ 2)) +
+   150000 * (Δ ^ 2 * ((1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2)) + 150000 * (Δ ^ 2 * (R * M ^ 4)) := by ring
+ linarith
+theorem E2_abs_unconditional_bound (F : T2T3Foundations) {R Q D M C0 CK Bi : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hC0 : 1 ≤ C0) (hM1 : 1 ≤ M) (hMR : M ≤ C0 * R)
+  (hCK : 0 ≤ CK) (hB : 0 ≤ Bi)
+  (sel : AdmissibleSelector R Q) (w : ℕ → ℂ) (hw : ∀ m ∈ MBox M, ‖w m‖ ≤ Bi)
+  (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) {q1 : ℕ} (hq1 : q1 ∈ QShell R) :
+  E2Plus R Q M sel w K q1 ≤ ((10 : ℝ) ^ 8 * (Nat.ceil (8 * C0) : ℝ) ^ 4) * CK ^ 2 * Bi ^ 4 *
+    (R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) + R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 + (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 + R * M ^ 4) := by
+ obtain ⟨J, hJ1, hJC0, hM'1, hMR', hMM⟩ := exSubbox hR hC0 hM1 hMR
+ set M' : ℝ := M / (J : ℝ)
+ have hMp : 0 < M := by linarith
+ have hM'p : 0 < M' := by linarith
+ have hRp : 0 < R := by linarith
+ have hJp : (0 : ℝ) < (J : ℝ) := by exact_mod_cast hJ1
+ have hlRn : 0 ≤ Real.log R := Real.log_nonneg (by linarith)
+ have hlMn : 0 ≤ Real.log (2 * M) := Real.log_nonneg (by linarith)
+ set jC := Nat.clog 2 (Nat.ceil (D / 4))
+ set B7 : ℝ := R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) + R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 + (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 + R * M ^ 4
+ set P := range J ×ˢ range J
+ set Sb : ℕ → ℕ → ℕ → ℝ := fun α β q2 =>
+  ∑ m ∈ subBox M M' α, ∑ m' ∈ subBox M M' β, ‖w m‖ * ‖w m'‖ * ‖K ((m : ℝ) * sel.θ q1 - (m' : ℝ) * sel.θ q2)‖
+ have hHs : ∀ q2, (HPlus M sel w K q1 q2) ^ 2 ≤ (J : ℝ) ^ 2 * ∑ p ∈ P, (Sb p.1 p.2 q2) ^ 2 := fun q2 => by
+  rw [hpSumSub hMp hJ1]
+  have h2 := sumP2Le P (fun p => Sb p.1 p.2 q2)
+  have hcd : (P.card : ℝ) = (J : ℝ) ^ 2 := by dsimp [P]; rw [card_product, card_range]; push_cast; ring
+  rwa [hcd] at h2
+ have hsh : ∀ α β (j : ℕ), j < jC →
+   (2 : ℝ) ^ (-(4 * (j : ℤ))) * (D ^ 2 * ∑ q2 ∈ (QShell R).erase q1,
+     cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 2) ≤ ((1 / 4 : ℝ) ^ j) * (150000 * B7) := fun α β j hj => by
+  have htot := e2_shell_p2_bound F hR hRQ hD hM'1 hMR' hMM (one_le_pow₀ (by norm_num)) (twoPowLt hj) sel hq1 α β
+  have hpw : (2 : ℝ) ^ (-(4 * (j : ℤ))) * ((2 : ℝ) ^ j) ^ 2 = (1 / 4 : ℝ) ^ j := by
+   have h1 : (2 : ℝ) ^ (-(4 * (j : ℤ))) = (1 / (2 : ℝ) ^ 4) ^ j := by simpa using twoZpow 4 j
+   rw [h1, pow_right_comm, ← mul_pow]; norm_num
+  exact (mL htot (by positivity)).trans_eq (by rw [← mul_assoc, hpw])
+ have hbox : ∀ α β, ∑ q2 ∈ (QShell R).erase q1, (Sb α β q2) ^ 2 ≤ (10 : ℝ) ^ 8 * CK ^ 2 * Bi ^ 4 * B7 := fun α β => by
+  have h0 := sLe fun q2 (_ : q2 ∈ (QShell R).erase q1) => F.dyadic_p2 hD hM'1 hCK hB sel w hw K hK α β q1 q2
+  simp only [sum_add_distrib] at h0
+  have hp1 : ∑ q2 ∈ (QShell R).erase q1, 256 * CK ^ 2 * D ^ 2 * Bi ^ 4 *
+    (∑ j ∈ range jC, (2 : ℝ) ^ (-(4 * (j : ℤ))) * cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 2) =
+    256 * CK ^ 2 * Bi ^ 4 * ∑ j ∈ range jC, (2 : ℝ) ^ (-(4 * (j : ℤ))) *
+     (D ^ 2 * ∑ q2 ∈ (QShell R).erase q1, cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 2) := by
+   rw [← mul_sum, sum_comm, mul_sum, mul_sum]; refine sum_congr rfl fun j _ => ?_; simp_rw [← mul_sum]; ring
+  have hp2 : ∑ _q₂ ∈ (QShell R).erase q1, 32768 * CK ^ 2 * Bi ^ 4 * M' ^ 4 ≤ 32768 * CK ^ 2 * Bi ^ 4 * B7 := by
+   have h1 : R * M' ^ 4 ≤ B7 := by
+    have := mL (pL hM'p.le hMM 4) hRp.le
+    dsimp [B7]; linarith [show (0 : ℝ) ≤ R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) + R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 + (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 by positivity]
+   exact (sRMul (by linarith) (by positivity) (erase_subset _ _) fun _ _ => le_rfl).trans ((by ring : R * (32768 * CK ^ 2 * Bi ^ 4 * M' ^ 4) = 32768 * CK ^ 2 * Bi ^ 4 * (R * M' ^ 4)).le.trans (mL h1 (by positivity)))
+  have hgm : ∑ j ∈ range jC, (2 : ℝ) ^ (-(4 * (j : ℤ))) * (D ^ 2 * ∑ q2 ∈ (QShell R).erase q1,
+    cC M M' D ((2 : ℝ) ^ j) sel α β q1 q2 ^ 2) ≤ 2 * (150000 * B7) :=
+   gDyad (by norm_num) (by norm_num) (by dsimp [B7]; positivity) (hsh α β)
+  have h1 := mL hgm (by positivity : (0 : ℝ) ≤ 256 * CK ^ 2 * Bi ^ 4)
+  have hBn : 0 ≤ CK ^ 2 * Bi ^ 4 * B7 := by dsimp [B7]; positivity
+  have hcoef : 256 * CK ^ 2 * Bi ^ 4 * (2 * (150000 * B7)) + 32768 * CK ^ 2 * Bi ^ 4 * B7 ≤
+    (10 : ℝ) ^ 8 * CK ^ 2 * Bi ^ 4 * B7 := by
+   have heq : (10 : ℝ) ^ 8 * CK ^ 2 * Bi ^ 4 * B7 -
+     (256 * CK ^ 2 * Bi ^ 4 * (2 * (150000 * B7)) + 32768 * CK ^ 2 * Bi ^ 4 * B7) =
+     ((10 : ℝ) ^ 8 - 256 * 300000 - 32768) * (CK ^ 2 * Bi ^ 4 * B7) := by ring
+   have hpos : (0 : ℝ) ≤ (10 : ℝ) ^ 8 - 256 * 300000 - 32768 := by norm_num
+   linarith [mul_nonneg hpos hBn]
+  rw [hp1] at h0; linarith
+ unfold E2Plus
+ have hstep1 : ∑ q2 ∈ (QShell R).erase q1, (HPlus M sel w K q1 q2) ^ 2 ≤
+   (J : ℝ) ^ 2 * ∑ p ∈ P, ∑ q2 ∈ (QShell R).erase q1, (Sb p.1 p.2 q2) ^ 2 :=
+  (sLe fun q2 _ => hHs q2).trans_eq (by rw [← mul_sum, sum_comm])
+ have hstep2 : (J : ℝ) ^ 2 * ∑ p ∈ P, ∑ q2 ∈ (QShell R).erase q1, (Sb p.1 p.2 q2) ^ 2 ≤
+   (J : ℝ) ^ 4 * ((10 : ℝ) ^ 8 * CK ^ 2 * Bi ^ 4 * B7) := by
+  have hsum : ∑ p ∈ P, ∑ q2 ∈ (QShell R).erase q1, (Sb p.1 p.2 q2) ^ 2 ≤
+    (J : ℝ) ^ 2 * ((10 : ℝ) ^ 8 * CK ^ 2 * Bi ^ 4 * B7) := by
+   refine (sLe fun p _ => hbox p.1 p.2).trans_eq ?_
+   dsimp only [P]
+   simp only [Finset.sum_const, Finset.card_product, Finset.card_range, nsmul_eq_mul]
+   push_cast; ring
+  exact (mL hsum (by positivity)).trans_eq (by ring)
+ have hstep3 : (J : ℝ) ^ 4 * ((10 : ℝ) ^ 8 * CK ^ 2 * Bi ^ 4 * B7) ≤
+   ((10 : ℝ) ^ 8 * (Nat.ceil (8 * C0) : ℝ) ^ 4) * CK ^ 2 * Bi ^ 4 * B7 :=
+  (mR (pL hJp.le hJC0 4) (by dsimp [B7]; positivity : 0 ≤ (10 : ℝ) ^ 8 * CK ^ 2 * Bi ^ 4 * B7)).trans_eq (by ring)
+ exact hstep1.trans (hstep2.trans hstep3)
+theorem T3_abs_unconditional_bound (F : T2T3Foundations) {R Q D M C0 CK Bi : ℝ}
+  (hR : 16 ≤ R) (hRQ : R ≤ Q) (hD : 4 ≤ D) (hC0 : 1 ≤ C0) (hM1 : 1 ≤ M) (hMR : M ≤ C0 * R)
+  (hCK : 0 ≤ CK) (hB : 0 ≤ Bi)
+  (sel : AdmissibleSelector R Q) (w : ℕ → ℂ) (hw : ∀ m ∈ MBox M, ‖w m‖ ≤ Bi)
+  (K : ℝ → ℂ) (hK : KernelDecay3 D CK K) :
+  2 * ∑ q1 ∈ QShell R, (E2Plus R Q M sel w K q1) ^ 2 ≤ (2 * (10 : ℝ) ^ 16 * (Nat.ceil (8 * C0) : ℝ) ^ 8) * CK ^ 4 * Bi ^ 8 * R *
+    (R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) + R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 + (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 + R * M ^ 4) ^ 2 := by
+ set B7 : ℝ := R * D ^ 2 + R ^ 3 + Real.log (2 * M) * (R ^ 2 * D * M + D ^ 2 * M ^ 2) + R ^ 3 * M ^ 2 + R * D ^ 2 * M ^ 4 / Q ^ 2 + (1 + Real.log R) * D ^ 2 * M ^ 4 / R ^ 2 + R * M ^ 4
+ set U : ℝ := ((10 : ℝ) ^ 8 * (Nat.ceil (8 * C0) : ℝ) ^ 4) * CK ^ 2 * Bi ^ 4 * B7
+ have h1 := sRMul (by linarith) (sq_nonneg U) subset_rfl fun q1 hq1 =>
+  pL (sum_nonneg fun _ _ => sq_nonneg _) (E2_abs_unconditional_bound F hR hRQ hD hC0 hM1 hMR hCK hB sel w hw K hK hq1) 2
+ exact (mL h1 (by norm_num)).trans_eq (by dsimp [U]; ring)
+theorem nonvacuity_a2b_farey_elim :
+  Nonempty (AdmissibleSelector 16 16) ∧ KernelDecay3 4 1 (fun _ => (0 : ℂ)) ∧ Nonempty (SuccessiveMinima3D 0 0 1 1) := ⟨⟨⟨fun _ => 1, fun _ => 0, fun q _ => Nat.coprime_one_left q, fun q _ => by
+  simp⟩⟩,
+  fun x => by simp only [norm_zero, one_mul]; unfold torusDist; positivity,
+  ⟨⟨![1, 0, 0], ![0, 1, 0], 1, 1, 1, by norm_num, ⟨le_rfl, le_rfl⟩,
+    by simp [bodyNorm, castVec, Matrix.cons_val_two, Matrix.tail_cons, Matrix.head_cons],
+    by simp [bodyNorm, castVec, Matrix.cons_val_two, Matrix.tail_cons, Matrix.head_cons],
+    fun t h => by have := congr_fun h 1; simp [castVec] at this⟩⟩⟩
+end
+end AgyA2bFareyElim18

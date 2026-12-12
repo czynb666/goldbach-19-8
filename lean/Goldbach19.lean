@@ -61,6 +61,7 @@ import Goldbach19.FlatAtom
 import Goldbach19.FlatProduct
 import Goldbach19.FlatLength
 import Goldbach19.FlatCount
+import Goldbach19.NarrowCount
 
 /-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 
@@ -262,6 +263,32 @@ theorem deviations_of_grh_and_flat {ψ : ℝ → ℝ}
           (n:ℝ)*singularSeries n|)).card : ℝ) ≤ C * x^(19/8+ε) / H^2 :=
   deviations_of_grh_and_products hg hψ hm hreg hε
     ((Boxes.products_iff_flat hψ hm (by positivity)).mpr hflat)
+
+/-- The count on products with all widths below X^(1/4) is still an explicit hypothesis. -/
+theorem paper_bounds_of_grh_and_narrow {ψ : ℝ → ℝ}
+    (hg : Goldbach19.DirichletGRH) (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) (hreg : ContDiffOn ℝ 1 ψ (Set.Icc 0 1))
+    {ε : ℝ} (hε : 0 < ε) (hnarrow : Boxes.NarrowCount ψ (ε/2)) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
+  paper_bounds_of_grh_and_flat hg hψ hm hreg hε
+    ((Boxes.flat_iff_narrow hψ hm (by positivity)).mpr hnarrow)
+
+/-- Two-sided deviations conditional on the same count and GRH. -/
+theorem deviations_of_grh_and_narrow {ψ : ℝ → ℝ}
+    (hg : Goldbach19.DirichletGRH) (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) (hreg : ContDiffOn ℝ 1 ψ (Set.Icc 0 1))
+    {ε : ℝ} (hε : 0 < ε) (hnarrow : Boxes.NarrowCount ψ (ε/2)) :
+    ∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x → ∀ H : ℝ, 0 < H →
+      (((Finset.Ioc ⌊x⌋₊ ⌊2*x⌋₊).filter (fun n =>
+        H < |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n-k)) -
+          (n:ℝ)*singularSeries n|)).card : ℝ) ≤ C * x^(19/8+ε) / H^2 :=
+  deviations_of_grh_and_flat hg hψ hm hreg hε
+    ((Boxes.flat_iff_narrow hψ hm (by positivity)).mpr hnarrow)
 
 open Goldbach19.GraphBounds
 

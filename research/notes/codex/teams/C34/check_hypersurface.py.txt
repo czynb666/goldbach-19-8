@@ -1,0 +1,191 @@
+"""Exact full and hypersurface matching costs. Run with python3 -B."""
+
+from functools import cache
+from math import comb
+from fractions import Fraction as F
+from itertools import product
+
+
+@cache
+def C(d, n):
+    if n < 0:
+        return 0
+    return comb(n + d - 1, d - 1) if d else int(n == 0)
+
+
+def N(a, c, m, n):
+    return C(a, m) * C(c, n)
+
+
+@cache
+def missed(c, i, n):
+    if i <= 0:
+        return 0
+    return sum(C(c, i) * C(c, n) if j < i - n
+               else C(c, i-j) * C(c, n+j) for j in range(1, i+1))
+
+
+@cache
+def D(a, c, m, n):
+    if min(m, n) < 0:
+        return 0
+    if a == c:
+        return m * N(a, c, m, n) - missed(c, m, n)
+    return m * N(a, c, m, n) - sum(C(a-c, m-i) * missed(c, i, n)
+                                     for i in range(m+1))
+
+
+def compositions(d, n):
+    if d == 1:
+        yield (n,)
+        return
+    for x in range(n+1):
+        for tail in compositions(d-1, n-x):
+            yield (x,) + tail
+
+
+def weight(left, right):
+    # Direct greedy matching. At the j-th v factor only u before j is active.
+    available = 0
+    matches = 0
+    for x, y in zip(left, right):
+        take = min(available, y)
+        matches += take
+        available += x - take
+    return matches + sum(left[len(right):])
+
+
+def check_counts():
+    pairs = 0
+    tables = 0
+    for a in range(1, 7):
+        for c in range(1, a+1):
+            for m, n in product(range(6), repeat=2):
+                s = sum(weight(x, y) for x in compositions(a, m)
+                        for y in compositions(c, n))
+                assert s == D(a, c, m, n), (a, c, m, n, s, D(a, c, m, n))
+                pairs += N(a, c, m, n)
+                tables += 1
+    print("greedy enumeration", pairs, "pairs in", tables, "bidegree tables")
+
+
+def slack(a, c, h, k, m, n):
+    # Positive iff (3) is contradicted. Scale by 100000*a*c.
+    U = 100001 * a * c - 99900 * c
+    V = 100001 * a * c - 99900 * a
+    x, y = m - h, n - k
+    return (250000 * a * c * (D(a,c,m,n) - D(a,c,x,y) - min(h,k)*N(a,c,x,y))
+            - (m*U+n*V)*N(a,c,m,n) + (x*U+y*V)*N(a,c,x,y))
+
+
+def unequal():
+    print("a c | full exclusion degree | possible (h,k) by (3)")
+    for c in range(4, 8):
+        for a in range(c+1, 16-c):
+            tests = sorted(product(range(1,42),range(1,31)), key=lambda z: sum(z))
+            # For h>m0 or k>n0, N'=D'=0, the full test suffices.
+            m0, n0 = next((m,n) for m,n in tests if slack(a,c,m+1,n+1,m,n)>0)
+            possible = [(h,k) for h in range(m0+1) for k in range(n0+1)
+                        if h+k>=2 and all(slack(a,c,h,k,m,n)<=0 for m,n in tests)]
+            assert all(a == c+1 and h+k <= 8 and abs(h-k) <= 2
+                       for h,k in possible)
+            print(a, c, (m0,n0), possible)
+
+
+def equal():
+    print("equal ranks  l q r_max  J(q)   intercept   slope")
+    for l, q in [(4,87), (5,164), (6,120), (7,83)]:
+        size = N(l,l,q,q)
+        J = 1 - F(D(l,l,q,q), q*size)
+        base = l*(F(100001,100000) - F(5,4)*(1-J))
+        assert base < F(131,100) and J >= F(34,100)
+        residual = []
+        for h,k in product(range(q+1), repeat=2):
+            delta = F(N(l,l,q-h,q-k),size)
+            if base + F(5*l,4)*delta > F(131,100) or J - F(l,2)*delta < F(34,100):
+                residual.append((h+k,h,k))
+        top = max(residual)[0]
+        print(l, q, top, float(J), float(base), '>=.34 if below deletion threshold')
+    for g in [F(0), F(915,1000)]:
+        s = F(5,2)-g
+        h0 = F(131,100)-F(34,100)*g
+        assert 2*h0 - F(999,1000) < s
+        assert 4*(h0-F(686,1000)) < s
+        for t in [F(0), F(998,1000)]:
+            rho = F(999,1000)-t
+            for lam in [F(0), h0-t-s/3+F(1,1000)]:
+                assert rho > F(33,16)*lam
+                tau = rho-lam
+                gamma = tau-F(1,2000)
+                assert gamma>0
+                assert 2*(h0-t) - 3*gamma < s/2
+                assert s - (h0-t) + 2*tau > F(3,2)
+    print('equal-rank terminal inequalities at all endpoints passed')
+
+
+if __name__ == "__main__":
+    check_counts()
+    unequal()
+    equal()
+
+
+
+# Independent directional leading coefficients. Evaluate D along many rays,
+# then use Newton interpolation at the selected real ratio and differentiate.
+from math import factorial
+
+
+def differences_at_zero(seq):
+    while seq:
+        yield seq[0]
+        seq = [b-a for a,b in zip(seq, seq[1:])]
+
+
+@cache
+def leading_values(a, c):
+    degree = a+c-1
+    table = []
+    for b in range(1,degree+2):
+        seq = [D(a,c,b*j,j) for j in range(degree+1)]
+        table.append(F(list(differences_at_zero(seq))[-1],factorial(degree)))
+    return list(differences_at_zero(table))
+
+
+def directional_cost(a, c, ratio):
+    value, derivative = 0,0
+    factor, slope = 1,0
+    for i, coeff in enumerate(leading_values(a,c)):
+        value += coeff*factor
+        derivative += coeff*slope
+        slope, factor = ((ratio-1-i)*slope+factor)/(i+1), ((ratio-1-i)*factor)/(i+1)
+    z = ratio**(a-1)/(factorial(a-1)*factorial(c-1))
+    p1 = derivative/z
+    p2 = ((a+c-1)*value - ratio*derivative)/z
+    x = F(100001,100000)-F(99995,100000)/a
+    y = F(100001,100000)-F(99995,100000)/c
+    return (a*x+(a-1)*y/ratio-F(5,2)*p1,
+            (c-1)*ratio*x+c*y-F(5,2)*p2)
+
+
+def audit_all_unequal():
+    print("direct ray interpolation of (2)")
+    for c in range(4,8):
+        for a in range(c+2,16-c):
+            L, R = directional_cost(a,c,F(180 if c==4 else 155,100))
+            assert max(L,R)<-2
+        a = c+1
+        i=c-4
+        L, R = directional_cost(a,c,F([140,129,123,119][i],100))
+        xx = 2*directional_cost(a,c,F(1))[0]
+        yy = 2*directional_cost(a,c,F([208,171,153,143][i],100))[1]
+        xy = sum(directional_cost(a,c,F([156,137,127,122][i],100)))
+        assert max(L,R)<F(-740,1000)
+        assert xx<F(-1840,1000)
+        assert yy<F(-2019,1000)
+        assert xy<F(-15025,10000)
+        print(a,c,*(round(float(z),9) for z in (L,R,xx,yy,xy)))
+        print("bilinear margin",float(-xy - F(149993,100000)))
+
+
+if __name__=="__main__":
+    audit_all_unequal()

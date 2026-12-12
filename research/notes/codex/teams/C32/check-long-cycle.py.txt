@@ -1,0 +1,84 @@
+"""Tests for the normalized weighted graph proof in long-cycle.md."""
+from random import Random
+from math import sqrt, copysign
+from fractions import Fraction as R
+rng=Random(368376)
+def mul(A,B):
+    return [[sum(x*y for x,y in zip(row,col)) for col in zip(*B)] for row in A]
+def sub(A,B):
+    return [[x-y for x,y in zip(a,b)] for a,b in zip(A,B)]
+def eig(A):
+    A=[r[:] for r in A]
+    n=len(A)
+    for _ in range(90*n*n):
+        x,i,j=max((abs(A[i][j]),i,j) for i in range(n) for j in range(i))
+        if x<1.e-13:break
+        tau=(A[j][j]-A[i][i])/(2*A[i][j])
+        t=copysign(1,tau)/(abs(tau)+sqrt(1+tau*tau))
+        c=1/sqrt(1+t*t)
+        s=t*c
+        A[i][i]-=t*A[i][j]
+        A[j][j]+=t*A[i][j]
+        A[i][j]=A[j][i]=0.
+        for k in range(n):
+            if k in (i,j):continue
+            a,b=A[k][i],A[k][j]
+            A[k][i]=A[i][k]=a*c-b*s
+            A[k][j]=A[j][k]=a*s+b*c
+    return sorted(A[i][i] for i in range(n))
+def trace(A):
+    return sum(A[i][i] for i in range(len(A)))
+neg=tests=0
+err=0.
+for q in range(72):
+    n=5+q%9
+    def Z():return [[0.]*n for _ in range(n)]
+    G=Z()
+    labels=[[[] for j in range(n)] for i in range(n)]
+    for j in range(n):
+        for i in range(j):
+            for t in range(1+q%3):
+                m=rng.uniform(.01,2)
+                G[i][j]+=m
+                G[j][i]+=m
+                labels[i][j].append((rng.randrange(-n,n),m))
+                labels[j][i].append((rng.randrange(-n,n),m))
+    g=[sum(row) for row in G]
+    Q=[[v/sqrt(g[i]*g[j]) for j,v in enumerate(row)]for i,row in enumerate(G)]
+    T=Z()
+    E=Z()
+    for i in range(n):
+        for j in range(n):
+            for k in range(n):
+                for u,v in labels[j][i]:
+                    for x,y in labels[j][k]:
+                        r=v*y/(g[j]*sqrt(g[i]*g[k]))
+                        c=sum(p for p in (2,3,5) if (u-x)%p==0)/3
+                        T[i][k]+=r*c
+                        if u==x:E[i][k]+=r*c
+    P=sub(T,E)
+    ps=[None,Q]
+    for i in range(2,15):ps.append(mul(ps[-1],Q))
+    L=eig(ps[2])
+    mu=eig(P)
+    delta=max(sum(E[i][j]*sqrt(g[j]/g[i]) for j in range(n)) for i in range(n))
+    assert min(eig(sub(T,ps[2])))>=-1e-10
+    assert all(a>=b-delta-1e-10 for a,b in zip(mu,L))
+    if min(mu)<-1e-7: neg+=1
+    Mp=P
+    D=max(ps[2][i][i] for i in range(n))
+    for s in range(2,8):
+        Mp=mul(Mp,P)
+        tr=trace(Mp)
+        X=trace(ps[2*s])
+        assert X>=1-1e-10
+        err=max(err,abs(tr-sum(m**s for m in mu)),abs(X-sum(l**s for l in L)))
+        assert tr+1.e-10>=X/(2**s)-2*n*delta**s
+        assert trace(mul(E,ps[2*s-2]))<=delta*n**(1/s)*X**((s-1)/s)+1e-10
+        for h in range(2,2*s-1):
+            diag=sum(ps[h][j][j]*ps[2*s-h][j][j] for j in range(n))
+            assert diag<=(n*D**s)**(1/(s-1))*X**((s-2)/(s-1))+1e-10
+            tests+=1
+assert neg>0 and err<1e-9
+print('negative examples / repeats / error',neg,tests,err)
+assert (R(514,512)-R(956,512)/7)-R(355,512)==R(157,3584)

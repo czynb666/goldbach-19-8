@@ -1,0 +1,124 @@
+# 主壳扫描与宿主覆盖程序只读源码审计报告
+
+- **审计对象（只读）**：
+  1. `other-notes/core-window-coefficients.hpp`（1–40 行）
+  2. `other-notes/main-shell-max-scan.cpp`（1–130 行，配套 `main-shell-core.md` 1–93 行及交叉对照 `core-window-scan.cpp` 1–119 行）
+  3. `other-notes/max-row-cover.py`（1–80 行，配套 `main-shell-core.md` 72–93 行、`maxls-rational-annulus.md` 80–106 行、`full-host-sampling.md` 1–43 行、`adaptive-host-directory-dual.md` 1–46 行）
+  4. `other-notes/physical-shell-scan.cpp`（1–193 行，配套 `physical-shell-scan.md` 1–59 行）
+
+- **总结论【源码】【实测】**：在文档声明的适用域（即 $D = Q/2 > M = \sqrt{Q}$、$t \in \{0, 2\pi/(\log 4+2)\}$ 对 `main-shell-max-scan.cpp`、$t = 0$ 对 `physical-shell-scan.cpp`、以及 `cap = Q//4, h=1` 对 `max-row-cover.py`）内，四份程序均**无隐含实现 bug 或越界/溢出错误**；但存在 **4 项关键结构性局限**（含 `t != 0` 时 `physical-shell-scan.cpp` 半区求积的对称性破坏、以及 `max-row-cover.py` 缺少随机事后背包基线导致的伪结构误判风险），详见第 6 节与 `teams/M2-MainShell/B2c-ext-design.md`。
+
+---
+
+## 1. `core-window-coefficients.hpp`（1–40 行）逐行审计
+
+| 行号 | 内容摘要 | 核查结论与数学/数值细节 | 标签 |
+|---|---|---|---|
+| 1–8 | `#pragma once` 与块参数注释 | 注释标明原 `(b)` 块参数：$D=Q/2,\ M=\sqrt{Q},\ L'=\sqrt{Q}/2,\ B=DM$，保留完整二进输出切口 $[B,2B)$ 与素数幂。 | 【源码】 |
+| 9–12 | `struct AtomWeights` | 含 `std::vector<int> mu` 与 `std::vector<double> lambda`。 | 【源码】 |
+| 14–17 | `atom_weights(int M, int D)` 内存分配 | `mu(2*D, 1)`、`prime(2*D, true)`、`lambda(2*M)`（默认全 `0.0`）。注意 `mu[0], mu[1]` 保持 `1`，后续只读 `d >= D >= 4` 区间。 | 【源码】 |
+| 18–27 | Eratosthenes 筛构造 $\mu(d)$ 与 $\Lambda(p^k)$ | 外层循环 `for (int p = 2; p < 2*D; ++p)`：<br>1. `20–23` 行对每个素数 `p` 的倍数 `n < 2*D` 翻转 `mu[n]` 符号并标非素数；<br>2. `24–25` 行用防溢出判定 `p <= (2*D-1)/p` 对 `p*p` 倍数清零 `mu[n] = 0`；<br>3. `26` 行 `for (long long n = p; n < 2*M; n *= p)` 用 64 位整数防止 `n *= p` 溢出，精确填充所有素数幂 $p^k \in [2, 2M)$ 的 $\Lambda(p^k) = \log p$。 | 【源码】 |
+| 18（潜在前提） | **隐式前提 $D \ge M$** | 循环上界为 `2*D` 而非 `std::max(2*D, 2*M)`。当前两份 C++ 调用均满足 $D = Q/2 > \sqrt{Q} = M$（$Q \ge 16$），无遗漏；但若后续复用至 $M > D$ 的非平衡块，素数 $p \in [2D, 2M)$ 将被静默跳过且 `prime` 数组越界风险需先扩界至 `max(2*D, 2*M)`。 | 【源码】 |
+| 31–40 | `coefficients(int M, int D)` | `B = D * M`（在最大支持 $Q=65536$ 时 $B = 2^{23}$，`2*B = 2^{24}`，远低于 `INT_MAX`）。`35–38` 行累加 `b[d*p - B] += mu[d] * lambda[p]`：条件 `p >= M, d >= D, d*p < 2*B` 严格保证下标 `d*p - B` 落在 `[0, B)`，完整保留 $s = dp \in [B, 2B)$ 的多重表示叠加（如 `core-window-coefficients.hpp:37-38`）与精确符号。 | 【源码】 |
+
+---
+
+## 2. `main-shell-max-scan.cpp`（1–130 行）逐行审计
+
+### 2.1 逐行核查
+
+| 行号 | 内容摘要 | 核查结论与数学/数值细节 | 标签 |
+|---|---|---|---|
+| 12–21 | FFTW3 C ABI 声明 | `Pair = std::array<double, 2>` 与 `fftw_complex`（`double[2]`）ABI 完全兼容；符号 `+1`（`FFTW_BACKWARD`）对应 $\sum_{u=0}^{q-1} \text{input}[u] e(+uv/q)$，与注释 `:12` 一致。 | 【源码】 |
+| 28–37 | 模 $q$ 折叠 `folded[u]` | `u = B % q` 起步循环递增归约：`folded[u]` 精确累加全部 $s \in [B, 2B),\ s \equiv u \pmod q$ 的 $b_s$，**包含全部非单位剩余类 $(u, q) > 1$**。 | 【源码】 |
+| 46–49 | $\ell$ 短 twist 权 | `L = M/2 = sqrt(Q)/2`；`weights[j] = std::polar(1.0, twist * std::log1p(double(j)/L))` $= ((L+j)/L)^{it} = (\ell/L)^{it}$，与 `main-shell-core.md:46` 及 `CTM-theorem.md:74`（`τ_j = 2πj/(log 4 + 2)`）严格一致。 | 【源码】 |
+| 50–66 | `T_q(a)`、指定宿主 `host` 及单位中心化 | 1. 仅枚举 `1 <= a < q` 且 `gcd(a,q) == 1` 的单位 $U_q$（共 $\varphi(q)$ 个）；<br>2. `:55` 找 `a*P % q == 1` 的 `host`（因 `:104-106` 取素数 $P > 64Q \ge 64q$，$(P,q)=1$ 必成立，`host` 必存在）；<br>3. `:56–61` `v = a*L % q`（$Q \le 65536$ 时 $aL < 65536 \times 128 = 2^{23}$，无溢出）沿 $\ell = L+j \in [L, 2L)$ 累加 `weights[j] * output[v]`。由于 `output[v]` 对全部 $u \in \mathbb{Z}/q\mathbb{Z}$ 求和，**`T[a]` 包含全部 $(s,q)=g \ge 1$ 层与 $(\ell,q) \ge 1$ 相位**；<br>4. `:62–66` `mean` 与 `fold_mean` 均**仅在 `units`（$U_q$，$\varphi(q)$ 个）上取平均**，匹配 `folded-residue-maxls.md:10-17` 与 `CTM-theorem-part4.md:16-17` 的单位中心化定义（消去 $g=q$ 与全部 $g \mid q$ 的主特征 $\chi_0^{(q/g)}$）。 | 【源码】 |
+| 67–74 | `at_inverse`, `peak`, `unit_mean`, `energy` | `r.at_inverse = |T[host] - mean|^2`；`energy[a]` **仅对 `a in units` 赋值**（非单位 `(u,q)>1` 处保持 `0.0`）；`r.peak = max_{a \in U_q} |T[a]-mean|^2`，`r.unit_mean = \varphi(q)^{-1} \sum_{a \in U_q} |T[a]-mean|^2`。 | 【源码】 |
+| 75–88 | $g=1$ 局部能量窗 `window` 与 `max_window` | `H = 2*L = sqrt(Q)`。对 `v in units` 且 `2*v <= q`（因 $q > Q/2 \ge 128$，$2v \ne q$，每对 $\{v, q-v\}$ 只算一次）：`h = v*H % q` 沿 $H \le u' < 2H$ 步进，`sum += energy[h] + energy[q-h]`。<br>- **无环绕碰撞验证**：对全部 $Q \ge 256$，$2H = 2\sqrt{Q} < Q/4 < q/2$，故 $1 \le H \le u' < 2H < q/2$ 保证 $h \in [1, q-1]$、`q-h` 永不越界且正负窗互不相交；<br>- **与 `t != 0` 的关系**：虽然 `t != 0` 时 `T[a]` 不满足 $\pm a$ 共轭对称，但局部窗条件 $H \le |au|_q < 2H$ 仅依赖绝对剩余 $|au|_q$，对 $a \leftrightarrow -a$（即 `v` 与 `q-v`）天然对称，故 `:86–87` 用 `test == 1 || test == q-1` 匹配 `r.window` 对 $j=0, 1$ 均精确无误。 | 【源码】 |
+| 92–130 | 主程序、`P` 选取与行均值 | 1. `:103` 校验 $Q = 4^j \in [256, 65536]$；<br>2. `:104–106` 选取首个素数 $P > 64Q$，确保 $P > \max(2D, 2M)$ 且 $P$ 素数，故所有 $s = dp$ 均满足 $P \nmid s$（与 `main-shell-core.md:49` 一致）；<br>3. `:109–110` 施加 $(s/B)^{it}$ 扭转；<br>4. `:111–128` 对 `rows(Q/2)`（$Q/2 < q \le Q$）算术平均除以 `N = rows.size() = Q/2`。 | 【源码】 |
+
+### 2.2 重点核查：(i) 中心化均值、$(s,q)>1$ 层差异与 (ii) `Q` 标度归一化
+
+1. **`g = 1` 核心窗 vs `T_q` 全层的实现差异【源码】【严】**：
+   - `main-shell-max-scan.cpp:69-88` 的 `energy[a]`、`max_window` 与 `window` **只保留了 $(s, q) = 1$（$g = 1$）单位剩余类**，并减去了 $\langle E_q \rangle_{U_q}$；合数模 $q$ 下 $(s, q) = g > 1$ 层的局部能量（对应 `folded-residue-maxls.md:7-17` 中各 $\mathcal{E}_{q,g,H}(a)$）在 `max_window`/`window` 中**完全被置零**。
+   - 因此，表栏 `core_at_scalar_peak / mean_core_max`（`55.67%–69.78%`）测量的是“$T_q$ 极大化分子投影回 $g=1$ 局部窗的占比”，而非 `folded-residue-maxls.md` (4) 中全 $(g, H)$ 分层能量和。
+2. **`Q` 标度归一化与因子 2 差异【源码】【严】**：
+   - **行均分母因子 2**：理论 `MAXLS⁰`（`folded-residue-maxls.md:68-71`、`CTM-theorem.md:84`）以 $Q^{-1}\sum_{q \asymp Q}$ 或全壳和 $\sum_{q \in \mathcal{Q}_1}$ 计价；`main-shell-max-scan.cpp:126-128` 以 `N = rows.size() = Q/2` 为分母输出算术平均，即 $(2/Q)\sum_{Q/2 < q \le Q}$（`main-shell-core.md:9` 已明示），比理论 $Q^{-1}$ 归一恰好大 **2 倍**。
+
+---
+
+## 3. `max-row-cover.py`（1–80 行）逐行审计
+
+### 3.1 逐行核查
+
+| 行号 | 内容摘要 | 核查结论与数学/数值细节 | 标签 |
+|---|---|---|---|
+| 9–26 | `squarefree_divisors(q)` 与 `units_to(limit, q)` | 试除分解提取 $q$ 的全部无平方因子及其 Möbius 符号，再按容斥 $\sum_{d \mid q} \mu(d)\lfloor \text{limit}/d\rfloor$ 精确计算 $\{1 \le n \le \text{limit} : (n,q)=1\}$ 个数（`limit=q` 时返回 $\varphi(q)$），逻辑无误。 | 【源码】 |
+| 30–36 | 排序、预算与固定目录上界 `F` | `budget = math.isqrt(math.isqrt(Q ** 3))` 对整数严格等于 $\lfloor Q^{3/4}\rfloor$（因对任意整数 $N$，$\lfloor\sqrt{\lfloor\sqrt{N}\rfloor}\rfloor = \lfloor N^{1/4}\rfloor$ 恒成立）。`33–34` 行用纯整数判据 `2*Q*(F+1) + (F+1)*(F+2) <= 2*Q*budget` 精确求解 $\sum_{P=1}^F (1 + P/Q) \le \text{budget}$。`cap = Q // 4`，断言 `F <= cap` 与 `len(rows) == Q // 2`（$Q \ge 256$ 时 $Q^{3/4} \le Q/4$，断言恒成立）。 | 【源码】 |
+| 38–48 | 最小宿主指派与随机固定目录期望 | 对全集与前 25% 重行分别计算：<br>1. `inv = pow(a, -1, q)`，`host = min(inv, q - inv)` 为满足 $|Pa|_q = 1$ 的唯一最小正分母（必 $< q/2 \le Q/2$）；<br>2. 因 `cap = Q // 4 < q / 2`，同一行至多命中一个 `P <= cap` 且永不命中 $h=0$，各命中集严格不交；<br>3. `:48` `2 * units_to(F, q) / units_to(q, q)` 在 $F \le Q/4 < q/2$ 下精确给出均匀随机 $a_q \in U_q$ 落入固定目录 $1 \le P \le F$ 的概率（$[1,F]$ 与 $[q-F,q-1]$ 不交且含同样多单位）。 | 【源码】 |
+| 49–66 | 分数/整数背包与输出 | 按单位成本收益 `assigned[p] / (Q + p)` 贪心排序（等价于按 `w / (1 + P/Q)` 排序），用精确整数剩余预算 `Q * budget` 计算前缀整数下界 `prefix` 与分数松弛上界 `upper`。因各命中集严格不交，该算法精确给出受限目录（$P \le Q/4,\ h=1$）下的最优整数/LP覆盖值。 | 【源码】 |
+| 69–80 | CSV 读取与按 `(Q, j)` 分组输出 | 无 bug；注意要求传入 CSV 对每个 `(Q, j)` 包含完整 `Q/2` 行（否则 `:36` 断言失败）。 | 【源码】 |
+
+### 3.2 重点核查：(iii) 与 `maxls-rational-annulus.md` (5) 的核心差异及诊断缺陷
+
+| 维度 | `max-row-cover.py` 实现 | `maxls-rational-annulus.md` (5)（及 `full-host-sampling.md` (1)）理论框架 | 差异影响【严】【实测】 |
+|---|---|---|---|
+| **1. 分母上限 `cap`** | 硬截断 `cap = Q // 4`（`:35,46`）。 | 允许任意 $1 \le r \le C Q$（在 (5) 中乃至 $r \asymp Q$）。 | 对 $h=1$，所有 $q \in (Q/2, Q]$ 的最小宿主 $\min(\bar a_q, q-\bar a_q)$ 可达 $\lfloor (q-1)/2 \rfloor < Q/2$；`cap = Q//4` 直接丢弃了 **~30%–32% 的行与权重**（如 $Q=4096, j=0$ 仅 69.67% 权重可读；放宽至 `Q//2` 即达 100%）。 |
+| **2. 容差限制 $h=1$ 与不交假定** | 仅允许 `h = 1`（`H_r = 1`），且依靠 `2*cap < q` 保证命中集不交。 | 允许各宿主选取任意 $H_r \ge 1$（如 $H_r \in \{1, 2, 4\}$），且允许不同宿主覆盖集合存在重叠（同一 $q$ 择一最优指派）。 | 多容差 $H_r \ge 2$ 及 $r > q/2$ 时，不同宿主覆盖集交叉重叠，简单分桶排序背包失效，必须改用带预算的集合覆盖贪心与线性规划对偶（`adaptive-host-directory-dual.md` (3)）。 |
+| **3. 成本函数定价** | 每宿主收费 $1 + P/Q$（`full-host-sampling.md` (1) 之 $P/Q + K_P$ 取 $K_P=1$），单点也付 $>1$。 | 约化宿主 $b/r$（$(b,r)=1$）按 $\sum_{r: n_r > 0} \min(H_r, n_r)$ 计价（`maxls-rational-annulus.md:85`），无 $+r/Q$ 附加费，且**任意单点自宿主 $n_r=1$ 只收成本 1**。 | 在 (5) 下仅靠单点即可零成本（1/模）覆盖最重的 $\lfloor Q^{3/4}\rfloor$ 个模（$Q=4096$ 占 31.62%）；放宽至 `r <= Q/2` 或 `Q` 后，(5) 覆盖率在 $Q=4096$ 升至 **78.4%–86.6%**（详见 `B2c-ext-design.md`）。 |
+| **4. 随机对照基线口径错位** | `:48` `uniform_expected_share` 仅计算**固定目录** $1 \le P \le F$ 的覆盖期望（$Q=16384$ 约 **23.37%**），却与**事后优化背包** `best_restricted_upper`（**49.87%**）并列对比。 | `adaptive-host-directory-dual.md:24-32` 已警示必须考察**全目录事后同时极值**（$\max_{\mathcal{D}: \sum c \le C}$）。 | **关键发现【实测】**：把完全均匀随机 $a_q \in U_q$ 喂入同一事后背包，在 $Q=16384$ 下仅随机生日聚簇 + 权重偏态已可达到 **48.51%（等权）–50.51%（校准偏态权）**（在 $Q=4096$ 下为 **58.06%** vs 实测 **60.25%**）。因此 `49.8%` 几乎全部源于有限尺度 $Q^{-1/4} \approx 0.18$ 下的随机分桶极值，**不构成实际 $a_q$ 集中于小宿主的证据**。 |
+
+---
+
+## 4. `physical-shell-scan.cpp`（1–193 行）逐行审计
+
+### 4.1 逐行核查
+
+| 行号 | 内容摘要 | 核查结论与数学/数值细节 | 标签 |
+|---|---|---|---|
+| 34–42 | `cutoff(double x)` 光滑函数 $\psi(x)$ | $x \le 1/2$ 返回 $1$，$x \ge 1$ 返回 $0$；$u = 2x-1 \in (0,1)$ 时 `log_odds = 1/(1-u) - 1/u`。分支判定 `log_odds < 0` 用 `1/(1+exp(log_odds))`，否则用 `v = exp(-log_odds); v/(1+v)`：始终保证 `exp` 宗量 $\le 0$，绝不溢出，且与 `physical-shell-scan.md:5` 代数恒等。 | 【源码】 |
+| 44–66 | `quadrature(int order)` Gauss–Legendre 节点与权 | `long double` 牛顿迭代求 $P_{\text{order}}(x)$ 根，初值 `cos(pi*(i+0.75)/(order+0.5))`，导数 `order*(x*P_n - P_{n-1})/(x^2-1)`，权重 `2/((1-x^2)*P'_n(x)^2)`，收敛阈值 `8 * LDBL_EPSILON`。对称填充 `nodes[i] = {-x, w}` 与 `nodes[order-1-i] = {+x, w}`。奇数阶中心点 `i = (order-1)/2` 初值精确为 `cos(pi/2)=0`，1 步收敛。 | 【源码】 |
+| 75–80 | FFTW 规划 | `fftw_plan_dft_1d(q, ..., +1, 64U)`（backward DFT，$e(+av/q)$），OpenMP 临界区保护。 | 【源码】 |
+| 85–99 | `parents` 模式扩展 Euclid | `:88–94` 求解 $ax + qy = 1$（实测始终满足 $0 < |x| < q$），`parent[a] = min(|x|, q - |x|)` 精确给出最小正 $r \le q/2$ 使 $ar \equiv \pm 1 \pmod q$。`parent_mass[j] += 2*delta`，`mass = 2*delta*units.size()` 与弧宽 $2\Delta_q$ 一致。 | 【源码】 |
+| 100–135 | **半区间求积与对称性假定** | `:101` 循环 `for (int i = order/2; i < order; ++i)`，`:125` 设 `multiplicity = (order%2==1 && i==order/2) ? 1 : 2`。当 `c_n` 为实数（$t=0$）时，$\overline{D^0(a/q-\beta)} = D^0((-a)/q+\beta)$ 且 `parent[q-a] == parent[a]`，故总和与 `parent` 分组和关于 $\beta$ 均偶对称，半区加倍精确。<br>**$t \ne 0$ 破坏警报（详见 4.2）**：一旦加非零短扭率 $t \ne 0$（复系数），对称性完全破坏，必须改为全区间 $[-1, 1]$ 求积。 | 【源码】【严】 |
+| 110–120 | `direct` 模式直接 DFT | 以 `long double` 直接累加 `e(+((a*v)%q)/q)`，符号方向与 FFTW `+1` 一致。在有效最大值 $Q=16384$（`main` 上限 `32768`）下，$a \cdot v < 2^{30} < \text{INT\_MAX}$，不溢出；若未来放宽至 $Q=65536$ 则 `a*v` 会溢出 32 位 `int`。 | 【源码】 |
+| 121–134 | 先中心化再四次方 | 在固定 $q,\beta$ 上先对 `units`（$\varphi(q)$ 个）以 `long double` 求均值 `mean`，再逐单位计算 $|D^0|^4 = (\text{norm}(z - \text{mean}))^2$，严格实现 `physical-shell-scan.md:10-11`。 | 【源码】 |
+| 143–174 | 主程序与参数检验 | `:155–157` 要求 $16 \le Q \le 32768$、$M^2=Q$ 且 $M$ 偶（故有效 $Q \in \{16,64,256,1024,4096,16384\}$）。`Y = Q*Q`（$Q=16384$ 时 $Y=2^{28}$ 占 `raw` 约 `2 GiB` 内存，未溢出 32 位 `int`）。`s < 2B = QM, ell < 2L = M` 故 `s*ell < Q*M^2 = Y`，`:165 n < Y` 无截漏。 | 【源码】 |
+| 177–186 | 数学求积误差证书 | 见 4.2 节逐因子校验。 | 【源码】【严】 |
+
+### 4.2 重点核查：(iv) Gauss–Legendre、$t \ne 0$ 对称性破坏与误差上界系数
+
+1. **非零短 twist $t \ne 0$ 下半区求积必须改为全区 $[-1, 1]$【严】【实测】**：
+   - 设加扭率系数 $c_n^{(t)} = c_n (n/X_\lambda)^{it}$（$t \in \mathbb{R}\setminus\{0\}$）。取共轭得 $\overline{S_t(a/q-\beta)} = S_{-t}((-a)/q+\beta) \ne S_t((-a)/q+\beta)$，因此
+     $$|D_t^0(a/q - \beta)| \ne |D_t^0((-a)/q + \beta)|, \qquad \sum_{a \in U_q} |D_t^0(a/q - \beta)|^4 \ne \sum_{a \in U_q} |D_t^0(a/q + \beta)|^4.$$
+   - 保持 `physical-shell-scan.cpp:101` 的 `for (int i = order/2; i < order; ++i)` 与 `multiplicity = 2` 会把 $\beta \in [0, \Delta_q]$ 的半区积分加倍替代全区间 $[-\Delta_q, \Delta_q]$，引入 $O(1)$ 比例的系统误差。
+
+     - **$Q=256$**：全区 $I_4 = 95{,}216{,}996.47$，正半区 $51{,}984{,}316.54$ vs 负半区 $43{,}232{,}679.93$，错误半区加倍会造成 **+9.19%** 整壳误差（单模 $q=255$ 正负半区差高达 **38.88%**）；$t=5.0$ 时整壳误差达 **+14.05%**（单模 $q=170$ 达 **56.18%**）。
+     - **$Q=1024$**：全区 $I_4 = 19{,}171{,}848{,}126.99$，正半区 $10{,}071{,}596{,}911.73$ vs 负半区 $9{,}100{,}251{,}215.26$，半区加倍误差为 **+5.07%**（单模 $q=592$ 达 **47.88%**）。而 $t=0$ 时两边均在 $10^{-18}$ 机器精度内重合。
+   - **修复规范**：任何支持 $t \ne 0$ 的版本必须将 `:101–126` 改为全区遍历 `for (int i = 0; i < order; ++i)` 且 `weight = delta * nodes[i].weight`（移除 `multiplicity`）。同时注意因 $|c_n^{(t)}| = |c_n|$，理论 $\ell^1$ 界 $V$ 完全不变，故全区 $k$ 阶 Gauss–Legendre 的数学截断误差界与下文式完全相同。
+2. **误差上界 `:180–182` 逐因子复核【严】**：
+   - `height_bound = D * M * L * (2*M) = 2 D M^2 L = V`：因 $d \in [D,2D)$（$D$ 项）、$p \in [M,2M)$（至多 $M$ 项且 $\Lambda(p) \le \log(2M) < 2M$）、$\ell \in [L,2L)$（$L$ 项）及 $0 \le \psi \le 1$，故 $\sum |c_n| \le V$ 无条件成立（$M \ge 1$）。
+   - **Fourier 频率范围 $|h| < 2Y$（而非 $4Y$）**：因 $c_n$ 仅支持在正整数 $n \in [1, Y)$，$|D^0|^2$ 的频差 $n_1 - n_2 \in (-Y, Y)$，故 $|D^0|^4 = |D^0|^2 \cdot |D^0|^2$ 的频率 $h = n_1 - n_2 + n_3 - n_4$ 严格满足 $|h| \le 2(Y-1) < 2Y$。而中心化后的 $\ell^1$ 范数 $\le 2V$，四次幂 $\ell^1$ 范数 $\le (2V)^4$。
+   - **相位与泰勒截断常数**：在 $q > Q/2$、$|\beta| \le \Delta_q = 1/(qQ)$ 上，$|2\pi h \beta| < 2\pi \cdot 2Q^2 / (qQ) < 8\pi$。对 $e^{icu}$（$u \in [-1, 1], |c|<8\pi$）作原点 $2k-1$ 阶泰勒展开，$k$ 阶 Gauss–Legendre 对次数 $\le 2k-1$ 多项式精确且权重正、总和为 $2$，故单条弧上每单位 $\ell^1$ 质量误差至多 $\Delta_q (2 + \sum w_i) \sup |R_{2k}| \le 4 \Delta_q \frac{(8\pi)^{2k}}{(2k)!}$。
+   - **全壳求和常数 `2`**：对 $Q/2 < q \le Q$ 求和，$\sum_{q} \varphi(q)\Delta_q = Q^{-1}\sum_{q} \varphi(q)/q < \frac{Q/2}{Q} = 1/2$。乘以 $4$ 恰好得前置系数 **$2 = 4 \times \frac{1}{2}$**（此系数即 `physical-shell-scan.md:20-23` 证明的精确结果，并非额外多乘的安全系数）。因此 `:181–182` 的 `2 * std::pow(2*height_bound, 4) * std::exp((2*order)*std::log(8*pi) - std::lgamma(2*order+1))` 精确实现数学求积截断误差上界（注意仅限精确算术离散误差，不含浮点舍入，如 `physical-shell-scan.md:27` 所声明）。
+   - `Q=256, order=64, parents`（耗时 0.081s）：`I4 = 91851186.143767498`, `l1 = 3757.201765651065`, `exact_rule_error_cap = 1.066526e-12`；`order=72 direct`：`I4 = 91851186.143767516`, `cap = 1.877818e-24`。与 `physical-shell-scan.md:17,25,27` 逐位一致。
+
+---
+
+## 5. 跨文件一致性与 `core-window-scan.cpp` 简核
+
+- **`core-window-scan.cpp` 对照【源码】**：共用 `core-window-coefficients.hpp`；其 `:48,73-77` 利用单位群传递性独立校验 `unit_mean`，与 `main-shell-max-scan.cpp` 报告的 `mean_core_max` 在复现 $Q \in \{256, 1024, 4096\}$、$j \in \{0, 1\}$ 上完全吻合（例如 $Q=4096, j=0$ 均为 `6968.16`，`j=1` 均为 `6826.51`）。
+- **文档与代码对齐【源码】**：`main-shell-core.md`（均值因子 2、素数 $P>64Q$、$Q^{11/4}$ 归一化口径、受限目录区间）及 `physical-shell-scan.md`（$\psi(x)$ 表达式、误差上界、浮点非区间免责声明、父分母 $a \leftrightarrow -a$ 对称性）均诚实、准确地反映了代码实现，未发现文档与代码的实质性矛盾。
+
+---
+
+## 6. 汇总：四项核心结构性局限
+
+1. **【局限 1：`physical-shell-scan.cpp` 半区求积的 $t=0$ 耦合锁定与 $O(Q^3)$ 算力/$O(Q^2)$ 内存墙】【源码】【实测】**
+   - `physical-shell-scan.cpp:101,125` 硬编码仅计算 $\beta \ge 0$ 半区并加倍，一旦扩展至主壳链实际使用的非零短 twist $t \ne 0$（$|t| \ll Y^\varepsilon$），$\beta \leftrightarrow -\beta$ 对称性立即失效（实测 $j=1$ 在 $Q=256, 1024$ 下误差达 $+9.19\%, +5.07\%$），必须改为全区 $[-1,1]$；同时 `raw[Q^2+1]` 内存与 $O(\text{order}\cdot Q^3)$ 遍历使 $Q \ge 16384$ 难以高阶扫描，也无法直接输出按模 $I_4(q)$ 分布或高导子残差剖析。
+2. **【局限 2：`max-row-cover.py` 的 `cap = Q//4`、`h=1` 截断及 `1+P/Q` vs `min(H_r, n_r)` 定价错位】【源码】【实测】**
+   - `max-row-cover.py:35,46,57` 丢弃了最小 $h=1$ 宿主在 $(Q/4, Q/2]$ 内的约 31% 模行、禁用了 $H_r \ge 2$ 容差与重叠覆盖、且用 `1 + P/Q` 替代了 `maxls-rational-annulus.md` (5) 的 $\sum \min(H_r, n_r)$（无 $r/Q$ 附加费且单点仅计 1），导致实测目录覆盖能力被低估（在 $Q=4096$ 下，受限口径仅 `60.25%`，而在 (5) 口径 $r \le Q$ 下可达 `85.13%–86.44%`）。
+3. **【局限 3：`max-row-cover.py` 缺少随机均匀 $a_q$ 事后背包基线】【源码】【实测】**
+   - `max-row-cover.py:48` 将 `best_restricted_upper`（事后最优选择）与 `uniform_expected_share`（固定目录 $P \le F$）直接对比，未报告**均匀随机 $a_q \in U_q$ 经同一事后背包**的覆盖上界。扩展实测揭示该随机基线在 $Q=16384$ 已达 `48.51%–50.51%`（与原表 `49.15%–49.87%` 几乎持平），在 $Q=4096$ 达 `58.06%`（仅比实测 `60.25%` 低 `~2.2%`），说明 `~49.8%` 主要反映有限尺度 $Q^{-1/4}$ 下的生日聚簇与权重偏态，而非真实极大化者的算术宿主集中。
+4. **【局限 4：扫描覆盖面仅限 $t_0=0$ 平衡 `(b)` 块与 $g=1$ 核心窗，缺少 `(a)`/`(c)` 块、HB 6 原子 $G_\Lambda$ 及合数 $g>1$ 局部能量统计】【源码】**
+   - `core-window-coefficients.hpp:18` 暗含 $D \ge M$；`main-shell-max-scan.cpp:69-88` 的局部窗忽略了 $(s,q)=g>1$ 层；所有 C++ 扫描均只测单一平衡 `(b)` 参数（$D=Q/2, M=\sqrt{Q}, L=\sqrt{Q}/2$，$X_\lambda = Q^2/4$）及单点 $\tau_0 = 0$，既未校验 `PRELIM-AUDIT.md` §1.2 中占未付格点 ~75% 的 `B12-G` `(a)` 型块，也未检验边界 `(c)` 块 $\chi(d\ell/U)$、HB $G_\Lambda$ 块或经测度 $\nu_\psi$ 积分后的四阶/极大值行为。

@@ -1,0 +1,306 @@
+"""
+Exact extremal analysis of residual hard blocks under CTM-18-hybrid
+(both V=1 smooth CT-M and A3's UV=2Y asymmetric Vaughan),
+plus verification of all (BC*) sub-barriers (phase-conductors:24, harmonic-gcd:7,
+phase-autocorrelation:57, all-band-cut) across delta_V in [1/16, 1/12).
+"""
+import math
+from fractions import Fraction
+
+def is_paid_B1_to_B5(x, k, l_star, eta0=0.0, gamma=0.0):
+    """
+    Check if a block with total product x = log_Q X_lam, shell k = log_Q K,
+    longest smooth atom l_star = log_Q L* is paid by B1..B5 of CTM-18-hybrid
+    at target delta_M = 1/8 - gamma (E_target = 19/4 + 2*gamma).
+    Assumes (N1)(N2) holds (Lambda_K = 1) and D > D_0 >> Q^{2/3} (so B3 smooth pole suppressed).
+    Returns (paid_bool, reason_str).
+    """
+    r = 1.0 - k
+    E_tgt = 4.75 + 2.0 * gamma
+    eps = 1e-12
+
+    # B5a: full circle X^3
+    if 3.0 * x < E_tgt - eps:
+        return True, "B5a"
+
+    # B3: three-atom / multi-atom physical HS-F (with D > Q^{2/3})
+    l2_grh = 4.0 * eta0 + r + max(x - 1.0, r)
+    E_B3 = 1.5 * x + min(x, l2_grh)
+    if E_B3 < E_tgt - eps:
+        return True, "B3"
+
+    # B4: short-product Fourier (under Lambda_K = 1)
+    E_B4 = x + 3.0 * r + 2.0 * max(0.0, x - 2.0 + k) + 8.0 * eta0
+    if E_B4 < E_tgt - eps:
+        return True, "B4"
+
+    # B2: physical Type I (strictly dominates B1 WP-TI)
+    E_B2 = 2.0 * max(x - l_star, 1.0, x - r) + min(x, l2_grh)
+    if E_B2 < E_tgt - eps:
+        return True, "B2"
+
+    # B1: WP-TI (sanity check, dominated by B2)
+    E_B1_2 = 2.0 * x + 2.0 - k - 2.0 * l_star + 4.0 * eta0
+    if E_B1_2 < E_tgt - eps and l_star < r:
+        return True, "B1"
+
+    return False, "UNPAID"
+
+
+def analyze_V1_model(delta_V, eta0=0.0, gamma=0.0, N=60):
+    """
+    Grid scan over the exact 3D worst-case slice (n1=n2=0, so l_star = ell,
+    which maximizes residual hard blocks since HB k=2 allows m1=m2=m/2, n1=n2=0)
+    AND also checks HB k=2 worst-case N_nat when beta = mu_D * G_Lambda (where N_nat <= m).
+    """
+    delta_M = 0.125 - gamma
+    u = 1.5 - 2.0 * delta_V
+    l1 = 0.5 + delta_M  # 5/8 - gamma
+    m_max = 0.5 + 2.0 * delta_V
+    k_max = 2.0 * delta_M
+    d0 = 1.0 - 4.0 * delta_V
+
+    # Track extremal values per family: (a), (b_MgtL), (b_LgeM), (c)
+    fams = ["(a)", "(b_M>L)", "(b_L>=M)", "(c)"]
+    stats = {f: {
+        "count": 0,
+        "k_min": 1e9, "k_max": -1e9,
+        "x_min": 1e9, "x_max": -1e9,
+        "sig_min": 1e9, "sig_max": -1e9,
+        "ell_min": 1e9, "ell_max": -1e9,
+        "m_min": 1e9, "m_max": -1e9,
+        "A_min": 1e9, "A_max": -1e9,
+        "B_min": 1e9, "B_max": -1e9,
+        "Nnat_min": 1e9, "Nnat_max": -1e9,
+        "Mmu_min": 1e9, "Mmu_max": -1e9,
+        # Sub-barrier margins (positive = SURVIVES, negative = FAILS at c1=1/4-gamma')
+        # phase-conductors:24 needs A + Nnat < (2 - 2c1)*r; at c1=1/4: 1.5*r
+        "pc24_worst_c1_025": 1e9, "pc24_witness": None,
+        # harmonic-gcd:7 needs Nnat < (1 - 2c1)*r; at c1=1/4: 0.5*r
+        "hgcd7_worst_c1_025": 1e9, "hgcd7_witness": None,
+        # phase-autocorrelation:57 (6) needs A + Nnat < (2 - 4c1)*r; at c1=1/4: 1.0*r
+        "pa6_worst_c1_025": 1e9, "pa6_witness": None,
+        # Max ratio (A+Nnat)/r and Nnat/r
+        "max_AN_over_r": -1e9, "max_AN_wit": None,
+        "max_N_over_r": -1e9, "max_N_wit": None,
+    } for f in fams}
+
+    def update(fam, k, x, sig, ell, m, A, B, Nnat, Mmu):
+        st = stats[fam]
+        r = 1.0 - k
+        st["count"] += 1
+        st["k_min"] = min(st["k_min"], k); st["k_max"] = max(st["k_max"], k)
+        st["x_min"] = min(st["x_min"], x); st["x_max"] = max(st["x_max"], x)
+        st["sig_min"] = min(st["sig_min"], sig); st["sig_max"] = max(st["sig_max"], sig)
+        st["ell_min"] = min(st["ell_min"], ell); st["ell_max"] = max(st["ell_max"], ell)
+        st["m_min"] = min(st["m_min"], m); st["m_max"] = max(st["m_max"], m)
+        st["A_min"] = min(st["A_min"], A); st["A_max"] = max(st["A_max"], A)
+        st["B_min"] = min(st["B_min"], B); st["B_max"] = max(st["B_max"], B)
+        st["Nnat_min"] = min(st["Nnat_min"], Nnat); st["Nnat_max"] = max(st["Nnat_max"], Nnat)
+        st["Mmu_min"] = min(st["Mmu_min"], Mmu); st["Mmu_max"] = max(st["Mmu_max"], Mmu)
+
+        pc24 = 1.5 * r - (A + Nnat)
+        if pc24 < st["pc24_worst_c1_025"]:
+            st["pc24_worst_c1_025"] = pc24
+            st["pc24_witness"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+        hgcd7 = 0.5 * r - Nnat
+        if hgcd7 < st["hgcd7_worst_c1_025"]:
+            st["hgcd7_worst_c1_025"] = hgcd7
+            st["hgcd7_witness"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+        pa6 = 1.0 * r - (A + Nnat)
+        if pa6 < st["pa6_worst_c1_025"]:
+            st["pa6_worst_c1_025"] = pa6
+            st["pa6_witness"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+        an_r = (A + Nnat) / r
+        if an_r > st["max_AN_over_r"]:
+            st["max_AN_over_r"] = an_r
+            st["max_AN_wit"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+        n_r = Nnat / r
+        if n_r > st["max_N_over_r"]:
+            st["max_N_over_r"] = n_r
+            st["max_N_wit"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+
+    # 1. Non-boundary blocks: sig <= u, sig + ell >= u, ell <= l1, m <= m_max, sig+ell+m <= 2
+    for ik in range(N + 1):
+        k = k_max * ik / N
+        for iell in range(N + 1):
+            ell = l1 * iell / N
+            sig_lo = max(d0, u - ell)
+            sig_hi = u
+            if sig_lo > sig_hi + 1e-12: continue
+            for isig in range(N + 1):
+                sig = sig_lo + (sig_hi - sig_lo) * isig / N
+                m_hi = min(m_max, 2.0 - sig - ell)
+                if m_hi < -1e-12: continue
+                for im in range(N + 1):
+                    m = m_hi * im / N
+                    x = sig + ell + m
+                    # Worst case for l_star is n1=n2=0 -> l_star = ell
+                    paid, _ = is_paid_B1_to_B5(x, k, ell, eta0=eta0, gamma=gamma)
+                    if paid:
+                        continue
+                    # Classify by B12-G (Lemma 5.3)
+                    if sig >= 1.0 + k - 1e-12:
+                        # 5.3(a): beta = mu_D, Nnat = 0, Mmu = sig, alpha = G_Lambda * 1_L'
+                        update("(a)", k, x, sig, ell, m, m + ell, sig, 0.0, sig)
+                    else:
+                        if m > ell:
+                            # 5.3(b) M>L': beta = mu_D * G_Lambda, alpha = 1_L'
+                            # Worst-case Nnat in G_Lambda: n1, n2 <= min(ell_thresh, l1)
+                            # Wait: if n1 or n2 exceeds ell_thresh, B2 pays it!
+                            # Let's compute max unpaid smooth product inside G_Lambda:
+                            # Each of n1, n2 <= ell_thresh_val!
+                            # Since G_Lambda has AT MOST 2 smooth atoms n1, n2:
+                            # Wait: we find exact ell_thresh for this (x,k)
+                            r = 1.0 - k
+                            E_tgt = 4.75 + 2.0 * gamma
+                            l2_grh = 4.0 * eta0 + r + max(x - 1.0, r)
+                            lt_u = (3.0*x - E_tgt) / 2.0
+                            lt_g = (2.0*x + l2_grh - E_tgt) / 2.0
+                            l_thr = min(lt_u, lt_g)
+                            max_Nnat_G = min(m, 2.0 * max(0.0, l_thr))
+                            min_Mmu_G = sig + max(0.0, m - max_Nnat_G)
+                            # Record worst case (largest Nnat = max_Nnat_G)
+                            update("(b_M>L)", k, x, sig, ell, m, ell, sig + m, max_Nnat_G, min_Mmu_G)
+                        else:
+                            # 5.3(b) L'>=M: beta = mu_D * 1_L', alpha = G_Lambda
+                            update("(b_L>=M)", k, x, sig, ell, m, m, sig + ell, ell, sig)
+
+    # 2. Boundary blocks (c): sig + ell = u, ell <= l1, m <= m_max, x = u + m <= 2
+    for ik in range(N + 1):
+        k = k_max * ik / N
+        for iell in range(N + 1):
+            ell = l1 * iell / N
+            sig = u - ell
+            if sig < d0 - 1e-12: continue
+            m_hi = min(m_max, 2.0 - u)
+            for im in range(N + 1):
+                m = m_hi * im / N
+                x = u + m
+                paid, _ = is_paid_B1_to_B5(x, k, ell, eta0=eta0, gamma=gamma)
+                if paid:
+                    continue
+                # 5.3(c): beta = (mu_D * 1_L') * chi, alpha = G_Lambda
+                update("(c)", k, x, sig, ell, m, m, u, ell, sig)
+
+    return stats
+
+
+def analyze_UV2Y_model(eta_uv, eta0=0.0, gamma=0.0, N=60):
+    """
+    A3 smooth asymmetric Vaughan UV = 2Y:
+    U = Q^{11/8 + gamma - eta_uv}, V = 2 Q^{5/8 - gamma + eta_uv}.
+    T_4 = 0 identically! Only T_3 = -mu_{<=U} * Lambda_V * 1 remains.
+    Parameters: sig <= u, m <= v, 0 <= ell <= l1, x = sig + m + ell <= 2.
+    Grouping (CTM-18-hybrid §5.2-5.3):
+      - (a) sig >= 1+k: beta = mu_D (Nnat=0), alpha = Lambda_V * 1_L' (A = m+ell)
+      - (b) sig < 1+k:  beta = mu_D * 1_L' (Nnat=ell), alpha = Lambda_V (A = m)
+    Note: Lambda_V is NEVER split into HB atoms (kept in alpha side -> zero atom twist!).
+    """
+    delta_M = 0.125 - gamma
+    u = 1.375 + gamma - eta_uv
+    v = 0.625 - gamma + eta_uv
+    k_max = 2.0 * delta_M
+    l1 = 0.5 + delta_M  # Type I pays ell >= x - u
+
+    fams = ["UV2Y-(a)", "UV2Y-(b)"]
+    stats = {f: {
+        "count": 0,
+        "k_min": 1e9, "k_max": -1e9,
+        "x_min": 1e9, "x_max": -1e9,
+        "sig_min": 1e9, "sig_max": -1e9,
+        "ell_min": 1e9, "ell_max": -1e9,
+        "m_min": 1e9, "m_max": -1e9,
+        "A_min": 1e9, "A_max": -1e9,
+        "B_min": 1e9, "B_max": -1e9,
+        "Nnat_min": 1e9, "Nnat_max": -1e9,
+        "pc24_worst_c1_025": 1e9, "pc24_witness": None,
+        "hgcd7_worst_c1_025": 1e9, "hgcd7_witness": None,
+        "pa6_worst_c1_025": 1e9, "pa6_witness": None,
+        "max_AN_over_r": -1e9, "max_AN_wit": None,
+        "max_N_over_r": -1e9, "max_N_wit": None,
+    } for f in fams}
+
+    def update(fam, k, x, sig, ell, m, A, B, Nnat):
+        st = stats[fam]
+        r = 1.0 - k
+        st["count"] += 1
+        st["k_min"] = min(st["k_min"], k); st["k_max"] = max(st["k_max"], k)
+        st["x_min"] = min(st["x_min"], x); st["x_max"] = max(st["x_max"], x)
+        st["sig_min"] = min(st["sig_min"], sig); st["sig_max"] = max(st["sig_max"], sig)
+        st["ell_min"] = min(st["ell_min"], ell); st["ell_max"] = max(st["ell_max"], ell)
+        st["m_min"] = min(st["m_min"], m); st["m_max"] = max(st["m_max"], m)
+        st["A_min"] = min(st["A_min"], A); st["A_max"] = max(st["A_max"], A)
+        st["B_min"] = min(st["B_min"], B); st["B_max"] = max(st["B_max"], B)
+        st["Nnat_min"] = min(st["Nnat_min"], Nnat); st["Nnat_max"] = max(st["Nnat_max"], Nnat)
+        pc24 = 1.5 * r - (A + Nnat)
+        if pc24 < st["pc24_worst_c1_025"]:
+            st["pc24_worst_c1_025"] = pc24
+            st["pc24_witness"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+        hgcd7 = 0.5 * r - Nnat
+        if hgcd7 < st["hgcd7_worst_c1_025"]:
+            st["hgcd7_worst_c1_025"] = hgcd7
+            st["hgcd7_witness"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+        pa6 = 1.0 * r - (A + Nnat)
+        if pa6 < st["pa6_worst_c1_025"]:
+            st["pa6_worst_c1_025"] = pa6
+            st["pa6_witness"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+        an_r = (A + Nnat) / r
+        if an_r > st["max_AN_over_r"]:
+            st["max_AN_over_r"] = an_r
+            st["max_AN_wit"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+        n_r = Nnat / r
+        if n_r > st["max_N_over_r"]:
+            st["max_N_over_r"] = n_r
+            st["max_N_wit"] = (round(k,4), round(x,4), round(sig,4), round(ell,4), round(m,4), round(A,4), round(Nnat,4))
+
+    for ik in range(N + 1):
+        k = k_max * ik / N
+        for im in range(N + 1):
+            m = v * im / N
+            for iell in range(N + 1):
+                ell = l1 * iell / N
+                # Type I pays ell >= x - u <=> sig + m <= u (Wait: T_3 Type I is outer D*M <= U -> sig + m <= 11/8)
+                # Let's check: X/L' = D*M <= Q^{11/8 + gamma} pays Type I!
+                sig_lo = max(0.0, 1.375 + gamma - m) # since D*M <= Q^{11/8+gamma} is Type I!
+                sig_hi = min(u, 2.0 - m - ell)
+                if sig_lo > sig_hi + 1e-12: continue
+                for isig in range(N + 1):
+                    sig = sig_lo + (sig_hi - sig_lo) * isig / N
+                    x = sig + m + ell
+                    # Check B1..B5 (note: sig >= 3/4 - eta > 2/3, so B3 holds!)
+                    paid, _ = is_paid_B1_to_B5(x, k, ell, eta0=eta0, gamma=gamma)
+                    if paid:
+                        continue
+                    if sig >= 1.0 + k - 1e-12:
+                        update("UV2Y-(a)", k, x, sig, ell, m, m + ell, sig, 0.0)
+                    else:
+                        update("UV2Y-(b)", k, x, sig, ell, m, m, sig + ell, ell)
+
+    return stats
+
+
+def print_stats(title, stats):
+    print("=" * 100)
+    print(title)
+    print("=" * 100)
+    for fam, st in stats.items():
+        if st["count"] == 0:
+            print(f"  {fam}: EMPTY")
+            continue
+        print(f"  {fam} (pts={st['count']}):")
+        print(f"    k    in [{st['k_min']:.4f}, {st['k_max']:.4f}] | x    in [{st['x_min']:.4f}, {st['x_max']:.4f}]")
+        print(f"    sig  in [{st['sig_min']:.4f}, {st['sig_max']:.4f}] | ell  in [{st['ell_min']:.4f}, {st['ell_max']:.4f}] | m in [{st['m_min']:.4f}, {st['m_max']:.4f}]")
+        print(f"    A    in [{st['A_min']:.4f}, {st['A_max']:.4f}] | B    in [{st['B_min']:.4f}, {st['B_max']:.4f}] | Nnat in [{st['Nnat_min']:.4f}, {st['Nnat_max']:.4f}]")
+        print(f"    max (A+Nnat)/r = {st['max_AN_over_r']:.4f} at (k,x,sig,ell,m,A,N)={st['max_AN_wit']}  [pc24 needs <= 1.500 at c1=1/4]")
+        print(f"    max Nnat/r     = {st['max_N_over_r']:.4f} at (k,x,sig,ell,m,A,N)={st['max_N_wit']}  [hgcd7 needs <= 0.500 at c1=1/4]")
+        print(f"    pc24 margin (c1=.25) = {st['pc24_worst_c1_025']:+.4f} | hgcd7 margin = {st['hgcd7_worst_c1_025']:+.4f} | pa6 margin = {st['pa6_worst_c1_025']:+.4f}")
+
+if __name__ == "__main__":
+    for dv in [1/16, 0.075, 1/12 - 1e-4]:
+        st = analyze_V1_model(dv, eta0=0.0, gamma=0.0, N=50)
+        print_stats(f"V=1 Smooth CT-M (delta_M=1/8, eta0=0) at delta_V = {dv:.6f}", st)
+
+    for eta_uv in [0.005, 0.025, 0.05]:
+        st = analyze_UV2Y_model(eta_uv, eta0=0.0, gamma=0.0, N=50)
+        print_stats(f"A3 UV=2Y Asymmetric Vaughan (delta_M=1/8, eta0=0) at eta_UV = {eta_uv:.4f}", st)

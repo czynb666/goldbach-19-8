@@ -1,0 +1,94 @@
+"""Exact arithmetic certificate for a full-product cell of the original HB cut."""
+
+from fractions import Fraction as F
+from math import gcd, isqrt, prod
+
+
+def prime_by_order(p, factors):
+    assert prod(factors) == p-1
+    primes = set(factors)
+    for l in primes:
+        assert l >= 2 and all(l % k for k in range(2, isqrt(l)+1))
+    # A unit of order p-1 implies phi(p) >= p-1, which forces p prime.
+    assert any(pow(a, p-1, p) == 1 and
+               all(pow(a, (p-1)//l, p) != 1 for l in primes) for a in range(2, 200))
+
+
+def dyadic(q, a, b):
+    return 1 << (((q**a).bit_length()-1)//b)
+
+
+def main():
+    c = 2**64
+    certs = {
+        274177: [2]*8 + [3, 3, 7, 17],
+        67280421310721: [2]*8 + [5, 47, 373, 2998279],
+        467443687: [2, 3, 77907281],
+        39463029637: [2, 2, 3, 31, 106083413],
+    }
+    for p, factors in certs.items():
+        prime_by_order(p, factors)
+    assert 274177 * 67280421310721 == c+1
+    assert 467443687 * 39463029637 == c+3
+    assert c % 4 == 0 and (c+2) % 9 == 0
+    # z=4 Q^(13/40). Locate the first even Q with z >= c+3.
+    lo, hi = 0, (c+3)**4
+    while lo < hi:
+        m = (lo+hi)//2
+        if 4**40 * (2*m)**13 >= (c+3)**40:
+            hi = m
+        else:
+            lo = m+1
+    q = 2*lo
+    assert (c+3)**40 <= 4**40*q**13 < (c+4)**40
+    assert c < c+3 < 2*c
+    d = dyadic(q, 47, 64)
+    a = dyadic(q, 5, 8)//4
+    n = dyadic(q, 41, 64)//(16*c)
+    assert d**10 * 16**10 > q**7 and d < q  # D>D0 and 5.3(b), including K=1.
+    assert (8*d)**20 < q**27 <= (4*d*a)**20  # 2D<U<=DA.
+    assert a < c*n and max(a, n)**8 < q**5
+    assert 32*a*d*c*n <= q*q//2  # accommodates all long-side output recuts.
+    assert (8*c*n)**20 < 8**20 * q**13  # every allowed HB m is below 8 L0.
+    s, v = F(33, 128), F(3, 40)
+    ce, ne, de, ae = F(13, 40), F(101, 320), F(47, 64), F(5, 8)
+    w = ce/64
+    assert min(s/2-F(4, 1024), 2*v) == F(1, 8)
+    assert ae+de+ne+ce == 2 and F(3, 4)-ce > ne and ae < F(3, 4)
+    uncond = 2*w + max(1, de+ne)-ce
+    assert 1-s-uncond == F(9, 1280)
+    assert ce-2*w-s == F(73, 1280)
+    for k in (F(0), F(1, 4)):
+        r = 1-k
+        assert r > ae and r-ce > ne and de+ne > r
+        assert r*(1-s) - (r+ce/8-ce) >= F(17, 640)
+    # Genuine c-class occupancy is the input that prevents squaring W twice.
+    occupancies = 0
+    for modulus in range(2, 61):
+        for h in range(1, modulus+1):
+            if modulus % h:
+                continue
+            r = modulus//h
+            for s0 in range(1, h+1):
+                if h % s0:
+                    continue
+                cs = [j for j in range(32, 62) if gcd(j, h) == s0 and
+                      all(j % (p*p) for p in range(2, isqrt(j)+1))]
+                bins = [0]*r
+                for cc in cs:
+                    if gcd(cc//s0, r) == 1:
+                        bins[(cc//s0) % r] += 1
+                    for x in range(13, 42):
+                        assert ((cc*x) % h == 0) == (x % (h//s0) == 0)
+                assert sum(b*b for b in bins)*s0*r <= len(cs)*(s0*r+32)
+                assert s0*len(cs) <= 64
+                occupancies += 1
+    print(f'Q={q}; actual squarefree HB entries: {c+1}, {c+3}')
+    print('Dyadic exponents D, A, C, N:', *(x.bit_length()-1 for x in (d, a, c, n)))
+    print(f'Full-product exponent 2; unconditional K=1 margin {1-s-uncond}; '
+          f'all-shell GRH margin {ce-2*w-s}')
+    print(f'Linear-W GRH margin at W ~ C^(1/8): 17/640; exact divisor-class checks: {occupancies}')
+
+
+if __name__ == '__main__':
+    main()

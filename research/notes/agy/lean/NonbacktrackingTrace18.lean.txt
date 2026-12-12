@@ -1,0 +1,2068 @@
+import Mathlib
+
+/-!
+# Nonbacktracking Path Matrices `H^{(ℓ)}`, `T_2` Stripping, Spectral Transfer & `A2a`/`A2b` (`SYNC-i S3`)
+Pure-Mathlib formalization:
+- §0–§1: `opCLM`, Hermitian Schur test, `H^{(2)} = H^2 - D_2`, `Re(Tr((H^{(2)})^2)) = (1/2)T_3 + T_4`.
+- §2: Arbitrary-order `H^{(ℓ)}`, all-order Chebyshev recurrence, Theorem B (`A2c` Thm 3.2), `H^{(3)}_ring` (`A2c` Thm 3.3).
+- §3–§4: Trace phase diagram `Δ`/`Δ_{η₀}` (`-8kη₀`), `A2a` `T_2`/`T_3` with `SYNC-i S3` `-16η₀`, `A2b` Farey elimination & main-shell `16η₀ + ξ` overrun.
+-/
+
+open Complex Finset
+open scoped Matrix
+
+namespace AgyNonbacktracking18
+
+/-! ## §0. Euclidean Operator Norm, Finite Maxima, Diagonal Bounds & Hermitian Schur Test -/
+
+section CoreLinearAlgebra
+
+noncomputable def opCLM {r c : Type*} [Fintype r] [Fintype c] [DecidableEq c]
+    (A : Matrix r c ℂ) : EuclideanSpace ℂ c →L[ℂ] EuclideanSpace ℂ r :=
+  (Matrix.toEuclideanLin A).toContinuousLinearMap
+
+theorem opCLM_apply {r c : Type*} [Fintype r] [Fintype c] [DecidableEq c]
+    (A : Matrix r c ℂ) (x : EuclideanSpace ℂ c) :
+    opCLM A x = WithLp.toLp 2 (A *ᵥ WithLp.ofLp x) := rfl
+
+theorem opCLM_apply_coord {r c : Type*} [Fintype r] [Fintype c] [DecidableEq c]
+    (A : Matrix r c ℂ) (x : EuclideanSpace ℂ c) (i : r) :
+    opCLM A x i = (A *ᵥ WithLp.ofLp x) i := rfl
+
+theorem opCLM_zero {r c : Type*} [Fintype r] [Fintype c] [DecidableEq c] :
+    opCLM (0 : Matrix r c ℂ) = 0 := by
+  ext x i
+  simp only [ContinuousLinearMap.zero_apply, PiLp.zero_apply, opCLM_apply_coord,
+    Matrix.zero_mulVec, Pi.zero_apply]
+
+theorem opCLM_add {r c : Type*} [Fintype r] [Fintype c] [DecidableEq c] (A B : Matrix r c ℂ) :
+    opCLM (A + B) = opCLM A + opCLM B := by
+  ext x i
+  simp only [ContinuousLinearMap.add_apply, PiLp.add_apply, opCLM_apply_coord,
+    Matrix.add_mulVec, Pi.add_apply]
+
+theorem opCLM_sub {r c : Type*} [Fintype r] [Fintype c] [DecidableEq c] (A B : Matrix r c ℂ) :
+    opCLM (A - B) = opCLM A - opCLM B := by
+  ext x i
+  simp only [ContinuousLinearMap.sub_apply, PiLp.sub_apply, opCLM_apply_coord,
+    Matrix.sub_mulVec, Pi.sub_apply]
+
+theorem opCLM_sum {ι r c : Type*} [Fintype r] [Fintype c] [DecidableEq c]
+    (s : Finset ι) (f : ι → Matrix r c ℂ) :
+    opCLM (∑ a ∈ s, f a) = ∑ a ∈ s, opCLM (f a) := by
+  classical
+  induction s using Finset.induction_on with
+  | empty => simp [opCLM_zero]
+  | insert a s ha ih => rw [Finset.sum_insert ha, Finset.sum_insert ha, opCLM_add, ih]
+
+theorem opCLM_one {n : Type*} [Fintype n] [DecidableEq n] :
+    opCLM (1 : Matrix n n ℂ) = ContinuousLinearMap.id ℂ (EuclideanSpace ℂ n) := by
+  ext x i
+  simp only [ContinuousLinearMap.id_apply, opCLM_apply_coord, Matrix.one_mulVec]
+
+theorem opCLM_mul {r m c : Type*} [Fintype r] [Fintype m] [DecidableEq m]
+    [Fintype c] [DecidableEq c] (A : Matrix r m ℂ) (B : Matrix m c ℂ) :
+    opCLM (A * B) = (opCLM A).comp (opCLM B) := by
+  ext x i
+  simp only [ContinuousLinearMap.comp_apply, opCLM_apply, PiLp.toLp_apply, Matrix.mulVec_mulVec]
+
+theorem opNorm_opCLM_one_le {n : Type*} [Fintype n] [DecidableEq n] :
+    ‖opCLM (1 : Matrix n n ℂ)‖ ≤ 1 := by
+  rw [opCLM_one]; exact ContinuousLinearMap.norm_id_le
+
+theorem opNorm_opCLM_mul_le {r m c : Type*} [Fintype r] [Fintype m] [DecidableEq m]
+    [Fintype c] [DecidableEq c] (A : Matrix r m ℂ) (B : Matrix m c ℂ) :
+    ‖opCLM (A * B)‖ ≤ ‖opCLM A‖ * ‖opCLM B‖ := by
+  rw [opCLM_mul]; exact ContinuousLinearMap.opNorm_comp_le _ _
+
+theorem opNorm_opCLM_pow_le {n : Type*} [Fintype n] [DecidableEq n]
+    (A : Matrix n n ℂ) : ∀ k : ℕ, ‖opCLM (A ^ k)‖ ≤ ‖opCLM A‖ ^ k
+  | 0 => by simpa [pow_zero] using opNorm_opCLM_one_le (n := n)
+  | k + 1 => by
+    rw [pow_succ, pow_succ]
+    exact (opNorm_opCLM_mul_le (A ^ k) A).trans
+      (mul_le_mul_of_nonneg_right (opNorm_opCLM_pow_le A k) (norm_nonneg _))
+
+private theorem norm_opCLM_coord_le {r c : Type*} [Fintype r] [Fintype c] [DecidableEq c]
+    (A : Matrix r c ℂ) (v : EuclideanSpace ℂ c) (i : r) :
+    ‖opCLM A v i‖ ≤ ∑ j : c, ‖A i j‖ * ‖v j‖ := by
+  rw [opCLM_apply_coord, Matrix.mulVec, dotProduct]
+  calc
+    ‖∑ j : c, A i j * WithLp.ofLp v j‖ ≤ ∑ j : c, ‖A i j * WithLp.ofLp v j‖ := norm_sum_le _ _
+    _ = ∑ j : c, ‖A i j‖ * ‖v j‖ := Finset.sum_congr rfl fun j _ => by rw [norm_mul]
+
+noncomputable def finMax {ι : Type*} [Fintype ι] (f : ι → ℝ) : ℝ :=
+  if h : (Finset.univ : Finset ι).Nonempty then Finset.univ.sup' h f else 0
+
+theorem finMax_nonneg {ι : Type*} [Fintype ι] {f : ι → ℝ} (hf : ∀ i, 0 ≤ f i) : 0 ≤ finMax f := by
+  unfold finMax
+  split_ifs with h
+  · obtain ⟨i, hi⟩ := h; exact (hf i).trans (Finset.le_sup' f hi)
+  · exact le_rfl
+
+theorem le_finMax {ι : Type*} [Fintype ι] (f : ι → ℝ) (i : ι) : f i ≤ finMax f := by
+  unfold finMax
+  rw [dif_pos ⟨i, Finset.mem_univ i⟩]
+  exact Finset.le_sup' f (Finset.mem_univ i)
+
+theorem finMax_le {ι : Type*} [Fintype ι] {f : ι → ℝ} {C : ℝ} (hC0 : 0 ≤ C)
+    (hC : ∀ i, f i ≤ C) : finMax f ≤ C := by
+  unfold finMax
+  split_ifs with h
+  · exact (Finset.sup'_le_iff _ _).mpr fun i _ => hC i
+  · exact hC0
+
+theorem hermitian_mul_conj_entry {n : Type*} {H : Matrix n n ℂ} (hH : H.IsHermitian) (i j : n) :
+    H i j * H j i = ((‖H i j‖ ^ 2 : ℝ) : ℂ) := by
+  rw [← hH.apply j i, Complex.star_def, Complex.mul_conj', ← Complex.ofReal_pow]
+
+theorem hermitian_norm_entry_comm {n : Type*} {H : Matrix n n ℂ} (hH : H.IsHermitian) (i j : n) :
+    ‖H i j‖ = ‖H j i‖ := by
+  rw [← hH.apply i j, norm_star]
+
+theorem hermitian_trace_sq {n : Type*} [Fintype n] [DecidableEq n]
+    {A : Matrix n n ℂ} (hA : A.IsHermitian) :
+    Matrix.trace (A ^ 2) = ∑ i : n, ∑ j : n, ((‖A i j‖ ^ 2 : ℝ) : ℂ) := by
+  rw [sq, Matrix.trace]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  rw [Matrix.diag_apply, Matrix.mul_apply]
+  exact Finset.sum_congr rfl fun j _ => hermitian_mul_conj_entry hA i j
+
+theorem hermitian_re_trace_sq {n : Type*} [Fintype n] [DecidableEq n]
+    {A : Matrix n n ℂ} (hA : A.IsHermitian) :
+    (Matrix.trace (A ^ 2)).re = ∑ i : n, ∑ j : n, ‖A i j‖ ^ 2 := by
+  rw [hermitian_trace_sq hA, Complex.re_sum]
+  exact Finset.sum_congr rfl fun i _ => by rw [Complex.re_sum]; exact Finset.sum_congr rfl fun _ _ => Complex.ofReal_re _
+
+theorem hermitian_re_trace_sq_nonneg {n : Type*} [Fintype n] [DecidableEq n]
+    {A : Matrix n n ℂ} (hA : A.IsHermitian) : 0 ≤ (Matrix.trace (A ^ 2)).re := by
+  rw [hermitian_re_trace_sq hA]
+  exact Finset.sum_nonneg fun _ _ => Finset.sum_nonneg fun _ _ => sq_nonneg _
+
+theorem opNorm_sq_le_frobenius {r c : Type*} [Fintype r] [Fintype c] [DecidableEq c]
+    (A : Matrix r c ℂ) :
+    ‖opCLM A‖ ^ 2 ≤ ∑ i : r, ∑ j : c, ‖A i j‖ ^ 2 := by
+  set F : ℝ := ∑ i : r, ∑ j : c, ‖A i j‖ ^ 2
+  have hF0 : 0 ≤ F := Finset.sum_nonneg fun _ _ => Finset.sum_nonneg fun _ _ => sq_nonneg _
+  have hop : ‖opCLM A‖ ≤ Real.sqrt F := by
+    refine ContinuousLinearMap.opNorm_le_bound _ (Real.sqrt_nonneg _) fun v => ?_
+    have hsq : ‖opCLM A v‖ ^ 2 ≤ (Real.sqrt F * ‖v‖) ^ 2 := by
+      rw [mul_pow, Real.sq_sqrt hF0, EuclideanSpace.norm_sq_eq, EuclideanSpace.norm_sq_eq]
+      dsimp only [F]; rw [Finset.sum_mul]
+      refine Finset.sum_le_sum fun i _ =>
+        (pow_le_pow_left₀ (norm_nonneg _) (norm_opCLM_coord_le A v i) 2).trans
+          (Finset.sum_mul_sq_le_sq_mul_sq _ _ _)
+    have hle := Real.le_sqrt_of_sq_le hsq
+    rwa [Real.sqrt_sq (mul_nonneg (Real.sqrt_nonneg _) (norm_nonneg v))] at hle
+  calc
+    ‖opCLM A‖ ^ 2 ≤ (Real.sqrt F) ^ 2 := pow_le_pow_left₀ (norm_nonneg _) hop 2
+    _ = F := Real.sq_sqrt hF0
+
+theorem hermitian_opNorm_sq_le_re_trace_sq {n : Type*} [Fintype n] [DecidableEq n]
+    {A : Matrix n n ℂ} (hA : A.IsHermitian) :
+    ‖opCLM A‖ ^ 2 ≤ (Matrix.trace (A ^ 2)).re := by
+  rw [hermitian_re_trace_sq hA]; exact opNorm_sq_le_frobenius A
+
+theorem opNorm_diagonal_le {n : Type*} [Fintype n] [DecidableEq n]
+    (d : n → ℂ) {C : ℝ} (hC : 0 ≤ C) (hd : ∀ i, ‖d i‖ ≤ C) :
+    ‖opCLM (Matrix.diagonal d)‖ ≤ C := by
+  refine ContinuousLinearMap.opNorm_le_bound _ hC fun v => ?_
+  have hsq : ‖opCLM (Matrix.diagonal d) v‖ ^ 2 ≤ (C * ‖v‖) ^ 2 := by
+    rw [EuclideanSpace.norm_sq_eq, mul_pow, EuclideanSpace.norm_sq_eq, Finset.mul_sum]
+    refine Finset.sum_le_sum fun i _ => ?_
+    have hc : ‖opCLM (Matrix.diagonal d) v i‖ = ‖d i‖ * ‖v i‖ := by
+      rw [opCLM_apply_coord, Matrix.mulVec_diagonal, norm_mul]
+    rw [hc, mul_pow]
+    exact mul_le_mul_of_nonneg_right (pow_le_pow_left₀ (norm_nonneg _) (hd i) 2) (sq_nonneg _)
+  have hle := Real.le_sqrt_of_sq_le hsq
+  rwa [Real.sqrt_sq (mul_nonneg hC (norm_nonneg v))] at hle
+
+/-- Hermitian Schur test: `∀ i, ∑ j, ‖A i j‖ ≤ C → ‖opCLM A‖ ≤ C`. -/
+theorem opNorm_le_of_hermitian_row_sum {n : Type*} [Fintype n] [DecidableEq n]
+    {A : Matrix n n ℂ} (hA : A.IsHermitian) {C : ℝ} (hC : 0 ≤ C)
+    (hrow : ∀ i : n, ∑ j : n, ‖A i j‖ ≤ C) :
+    ‖opCLM A‖ ≤ C := by
+  refine ContinuousLinearMap.opNorm_le_bound _ hC fun v => ?_
+  have hsq : ‖opCLM A v‖ ^ 2 ≤ (C * ‖v‖) ^ 2 := by
+    rw [EuclideanSpace.norm_sq_eq]
+    have h1 : ∑ i : n, ‖opCLM A v i‖ ^ 2 ≤
+        ∑ i : n, (∑ j : n, ‖A i j‖) * (∑ j : n, ‖A i j‖ * ‖v j‖ ^ 2) := by
+      refine Finset.sum_le_sum fun i _ => ?_
+      have htri_sq := pow_le_pow_left₀ (norm_nonneg _) (norm_opCLM_coord_le A v i) 2
+      have heq : ∑ j : n, ‖A i j‖ * ‖v j‖ =
+          ∑ j : n, Real.sqrt ‖A i j‖ * (Real.sqrt ‖A i j‖ * ‖v j‖) :=
+        Finset.sum_congr rfl fun j _ => by rw [← mul_assoc, Real.mul_self_sqrt (norm_nonneg _)]
+      refine htri_sq.trans ?_
+      rw [heq]
+      refine (Finset.sum_mul_sq_le_sq_mul_sq _ _ _).trans_eq ?_
+      congr 1
+      · exact Finset.sum_congr rfl fun _ _ => Real.sq_sqrt (norm_nonneg _)
+      · exact Finset.sum_congr rfl fun _ _ => by rw [mul_pow, Real.sq_sqrt (norm_nonneg _)]
+    have h2 : ∑ i : n, (∑ j : n, ‖A i j‖) * (∑ j : n, ‖A i j‖ * ‖v j‖ ^ 2) ≤
+        ∑ i : n, C * (∑ j : n, ‖A i j‖ * ‖v j‖ ^ 2) :=
+      Finset.sum_le_sum fun i _ => mul_le_mul_of_nonneg_right (hrow i)
+        (Finset.sum_nonneg fun _ _ => mul_nonneg (norm_nonneg _) (sq_nonneg _))
+    have h3 : ∑ i : n, C * (∑ j : n, ‖A i j‖ * ‖v j‖ ^ 2) =
+        C * ∑ j : n, (∑ i : n, ‖A j i‖) * ‖v j‖ ^ 2 := by
+      rw [← Finset.mul_sum]; congr 1; rw [Finset.sum_comm]
+      exact Finset.sum_congr rfl fun j _ => by
+        rw [Finset.sum_mul]
+        exact Finset.sum_congr rfl fun i _ => by rw [hermitian_norm_entry_comm hA i j]
+    have h4 : C * ∑ j : n, (∑ i : n, ‖A j i‖) * ‖v j‖ ^ 2 ≤ (C * ‖v‖) ^ 2 := by
+      rw [mul_pow, EuclideanSpace.norm_sq_eq, sq C, mul_assoc]
+      refine mul_le_mul_of_nonneg_left ?_ hC
+      rw [Finset.mul_sum]
+      exact Finset.sum_le_sum fun j _ => mul_le_mul_of_nonneg_right (hrow j) (sq_nonneg _)
+    exact (h1.trans h2).trans (by rw [h3]; exact h4)
+  have hle := Real.le_sqrt_of_sq_le hsq
+  rwa [Real.sqrt_sq (mul_nonneg hC (norm_nonneg v))] at hle
+
+private theorem rpow_natCast_inv_cancel {x : ℝ} (hx : 0 ≤ x) {k : ℕ} (hk : 1 ≤ k) :
+    (x ^ k) ^ (1 / (k : ℝ)) = x := by
+  have hk_pos : (0 : ℝ) < (k : ℝ) := by positivity
+  rw [← Real.rpow_natCast x k, ← Real.rpow_mul hx]
+  have hexp : (k : ℝ) * (1 / (k : ℝ)) = 1 := by field_simp [hk_pos.ne']
+  rw [hexp, Real.rpow_one]
+
+private theorem le_rpow_one_div_of_pow_le {x T : ℝ} (hx : 0 ≤ x) {k : ℕ} (hk : 1 ≤ k)
+    (hpow : x ^ k ≤ T) : x ≤ T ^ (1 / (k : ℝ)) := by
+  have hle := Real.rpow_le_rpow (pow_nonneg hx k) hpow (by positivity : (0 : ℝ) ≤ 1 / (k : ℝ))
+  rwa [rpow_natCast_inv_cancel hx hk] at hle
+
+private theorem pow_le_of_le_rpow_one_div {x T : ℝ} (hx : 0 ≤ x) (hT : 0 ≤ T)
+    {k : ℕ} (hk : 1 ≤ k) (hle : x ≤ T ^ (1 / (k : ℝ))) : x ^ k ≤ T := by
+  have hpow := pow_le_pow_left₀ hx hle k
+  have hk_pos : (0 : ℝ) < (k : ℝ) := by positivity
+  have hrhs : (T ^ (1 / (k : ℝ))) ^ k = T := by
+    rw [← Real.rpow_natCast (T ^ (1 / (k : ℝ))) k, ← Real.rpow_mul hT]
+    have hexp : (1 / (k : ℝ)) * (k : ℝ) = 1 := by field_simp [hk_pos.ne']
+    rw [hexp, Real.rpow_one]
+  rwa [hrhs] at hpow
+
+private theorem opCLM_eigenvectorBasis {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (j : n) :
+    opCLM H (hH.eigenvectorBasis j) = (hH.eigenvalues j : ℂ) • hH.eigenvectorBasis j := by
+  ext i
+  rw [opCLM_apply_coord, PiLp.smul_apply]
+  simpa [Pi.smul_apply, Complex.real_smul, smul_eq_mul] using congrFun (hH.mulVec_eigenvectorBasis j) i
+
+private theorem opCLM_pow_eigenvectorBasis {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (j : n) :
+    ∀ k : ℕ, opCLM (H ^ k) (hH.eigenvectorBasis j) =
+      ((hH.eigenvalues j : ℂ) ^ k) • hH.eigenvectorBasis j
+  | 0 => by rw [pow_zero, pow_zero, opCLM_one, ContinuousLinearMap.id_apply, one_smul]
+  | k + 1 => by
+    rw [pow_succ, opCLM_mul, ContinuousLinearMap.comp_apply, opCLM_eigenvectorBasis hH j,
+      map_smul, opCLM_pow_eigenvectorBasis hH j k, smul_smul, pow_succ']
+
+private theorem hermitian_opNorm_le_of_eigenvalues {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) {C : ℝ} (hC : 0 ≤ C)
+    (heig : ∀ i : n, |hH.eigenvalues i| ≤ C) : ‖opCLM H‖ ≤ C := by
+  refine ContinuousLinearMap.opNorm_le_bound _ hC fun v => ?_
+  have happ : opCLM H v =
+      ∑ j : n, ((hH.eigenvalues j : ℂ) * hH.eigenvectorBasis.repr v j) •
+        hH.eigenvectorBasis j := by
+    conv_lhs => rw [← hH.eigenvectorBasis.sum_repr v]
+    rw [map_sum]
+    exact Finset.sum_congr rfl fun j _ => by
+      rw [map_smul, opCLM_eigenvectorBasis hH j, smul_smul, mul_comm]
+  have hrepr : ∀ k : n,
+      hH.eigenvectorBasis.repr (opCLM H v) k =
+        (hH.eigenvalues k : ℂ) * hH.eigenvectorBasis.repr v k := by
+    intro k
+    rw [happ, OrthonormalBasis.repr_apply_apply, inner_sum]
+    simp only [inner_smul_right]
+    rw [Finset.sum_eq_single k]
+    · rw [hH.eigenvectorBasis.inner_eq_one, mul_one]
+    · intro j _ hjk; rw [hH.eigenvectorBasis.orthonormal.2 hjk.symm, mul_zero]
+    · intro hk; exact absurd (Finset.mem_univ k) hk
+  have hsq : ‖opCLM H v‖ ^ 2 ≤ (C * ‖v‖) ^ 2 := by
+    rw [← hH.eigenvectorBasis.repr.norm_map (opCLM H v), EuclideanSpace.norm_sq_eq,
+      mul_pow, ← hH.eigenvectorBasis.repr.norm_map v, EuclideanSpace.norm_sq_eq, Finset.mul_sum]
+    refine Finset.sum_le_sum fun k _ => ?_
+    rw [hrepr k, norm_mul, mul_pow, Complex.norm_real, Real.norm_eq_abs]
+    exact mul_le_mul_of_nonneg_right (pow_le_pow_left₀ (abs_nonneg _) (heig k) 2) (sq_nonneg _)
+  have hle := Real.le_sqrt_of_sq_le hsq
+  rwa [Real.sqrt_sq (mul_nonneg hC (norm_nonneg v))] at hle
+
+/-- Hermitian spectral power identity: `‖opCLM (H ^ k)‖ = ‖opCLM H‖ ^ k` (`k ≥ 1`). -/
+theorem hermitian_opNorm_pow {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) {k : ℕ} (hk : 1 ≤ k) :
+    ‖opCLM (H ^ k)‖ = ‖opCLM H‖ ^ k := by
+  refine le_antisymm (opNorm_opCLM_pow_le H k) ?_
+  set C : ℝ := ‖opCLM (H ^ k)‖ ^ (1 / (k : ℝ))
+  have hC0 : 0 ≤ C := Real.rpow_nonneg (norm_nonneg _) _
+  have heig : ∀ i : n, |hH.eigenvalues i| ≤ C := by
+    intro i
+    refine le_rpow_one_div_of_pow_le (abs_nonneg _) hk ?_
+    have hunit : ‖hH.eigenvectorBasis i‖ = 1 := hH.eigenvectorBasis.orthonormal.1 i
+    have hnorm : ‖opCLM (H ^ k) (hH.eigenvectorBasis i)‖ = |hH.eigenvalues i| ^ k := by
+      rw [opCLM_pow_eigenvectorBasis hH i k, norm_smul, hunit, mul_one,
+        Complex.norm_pow, Complex.norm_real, Real.norm_eq_abs]
+    calc
+      |hH.eigenvalues i| ^ k = ‖opCLM (H ^ k) (hH.eigenvectorBasis i)‖ := hnorm.symm
+      _ ≤ ‖opCLM (H ^ k)‖ * ‖hH.eigenvectorBasis i‖ :=
+        ContinuousLinearMap.le_opNorm (opCLM (H ^ k)) (hH.eigenvectorBasis i)
+      _ = ‖opCLM (H ^ k)‖ := by rw [hunit, mul_one]
+  exact pow_le_of_le_rpow_one_div (norm_nonneg _) (norm_nonneg _) hk
+    (hermitian_opNorm_le_of_eigenvalues hH hC0 heig)
+
+end CoreLinearAlgebra
+
+/-! ## §1. Second-Order Nonbacktracking Matrix `H^{(2)} = H^2 - D_2` & Exact `T_2` Stripping -/
+
+section SecondOrderStripping
+
+variable {n : Type*} [Fintype n]
+
+noncomputable def rowEnergy (H : Matrix n n ℂ) (i : n) : ℝ := ∑ j : n, ‖H i j‖ ^ 2
+
+noncomputable def maxEntry (H : Matrix n n ℂ) : ℝ := finMax fun p : n × n => ‖H p.1 p.2‖
+
+noncomputable def maxRowEnergy (H : Matrix n n ℂ) : ℝ := finMax fun i : n => rowEnergy H i
+
+noncomputable def diagEnergyMatrix [DecidableEq n] (H : Matrix n n ℂ) : Matrix n n ℂ :=
+  Matrix.diagonal fun i => ((rowEnergy H i : ℝ) : ℂ)
+
+noncomputable def nbSecondOrder [DecidableEq n] (H : Matrix n n ℂ) : Matrix n n ℂ :=
+  H ^ 2 - diagEnergyMatrix H
+
+noncomputable def T2 [DecidableEq n] (H : Matrix n n ℂ) : ℝ :=
+  ∑ i : n, ∑ j ∈ Finset.univ.erase i, ‖H i j‖ ^ 4
+
+noncomputable def T3 [DecidableEq n] (H : Matrix n n ℂ) : ℝ :=
+  2 * ∑ i : n, ∑ j ∈ Finset.univ.erase i,
+    ∑ k ∈ (Finset.univ.erase i).erase j, ‖H i j‖ ^ 2 * ‖H i k‖ ^ 2
+
+noncomputable def T4 [DecidableEq n] (H : Matrix n n ℂ) : ℝ :=
+  (∑ u0 : n, ∑ u2 ∈ Finset.univ.erase u0,
+    ∑ u1 ∈ (Finset.univ.erase u0).erase u2,
+      ∑ u3 ∈ ((Finset.univ.erase u0).erase u2).erase u1,
+        H u0 u1 * H u1 u2 * H u2 u3 * H u3 u0).re
+
+theorem rowEnergy_nonneg (H : Matrix n n ℂ) (i : n) : 0 ≤ rowEnergy H i :=
+  Finset.sum_nonneg fun _ _ => sq_nonneg _
+
+theorem maxEntry_nonneg (H : Matrix n n ℂ) : 0 ≤ maxEntry H :=
+  finMax_nonneg fun _ => norm_nonneg _
+
+theorem norm_entry_le_maxEntry (H : Matrix n n ℂ) (i j : n) : ‖H i j‖ ≤ maxEntry H :=
+  le_finMax (fun p : n × n => ‖H p.1 p.2‖) (i, j)
+
+theorem maxRowEnergy_nonneg (H : Matrix n n ℂ) : 0 ≤ maxRowEnergy H :=
+  finMax_nonneg fun i => rowEnergy_nonneg H i
+
+theorem rowEnergy_le_maxRowEnergy (H : Matrix n n ℂ) (i : n) : rowEnergy H i ≤ maxRowEnergy H :=
+  le_finMax (fun k : n => rowEnergy H k) i
+
+theorem maxEntry_sq_le_maxRowEnergy (H : Matrix n n ℂ) : maxEntry H ^ 2 ≤ maxRowEnergy H := by
+  have hle : maxEntry H ≤ Real.sqrt (maxRowEnergy H) := by
+    refine finMax_le (Real.sqrt_nonneg _) fun p => Real.le_sqrt_of_sq_le ?_
+    have h1 : ‖H p.1 p.2‖ ^ 2 ≤ rowEnergy H p.1 :=
+      Finset.single_le_sum (f := fun j : n => ‖H p.1 j‖ ^ 2)
+        (fun _ _ => sq_nonneg _) (Finset.mem_univ p.2)
+    exact h1.trans (rowEnergy_le_maxRowEnergy H p.1)
+  calc
+    maxEntry H ^ 2 ≤ (Real.sqrt (maxRowEnergy H)) ^ 2 :=
+      pow_le_pow_left₀ (maxEntry_nonneg H) hle 2
+    _ = maxRowEnergy H := Real.sq_sqrt (maxRowEnergy_nonneg H)
+
+variable [DecidableEq n]
+
+theorem hermitian_sq_diag {H : Matrix n n ℂ} (hH : H.IsHermitian) (i : n) :
+    (H ^ 2) i i = ((rowEnergy H i : ℝ) : ℂ) := by
+  rw [sq, Matrix.mul_apply, rowEnergy, Complex.ofReal_sum]
+  exact Finset.sum_congr rfl fun j _ => hermitian_mul_conj_entry hH i j
+
+theorem diagEnergyMatrix_isHermitian (H : Matrix n n ℂ) : (diagEnergyMatrix H).IsHermitian := by
+  unfold diagEnergyMatrix
+  rw [Matrix.isHermitian_diagonal_iff]
+  intro i
+  change star ((rowEnergy H i : ℝ) : ℂ) = ((rowEnergy H i : ℝ) : ℂ)
+  rw [Complex.star_def, Complex.conj_ofReal]
+
+theorem nbSecondOrder_isHermitian {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    (nbSecondOrder H).IsHermitian :=
+  (hH.pow 2).sub (diagEnergyMatrix_isHermitian H)
+
+theorem nbSecondOrder_diag {H : Matrix n n ℂ} (hH : H.IsHermitian) (i : n) :
+    nbSecondOrder H i i = 0 := by
+  unfold nbSecondOrder diagEnergyMatrix
+  rw [Matrix.sub_apply, hermitian_sq_diag hH i, Matrix.diagonal_apply_eq, sub_self]
+
+theorem nbSecondOrder_offDiag (H : Matrix n n ℂ) {i k : n} (hik : i ≠ k) :
+    nbSecondOrder H i k = (H ^ 2) i k := by
+  unfold nbSecondOrder diagEnergyMatrix
+  rw [Matrix.sub_apply, Matrix.diagonal_apply_ne _ hik, sub_zero]
+
+theorem re_trace_nbSecondOrder_sq_eq_offDiag_sum {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    (Matrix.trace ((nbSecondOrder H) ^ 2)).re =
+      ∑ i : n, ∑ k ∈ Finset.univ.erase i, ‖(H ^ 2) i k‖ ^ 2 := by
+  rw [hermitian_re_trace_sq (nbSecondOrder_isHermitian hH)]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  rw [← Finset.add_sum_erase _ _ (Finset.mem_univ i), nbSecondOrder_diag hH i, norm_zero,
+    zero_pow (by norm_num : 2 ≠ 0), zero_add]
+  exact Finset.sum_congr rfl fun k hk => by rw [nbSecondOrder_offDiag H (Finset.ne_of_mem_erase hk).symm]
+
+theorem trace_pow_four_sub_trace_nbSecondOrder_sq {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    Matrix.trace (H ^ 4) - Matrix.trace ((nbSecondOrder H) ^ 2) =
+      ∑ i : n, ((rowEnergy H i : ℝ) : ℂ) ^ 2 := by
+  have h4 : H ^ 4 = (H ^ 2) ^ 2 := by rw [← pow_mul]
+  rw [h4, hermitian_trace_sq (hH.pow 2), hermitian_trace_sq (nbSecondOrder_isHermitian hH),
+    ← Finset.sum_sub_distrib]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  rw [← Finset.add_sum_erase _ _ (Finset.mem_univ i),
+    ← Finset.add_sum_erase _ (fun j => ((‖nbSecondOrder H i j‖ ^ 2 : ℝ) : ℂ)) (Finset.mem_univ i)]
+  have hoff : ∑ j ∈ Finset.univ.erase i, ((‖nbSecondOrder H i j‖ ^ 2 : ℝ) : ℂ) =
+      ∑ j ∈ Finset.univ.erase i, ((‖(H ^ 2) i j‖ ^ 2 : ℝ) : ℂ) :=
+    Finset.sum_congr rfl fun j hj => by rw [nbSecondOrder_offDiag H (Finset.ne_of_mem_erase hj).symm]
+  rw [hoff, nbSecondOrder_diag hH i, norm_zero, zero_pow (by norm_num : 2 ≠ 0),
+    Complex.ofReal_zero, zero_add, add_sub_cancel_right, hermitian_sq_diag hH i,
+    Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg (rowEnergy_nonneg H i), Complex.ofReal_pow]
+
+theorem re_trace_pow_four_sub_re_trace_nbSecondOrder_sq {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    (Matrix.trace (H ^ 4)).re - (Matrix.trace ((nbSecondOrder H) ^ 2)).re =
+      ∑ i : n, rowEnergy H i ^ 2 := by
+  have h := congrArg Complex.re (trace_pow_four_sub_trace_nbSecondOrder_sq hH)
+  rw [Complex.sub_re, Complex.re_sum] at h
+  rw [h]
+  exact Finset.sum_congr rfl fun _ _ => by rw [← Complex.ofReal_pow, Complex.ofReal_re]
+
+theorem sum_rowEnergy_sq_eq_T2_add_half_T3 {H : Matrix n n ℂ} (hdiag : ∀ i, H i i = 0) :
+    ∑ i : n, rowEnergy H i ^ 2 = T2 H + (1 / 2 : ℝ) * T3 H := by
+  have hrow : ∀ i : n, rowEnergy H i = ∑ j ∈ Finset.univ.erase i, ‖H i j‖ ^ 2 := fun i => by
+    unfold rowEnergy
+    rw [← Finset.add_sum_erase _ _ (Finset.mem_univ i), hdiag i, norm_zero,
+      zero_pow (by norm_num : 2 ≠ 0), zero_add]
+  have hsq : ∀ i : n, rowEnergy H i ^ 2 =
+      (∑ j ∈ Finset.univ.erase i, ‖H i j‖ ^ 4) +
+        ∑ j ∈ Finset.univ.erase i,
+          ∑ k ∈ (Finset.univ.erase i).erase j, ‖H i j‖ ^ 2 * ‖H i k‖ ^ 2 := fun i => by
+    rw [hrow i, sq, Finset.sum_mul, ← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun j hj => ?_
+    rw [Finset.mul_sum, ← Finset.add_sum_erase _ _ hj]; congr 1; ring
+  calc
+    ∑ i : n, rowEnergy H i ^ 2
+        = ∑ i : n, ((∑ j ∈ Finset.univ.erase i, ‖H i j‖ ^ 4) +
+            ∑ j ∈ Finset.univ.erase i,
+              ∑ k ∈ (Finset.univ.erase i).erase j, ‖H i j‖ ^ 2 * ‖H i k‖ ^ 2) :=
+          Finset.sum_congr rfl fun i _ => hsq i
+    _ = T2 H + ∑ i : n, ∑ j ∈ Finset.univ.erase i,
+          ∑ k ∈ (Finset.univ.erase i).erase j, ‖H i j‖ ^ 2 * ‖H i k‖ ^ 2 := Finset.sum_add_distrib
+    _ = T2 H + (1 / 2 : ℝ) * T3 H := by unfold T3; ring
+
+private theorem sum_triple_erase_eq_ite (f : n → n → n → ℝ) :
+    (∑ a : n, ∑ b ∈ Finset.univ.erase a, ∑ c ∈ (Finset.univ.erase a).erase b, f a b c) =
+      ∑ a : n, ∑ b : n, ∑ c : n, if b ≠ a ∧ c ≠ a ∧ c ≠ b then f a b c else 0 := by
+  refine Finset.sum_congr rfl fun a _ => ?_
+  rw [← Finset.sum_ite_mem_eq (Finset.univ.erase a)]
+  refine Finset.sum_congr rfl fun b _ => ?_
+  by_cases hba : b = a
+  · subst hba; simp
+  · rw [if_pos (Finset.mem_erase.mpr ⟨hba, Finset.mem_univ b⟩),
+      ← Finset.sum_ite_mem_eq ((Finset.univ.erase a).erase b)]
+    refine Finset.sum_congr rfl fun c _ => ?_
+    by_cases hca : c = a <;> by_cases hcb : c = b <;> simp [hba, hca, hcb]
+
+/-- Exact 2-cycle annihilation (`A2c` §3.2): `Re(Tr((H^{(2)})^2)) = (1/2)T_3 + T_4`. -/
+theorem re_trace_nbSecondOrder_sq_eq_half_T3_add_T4
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) :
+    (Matrix.trace ((nbSecondOrder H) ^ 2)).re = (1 / 2 : ℝ) * T3 H + T4 H := by
+  have hH2_eq : ∀ a b : n, (H ^ 2) a b = ∑ x ∈ (Finset.univ.erase a).erase b, H a x * H x b := by
+    intro a b
+    rw [sq, Matrix.mul_apply, ← Finset.sum_ite_mem_eq ((Finset.univ.erase a).erase b)]
+    refine Finset.sum_congr rfl fun x _ => ?_
+    by_cases hxa : x = a
+    · subst hxa; simp [hdiag]
+    · by_cases hxb : x = b
+      · subst hxb; simp [hdiag]
+      · simp [hxa, hxb]
+  have hentry : ∀ u0 u2 : n, u2 ≠ u0 →
+      ((‖(H ^ 2) u0 u2‖ ^ 2 : ℝ) : ℂ) =
+        ∑ u1 ∈ (Finset.univ.erase u0).erase u2, ((‖H u1 u0‖ ^ 2 * ‖H u1 u2‖ ^ 2 : ℝ) : ℂ) +
+        ∑ u1 ∈ (Finset.univ.erase u0).erase u2,
+          ∑ u3 ∈ ((Finset.univ.erase u0).erase u2).erase u1,
+            H u0 u1 * H u1 u2 * H u2 u3 * H u3 u0 := by
+    intro u0 u2 _
+    rw [(hermitian_mul_conj_entry (hH.pow 2) u0 u2).symm, hH2_eq u0 u2, hH2_eq u2 u0,
+      Finset.erase_right_comm, Finset.sum_mul, ← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun u1 hu1 => ?_
+    rw [Finset.mul_sum, ← Finset.add_sum_erase _ _ hu1]
+    congr 1
+    · have hp : H u0 u1 * H u1 u2 * (H u2 u1 * H u1 u0) =
+          (H u1 u0 * H u0 u1) * (H u1 u2 * H u2 u1) := by ring
+      rw [hp, hermitian_mul_conj_entry hH u1 u0, hermitian_mul_conj_entry hH u1 u2, ← Complex.ofReal_mul]
+    · exact Finset.sum_congr rfl fun _ _ => by ring
+  set S_lhs : ℂ := ∑ u0 : n, ∑ u2 ∈ Finset.univ.erase u0, ((‖(H ^ 2) u0 u2‖ ^ 2 : ℝ) : ℂ)
+  set S_mid : ℂ := ∑ u0 : n, ∑ u2 ∈ Finset.univ.erase u0,
+      ∑ u1 ∈ (Finset.univ.erase u0).erase u2, ((‖H u1 u0‖ ^ 2 * ‖H u1 u2‖ ^ 2 : ℝ) : ℂ)
+  set S_t4 : ℂ := ∑ u0 : n, ∑ u2 ∈ Finset.univ.erase u0,
+      ∑ u1 ∈ (Finset.univ.erase u0).erase u2,
+        ∑ u3 ∈ ((Finset.univ.erase u0).erase u2).erase u1,
+          H u0 u1 * H u1 u2 * H u2 u3 * H u3 u0
+  have hsum_c : S_lhs = S_mid + S_t4 := by
+    dsimp only [S_lhs, S_mid, S_t4]
+    rw [← Finset.sum_add_distrib]
+    refine Finset.sum_congr rfl fun u0 _ => ?_
+    rw [← Finset.sum_add_distrib]
+    exact Finset.sum_congr rfl fun u2 hu2 => hentry u0 u2 (Finset.ne_of_mem_erase hu2)
+  have hre : S_lhs.re = S_mid.re + S_t4.re := by rw [hsum_c, Complex.add_re]
+  have hlhs : S_lhs.re = (Matrix.trace ((nbSecondOrder H) ^ 2)).re := by
+    dsimp only [S_lhs]
+    rw [re_trace_nbSecondOrder_sq_eq_offDiag_sum hH, Complex.re_sum]
+    exact Finset.sum_congr rfl fun _ _ => by
+      rw [Complex.re_sum]; exact Finset.sum_congr rfl fun _ _ => Complex.ofReal_re _
+  have hmid : S_mid.re = (1 / 2 : ℝ) * T3 H := by
+    have hre1 : S_mid.re = ∑ u0 : n, ∑ u2 ∈ Finset.univ.erase u0,
+        ∑ u1 ∈ (Finset.univ.erase u0).erase u2, ‖H u1 u0‖ ^ 2 * ‖H u1 u2‖ ^ 2 := by
+      dsimp only [S_mid]; rw [Complex.re_sum]
+      refine Finset.sum_congr rfl fun _ _ => ?_
+      rw [Complex.re_sum]
+      refine Finset.sum_congr rfl fun _ _ => ?_
+      rw [Complex.re_sum]; exact Finset.sum_congr rfl fun _ _ => Complex.ofReal_re _
+    rw [hre1]
+    have hperm :
+        (∑ u0 : n, ∑ u2 ∈ Finset.univ.erase u0,
+          ∑ u1 ∈ (Finset.univ.erase u0).erase u2, ‖H u1 u0‖ ^ 2 * ‖H u1 u2‖ ^ 2) =
+        ∑ i : n, ∑ j ∈ Finset.univ.erase i,
+          ∑ k ∈ (Finset.univ.erase i).erase j, ‖H i j‖ ^ 2 * ‖H i k‖ ^ 2 := by
+      rw [sum_triple_erase_eq_ite (fun u0 u2 u1 => ‖H u1 u0‖ ^ 2 * ‖H u1 u2‖ ^ 2),
+        sum_triple_erase_eq_ite (fun i j k => ‖H i j‖ ^ 2 * ‖H i k‖ ^ 2)]
+      calc
+        ∑ u0 : n, ∑ u2 : n, ∑ u1 : n,
+            (if u2 ≠ u0 ∧ u1 ≠ u0 ∧ u1 ≠ u2 then ‖H u1 u0‖ ^ 2 * ‖H u1 u2‖ ^ 2 else 0)
+            = ∑ u0 : n, ∑ u1 : n, ∑ u2 : n,
+                (if u2 ≠ u0 ∧ u1 ≠ u0 ∧ u1 ≠ u2 then ‖H u1 u0‖ ^ 2 * ‖H u1 u2‖ ^ 2 else 0) :=
+              Finset.sum_congr rfl fun _ _ => Finset.sum_comm
+        _ = ∑ u1 : n, ∑ u0 : n, ∑ u2 : n,
+              (if u2 ≠ u0 ∧ u1 ≠ u0 ∧ u1 ≠ u2 then ‖H u1 u0‖ ^ 2 * ‖H u1 u2‖ ^ 2 else 0) :=
+            Finset.sum_comm
+        _ = ∑ i : n, ∑ j : n, ∑ k : n,
+              (if j ≠ i ∧ k ≠ i ∧ k ≠ j then ‖H i j‖ ^ 2 * ‖H i k‖ ^ 2 else 0) := by
+            refine Finset.sum_congr rfl fun i _ => Finset.sum_congr rfl fun j _ =>
+              Finset.sum_congr rfl fun k _ => ?_
+            have hiff : (k ≠ j ∧ i ≠ j ∧ i ≠ k) ↔ (j ≠ i ∧ k ≠ i ∧ k ≠ j) :=
+              ⟨fun ⟨h1, h2, h3⟩ => ⟨h2.symm, h3.symm, h1⟩,
+               fun ⟨h1, h2, h3⟩ => ⟨h3, h1.symm, h2.symm⟩⟩
+            simp only [hiff]
+    rw [hperm]; unfold T3; ring
+  rw [hlhs, hmid] at hre
+  exact hre
+
+theorem re_trace_pow_four_eq_T2_add_T3_add_T4
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) :
+    (Matrix.trace (H ^ 4)).re = T2 H + T3 H + T4 H := by
+  have h1 := re_trace_pow_four_sub_re_trace_nbSecondOrder_sq hH
+  have h2 := sum_rowEnergy_sq_eq_T2_add_half_T3 hdiag
+  have h3 := re_trace_nbSecondOrder_sq_eq_half_T3_add_T4 hH hdiag
+  linarith
+
+theorem opNorm_diagEnergyMatrix_le (H : Matrix n n ℂ) {E_max : ℝ} (hE0 : 0 ≤ E_max)
+    (hE : ∀ i : n, rowEnergy H i ≤ E_max) : ‖opCLM (diagEnergyMatrix H)‖ ≤ E_max := by
+  refine opNorm_diagonal_le _ hE0 fun i => ?_
+  rw [Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg (rowEnergy_nonneg H i)]
+  exact hE i
+
+/-- One-step `H^{(2)}` transfer (`A2c` §3.2). -/
+theorem nbSecondOrder_opNorm_transfer {H : Matrix n n ℂ} (hH : H.IsHermitian)
+    {E_max : ℝ} (hE0 : 0 ≤ E_max) (hE : ∀ i : n, rowEnergy H i ≤ E_max) :
+    ‖opCLM H‖ ^ 2 ≤ ‖opCLM (nbSecondOrder H)‖ + E_max ∧
+    ‖opCLM (nbSecondOrder H)‖ + E_max ≤
+      ((Matrix.trace ((nbSecondOrder H) ^ 2)).re) ^ (1 / (2 : ℝ)) + E_max := by
+  have hsplit : H ^ 2 = nbSecondOrder H + diagEnergyMatrix H := by unfold nbSecondOrder; abel
+  constructor
+  · calc
+      ‖opCLM H‖ ^ 2 = ‖opCLM (H ^ 2)‖ := (hermitian_opNorm_pow hH (by norm_num : 1 ≤ 2)).symm
+      _ = ‖opCLM (nbSecondOrder H) + opCLM (diagEnergyMatrix H)‖ := by rw [hsplit, opCLM_add]
+      _ ≤ ‖opCLM (nbSecondOrder H)‖ + ‖opCLM (diagEnergyMatrix H)‖ := norm_add_le _ _
+      _ ≤ ‖opCLM (nbSecondOrder H)‖ + E_max := by
+        linarith [opNorm_diagEnergyMatrix_le H hE0 hE]
+  · have htr : ‖opCLM (nbSecondOrder H)‖ ≤
+        ((Matrix.trace ((nbSecondOrder H) ^ 2)).re) ^ (1 / (2 : ℝ)) := by
+      rw [← Real.sqrt_eq_rpow]
+      exact Real.le_sqrt_of_sq_le (hermitian_opNorm_sq_le_re_trace_sq (nbSecondOrder_isHermitian hH))
+    linarith
+
+theorem nbSecondOrder_opNorm_transfer_maxRowEnergy {H : Matrix n n ℂ} (hH : H.IsHermitian) :
+    ‖opCLM H‖ ^ 2 ≤ ‖opCLM (nbSecondOrder H)‖ + maxRowEnergy H ∧
+    ‖opCLM H‖ ^ 2 ≤
+      ((Matrix.trace ((nbSecondOrder H) ^ 2)).re) ^ (1 / (2 : ℝ)) + maxRowEnergy H := by
+  have h := nbSecondOrder_opNorm_transfer hH (maxRowEnergy_nonneg H) (rowEnergy_le_maxRowEnergy H)
+  exact ⟨h.1, h.1.trans h.2⟩
+
+end SecondOrderStripping
+
+/-! ## §2. Arbitrary-Order Nonbacktracking Matrix `H^{(ℓ)}`, Theorem B & Third-Order Clean Sweep -/
+
+section ArbitraryOrderNonbacktracking
+
+def pathWeight {n : Type*} {ℓ : ℕ} (H : Matrix n n ℂ) (p : Fin (ℓ + 1) → n) : ℂ :=
+  ∏ i : Fin ℓ, H (p i.castSucc) (p i.succ)
+
+def IsNBPath {n : Type*} {ℓ : ℕ} (p : Fin (ℓ + 1) → n) : Prop :=
+  (∀ i : Fin ℓ, p i.castSucc ≠ p i.succ) ∧
+  (∀ (i : ℕ) (hi : i + 2 ≤ ℓ), p ⟨i, by omega⟩ ≠ p ⟨i + 2, by omega⟩)
+
+def revPath {n : Type*} {ℓ : ℕ} (p : Fin (ℓ + 1) → n) : Fin (ℓ + 1) → n :=
+  fun k => p ⟨ℓ - k.1, by omega⟩
+
+private theorem revPath_revPath {n : Type*} {ℓ : ℕ} (p : Fin (ℓ + 1) → n) :
+    revPath (revPath p) = p :=
+  funext fun k => congrArg p (Fin.ext (by dsimp [revPath]; omega))
+
+private theorem revPath_zero {n : Type*} {ℓ : ℕ} (p : Fin (ℓ + 1) → n) :
+    revPath p 0 = p (Fin.last ℓ) := congrArg p (Fin.ext (by simp))
+
+private theorem revPath_last {n : Type*} {ℓ : ℕ} (p : Fin (ℓ + 1) → n) :
+    revPath p (Fin.last ℓ) = p 0 := congrArg p (Fin.ext (by simp))
+
+private theorem isNBPath_revPath {n : Type*} {ℓ : ℕ} {p : Fin (ℓ + 1) → n}
+    (hp : IsNBPath p) : IsNBPath (revPath p) := by
+  constructor
+  · intro i heq
+    apply hp.1 ⟨ℓ - 1 - i.1, by omega⟩
+    have h1 : p ⟨ℓ - 1 - i.1, by omega⟩ = revPath p i.succ := congrArg p (Fin.ext (by dsimp; omega))
+    have h2 : p ⟨ℓ - 1 - i.1 + 1, by omega⟩ = revPath p i.castSucc :=
+      congrArg p (Fin.ext (by dsimp; omega))
+    change p ⟨ℓ - 1 - i.1, by omega⟩ = p ⟨ℓ - 1 - i.1 + 1, by omega⟩
+    rw [h1, h2, heq]
+  · intro i hi heq
+    apply hp.2 (ℓ - i - 2) (by omega)
+    have h1 : p ⟨ℓ - i - 2, by omega⟩ = revPath p ⟨i + 2, by omega⟩ :=
+      congrArg p (Fin.ext (by dsimp; omega))
+    have h2 : p ⟨ℓ - i - 2 + 2, by omega⟩ = revPath p ⟨i, by omega⟩ :=
+      congrArg p (Fin.ext (by dsimp; omega))
+    rw [h1, h2, heq]
+
+private theorem isNBPath_revPath_iff {n : Type*} {ℓ : ℕ} (p : Fin (ℓ + 1) → n) :
+    IsNBPath (revPath p) ↔ IsNBPath p :=
+  ⟨fun h => by simpa [revPath_revPath] using isNBPath_revPath h, isNBPath_revPath⟩
+
+private theorem star_pathWeight_eq_revPath {n : Type*} {ℓ : ℕ}
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (p : Fin (ℓ + 1) → n) :
+    star (pathWeight H p) = pathWeight H (revPath p) := by
+  unfold pathWeight; rw [star_prod]
+  let e : Fin ℓ ≃ Fin ℓ :=
+    { toFun := fun i => ⟨ℓ - 1 - i.1, by omega⟩
+      invFun := fun i => ⟨ℓ - 1 - i.1, by omega⟩
+      left_inv := fun i => Fin.ext (by dsimp; omega)
+      right_inv := fun i => Fin.ext (by dsimp; omega) }
+  refine Fintype.prod_equiv e _ _ fun i => ?_
+  rw [hH.apply (p i.succ) (p i.castSucc)]
+  have h1 : p i.succ = revPath p (e i).castSucc := congrArg p (Fin.ext (by dsimp [e]; omega))
+  have h2 : p i.castSucc = revPath p (e i).succ := congrArg p (Fin.ext (by dsimp [e]; omega))
+  rw [h1, h2]
+
+def snocPath {n : Type*} {m : ℕ} (q : Fin (m + 1) → n) (v : n) : Fin (m + 2) → n :=
+  fun i => if h : i.1 < m + 1 then q ⟨i.1, h⟩ else v
+
+def initPath {n : Type*} {m : ℕ} (p : Fin (m + 2) → n) : Fin (m + 1) → n := fun i => p i.castSucc
+
+private theorem snocPath_castSucc {n : Type*} {m : ℕ} (q : Fin (m + 1) → n) (v : n)
+    (i : Fin (m + 1)) : snocPath q v i.castSucc = q i := by
+  unfold snocPath
+  have h : i.castSucc.1 < m + 1 := i.isLt
+  rw [dif_pos h]
+  exact congrArg q (Fin.ext rfl)
+
+private theorem snocPath_last {n : Type*} {m : ℕ} (q : Fin (m + 1) → n) (v : n) :
+    snocPath q v (Fin.last (m + 1)) = v := by unfold snocPath; simp
+
+private theorem snocPath_zero {n : Type*} {m : ℕ} (q : Fin (m + 1) → n) (v : n) :
+    snocPath q v 0 = q 0 := by unfold snocPath; simp
+
+private theorem snocPath_mk_lt {n : Type*} {m : ℕ} (q : Fin (m + 1) → n) (v : n)
+    (k : ℕ) (hk : k < m + 1) : snocPath q v ⟨k, by omega⟩ = q ⟨k, hk⟩ := by
+  unfold snocPath; rw [dif_pos hk]
+
+private def pathSnocEquiv {n : Type*} (m : ℕ) : (Fin (m + 1) → n) × n ≃ (Fin (m + 2) → n) where
+  toFun q := snocPath q.1 q.2
+  invFun p := (initPath p, p (Fin.last (m + 1)))
+  left_inv q := Prod.ext (funext fun i => snocPath_castSucc q.1 q.2 i) (snocPath_last q.1 q.2)
+  right_inv p := funext fun i => by
+    unfold snocPath initPath
+    dsimp only
+    split_ifs with h
+    · exact congrArg p (Fin.ext rfl)
+    · exact congrArg p (Fin.ext (by dsimp; omega))
+
+private theorem pathWeight_snocPath {n : Type*} {m : ℕ}
+    (H : Matrix n n ℂ) (q : Fin (m + 1) → n) (v : n) :
+    pathWeight H (snocPath q v) = pathWeight H q * H (q (Fin.last m)) v := by
+  unfold pathWeight; rw [Fin.prod_univ_castSucc]
+  congr 1
+  · refine Finset.prod_congr rfl fun i _ => ?_
+    have h1 : snocPath q v i.castSucc.castSucc = q i.castSucc := snocPath_castSucc q v i.castSucc
+    have h2 : snocPath q v i.castSucc.succ = q i.succ := by
+      have hidx : i.castSucc.succ = i.succ.castSucc := Fin.ext rfl
+      rw [hidx, snocPath_castSucc]
+    rw [h1, h2]
+  · have h1 : snocPath q v (Fin.last m).castSucc = q (Fin.last m) :=
+      snocPath_castSucc q v (Fin.last m)
+    have h2 : snocPath q v (Fin.last m).succ = v := by
+      have hidx : (Fin.last m).succ = Fin.last (m + 1) := Fin.ext rfl
+      rw [hidx, snocPath_last]
+    rw [h1, h2]
+
+private theorem isNBPath_snocPath_iff {n : Type*} {m : ℕ} (q : Fin (m + 1) → n) (v : n) :
+    IsNBPath (snocPath q v) ↔
+      IsNBPath q ∧ q (Fin.last m) ≠ v ∧ (∀ h : 0 < m, q ⟨m - 1, by omega⟩ ≠ v) := by
+  constructor
+  · intro ⟨hstep, hnb⟩
+    refine ⟨⟨?_, ?_⟩, ?_, ?_⟩
+    · intro i
+      have hi := hstep i.castSucc
+      have h1 : snocPath q v i.castSucc.castSucc = q i.castSucc := snocPath_castSucc q v i.castSucc
+      have h2 : snocPath q v i.castSucc.succ = q i.succ := by
+        have hidx : i.castSucc.succ = i.succ.castSucc := Fin.ext rfl
+        rw [hidx, snocPath_castSucc]
+      rwa [h1, h2] at hi
+    · intro i hi
+      have h2 := hnb i (by omega)
+      rwa [snocPath_mk_lt q v i (by omega), snocPath_mk_lt q v (i + 2) (by omega)] at h2
+    · have hlast := hstep (Fin.last m)
+      have h1 : snocPath q v (Fin.last m).castSucc = q (Fin.last m) :=
+        snocPath_castSucc q v (Fin.last m)
+      have h2 : snocPath q v (Fin.last m).succ = v := by
+        have hidx : (Fin.last m).succ = Fin.last (m + 1) := Fin.ext rfl
+        rw [hidx, snocPath_last]
+      rwa [h1, h2] at hlast
+    · intro hm
+      have h2 := hnb (m - 1) (by omega)
+      have hleft : snocPath q v ⟨m - 1, by omega⟩ = q ⟨m - 1, by omega⟩ :=
+        snocPath_mk_lt q v (m - 1) (by omega)
+      have hright : snocPath q v ⟨m - 1 + 2, by omega⟩ = v := by
+        have hidx : (⟨m - 1 + 2, by omega⟩ : Fin (m + 2)) = Fin.last (m + 1) :=
+          Fin.ext (by dsimp; omega)
+        rw [hidx, snocPath_last]
+      rwa [hleft, hright] at h2
+  · rintro ⟨⟨hq_step, hq_nb⟩, hne_last, hne_pen⟩
+    constructor
+    · intro i
+      by_cases hi : i.1 < m
+      · let j : Fin m := ⟨i.1, hi⟩
+        have h1 : snocPath q v i.castSucc = q j.castSucc := by
+          have hidx : i.castSucc = j.castSucc.castSucc := Fin.ext rfl
+          rw [hidx, snocPath_castSucc]
+        have h2 : snocPath q v i.succ = q j.succ := by
+          have hidx : i.succ = j.succ.castSucc := Fin.ext rfl
+          rw [hidx, snocPath_castSucc]
+        rw [h1, h2]; exact hq_step j
+      · have h1 : snocPath q v i.castSucc = q (Fin.last m) := by
+          have hidx : i.castSucc = (Fin.last m).castSucc := Fin.ext (by dsimp; omega)
+          rw [hidx, snocPath_castSucc]
+        have h2 : snocPath q v i.succ = v := by
+          have hidx : i.succ = Fin.last (m + 1) := Fin.ext (by dsimp; omega)
+          rw [hidx, snocPath_last]
+        rw [h1, h2]; exact hne_last
+    · intro i hi
+      by_cases him : i + 2 ≤ m
+      · rw [snocPath_mk_lt q v i (by omega), snocPath_mk_lt q v (i + 2) (by omega)]
+        exact hq_nb i him
+      · have hm : 0 < m := by omega
+        have hleft : snocPath q v ⟨i, by omega⟩ = q ⟨m - 1, by omega⟩ := by
+          rw [snocPath_mk_lt q v i (by omega)]; exact congrArg q (Fin.ext (by dsimp; omega))
+        have hright : snocPath q v ⟨i + 2, by omega⟩ = v := by
+          have hidx : (⟨i + 2, by omega⟩ : Fin (m + 2)) = Fin.last (m + 1) :=
+            Fin.ext (by dsimp; omega)
+          rw [hidx, snocPath_last]
+        rw [hleft, hright]; exact hne_pen hm
+
+noncomputable def nbPathMatrix {n : Type*} [Fintype n] [DecidableEq n]
+    (H : Matrix n n ℂ) (ℓ : ℕ) : Matrix n n ℂ :=
+  fun u v => open Classical in ∑ p : Fin (ℓ + 1) → n,
+    if p 0 = u ∧ p (Fin.last ℓ) = v ∧ IsNBPath p then pathWeight H p else 0
+
+noncomputable def nbPathForbid {n : Type*} [Fintype n] [DecidableEq n]
+    (H : Matrix n n ℂ) (ℓ : ℕ) (u v w : n) : ℂ :=
+  open Classical in ∑ p : Fin (ℓ + 1) → n,
+    if p 0 = u ∧ p (Fin.last ℓ) = v ∧ IsNBPath p ∧ (∀ h : 0 < ℓ, p ⟨ℓ - 1, by omega⟩ ≠ w)
+    then pathWeight H p else 0
+
+noncomputable def diagPowerMatrix {n : Type*} [Fintype n] [DecidableEq n]
+    (H : Matrix n n ℂ) (r : ℕ) : Matrix n n ℂ :=
+  Matrix.diagonal fun i => ((∑ j : n, ‖H i j‖ ^ (2 * r) : ℝ) : ℂ)
+
+noncomputable def hadamardOddPow {n : Type*} (H : Matrix n n ℂ) (r : ℕ) : Matrix n n ℂ :=
+  fun i j => ((‖H i j‖ ^ (2 * r) : ℝ) : ℂ) * H i j
+
+theorem diagPowerMatrix_one_eq {n : Type*} [Fintype n] [DecidableEq n] (H : Matrix n n ℂ) :
+    diagPowerMatrix H 1 = diagEnergyMatrix H := by
+  unfold diagPowerMatrix diagEnergyMatrix rowEnergy; simp
+
+theorem nbPathMatrix_isHermitian {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (ℓ : ℕ) :
+    (nbPathMatrix H ℓ).IsHermitian := by
+  classical
+  ext u v; rw [Matrix.conjTranspose_apply]; unfold nbPathMatrix; rw [star_sum]
+  let e : (Fin (ℓ + 1) → n) ≃ (Fin (ℓ + 1) → n) :=
+    { toFun := revPath, invFun := revPath, left_inv := revPath_revPath, right_inv := revPath_revPath }
+  refine Fintype.sum_equiv e _ _ fun p => ?_
+  rw [apply_ite star, star_zero]
+  have hiff : (p 0 = v ∧ p (Fin.last ℓ) = u ∧ IsNBPath p) ↔
+      (e p 0 = u ∧ e p (Fin.last ℓ) = v ∧ IsNBPath (e p)) := by
+    simp only [e, Equiv.coe_fn_mk, revPath_zero, revPath_last, isNBPath_revPath_iff]; tauto
+  by_cases hp : p 0 = v ∧ p (Fin.last ℓ) = u ∧ IsNBPath p
+  · rw [if_pos hp, if_pos (hiff.mp hp)]; exact star_pathWeight_eq_revPath hH p
+  · rw [if_neg hp, if_neg (fun h => hp (hiff.mpr h))]
+
+theorem nbPathMatrix_zero {n : Type*} [Fintype n] [DecidableEq n] (H : Matrix n n ℂ) :
+    nbPathMatrix H 0 = 1 := by
+  classical
+  ext u v; unfold nbPathMatrix
+  let e : (Fin 1 → n) ≃ n :=
+    { toFun := fun p => p 0, invFun := fun x _ => x,
+      left_inv := fun p => funext fun i => congrArg p (Subsingleton.elim _ _),
+      right_inv := fun _ => rfl }
+  have hsum : (∑ p : Fin 1 → n,
+      if p 0 = u ∧ p (Fin.last 0) = v ∧ IsNBPath p then pathWeight H p else 0) =
+      ∑ x : n, if x = u ∧ x = v then (1 : ℂ) else 0 := by
+    refine Fintype.sum_equiv e _ _ fun p => ?_
+    have hnb : IsNBPath p := ⟨fun i => Fin.elim0 i, fun i hi => by omega⟩
+    have hlast : p (Fin.last 0) = p 0 := congrArg p (Subsingleton.elim _ _)
+    have hw : pathWeight H p = 1 := by simp [pathWeight]
+    simp only [e, Equiv.coe_fn_mk, hlast, hnb, hw, and_true]
+  rw [hsum]
+  by_cases huv : u = v
+  · subst huv; simp [Matrix.one_apply]
+  · rw [Matrix.one_apply_ne huv]
+    refine Finset.sum_eq_zero fun x _ => if_neg ?_
+    rintro ⟨rfl, rfl⟩; exact huv rfl
+
+theorem nbPathForbid_zero {n : Type*} [Fintype n] [DecidableEq n]
+    (H : Matrix n n ℂ) (u v w : n) : nbPathForbid H 0 u v w = nbPathMatrix H 0 u v := by
+  classical
+  unfold nbPathForbid nbPathMatrix
+  refine Finset.sum_congr rfl fun p _ => ?_
+  have htriv : (∀ h : 0 < 0, p ⟨0 - 1, by omega⟩ ≠ w) ↔ True :=
+    ⟨fun _ => trivial, fun _ h => absurd h (lt_irrefl 0)⟩
+  simp only [htriv, and_true]
+
+theorem nbPathMatrix_step_eq_sum_forbid {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hdiag : ∀ i, H i i = 0) (m : ℕ) (u v : n) :
+    nbPathMatrix H (m + 1) u v = ∑ w : n, nbPathForbid H m u w v * H w v := by
+  classical
+  unfold nbPathMatrix nbPathForbid
+  let Q (q : Fin (m + 1) → n) : Prop :=
+    q 0 = u ∧ IsNBPath q ∧ (∀ h : 0 < m, q ⟨m - 1, by omega⟩ ≠ v)
+  have hlhs :
+      (∑ p : Fin (m + 2) → n,
+        if p 0 = u ∧ p (Fin.last (m + 1)) = v ∧ IsNBPath p then pathWeight H p else 0) =
+      ∑ q : Fin (m + 1) → n, if Q q then pathWeight H q * H (q (Fin.last m)) v else 0 := by
+    have hbij :
+        (∑ p : Fin (m + 2) → n,
+          if p 0 = u ∧ p (Fin.last (m + 1)) = v ∧ IsNBPath p then pathWeight H p else 0) =
+        ∑ qv : (Fin (m + 1) → n) × n,
+          if snocPath qv.1 qv.2 0 = u ∧ snocPath qv.1 qv.2 (Fin.last (m + 1)) = v ∧
+              IsNBPath (snocPath qv.1 qv.2)
+          then pathWeight H (snocPath qv.1 qv.2) else 0 :=
+      (Fintype.sum_equiv (pathSnocEquiv m) _ _ fun _ => rfl).symm
+    rw [hbij, Fintype.sum_prod_type]
+    refine Finset.sum_congr rfl fun q _ => ?_
+    have hrew : ∀ v' : n,
+        (if snocPath q v' 0 = u ∧ snocPath q v' (Fin.last (m + 1)) = v ∧
+            IsNBPath (snocPath q v')
+        then pathWeight H (snocPath q v') else 0) =
+        if v' = v then
+          (if Q q ∧ q (Fin.last m) ≠ v then pathWeight H q * H (q (Fin.last m)) v else 0)
+        else 0 := by
+      intro v'
+      by_cases hv' : v' = v
+      · subst v'
+        simp only [snocPath_zero, snocPath_last, isNBPath_snocPath_iff, pathWeight_snocPath,
+          eq_self_iff_true, true_and, if_true]
+        have hiff : (q 0 = u ∧ IsNBPath q ∧ q (Fin.last m) ≠ v ∧
+            (∀ h : 0 < m, q ⟨m - 1, by omega⟩ ≠ v)) ↔ (Q q ∧ q (Fin.last m) ≠ v) := by
+          dsimp only [Q]; tauto
+        exact if_congr hiff rfl rfl
+      · simp only [snocPath_last, hv', false_and, and_false, if_false]
+    rw [Finset.sum_congr rfl fun v' _ => hrew v', Finset.sum_ite_eq', if_pos (Finset.mem_univ v)]
+    by_cases hlast : q (Fin.last m) = v
+    · simp [hlast, hdiag v]
+    · simp [hlast]
+  have hrhs :
+      (∑ w : n, (∑ q : Fin (m + 1) → n,
+        if q 0 = u ∧ q (Fin.last m) = w ∧ IsNBPath q ∧ (∀ h : 0 < m, q ⟨m - 1, by omega⟩ ≠ v)
+        then pathWeight H q else 0) * H w v) =
+      ∑ q : Fin (m + 1) → n, if Q q then pathWeight H q * H (q (Fin.last m)) v else 0 := by
+    calc
+      ∑ w : n, (∑ q : Fin (m + 1) → n,
+          if q 0 = u ∧ q (Fin.last m) = w ∧ IsNBPath q ∧ (∀ h : 0 < m, q ⟨m - 1, by omega⟩ ≠ v)
+          then pathWeight H q else 0) * H w v
+          = ∑ w : n, ∑ q : Fin (m + 1) → n,
+              if q (Fin.last m) = w then
+                (if Q q then pathWeight H q * H w v else 0) else 0 := by
+            refine Finset.sum_congr rfl fun w _ => ?_
+            rw [Finset.sum_mul]
+            refine Finset.sum_congr rfl fun q _ => ?_
+            by_cases hqw : q (Fin.last m) = w
+            · rw [if_pos hqw]
+              by_cases hQ : Q q
+              · rw [if_pos hQ, if_pos ⟨hQ.1, hqw, hQ.2.1, hQ.2.2⟩]
+              · rw [if_neg hQ, if_neg (fun h => hQ ⟨h.1, h.2.2.1, h.2.2.2⟩), zero_mul]
+            · rw [if_neg hqw, if_neg (fun h => hqw h.2.1), zero_mul]
+      _ = ∑ q : Fin (m + 1) → n, ∑ w : n,
+            if q (Fin.last m) = w then (if Q q then pathWeight H q * H w v else 0) else 0 :=
+          Finset.sum_comm
+      _ = ∑ q : Fin (m + 1) → n, if Q q then pathWeight H q * H (q (Fin.last m)) v else 0 :=
+          Finset.sum_congr rfl fun q _ => by rw [Finset.sum_ite_eq, if_pos (Finset.mem_univ _)]
+  rw [hlhs, hrhs]
+
+theorem nbPathMatrix_one {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hdiag : ∀ i, H i i = 0) : nbPathMatrix H 1 = H := by
+  ext u v
+  rw [nbPathMatrix_step_eq_sum_forbid hdiag 0 u v]
+  have h1 : (∑ w : n, nbPathForbid H 0 u w v * H w v) = ((1 : Matrix n n ℂ) * H) u v := by
+    rw [Matrix.mul_apply]
+    exact Finset.sum_congr rfl fun w _ => by rw [nbPathForbid_zero, nbPathMatrix_zero]
+  rw [h1, Matrix.one_mul]
+
+theorem nbPathForbid_succ {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hdiag : ∀ i, H i i = 0) (m : ℕ) (u v w : n) :
+    nbPathForbid H (m + 1) u v w = nbPathMatrix H (m + 1) u v - nbPathForbid H m u w v * H w v := by
+  classical
+  suffices hadd :
+      nbPathForbid H (m + 1) u v w + nbPathForbid H m u w v * H w v =
+        nbPathMatrix H (m + 1) u v by exact eq_sub_of_add_eq hadd
+  let Q (q : Fin (m + 1) → n) : Prop :=
+    q 0 = u ∧ IsNBPath q ∧ (∀ h : 0 < m, q ⟨m - 1, by omega⟩ ≠ v)
+  have hpen :
+      nbPathForbid H m u w v * H w v =
+        ∑ p : Fin (m + 2) → n,
+          if p 0 = u ∧ p (Fin.last (m + 1)) = v ∧ IsNBPath p ∧ p ⟨m, by omega⟩ = w
+          then pathWeight H p else 0 := by
+    unfold nbPathForbid; rw [Finset.sum_mul]; symm
+    have hbij :
+        (∑ p : Fin (m + 2) → n,
+          if p 0 = u ∧ p (Fin.last (m + 1)) = v ∧ IsNBPath p ∧ p ⟨m, by omega⟩ = w
+          then pathWeight H p else 0) =
+        ∑ qv : (Fin (m + 1) → n) × n,
+          if snocPath qv.1 qv.2 0 = u ∧ snocPath qv.1 qv.2 (Fin.last (m + 1)) = v ∧
+              IsNBPath (snocPath qv.1 qv.2) ∧ snocPath qv.1 qv.2 ⟨m, by omega⟩ = w
+          then pathWeight H (snocPath qv.1 qv.2) else 0 :=
+      (Fintype.sum_equiv (pathSnocEquiv m) _ _ fun _ => rfl).symm
+    rw [hbij, Fintype.sum_prod_type]
+    refine Finset.sum_congr rfl fun q _ => ?_
+    have hrew : ∀ v' : n,
+        (if snocPath q v' 0 = u ∧ snocPath q v' (Fin.last (m + 1)) = v ∧
+            IsNBPath (snocPath q v') ∧ snocPath q v' ⟨m, by omega⟩ = w
+        then pathWeight H (snocPath q v') else 0) =
+        if v' = v then
+          (if Q q ∧ q (Fin.last m) = w ∧ q (Fin.last m) ≠ v
+          then pathWeight H q * H (q (Fin.last m)) v else 0)
+        else 0 := by
+      intro v'
+      have hm_eq : snocPath q v' ⟨m, by omega⟩ = q (Fin.last m) := snocPath_mk_lt q v' m (by omega)
+      by_cases hv' : v' = v
+      · subst v'
+        simp only [snocPath_zero, snocPath_last, hm_eq, isNBPath_snocPath_iff,
+          pathWeight_snocPath, eq_self_iff_true, true_and, if_true]
+        have hiff :
+            (q 0 = u ∧ (IsNBPath q ∧ q (Fin.last m) ≠ v ∧
+                (∀ h : 0 < m, q ⟨m - 1, by omega⟩ ≠ v)) ∧ q (Fin.last m) = w) ↔
+            (Q q ∧ q (Fin.last m) = w ∧ q (Fin.last m) ≠ v) := by dsimp only [Q]; tauto
+        exact if_congr hiff rfl rfl
+      · simp only [snocPath_last, hv', false_and, and_false, if_false]
+    rw [Finset.sum_congr rfl fun v' _ => hrew v', Finset.sum_ite_eq', if_pos (Finset.mem_univ v)]
+    by_cases hqw : q (Fin.last m) = w
+    · by_cases hqv : q (Fin.last m) = v
+      · have hwv : w = v := hqw.symm.trans hqv
+        rw [if_neg (fun h => h.2.2 hqv), hwv, hdiag v, mul_zero]
+      · by_cases hQ : Q q
+        · rw [if_pos ⟨hQ, hqw, hqv⟩, if_pos ⟨hQ.1, hqw, hQ.2.1, hQ.2.2⟩, hqw]
+        · rw [if_neg (fun h => hQ h.1), if_neg (fun h => hQ ⟨h.1, h.2.2.1, h.2.2.2⟩), zero_mul]
+    · rw [if_neg (fun h => hqw h.2.1), if_neg (fun h => hqw h.2.1), zero_mul]
+  rw [hpen]
+  unfold nbPathForbid nbPathMatrix
+  rw [← Finset.sum_add_distrib]
+  refine Finset.sum_congr rfl fun p _ => ?_
+  have hcond : (∀ h : 0 < m + 1, p ⟨m + 1 - 1, by omega⟩ ≠ w) ↔ p ⟨m, by omega⟩ ≠ w :=
+    ⟨fun h => h (Nat.succ_pos m), fun h _ => h⟩
+  simp only [hcond]
+  by_cases hP : p 0 = u ∧ p (Fin.last (m + 1)) = v ∧ IsNBPath p <;>
+    by_cases hpw : p ⟨m, by omega⟩ = w <;> simp [hP, hpw]
+
+theorem nbPathForbid_closed_form {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) :
+    ∀ (m : ℕ) (u v w : n),
+      nbPathForbid H m u v w =
+        (∑ j ∈ Finset.range (m / 2 + 1),
+            nbPathMatrix H (m - 2 * j) u v * ((‖H v w‖ ^ 2 : ℝ) : ℂ) ^ j) -
+        (∑ j ∈ Finset.range ((m + 1) / 2),
+            nbPathMatrix H (m - 2 * j - 1) u w * ((‖H v w‖ ^ 2 : ℝ) : ℂ) ^ j * H w v)
+  | 0, u, v, w => by rw [nbPathForbid_zero]; simp
+  | m + 1, u, v, w => by
+    rw [nbPathForbid_succ hdiag m u v w, nbPathForbid_closed_form hH hdiag m u w v]
+    set c : ℂ := ((‖H v w‖ ^ 2 : ℝ) : ℂ)
+    have hc_sym : ((‖H w v‖ ^ 2 : ℝ) : ℂ) = c := by simp only [c, hermitian_norm_entry_comm hH w v]
+    have hmul_c : H v w * H w v = c := hermitian_mul_conj_entry hH v w
+    rw [sub_mul, Finset.sum_mul, Finset.sum_mul]
+    have hsum1 :
+        (∑ j ∈ Finset.range (m / 2 + 1),
+            nbPathMatrix H (m - 2 * j) u w * ((‖H w v‖ ^ 2 : ℝ) : ℂ) ^ j * H w v) =
+        ∑ j ∈ Finset.range ((m + 1 + 1) / 2),
+            nbPathMatrix H (m + 1 - 2 * j - 1) u w * c ^ j * H w v := by
+      have hlen : (m + 1 + 1) / 2 = m / 2 + 1 := by omega
+      rw [hlen]
+      exact Finset.sum_congr rfl fun j _ => by
+        have hidx : m + 1 - 2 * j - 1 = m - 2 * j := by omega
+        rw [hc_sym, hidx]
+    have hsum2 :
+        (∑ j ∈ Finset.range ((m + 1) / 2),
+            nbPathMatrix H (m - 2 * j - 1) u v * ((‖H w v‖ ^ 2 : ℝ) : ℂ) ^ j * H v w * H w v) =
+        ∑ j ∈ Finset.range ((m + 1) / 2),
+            nbPathMatrix H (m + 1 - 2 * (j + 1)) u v * c ^ (j + 1) :=
+      Finset.sum_congr rfl fun j _ => by
+        have hidx : m + 1 - 2 * (j + 1) = m - 2 * j - 1 := by omega
+        rw [hc_sym, hidx, mul_assoc (nbPathMatrix H (m - 2 * j - 1) u v * c ^ j), hmul_c,
+          mul_assoc, ← pow_succ]
+    have hsplit :
+        (∑ j ∈ Finset.range ((m + 1) / 2 + 1), nbPathMatrix H (m + 1 - 2 * j) u v * c ^ j) =
+        (∑ j ∈ Finset.range ((m + 1) / 2),
+            nbPathMatrix H (m + 1 - 2 * (j + 1)) u v * c ^ (j + 1)) +
+          nbPathMatrix H (m + 1) u v := by
+      rw [Finset.sum_range_succ']; simp
+    rw [hsum1, hsum2, hsplit]; ring
+
+/-- All-order Chebyshev recurrence for `H^{(ℓ)}` (`A2c` Thm 3.1 / §3.2). -/
+theorem nbPathMatrix_chebyshev_recurrence {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) (m : ℕ) :
+    nbPathMatrix H (m + 2) =
+      nbPathMatrix H (m + 1) * H
+      - ∑ j ∈ Finset.range (m / 2 + 1),
+          nbPathMatrix H (m - 2 * j) * diagPowerMatrix H (j + 1)
+      + ∑ j ∈ Finset.range ((m + 1) / 2),
+          nbPathMatrix H (m - 2 * j - 1) * hadamardOddPow H (j + 1) := by
+  ext u v
+  rw [Matrix.add_apply, Matrix.sub_apply, Matrix.sum_apply, Matrix.sum_apply,
+    nbPathMatrix_step_eq_sum_forbid hdiag (m + 1) u v]
+  have hstep1 :
+      (∑ w : n, nbPathForbid H (m + 1) u w v * H w v) =
+        (nbPathMatrix H (m + 1) * H) u v -
+          ∑ w : n, nbPathForbid H m u v w * ((‖H v w‖ ^ 2 : ℝ) : ℂ) := by
+    calc
+      ∑ w : n, nbPathForbid H (m + 1) u w v * H w v
+          = ∑ w : n, (nbPathMatrix H (m + 1) u w - nbPathForbid H m u v w * H v w) * H w v :=
+            Finset.sum_congr rfl fun w _ => by rw [nbPathForbid_succ hdiag m u w v]
+      _ = (∑ w : n, nbPathMatrix H (m + 1) u w * H w v) -
+            ∑ w : n, nbPathForbid H m u v w * (H v w * H w v) := by
+          rw [← Finset.sum_sub_distrib]; exact Finset.sum_congr rfl fun _ _ => by ring
+      _ = (nbPathMatrix H (m + 1) * H) u v -
+            ∑ w : n, nbPathForbid H m u v w * ((‖H v w‖ ^ 2 : ℝ) : ℂ) := by
+          rw [Matrix.mul_apply]; congr 1
+          exact Finset.sum_congr rfl fun w _ => by rw [hermitian_mul_conj_entry hH v w]
+  have hstep2 :
+      (∑ w : n, nbPathForbid H m u v w * ((‖H v w‖ ^ 2 : ℝ) : ℂ)) =
+        (∑ j ∈ Finset.range (m / 2 + 1),
+            (nbPathMatrix H (m - 2 * j) * diagPowerMatrix H (j + 1)) u v) -
+        (∑ j ∈ Finset.range ((m + 1) / 2),
+            (nbPathMatrix H (m - 2 * j - 1) * hadamardOddPow H (j + 1)) u v) := by
+    have hexp :
+        (∑ w : n, nbPathForbid H m u v w * ((‖H v w‖ ^ 2 : ℝ) : ℂ)) =
+          (∑ w : n, ∑ j ∈ Finset.range (m / 2 + 1),
+              nbPathMatrix H (m - 2 * j) u v * ((‖H v w‖ ^ 2 : ℝ) : ℂ) ^ (j + 1)) -
+          (∑ w : n, ∑ j ∈ Finset.range ((m + 1) / 2),
+              nbPathMatrix H (m - 2 * j - 1) u w *
+                (((‖H v w‖ ^ 2 : ℝ) : ℂ) ^ (j + 1) * H w v)) := by
+      rw [← Finset.sum_sub_distrib]
+      refine Finset.sum_congr rfl fun w _ => ?_
+      rw [nbPathForbid_closed_form hH hdiag m u v w, sub_mul, Finset.sum_mul, Finset.sum_mul]
+      congr 1
+      · exact Finset.sum_congr rfl fun j _ => by rw [mul_assoc, ← pow_succ]
+      · exact Finset.sum_congr rfl fun j _ => by
+          have hr : nbPathMatrix H (m - 2 * j - 1) u w * ((‖H v w‖ ^ 2 : ℝ) : ℂ) ^ j * H w v *
+              ((‖H v w‖ ^ 2 : ℝ) : ℂ) =
+              nbPathMatrix H (m - 2 * j - 1) u w *
+                ((((‖H v w‖ ^ 2 : ℝ) : ℂ) ^ j * ((‖H v w‖ ^ 2 : ℝ) : ℂ)) * H w v) := by ring
+          rw [hr, ← pow_succ]
+    rw [hexp]; congr 1
+    · rw [Finset.sum_comm]
+      refine Finset.sum_congr rfl fun j _ => ?_
+      rw [← Finset.mul_sum, diagPowerMatrix, Matrix.mul_diagonal, Complex.ofReal_sum]
+      congr 1; exact Finset.sum_congr rfl fun _ _ => by rw [← Complex.ofReal_pow, ← pow_mul]
+    · rw [Finset.sum_comm]
+      refine Finset.sum_congr rfl fun j _ => ?_
+      rw [Matrix.mul_apply]
+      refine Finset.sum_congr rfl fun w _ => ?_
+      unfold hadamardOddPow
+      rw [hermitian_norm_entry_comm hH v w, ← Complex.ofReal_pow, ← pow_mul]
+  rw [hstep1, hstep2]; ring
+
+theorem nbPathMatrix_two {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) :
+    nbPathMatrix H 2 = nbSecondOrder H := by
+  have hrec := nbPathMatrix_chebyshev_recurrence hH hdiag 0
+  have h1 : (0 : ℕ) / 2 + 1 = 1 := by omega
+  have h2 : (0 + 1 : ℕ) / 2 = 0 := by omega
+  rw [h1, h2] at hrec
+  simp only [Finset.range_one, Finset.sum_singleton, mul_zero, Nat.sub_zero, zero_add,
+    Finset.range_zero, Finset.sum_empty, add_zero] at hrec
+  rw [nbPathMatrix_one hdiag, nbPathMatrix_zero, Matrix.one_mul, diagPowerMatrix_one_eq, ← sq] at hrec
+  exact hrec
+
+theorem nbPathMatrix_three {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) :
+    nbPathMatrix H 3 =
+      nbPathMatrix H 2 * H - H * diagEnergyMatrix H + hadamardOddPow H 1 := by
+  have hrec := nbPathMatrix_chebyshev_recurrence hH hdiag 1
+  have h1 : (1 : ℕ) / 2 + 1 = 1 := by omega
+  have h2 : (1 + 1 : ℕ) / 2 = 1 := by omega
+  rw [h1, h2] at hrec
+  simp only [Finset.range_one, Finset.sum_singleton, mul_zero, Nat.sub_zero, Nat.sub_self,
+    zero_add] at hrec
+  rw [nbPathMatrix_one hdiag, nbPathMatrix_zero, Matrix.one_mul, diagPowerMatrix_one_eq] at hrec
+  exact hrec
+
+theorem opNorm_diagPowerMatrix_le {n : Type*} [Fintype n] [DecidableEq n]
+    (H : Matrix n n ℂ) {M_inf E_max : ℝ} (hM0 : 0 ≤ M_inf) (hE0 : 0 ≤ E_max)
+    (hM : ∀ i j : n, ‖H i j‖ ≤ M_inf) (hE : ∀ i : n, rowEnergy H i ≤ E_max)
+    {r : ℕ} (hr : 1 ≤ r) :
+    ‖opCLM (diagPowerMatrix H r)‖ ≤ M_inf ^ (2 * r - 2) * E_max := by
+  refine opNorm_diagonal_le _ (mul_nonneg (pow_nonneg hM0 _) hE0) fun i => ?_
+  have hnonneg : 0 ≤ ∑ j : n, ‖H i j‖ ^ (2 * r) :=
+    Finset.sum_nonneg fun _ _ => pow_nonneg (norm_nonneg _) _
+  rw [Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg hnonneg]
+  have hexp : 2 * r = (2 * r - 2) + 2 := by omega
+  calc
+    ∑ j : n, ‖H i j‖ ^ (2 * r)
+        = ∑ j : n, ‖H i j‖ ^ (2 * r - 2) * ‖H i j‖ ^ 2 :=
+          Finset.sum_congr rfl fun _ _ => by rw [← pow_add, ← hexp]
+    _ ≤ ∑ j : n, M_inf ^ (2 * r - 2) * ‖H i j‖ ^ 2 :=
+        Finset.sum_le_sum fun j _ =>
+          mul_le_mul_of_nonneg_right (pow_le_pow_left₀ (norm_nonneg _) (hM i j) _) (sq_nonneg _)
+    _ = M_inf ^ (2 * r - 2) * rowEnergy H i := by rw [← Finset.mul_sum]; rfl
+    _ ≤ M_inf ^ (2 * r - 2) * E_max := mul_le_mul_of_nonneg_left (hE i) (pow_nonneg hM0 _)
+
+theorem hadamardOddPow_isHermitian {n : Type*} {H : Matrix n n ℂ} (hH : H.IsHermitian) (r : ℕ) :
+    (hadamardOddPow H r).IsHermitian := by
+  ext i j; rw [Matrix.conjTranspose_apply]; unfold hadamardOddPow
+  rw [star_mul', hH.apply i j, Complex.star_def, Complex.conj_ofReal,
+    hermitian_norm_entry_comm hH j i, mul_comm]
+
+theorem opNorm_hadamardOddPow_le {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) {M_inf E_max : ℝ}
+    (hM0 : 0 ≤ M_inf) (hE0 : 0 ≤ E_max)
+    (hM : ∀ i j : n, ‖H i j‖ ≤ M_inf) (hE : ∀ i : n, rowEnergy H i ≤ E_max)
+    {r : ℕ} (hr : 1 ≤ r) :
+    ‖opCLM (hadamardOddPow H r)‖ ≤ M_inf ^ (2 * r - 1) * E_max := by
+  refine opNorm_le_of_hermitian_row_sum (hadamardOddPow_isHermitian hH r)
+    (mul_nonneg (pow_nonneg hM0 _) hE0) fun i => ?_
+  have hexp : 2 * r + 1 = (2 * r - 1) + 2 := by omega
+  calc
+    ∑ j : n, ‖hadamardOddPow H r i j‖
+        = ∑ j : n, ‖H i j‖ ^ (2 * r - 1) * ‖H i j‖ ^ 2 :=
+          Finset.sum_congr rfl fun j _ => by
+            unfold hadamardOddPow
+            rw [norm_mul, Complex.norm_real, Real.norm_eq_abs,
+              abs_of_nonneg (pow_nonneg (norm_nonneg _) _), ← pow_succ, ← pow_add, ← hexp]
+    _ ≤ ∑ j : n, M_inf ^ (2 * r - 1) * ‖H i j‖ ^ 2 :=
+        Finset.sum_le_sum fun j _ =>
+          mul_le_mul_of_nonneg_right (pow_le_pow_left₀ (norm_nonneg _) (hM i j) _) (sq_nonneg _)
+    _ = M_inf ^ (2 * r - 1) * rowEnergy H i := by rw [← Finset.mul_sum]; rfl
+    _ ≤ M_inf ^ (2 * r - 1) * E_max := mul_le_mul_of_nonneg_left (hE i) (pow_nonneg hM0 _)
+
+noncomputable def nbControlLambda (lam M_inf E_max : ℝ) : ℝ :=
+  (lam + M_inf + Real.sqrt ((lam - M_inf) ^ 2 + 4 * E_max)) / 2
+
+theorem nbControlLambda_quad {lam M_inf E_max : ℝ} (hE0 : 0 ≤ E_max) :
+    (nbControlLambda lam M_inf E_max - lam) * (nbControlLambda lam M_inf E_max - M_inf) = E_max := by
+  unfold nbControlLambda
+  have hsq : (Real.sqrt ((lam - M_inf) ^ 2 + 4 * E_max)) ^ 2 = (lam - M_inf) ^ 2 + 4 * E_max :=
+    Real.sq_sqrt (by positivity)
+  nlinarith
+
+theorem nbControlLambda_ge_lam {lam M_inf E_max : ℝ} (hE0 : 0 ≤ E_max) :
+    lam ≤ nbControlLambda lam M_inf E_max := by
+  unfold nbControlLambda
+  have h1 : |lam - M_inf| ≤ Real.sqrt ((lam - M_inf) ^ 2 + 4 * E_max) := by
+    rw [← Real.sqrt_sq_eq_abs]; exact Real.sqrt_le_sqrt (by linarith)
+  linarith [le_abs_self (lam - M_inf)]
+
+theorem nbControlLambda_ge_M_inf {lam M_inf E_max : ℝ} (hE0 : 0 ≤ E_max) :
+    M_inf ≤ nbControlLambda lam M_inf E_max := by
+  unfold nbControlLambda
+  have h1 : |lam - M_inf| ≤ Real.sqrt ((lam - M_inf) ^ 2 + 4 * E_max) := by
+    rw [← Real.sqrt_sq_eq_abs]; exact Real.sqrt_le_sqrt (by linarith)
+  linarith [neg_le_abs (lam - M_inf)]
+
+theorem nbControlLambda_nonneg {lam M_inf E_max : ℝ} (hlam : 0 ≤ lam) (hE0 : 0 ≤ E_max) :
+    0 ≤ nbControlLambda lam M_inf E_max := hlam.trans (nbControlLambda_ge_lam hE0)
+
+theorem nbControlLambda_gt_M_inf {lam M_inf E_max : ℝ} (hEpos : 0 < E_max) :
+    M_inf < nbControlLambda lam M_inf E_max := by
+  unfold nbControlLambda
+  have h1 : |lam - M_inf| < Real.sqrt ((lam - M_inf) ^ 2 + 4 * E_max) := by
+    rw [← Real.sqrt_sq_eq_abs]; exact Real.sqrt_lt_sqrt (sq_nonneg _) (by linarith)
+  linarith [neg_le_abs (lam - M_inf)]
+
+theorem nbControlLambda_geom_bound {lam M_inf E_max : ℝ}
+    (hlam : 0 ≤ lam) (hM0 : 0 ≤ M_inf) (hE0 : 0 ≤ E_max) (m : ℕ) :
+    E_max * ∑ t ∈ Finset.range (m + 1), M_inf ^ t * nbControlLambda lam M_inf E_max ^ (m - t) ≤
+      (nbControlLambda lam M_inf E_max - lam) * nbControlLambda lam M_inf E_max ^ (m + 1) := by
+  set Λ : ℝ := nbControlLambda lam M_inf E_max
+  have hΛ_ge : lam ≤ Λ := nbControlLambda_ge_lam hE0
+  have hquad : (Λ - lam) * (Λ - M_inf) = E_max := nbControlLambda_quad hE0
+  have hgeom : (Λ - M_inf) * ∑ t ∈ Finset.range (m + 1), M_inf ^ t * Λ ^ (m - t) =
+      Λ ^ (m + 1) - M_inf ^ (m + 1) := by
+    have hg := Commute.mul_geom_sum₂ (Commute.all M_inf Λ) (m + 1)
+    have hsub : ∀ t : ℕ, m + 1 - 1 - t = m - t := fun t => by omega
+    simp only [hsub] at hg; linarith
+  calc
+    E_max * ∑ t ∈ Finset.range (m + 1), M_inf ^ t * Λ ^ (m - t)
+        = (Λ - lam) * ((Λ - M_inf) * ∑ t ∈ Finset.range (m + 1), M_inf ^ t * Λ ^ (m - t)) := by
+          rw [← mul_assoc, hquad]
+    _ = (Λ - lam) * (Λ ^ (m + 1) - M_inf ^ (m + 1)) := by rw [hgeom]
+    _ ≤ (Λ - lam) * Λ ^ (m + 1) :=
+        mul_le_mul_of_nonneg_left (by linarith [pow_nonneg hM0 (m + 1)]) (by linarith)
+
+theorem one_add_inv_four_ell_pow_le {ℓ : ℕ} (hℓ : 1 ≤ ℓ) :
+    ∀ k : ℕ, k ≤ ℓ → (1 + 1 / (4 * (ℓ : ℝ))) ^ k ≤ 1 + (k : ℝ) / (2 * (ℓ : ℝ))
+  | 0, _ => by simp
+  | k + 1, hk => by
+    have ih := one_add_inv_four_ell_pow_le hℓ k (by omega)
+    have hℓ_pos : (0 : ℝ) < (ℓ : ℝ) := by positivity
+    have hk_le : (k : ℝ) ≤ (ℓ : ℝ) := by exact_mod_cast (by omega : k ≤ ℓ)
+    calc
+      (1 + 1 / (4 * (ℓ : ℝ))) ^ (k + 1)
+          = (1 + 1 / (4 * (ℓ : ℝ))) ^ k * (1 + 1 / (4 * (ℓ : ℝ))) := pow_succ _ _
+      _ ≤ (1 + (k : ℝ) / (2 * (ℓ : ℝ))) * (1 + 1 / (4 * (ℓ : ℝ))) :=
+          mul_le_mul_of_nonneg_right ih (by positivity)
+      _ = 1 + ((k : ℝ) / (2 * (ℓ : ℝ)) + 1 / (4 * (ℓ : ℝ)) + (k : ℝ) / (8 * (ℓ : ℝ) ^ 2)) := by
+          field_simp [hℓ_pos.ne']; ring
+      _ ≤ 1 + ((k : ℝ) / (2 * (ℓ : ℝ)) + 1 / (4 * (ℓ : ℝ)) + (ℓ : ℝ) / (8 * (ℓ : ℝ) ^ 2)) := by
+          have hf := div_le_div_of_nonneg_right hk_le (by positivity : (0 : ℝ) ≤ 8 * (ℓ : ℝ) ^ 2)
+          linarith
+      _ ≤ 1 + ((k + 1 : ℕ) : ℝ) / (2 * (ℓ : ℝ)) := by
+          push_cast
+          have hrem : (1 : ℝ) / (4 * (ℓ : ℝ)) + (ℓ : ℝ) / (8 * (ℓ : ℝ) ^ 2) ≤ 1 / (2 * (ℓ : ℝ)) := by
+            have h1 : (ℓ : ℝ) / (8 * (ℓ : ℝ) ^ 2) = 1 / (8 * (ℓ : ℝ)) := by field_simp [hℓ_pos.ne']
+            have h2 : (1 : ℝ) / (4 * (ℓ : ℝ)) + 1 / (8 * (ℓ : ℝ)) = 3 / (8 * (ℓ : ℝ)) := by
+              field_simp [hℓ_pos.ne']; ring
+            have h3 : (1 : ℝ) / (2 * (ℓ : ℝ)) = 4 / (8 * (ℓ : ℝ)) := by
+              field_simp [hℓ_pos.ne']; ring
+            rw [h1, h2, h3]
+            exact div_le_div_of_nonneg_right (by norm_num : (3 : ℝ) ≤ 4) (by positivity)
+          rw [add_div]; linarith
+
+theorem nbControlLambda_pow_le_three_halves {ℓ : ℕ} (hℓ : 1 ≤ ℓ)
+    {lam M_inf E_max : ℝ} (hM0 : 0 ≤ M_inf) (hE0 : 0 ≤ E_max)
+    (hlam : M_inf + 2 * Real.sqrt ((ℓ : ℝ) * E_max) ≤ lam) :
+    nbControlLambda lam M_inf E_max ^ ℓ ≤ (3 / 2 : ℝ) * lam ^ ℓ ∧
+    nbControlLambda lam M_inf E_max ^ ℓ - lam ^ ℓ ≤ (1 / 2 : ℝ) * lam ^ ℓ := by
+  set Λ : ℝ := nbControlLambda lam M_inf E_max
+  have hlam0 : 0 ≤ lam := by linarith [Real.sqrt_nonneg ((ℓ : ℝ) * E_max)]
+  have hmain : Λ ^ ℓ ≤ (3 / 2 : ℝ) * lam ^ ℓ := by
+    rcases eq_or_lt_of_le hE0 with rfl | hEpos
+    · have hΛ_eq : Λ = lam := by
+        dsimp only [Λ]; unfold nbControlLambda
+        have hdiff : 0 ≤ lam - M_inf := by
+          have : Real.sqrt ((ℓ : ℝ) * 0) = 0 := by simp
+          linarith
+        rw [mul_zero, add_zero, Real.sqrt_sq hdiff]; ring
+      rw [hΛ_eq]; linarith [pow_nonneg hlam0 ℓ]
+    · have hℓ_pos : (0 : ℝ) < (ℓ : ℝ) := by positivity
+      have hsqrt_pos : 0 < Real.sqrt ((ℓ : ℝ) * E_max) := Real.sqrt_pos.mpr (mul_pos hℓ_pos hEpos)
+      have hlam_pos : 0 < lam := by linarith
+      have hprod : 4 * (ℓ : ℝ) * E_max ≤ lam * (lam - M_inf) := by
+        have hsq : (2 * Real.sqrt ((ℓ : ℝ) * E_max)) ^ 2 = 4 * (ℓ : ℝ) * E_max := by
+          rw [mul_pow, Real.sq_sqrt (mul_nonneg hℓ_pos.le hEpos.le)]; ring
+        rw [← hsq, sq]
+        exact mul_le_mul (by linarith) (by linarith) (by positivity) hlam_pos.le
+      have hΛ_ge_lam : lam ≤ Λ := nbControlLambda_ge_lam hE0
+      have hΛ_sub_pos : 0 < Λ - M_inf := sub_pos.mpr (nbControlLambda_gt_M_inf hEpos)
+      have hprod2 : 4 * (ℓ : ℝ) * E_max ≤ lam * (Λ - M_inf) :=
+        hprod.trans (mul_le_mul_of_nonneg_left (by linarith) hlam_pos.le)
+      have hquad : (Λ - lam) * (Λ - M_inf) = E_max := nbControlLambda_quad hE0
+      have hΛ_le : Λ ≤ lam * (1 + 1 / (4 * (ℓ : ℝ))) := by
+        have hstep : (Λ - lam) * (4 * (ℓ : ℝ) * (Λ - M_inf)) ≤ lam * (Λ - M_inf) := by
+          calc
+            (Λ - lam) * (4 * (ℓ : ℝ) * (Λ - M_inf))
+                = 4 * (ℓ : ℝ) * ((Λ - lam) * (Λ - M_inf)) := by ring
+            _ = 4 * (ℓ : ℝ) * E_max := by rw [hquad]
+            _ ≤ lam * (Λ - M_inf) := hprod2
+        have hstep2 : (Λ - lam) * (4 * (ℓ : ℝ)) ≤ lam := by nlinarith
+        have hdiv : Λ - lam ≤ lam / (4 * (ℓ : ℝ)) :=
+          (le_div_iff₀ (by positivity : (0 : ℝ) < 4 * (ℓ : ℝ))).mpr hstep2
+        have heq : lam * (1 + 1 / (4 * (ℓ : ℝ))) = lam + lam / (4 * (ℓ : ℝ)) := by ring
+        rw [heq]; linarith
+      have hthree : (1 + 1 / (4 * (ℓ : ℝ))) ^ ℓ ≤ (3 / 2 : ℝ) := by
+        have h1 := one_add_inv_four_ell_pow_le hℓ ℓ le_rfl
+        have hhalf : (ℓ : ℝ) / (2 * (ℓ : ℝ)) = 1 / 2 := by field_simp [hℓ_pos.ne']
+        rw [hhalf] at h1; linarith
+      calc
+        Λ ^ ℓ ≤ (lam * (1 + 1 / (4 * (ℓ : ℝ)))) ^ ℓ :=
+          pow_le_pow_left₀ (nbControlLambda_nonneg hlam0 hE0) hΛ_le ℓ
+        _ = lam ^ ℓ * (1 + 1 / (4 * (ℓ : ℝ))) ^ ℓ := mul_pow _ _ _
+        _ ≤ lam ^ ℓ * (3 / 2 : ℝ) := mul_le_mul_of_nonneg_left hthree (pow_nonneg hlam0 ℓ)
+        _ = (3 / 2 : ℝ) * lam ^ ℓ := mul_comm _ _
+  exact ⟨hmain, by linarith⟩
+
+private theorem sum_range_split_even_odd (f : ℕ → ℝ) :
+    ∀ m : ℕ,
+      (∑ j ∈ Finset.range (m / 2 + 1), f (2 * j)) +
+        (∑ j ∈ Finset.range ((m + 1) / 2), f (2 * j + 1)) =
+      ∑ t ∈ Finset.range (m + 1), f t
+  | 0 => by simp
+  | m + 1 => by
+    have ih := sum_range_split_even_odd f m
+    rcases Nat.mod_two_eq_zero_or_one m with hm | hm
+    · have h1 : (m + 1) / 2 + 1 = m / 2 + 1 := by omega
+      have h2 : (m + 1 + 1) / 2 = (m + 1) / 2 + 1 := by omega
+      have h3 : 2 * ((m + 1) / 2) + 1 = m + 1 := by omega
+      rw [h1, h2, Finset.sum_range_succ (fun j => f (2 * j + 1)) ((m + 1) / 2), h3,
+        Finset.sum_range_succ f (m + 1), ← add_assoc, ih]
+    · have h1 : (m + 1) / 2 + 1 = (m / 2 + 1) + 1 := by omega
+      have h2 : (m + 1 + 1) / 2 = (m + 1) / 2 := by omega
+      have h3 : 2 * (m / 2 + 1) = m + 1 := by omega
+      rw [h1, h2, Finset.sum_range_succ (fun j => f (2 * j)) (m / 2 + 1), h3,
+        Finset.sum_range_succ f (m + 1)]
+      linarith
+
+theorem nbPathMatrix_opNorm_and_diff_bounds {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0)
+    {M_inf E_max : ℝ} (hM0 : 0 ≤ M_inf) (hE0 : 0 ≤ E_max)
+    (hM : ∀ i j : n, ‖H i j‖ ≤ M_inf) (hE : ∀ i : n, rowEnergy H i ≤ E_max) :
+    ∀ k : ℕ,
+      ‖opCLM (nbPathMatrix H k)‖ ≤ nbControlLambda ‖opCLM H‖ M_inf E_max ^ k ∧
+      ‖opCLM (nbPathMatrix H k - H ^ k)‖ ≤
+        nbControlLambda ‖opCLM H‖ M_inf E_max ^ k - ‖opCLM H‖ ^ k := by
+  set lam : ℝ := ‖opCLM H‖
+  set Λ : ℝ := nbControlLambda lam M_inf E_max
+  have hlam0 : 0 ≤ lam := norm_nonneg _
+  have hΛ_ge : lam ≤ Λ := nbControlLambda_ge_lam hE0
+  have hΛ0 : 0 ≤ Λ := nbControlLambda_nonneg hlam0 hE0
+  intro k
+  induction k using Nat.strong_induction_on with
+  | ind k ih =>
+    match k with
+    | 0 =>
+      simp only [nbPathMatrix_zero, pow_zero, sub_self, opCLM_zero, norm_zero]
+      exact ⟨opNorm_opCLM_one_le, le_rfl⟩
+    | 1 =>
+      simp only [nbPathMatrix_one hdiag, pow_one, sub_self, opCLM_zero, norm_zero]
+      exact ⟨hΛ_ge, by linarith⟩
+    | m + 2 =>
+      have hrec := nbPathMatrix_chebyshev_recurrence hH hdiag m
+      set E_even : Matrix n n ℂ :=
+        ∑ j ∈ Finset.range (m / 2 + 1), nbPathMatrix H (m - 2 * j) * diagPowerMatrix H (j + 1)
+      set E_odd : Matrix n n ℂ :=
+        ∑ j ∈ Finset.range ((m + 1) / 2), nbPathMatrix H (m - 2 * j - 1) * hadamardOddPow H (j + 1)
+      have htail : ‖opCLM E_even‖ + ‖opCLM E_odd‖ ≤ (Λ - lam) * Λ ^ (m + 1) := by
+        have heven : ‖opCLM E_even‖ ≤
+            ∑ j ∈ Finset.range (m / 2 + 1), E_max * (M_inf ^ (2 * j) * Λ ^ (m - 2 * j)) := by
+          dsimp only [E_even]; rw [opCLM_sum]
+          refine (norm_sum_le _ _).trans (Finset.sum_le_sum fun j _ => ?_)
+          have h2 := (ih (m - 2 * j) (by omega)).1
+          have h3 : ‖opCLM (diagPowerMatrix H (j + 1))‖ ≤ M_inf ^ (2 * j) * E_max := by
+            have hd := opNorm_diagPowerMatrix_le H hM0 hE0 hM hE (r := j + 1) (by omega)
+            have hexp : 2 * (j + 1) - 2 = 2 * j := by omega
+            rwa [hexp] at hd
+          calc
+            ‖opCLM (nbPathMatrix H (m - 2 * j) * diagPowerMatrix H (j + 1))‖
+                ≤ Λ ^ (m - 2 * j) * (M_inf ^ (2 * j) * E_max) :=
+                  (opNorm_opCLM_mul_le _ _).trans (mul_le_mul h2 h3 (norm_nonneg _) (pow_nonneg hΛ0 _))
+            _ = E_max * (M_inf ^ (2 * j) * Λ ^ (m - 2 * j)) := by ring
+        have hodd : ‖opCLM E_odd‖ ≤
+            ∑ j ∈ Finset.range ((m + 1) / 2),
+              E_max * (M_inf ^ (2 * j + 1) * Λ ^ (m - (2 * j + 1))) := by
+          dsimp only [E_odd]; rw [opCLM_sum]
+          refine (norm_sum_le _ _).trans (Finset.sum_le_sum fun j _ => ?_)
+          have h2 := (ih (m - 2 * j - 1) (by omega)).1
+          have h3 : ‖opCLM (hadamardOddPow H (j + 1))‖ ≤ M_inf ^ (2 * j + 1) * E_max := by
+            have ho := opNorm_hadamardOddPow_le hH hM0 hE0 hM hE (r := j + 1) (by omega)
+            have hexp : 2 * (j + 1) - 1 = 2 * j + 1 := by omega
+            rwa [hexp] at ho
+          have hsub : m - 2 * j - 1 = m - (2 * j + 1) := by omega
+          have h2' : ‖opCLM (nbPathMatrix H (m - 2 * j - 1))‖ ≤ Λ ^ (m - (2 * j + 1)) := by
+            rw [← hsub]; exact h2
+          calc
+            ‖opCLM (nbPathMatrix H (m - 2 * j - 1) * hadamardOddPow H (j + 1))‖
+                ≤ Λ ^ (m - (2 * j + 1)) * (M_inf ^ (2 * j + 1) * E_max) :=
+                  (opNorm_opCLM_mul_le _ _).trans (mul_le_mul h2' h3 (norm_nonneg _) (pow_nonneg hΛ0 _))
+            _ = E_max * (M_inf ^ (2 * j + 1) * Λ ^ (m - (2 * j + 1))) := by ring
+        calc
+          ‖opCLM E_even‖ + ‖opCLM E_odd‖
+              ≤ (∑ j ∈ Finset.range (m / 2 + 1), E_max * (M_inf ^ (2 * j) * Λ ^ (m - 2 * j))) +
+                (∑ j ∈ Finset.range ((m + 1) / 2),
+                  E_max * (M_inf ^ (2 * j + 1) * Λ ^ (m - (2 * j + 1)))) := by linarith
+          _ = ∑ t ∈ Finset.range (m + 1), E_max * (M_inf ^ t * Λ ^ (m - t)) :=
+              sum_range_split_even_odd (fun t => E_max * (M_inf ^ t * Λ ^ (m - t))) m
+          _ = E_max * ∑ t ∈ Finset.range (m + 1), M_inf ^ t * Λ ^ (m - t) := (Finset.mul_sum _ _ _).symm
+          _ ≤ (Λ - lam) * Λ ^ (m + 1) := nbControlLambda_geom_bound hlam0 hM0 hE0 m
+      have hih_prev := ih (m + 1) (by omega)
+      constructor
+      · have hnorm_step :
+            ‖opCLM (nbPathMatrix H (m + 2))‖ ≤
+              ‖opCLM (nbPathMatrix H (m + 1) * H)‖ + ‖opCLM E_even‖ + ‖opCLM E_odd‖ := by
+          rw [hrec, opCLM_add, opCLM_sub]
+          linarith [norm_add_le (opCLM (nbPathMatrix H (m + 1) * H) - opCLM E_even) (opCLM E_odd),
+            norm_sub_le (opCLM (nbPathMatrix H (m + 1) * H)) (opCLM E_even)]
+        have hlead : ‖opCLM (nbPathMatrix H (m + 1) * H)‖ ≤ lam * Λ ^ (m + 1) := by
+          calc
+            ‖opCLM (nbPathMatrix H (m + 1) * H)‖
+                ≤ ‖opCLM (nbPathMatrix H (m + 1))‖ * lam := opNorm_opCLM_mul_le _ _
+            _ ≤ Λ ^ (m + 1) * lam := mul_le_mul_of_nonneg_right hih_prev.1 hlam0
+            _ = lam * Λ ^ (m + 1) := mul_comm _ _
+        have hpow_eq : lam * Λ ^ (m + 1) + (Λ - lam) * Λ ^ (m + 1) = Λ ^ (m + 2) := by
+          rw [pow_succ]; ring
+        linarith
+      · have hdiff_eq :
+            nbPathMatrix H (m + 2) - H ^ (m + 2) =
+              (nbPathMatrix H (m + 1) - H ^ (m + 1)) * H - E_even + E_odd := by
+          rw [hrec, pow_succ H (m + 1), sub_mul]; abel
+        have hnorm_diff :
+            ‖opCLM (nbPathMatrix H (m + 2) - H ^ (m + 2))‖ ≤
+              ‖opCLM ((nbPathMatrix H (m + 1) - H ^ (m + 1)) * H)‖ +
+                ‖opCLM E_even‖ + ‖opCLM E_odd‖ := by
+          rw [hdiff_eq, opCLM_add, opCLM_sub]
+          linarith [norm_add_le (opCLM ((nbPathMatrix H (m + 1) - H ^ (m + 1)) * H) - opCLM E_even)
+              (opCLM E_odd),
+            norm_sub_le (opCLM ((nbPathMatrix H (m + 1) - H ^ (m + 1)) * H)) (opCLM E_even)]
+        have hlead_diff :
+            ‖opCLM ((nbPathMatrix H (m + 1) - H ^ (m + 1)) * H)‖ ≤
+              lam * (Λ ^ (m + 1) - lam ^ (m + 1)) := by
+          calc
+            ‖opCLM ((nbPathMatrix H (m + 1) - H ^ (m + 1)) * H)‖
+                ≤ ‖opCLM (nbPathMatrix H (m + 1) - H ^ (m + 1))‖ * lam := opNorm_opCLM_mul_le _ _
+            _ ≤ (Λ ^ (m + 1) - lam ^ (m + 1)) * lam := mul_le_mul_of_nonneg_right hih_prev.2 hlam0
+            _ = lam * (Λ ^ (m + 1) - lam ^ (m + 1)) := mul_comm _ _
+        have htel :
+            lam * (Λ ^ (m + 1) - lam ^ (m + 1)) + (Λ - lam) * Λ ^ (m + 1) =
+              Λ ^ (m + 2) - lam ^ (m + 2) := by
+          rw [pow_succ Λ (m + 1), pow_succ lam (m + 1)]; ring
+        linarith
+
+theorem nbPathMatrix_opNorm_lower_bound {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0)
+    {M_inf E_max : ℝ} (hM0 : 0 ≤ M_inf) (hE0 : 0 ≤ E_max)
+    (hM : ∀ i j : n, ‖H i j‖ ≤ M_inf) (hE : ∀ i : n, rowEnergy H i ≤ E_max)
+    {k : ℕ} (hk : 1 ≤ k) :
+    2 * ‖opCLM H‖ ^ k - nbControlLambda ‖opCLM H‖ M_inf E_max ^ k ≤
+      ‖opCLM (nbPathMatrix H k)‖ := by
+  have hdiff := (nbPathMatrix_opNorm_and_diff_bounds hH hdiag hM0 hE0 hM hE k).2
+  have hpow := hermitian_opNorm_pow hH hk
+  have htri : ‖opCLM (H ^ k)‖ ≤ ‖opCLM (nbPathMatrix H k)‖ + ‖opCLM (nbPathMatrix H k - H ^ k)‖ := by
+    have heq : opCLM (H ^ k) = opCLM (nbPathMatrix H k) - opCLM (nbPathMatrix H k - H ^ k) := by
+      rw [opCLM_sub]; abel
+    rw [heq]; exact norm_sub_le _ _
+  rw [hpow] at htri; linarith
+
+/-- Pure algebraic Spectral Transfer Theorem B (`A2c` Thm 3.2, arbitrary `ℓ ≥ 2`). -/
+theorem nb_spectral_transfer_theorem_B {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0)
+    {M_inf E_max : ℝ} (hM0 : 0 ≤ M_inf) (hE0 : 0 ≤ E_max)
+    (hM : ∀ i j : n, ‖H i j‖ ≤ M_inf) (hE : ∀ i : n, rowEnergy H i ≤ E_max)
+    {ℓ : ℕ} (hℓ : 2 ≤ ℓ) :
+    ‖opCLM H‖ ≤ max (M_inf + 2 * Real.sqrt ((ℓ : ℝ) * E_max))
+      ((2 * ‖opCLM (nbPathMatrix H ℓ)‖) ^ (1 / (ℓ : ℝ))) ∧
+    ‖opCLM H‖ ≤ max (M_inf + 2 * Real.sqrt ((ℓ : ℝ) * E_max))
+      ((4 * (Matrix.trace ((nbPathMatrix H ℓ) ^ 2)).re) ^ (1 / (2 * (ℓ : ℝ)))) := by
+  have hℓ1 : 1 ≤ ℓ := by omega
+  have h2ℓ : 1 ≤ 2 * ℓ := by omega
+  by_cases hthr : ‖opCLM H‖ ≤ M_inf + 2 * Real.sqrt ((ℓ : ℝ) * E_max)
+  · exact ⟨hthr.trans (le_max_left _ _), hthr.trans (le_max_left _ _)⟩
+  · push_neg at hthr
+    have hlow := nbPathMatrix_opNorm_lower_bound hH hdiag hM0 hE0 hM hE hℓ1
+    have hΛ := (nbControlLambda_pow_le_three_halves hℓ1 hM0 hE0 hthr.le).1
+    have hpow_op : ‖opCLM H‖ ^ ℓ ≤ 2 * ‖opCLM (nbPathMatrix H ℓ)‖ := by linarith
+    have hb1 := le_rpow_one_div_of_pow_le (norm_nonneg _) hℓ1 hpow_op
+    have hpow_tr : ‖opCLM H‖ ^ (2 * ℓ) ≤ 4 * (Matrix.trace ((nbPathMatrix H ℓ) ^ 2)).re := by
+      have hsch := hermitian_opNorm_sq_le_re_trace_sq (nbPathMatrix_isHermitian hH ℓ)
+      have h1 : ‖opCLM H‖ ^ (2 * ℓ) = (‖opCLM H‖ ^ ℓ) ^ 2 := by rw [mul_comm 2 ℓ, pow_mul]
+      have h2 : (‖opCLM H‖ ^ ℓ) ^ 2 ≤ (2 * ‖opCLM (nbPathMatrix H ℓ)‖) ^ 2 :=
+        pow_le_pow_left₀ (pow_nonneg (norm_nonneg _) _) hpow_op 2
+      have h3 : (2 * ‖opCLM (nbPathMatrix H ℓ)‖) ^ 2 = 4 * ‖opCLM (nbPathMatrix H ℓ)‖ ^ 2 := by ring
+      linarith
+    have hb2 : ‖opCLM H‖ ≤
+        (4 * (Matrix.trace ((nbPathMatrix H ℓ) ^ 2)).re) ^ (1 / (2 * (ℓ : ℝ))) := by
+      simpa [Nat.cast_mul, Nat.cast_ofNat] using le_rpow_one_div_of_pow_le (norm_nonneg _) h2ℓ hpow_tr
+    exact ⟨hb1.trans (le_max_right _ _), hb2.trans (le_max_right _ _)⟩
+
+theorem nb_spectral_transfer_theorem_B_canonical {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0)
+    {ℓ : ℕ} (hℓ : 2 ≤ ℓ) :
+    ‖opCLM H‖ ≤ max (maxEntry H + 2 * Real.sqrt ((ℓ : ℝ) * maxRowEnergy H))
+      ((4 * (Matrix.trace ((nbPathMatrix H ℓ) ^ 2)).re) ^ (1 / (2 * (ℓ : ℝ)))) :=
+  (nb_spectral_transfer_theorem_B hH hdiag (maxEntry_nonneg H) (maxRowEnergy_nonneg H)
+    (norm_entry_le_maxEntry H) (rowEnergy_le_maxRowEnergy H) hℓ).2
+
+noncomputable def rowCubicEnergy {n : Type*} [Fintype n] (H : Matrix n n ℂ) (i : n) : ℝ :=
+  ∑ j : n, ‖H i j‖ ^ 3
+
+noncomputable def maxRowCubicEnergy {n : Type*} [Fintype n] (H : Matrix n n ℂ) : ℝ :=
+  finMax fun i : n => rowCubicEnergy H i
+
+noncomputable def nbThirdOrderRing {n : Type*} [Fintype n] [DecidableEq n]
+    (H : Matrix n n ℂ) : Matrix n n ℂ :=
+  H ^ 3 - diagEnergyMatrix H * H - H * diagEnergyMatrix H + hadamardOddPow H 1 -
+    Matrix.diagonal fun i => (H ^ 3) i i
+
+theorem rowCubicEnergy_nonneg {n : Type*} [Fintype n] (H : Matrix n n ℂ) (i : n) :
+    0 ≤ rowCubicEnergy H i := Finset.sum_nonneg fun _ _ => pow_nonneg (norm_nonneg _) 3
+
+theorem maxRowCubicEnergy_nonneg {n : Type*} [Fintype n] (H : Matrix n n ℂ) :
+    0 ≤ maxRowCubicEnergy H := finMax_nonneg fun i => rowCubicEnergy_nonneg H i
+
+theorem rowCubicEnergy_le_mul_rowEnergy {n : Type*} [Fintype n]
+    (H : Matrix n n ℂ) {M_inf : ℝ} (hM : ∀ i j : n, ‖H i j‖ ≤ M_inf) (i : n) :
+    rowCubicEnergy H i ≤ M_inf * rowEnergy H i := by
+  unfold rowCubicEnergy rowEnergy; rw [Finset.mul_sum]
+  exact Finset.sum_le_sum fun j _ => by
+    have h3 : ‖H i j‖ ^ 3 = ‖H i j‖ * ‖H i j‖ ^ 2 := by ring
+    rw [h3]; exact mul_le_mul_of_nonneg_right (hM i j) (sq_nonneg _)
+
+theorem nbThirdOrderRing_eq_nbPathMatrix_three_sub_diag {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) :
+    nbThirdOrderRing H =
+      nbPathMatrix H 3 - Matrix.diagonal fun i => (nbPathMatrix H 3) i i := by
+  have h3_eq : nbPathMatrix H 3 =
+      H ^ 3 - diagEnergyMatrix H * H - H * diagEnergyMatrix H + hadamardOddPow H 1 := by
+    rw [nbPathMatrix_three hH hdiag, nbPathMatrix_two hH hdiag]; unfold nbSecondOrder
+    rw [sub_mul, ← pow_succ]
+  have hdiag3 : ∀ i : n, (nbPathMatrix H 3) i i = (H ^ 3) i i := fun i => by
+    rw [h3_eq]
+    simp only [Matrix.add_apply, Matrix.sub_apply, diagEnergyMatrix, Matrix.diagonal_mul,
+      Matrix.mul_diagonal, hadamardOddPow, hdiag i, mul_zero, zero_mul, sub_zero, add_zero]
+  have hdiag3_eq : (fun i => (nbPathMatrix H 3) i i) = (fun i => (H ^ 3) i i) := funext hdiag3
+  unfold nbThirdOrderRing
+  rw [hdiag3_eq, h3_eq]
+
+theorem nbThirdOrderRing_isHermitian {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) :
+    (nbThirdOrderRing H).IsHermitian := by
+  rw [nbThirdOrderRing_eq_nbPathMatrix_three_sub_diag hH hdiag]
+  refine (nbPathMatrix_isHermitian hH 3).sub ?_
+  rw [Matrix.isHermitian_diagonal_iff]
+  exact fun i => (nbPathMatrix_isHermitian hH 3).apply i i
+
+theorem nbThirdOrderRing_diag {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) (i : n) :
+    nbThirdOrderRing H i i = 0 := by
+  rw [nbThirdOrderRing_eq_nbPathMatrix_three_sub_diag hH hdiag, Matrix.sub_apply,
+    Matrix.diagonal_apply_eq, sub_self]
+
+theorem norm_hermitian_cube_diag_le {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (i : n) :
+    ‖(H ^ 3) i i‖ ≤ rowEnergy H i * ‖opCLM H‖ := by
+  let v : EuclideanSpace ℂ n := WithLp.toLp 2 fun j : n => H j i
+  have hv_sq : ‖v‖ ^ 2 = rowEnergy H i := by
+    rw [EuclideanSpace.norm_sq_eq]
+    exact Finset.sum_congr rfl fun j _ => by
+      change ‖H j i‖ ^ 2 = ‖H i j‖ ^ 2; rw [hermitian_norm_entry_comm hH j i]
+  have hinner : inner ℂ v (opCLM H v) = (H ^ 3) i i := by
+    rw [PiLp.inner_apply]
+    have h3 : H ^ 3 = H * (H * H) := by rw [pow_succ, pow_succ, pow_one, Matrix.mul_assoc]
+    rw [h3, Matrix.mul_apply]
+    refine Finset.sum_congr rfl fun j _ => ?_
+    rw [RCLike.inner_apply', opCLM_apply_coord, Matrix.mulVec, dotProduct, Matrix.mul_apply]
+    change (starRingEnd ℂ) (H j i) * (∑ k : n, H j k * H k i) = H i j * ∑ k : n, H j k * H k i
+    rw [← Complex.star_def, hH.apply i j]
+  calc
+    ‖(H ^ 3) i i‖ = ‖inner ℂ v (opCLM H v)‖ := by rw [hinner]
+    _ ≤ ‖v‖ * ‖opCLM H v‖ := norm_inner_le_norm v (opCLM H v)
+    _ ≤ ‖v‖ * (‖opCLM H‖ * ‖v‖) :=
+        mul_le_mul_of_nonneg_left (ContinuousLinearMap.le_opNorm (opCLM H) v) (norm_nonneg v)
+    _ = ‖v‖ ^ 2 * ‖opCLM H‖ := by ring
+    _ = rowEnergy H i * ‖opCLM H‖ := by rw [hv_sq]
+
+/-- Third-order clean-sweep transfer (`A2c` Thm 3.3). -/
+theorem nb_third_order_clean_sweep_transfer {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0)
+    {M_inf E_max E3_max : ℝ} (hM0 : 0 ≤ M_inf) (hE0 : 0 ≤ E_max) (hE30 : 0 ≤ E3_max)
+    (hM : ∀ i j : n, ‖H i j‖ ≤ M_inf) (hE : ∀ i : n, rowEnergy H i ≤ E_max)
+    (hE3 : ∀ i : n, rowCubicEnergy H i ≤ E3_max) :
+    ‖opCLM H‖ ^ 3 ≤ ‖opCLM (nbThirdOrderRing H)‖ + 3 * E_max * ‖opCLM H‖ + E3_max ∧
+    ‖opCLM H‖ ^ 3 ≤
+      ((Matrix.trace ((nbThirdOrderRing H) ^ 2)).re) ^ (1 / (2 : ℝ)) +
+        3 * E_max * ‖opCLM H‖ + M_inf * E_max := by
+  have hsplit : H ^ 3 =
+      nbThirdOrderRing H + diagEnergyMatrix H * H + H * diagEnergyMatrix H -
+        hadamardOddPow H 1 + Matrix.diagonal (fun i => (H ^ 3) i i) := by
+    unfold nbThirdOrderRing; abel
+  have hD2 : ‖opCLM (diagEnergyMatrix H)‖ ≤ E_max := opNorm_diagEnergyMatrix_le H hE0 hE
+  have hD2H : ‖opCLM (diagEnergyMatrix H * H)‖ ≤ E_max * ‖opCLM H‖ :=
+    (opNorm_opCLM_mul_le _ _).trans (mul_le_mul_of_nonneg_right hD2 (norm_nonneg _))
+  have hHD2 : ‖opCLM (H * diagEnergyMatrix H)‖ ≤ E_max * ‖opCLM H‖ :=
+    ((opNorm_opCLM_mul_le _ _).trans (mul_le_mul_of_nonneg_left hD2 (norm_nonneg _))).trans_eq (mul_comm _ _)
+  have hdiag3 : ‖opCLM (Matrix.diagonal fun i => (H ^ 3) i i)‖ ≤ E_max * ‖opCLM H‖ :=
+    opNorm_diagonal_le _ (mul_nonneg hE0 (norm_nonneg _)) fun i =>
+      (norm_hermitian_cube_diag_le hH i).trans (mul_le_mul_of_nonneg_right (hE i) (norm_nonneg _))
+  have hhad_E3 : ‖opCLM (hadamardOddPow H 1)‖ ≤ E3_max := by
+    refine opNorm_le_of_hermitian_row_sum (hadamardOddPow_isHermitian hH 1) hE30 fun i => ?_
+    have heq : ∑ j : n, ‖hadamardOddPow H 1 i j‖ = rowCubicEnergy H i :=
+      Finset.sum_congr rfl fun j _ => by
+        unfold hadamardOddPow
+        rw [norm_mul, Complex.norm_real, Real.norm_eq_abs, abs_of_nonneg (pow_nonneg (norm_nonneg _) _)]
+        ring
+    rw [heq]; exact hE3 i
+  have hhad_ME : ‖opCLM (hadamardOddPow H 1)‖ ≤ M_inf * E_max := by
+    simpa using opNorm_hadamardOddPow_le hH hM0 hE0 hM hE (r := 1) le_rfl
+  have hbase : ‖opCLM H‖ ^ 3 ≤
+      ‖opCLM (nbThirdOrderRing H)‖ + 3 * E_max * ‖opCLM H‖ + ‖opCLM (hadamardOddPow H 1)‖ := by
+    rw [(hermitian_opNorm_pow hH (by norm_num : 1 ≤ 3)).symm, hsplit, opCLM_add, opCLM_sub,
+      opCLM_add, opCLM_add]
+    have ht1 := norm_add_le
+      (opCLM (nbThirdOrderRing H) + opCLM (diagEnergyMatrix H * H) +
+        opCLM (H * diagEnergyMatrix H) - opCLM (hadamardOddPow H 1))
+      (opCLM (Matrix.diagonal fun i => (H ^ 3) i i))
+    have ht2 := norm_sub_le
+      (opCLM (nbThirdOrderRing H) + opCLM (diagEnergyMatrix H * H) +
+        opCLM (H * diagEnergyMatrix H)) (opCLM (hadamardOddPow H 1))
+    have ht3 := norm_add_le
+      (opCLM (nbThirdOrderRing H) + opCLM (diagEnergyMatrix H * H)) (opCLM (H * diagEnergyMatrix H))
+    have ht4 := norm_add_le (opCLM (nbThirdOrderRing H)) (opCLM (diagEnergyMatrix H * H))
+    linarith
+  have htr : ‖opCLM (nbThirdOrderRing H)‖ ≤
+      ((Matrix.trace ((nbThirdOrderRing H) ^ 2)).re) ^ (1 / (2 : ℝ)) := by
+    rw [← Real.sqrt_eq_rpow]
+    exact Real.le_sqrt_of_sq_le
+      (hermitian_opNorm_sq_le_re_trace_sq (nbThirdOrderRing_isHermitian hH hdiag))
+  exact ⟨by linarith, by linarith⟩
+
+theorem nb_third_order_clean_sweep_transfer_canonical {n : Type*} [Fintype n] [DecidableEq n]
+    {H : Matrix n n ℂ} (hH : H.IsHermitian) (hdiag : ∀ i, H i i = 0) :
+    ‖opCLM H‖ ^ 3 ≤ ‖opCLM (nbThirdOrderRing H)‖ + 3 * maxRowEnergy H * ‖opCLM H‖ +
+        maxRowCubicEnergy H ∧
+    ‖opCLM H‖ ^ 3 ≤
+      ((Matrix.trace ((nbThirdOrderRing H) ^ 2)).re) ^ (1 / (2 : ℝ)) +
+        3 * maxRowEnergy H * ‖opCLM H‖ + maxEntry H * maxRowEnergy H :=
+  nb_third_order_clean_sweep_transfer hH hdiag (maxEntry_nonneg H) (maxRowEnergy_nonneg H)
+    (maxRowCubicEnergy_nonneg H) (norm_entry_le_maxEntry H) (rowEnergy_le_maxRowEnergy H)
+    (fun i => le_finMax (fun k : n => rowCubicEnergy H k) i)
+
+end ArbitraryOrderNonbacktracking
+
+/-! ## §3. High-Order Trace Moment Phase Diagram `Δ(k, n, v)` & Triple Vanishing Thresholds -/
+
+section TraceMomentPhaseDiagram
+
+noncomputable def traceOvershoot (k n : ℕ) (v : ℝ) : ℝ :=
+  1 - 2 * (k : ℝ) * v + ((n : ℝ) - (k : ℝ) - 1) * (1 / 2 + 2 * v)
+
+/-- `SYNC-i S3` finite-`η₀` trace overshoot (`-8kη₀` budget): `Δ(k, n, v) + 8kη₀`. -/
+noncomputable def traceOvershootEta (k n : ℕ) (v η₀ : ℝ) : ℝ :=
+  traceOvershoot k n v + 8 * (k : ℝ) * η₀
+
+theorem traceOvershootEta_zero (k n : ℕ) (v : ℝ) :
+    traceOvershootEta k n v 0 = traceOvershoot k n v := by
+  unfold traceOvershootEta; ring
+
+theorem traceOvershootEta_eq_expanded (k n : ℕ) (v η₀ : ℝ) :
+    traceOvershootEta k n v η₀ =
+      (4 * (k : ℝ) + 1 + ((n : ℝ) - 1) * (1 / 2 + 2 * v)) -
+        ((9 / 2 : ℝ) * (k : ℝ) + 4 * (k : ℝ) * v - 8 * (k : ℝ) * η₀) := by
+  unfold traceOvershootEta traceOvershoot; ring
+
+noncomputable def simpleCycleAvgCancel (k : ℕ) (v : ℝ) : ℝ :=
+  traceOvershoot k (2 * k) v / (2 * (k : ℝ))
+
+theorem traceOvershoot_eq_expanded (k n : ℕ) (v : ℝ) :
+    traceOvershoot k n v =
+      (4 * (k : ℝ) + 1 + ((n : ℝ) - 1) * (1 / 2 + 2 * v)) -
+        ((9 / 2 : ℝ) * (k : ℝ) + 4 * (k : ℝ) * v) := by
+  unfold traceOvershoot; ring
+
+theorem traceOvershoot_strictMono_n {k n₁ n₂ : ℕ} {v : ℝ} (hv : -(1 / 4 : ℝ) < v) (hn : n₁ < n₂) :
+    traceOvershoot k n₁ v < traceOvershoot k n₂ v := by
+  unfold traceOvershoot
+  have hn' : (n₁ : ℝ) < (n₂ : ℝ) := by exact_mod_cast hn
+  nlinarith
+
+theorem traceOvershoot_mono_n {k n₁ n₂ : ℕ} {v : ℝ} (hv : -(1 / 4 : ℝ) ≤ v) (hn : n₁ ≤ n₂) :
+    traceOvershoot k n₁ v ≤ traceOvershoot k n₂ v := by
+  unfold traceOvershoot
+  have hn' : (n₁ : ℝ) ≤ (n₂ : ℝ) := by exact_mod_cast hn
+  nlinarith
+
+theorem traceOvershoot_two_cycle (k : ℕ) (v : ℝ) :
+    traceOvershoot k 2 v = 3 / 2 - (k : ℝ) / 2 - (4 * (k : ℝ) - 2) * v := by
+  unfold traceOvershoot; push_cast; ring
+
+theorem traceOvershoot_three_two_cycle {v : ℝ} (hv : 0 < v) :
+    traceOvershoot 3 2 v = -10 * v ∧ traceOvershoot 3 2 v < 0 := by
+  rw [traceOvershoot_two_cycle]; push_cast; constructor <;> linarith
+
+theorem traceOvershoot_neg_of_k_ge_three_n_le_k {k n : ℕ} {v : ℝ}
+    (hv : (1 / 16 : ℝ) < v) (hk : 3 ≤ k) (hn : n ≤ k) :
+    traceOvershoot k n v ≤ 1 / 2 - (2 * (k : ℝ) + 2) * v ∧
+    1 / 2 - (2 * (k : ℝ) + 2) * v ≤ 1 / 2 - 8 * v ∧
+    traceOvershoot k n v < 0 := by
+  have hk' : (3 : ℝ) ≤ (k : ℝ) := by exact_mod_cast hk
+  have hle_k := traceOvershoot_mono_n (k := k) (by linarith : -(1 / 4 : ℝ) ≤ v) hn
+  have heq_k : traceOvershoot k k v = 1 / 2 - (2 * (k : ℝ) + 2) * v := by unfold traceOvershoot; ring
+  rw [heq_k] at hle_k
+  exact ⟨hle_k, by nlinarith, by nlinarith⟩
+
+theorem traceOvershoot_catalan_tree (k : ℕ) (v : ℝ) :
+    traceOvershoot k (k + 1) v = 1 - 2 * (k : ℝ) * v := by
+  unfold traceOvershoot; push_cast; ring
+
+theorem traceOvershoot_neg_of_two_k_v_gt_one {k n : ℕ} {v : ℝ}
+    (hv : 0 < v) (hkv : 1 < 2 * (k : ℝ) * v) (hn : n ≤ k + 1) :
+    traceOvershoot k n v ≤ -(2 * (k : ℝ) * v - 1) ∧ traceOvershoot k n v < 0 := by
+  have hle := traceOvershoot_mono_n (k := k) (by linarith : -(1 / 4 : ℝ) ≤ v) hn
+  rw [traceOvershoot_catalan_tree] at hle
+  exact ⟨by linarith, by linarith⟩
+
+theorem traceOvershoot_k8_bc_star {n : ℕ} {v : ℝ} (hv : (1 / 16 : ℝ) < v) (hn : n ≤ 9) :
+    traceOvershoot 8 n v ≤ 1 - 16 * v ∧ traceOvershoot 8 n v < 0 := by
+  have h := traceOvershoot_neg_of_two_k_v_gt_one (k := 8) (n := n) (by linarith)
+    (by push_cast; linarith) hn
+  push_cast at h; exact ⟨by linarith [h.1], h.2⟩
+
+theorem traceOvershoot_k9_bc_star_uniform_margin {n : ℕ} {v : ℝ}
+    (hv : (1 / 16 : ℝ) < v) (hn : n ≤ 10) :
+    traceOvershoot 9 n v ≤ -(1 / 8 : ℝ) := by
+  have h := traceOvershoot_neg_of_two_k_v_gt_one (k := 9) (n := n) (by linarith)
+    (by push_cast; linarith) hn
+  push_cast at h; linarith [h.1]
+
+theorem traceOvershoot_simple_cycle (k : ℕ) (v : ℝ) :
+    traceOvershoot k (2 * k) v = ((k : ℝ) + 1) / 2 - 2 * v := by
+  unfold traceOvershoot; push_cast; ring
+
+theorem traceOvershoot_simple_cycle_max {k n : ℕ} {v : ℝ} (hv : -(1 / 4 : ℝ) < v) (hn : n ≤ 2 * k) :
+    traceOvershoot k n v ≤ traceOvershoot k (2 * k) v ∧
+    (n < 2 * k → traceOvershoot k n v < traceOvershoot k (2 * k) v) :=
+  ⟨traceOvershoot_mono_n hv.le hn, fun hlt => traceOvershoot_strictMono_n hv hlt⟩
+
+theorem simpleCycleAvgCancel_eq {k : ℕ} (hk : 1 ≤ k) (v : ℝ) :
+    simpleCycleAvgCancel k v = 1 / 4 + (1 - 4 * v) / (4 * (k : ℝ)) := by
+  unfold simpleCycleAvgCancel; rw [traceOvershoot_simple_cycle]
+  have hk_pos : (0 : ℝ) < (k : ℝ) := by positivity
+  field_simp [hk_pos.ne']; ring
+
+theorem traceOvershoot_per_single_edge_le_simple_cycle {k n : ℕ} {v : ℝ}
+    (hv : 0 < v) (hkv : 1 < 2 * (k : ℝ) * v) (hlo : k + 2 ≤ n) (hhi : n ≤ 2 * k) :
+    traceOvershoot k n v / (2 * ((n - k - 1 : ℕ) : ℝ) + 2) ≤ simpleCycleAvgCancel k v := by
+  have hk1 : 1 ≤ k := by omega
+  have hs_pos : (0 : ℝ) < 2 * ((n - k - 1 : ℕ) : ℝ) + 2 := by positivity
+  have hk_pos : (0 : ℝ) < 2 * (k : ℝ) := by positivity
+  have hs_eq : ((n - k - 1 : ℕ) : ℝ) = (n : ℝ) - (k : ℝ) - 1 := by
+    have h1 : k + 1 ≤ n := by omega
+    have h2 : n - k - 1 = n - (k + 1) := by omega
+    rw [h2, Nat.cast_sub h1, Nat.cast_add, Nat.cast_one]; ring
+  have hden_le : 2 * ((n - k - 1 : ℕ) : ℝ) + 2 ≤ 2 * (k : ℝ) := by
+    rw [hs_eq]
+    have hhi' : (n : ℝ) ≤ 2 * (k : ℝ) := by exact_mod_cast hhi
+    linarith
+  have hnum_pos : (0 : ℝ) < 2 * (k : ℝ) * v + 2 * v - 1 / 2 := by linarith
+  have hlhs : traceOvershoot k n v / (2 * ((n - k - 1 : ℕ) : ℝ) + 2) =
+      1 / 4 + v - (2 * (k : ℝ) * v + 2 * v - 1 / 2) / (2 * ((n - k - 1 : ℕ) : ℝ) + 2) := by
+    unfold traceOvershoot; rw [← hs_eq]; field_simp [hs_pos.ne']; ring
+  have hrhs : simpleCycleAvgCancel k v =
+      1 / 4 + v - (2 * (k : ℝ) * v + 2 * v - 1 / 2) / (2 * (k : ℝ)) := by
+    rw [simpleCycleAvgCancel_eq hk1]; field_simp [hk_pos.ne']; ring
+  rw [hlhs, hrhs]
+  linarith [div_le_div_of_nonneg_left hnum_pos.le hs_pos hden_le]
+
+theorem simpleCycleAvgCancel_strictAnti {k₁ k₂ : ℕ} {v : ℝ}
+    (hv : v < 1 / 4) (hk₁ : 1 ≤ k₁) (hlt : k₁ < k₂) :
+    simpleCycleAvgCancel k₂ v < simpleCycleAvgCancel k₁ v := by
+  rw [simpleCycleAvgCancel_eq hk₁, simpleCycleAvgCancel_eq (by omega : 1 ≤ k₂)]
+  have hlt' : 4 * (k₁ : ℝ) < 4 * (k₂ : ℝ) := by
+    have : (k₁ : ℝ) < (k₂ : ℝ) := by exact_mod_cast hlt
+    linarith
+  linarith [div_lt_div_of_pos_left (by linarith : (0 : ℝ) < 1 - 4 * v)
+    (by positivity : (0 : ℝ) < 4 * (k₁ : ℝ)) hlt']
+
+theorem simpleCycleAvgCancel_tendsto_quarter (v : ℝ) :
+    Filter.Tendsto (fun k : ℕ => simpleCycleAvgCancel k v) Filter.atTop (nhds (1 / 4 : ℝ)) := by
+  have h0 : Filter.Tendsto (fun k : ℕ => (1 / 4 : ℝ) + ((1 - 4 * v) / 4) / (k : ℝ))
+      Filter.atTop (nhds ((1 / 4 : ℝ) + 0)) :=
+    tendsto_const_nhds.add (tendsto_const_div_atTop_nhds_zero_nat ((1 - 4 * v) / 4 : ℝ))
+  rw [add_zero] at h0
+  refine h0.congr' ?_
+  rw [Filter.EventuallyEq, Filter.eventually_atTop]
+  exact ⟨1, fun k hk => by rw [simpleCycleAvgCancel_eq hk, div_div]⟩
+
+/-- `SYNC-i S3` Threshold 1 (`k ≥ 3` clears `n ≤ k` with finite `η₀`). -/
+theorem traceOvershootEta_neg_of_k_ge_three_n_le_k {k n : ℕ} {v η₀ : ℝ}
+    (hη₀ : 0 ≤ η₀) (hv_eff : 4 * η₀ ≤ v) (hv : 1 / 16 + 3 * η₀ < v) (hk : 3 ≤ k) (hn : n ≤ k) :
+    traceOvershootEta k n v η₀ ≤ 1 / 2 - (2 * (k : ℝ) + 2) * v + 8 * (k : ℝ) * η₀ ∧
+    1 / 2 - (2 * (k : ℝ) + 2) * v + 8 * (k : ℝ) * η₀ ≤ 1 / 2 - 8 * v + 24 * η₀ ∧
+    traceOvershootEta k n v η₀ < 0 := by
+  have hk' : (3 : ℝ) ≤ (k : ℝ) := by exact_mod_cast hk
+  have hle_k := traceOvershoot_mono_n (k := k) (by linarith : -(1 / 4 : ℝ) ≤ v) hn
+  have heq_k : traceOvershoot k k v = 1 / 2 - (2 * (k : ℝ) + 2) * v := by unfold traceOvershoot; ring
+  rw [heq_k] at hle_k
+  unfold traceOvershootEta
+  exact ⟨by linarith, by nlinarith, by nlinarith⟩
+
+/-- `SYNC-i S3` Threshold 2 (`2k(v - 4η₀) > 1` clears `n ≤ k + 1`). -/
+theorem traceOvershootEta_neg_of_effective_two_k_v_gt_one {k n : ℕ} {v η₀ : ℝ}
+    (hv : 0 < v) (hkv : 1 < 2 * (k : ℝ) * (v - 4 * η₀)) (hn : n ≤ k + 1) :
+    traceOvershootEta k n v η₀ ≤ -(2 * (k : ℝ) * (v - 4 * η₀) - 1) ∧
+    traceOvershootEta k n v η₀ < 0 := by
+  have hle := traceOvershoot_mono_n (k := k) (by linarith : -(1 / 4 : ℝ) ≤ v) hn
+  rw [traceOvershoot_catalan_tree] at hle
+  have hdist : 2 * (k : ℝ) * (v - 4 * η₀) = 2 * (k : ℝ) * v - 8 * (k : ℝ) * η₀ := by ring
+  unfold traceOvershootEta
+  exact ⟨by linarith, by linarith⟩
+
+theorem traceOvershootEta_k8_k9_bc_star {n₈ n₉ : ℕ} {v η₀ : ℝ}
+    (hη₀ : 0 ≤ η₀) (hv : 1 / 16 + 4 * η₀ < v) (hn₈ : n₈ ≤ 9) (hn₉ : n₉ ≤ 10) :
+    traceOvershootEta 8 n₈ v η₀ < 0 ∧ traceOvershootEta 9 n₉ v η₀ ≤ -(1 / 8 : ℝ) := by
+  have h8 := traceOvershootEta_neg_of_effective_two_k_v_gt_one (k := 8) (n := n₈) (v := v) (η₀ := η₀)
+    (by linarith) (by push_cast; linarith) hn₈
+  have h9 := traceOvershootEta_neg_of_effective_two_k_v_gt_one (k := 9) (n := n₉) (v := v) (η₀ := η₀)
+    (by linarith) (by push_cast; linarith) hn₉
+  push_cast at h9
+  exact ⟨h8.2, by linarith [h9.1]⟩
+
+theorem simpleCycleAvgCancelEta_tendsto (v η₀ : ℝ) :
+    Filter.Tendsto (fun k : ℕ => traceOvershootEta k (2 * k) v η₀ / (2 * (k : ℝ)))
+      Filter.atTop (nhds (1 / 4 + 4 * η₀ : ℝ)) := by
+  have h0 : Filter.Tendsto (fun k : ℕ => simpleCycleAvgCancel k v + 4 * η₀)
+      Filter.atTop (nhds (1 / 4 + 4 * η₀ : ℝ)) :=
+    (simpleCycleAvgCancel_tendsto_quarter v).add tendsto_const_nhds
+  refine h0.congr' ?_
+  rw [Filter.EventuallyEq, Filter.eventually_atTop]
+  refine ⟨1, fun k hk => ?_⟩
+  have hk_pos : (0 : ℝ) < (k : ℝ) := by positivity
+  unfold traceOvershootEta simpleCycleAvgCancel
+  rw [add_div]
+  have hterm : 8 * (k : ℝ) * η₀ / (2 * (k : ℝ)) = 4 * η₀ := by
+    have h1 : 8 * (k : ℝ) * η₀ = 4 * η₀ * (2 * (k : ℝ)) := by ring
+    rw [h1, mul_div_cancel_right₀ _ (mul_ne_zero two_ne_zero hk_pos.ne')]
+  rw [hterm]
+
+end TraceMomentPhaseDiagram
+
+/-! ## §4. `A2a` Sharp `T_2`/`T_3` Exponents, `SYNC-i S3` `-16 η₀` Budgets & `A2b` Farey Elimination -/
+
+section A2aAndA2bBridges
+
+noncomputable def t2TargetExp (v : ℝ) : ℝ := 9 + 8 * v
+noncomputable def t2TargetExpEta (v η₀ : ℝ) : ℝ := 9 + 8 * v - 16 * η₀
+noncomputable def t2SharpExp (v : ℝ) : ℝ := max 9 (8 + 8 * v)
+noncomputable def t2Margin (v : ℝ) : ℝ := t2TargetExp v - t2SharpExp v
+noncomputable def t2MarginEta (v η₀ : ℝ) : ℝ := t2TargetExpEta v η₀ - t2SharpExp v
+noncomputable def t2ShellMargin (v k : ℝ) : ℝ := min (8 * v + k) (1 - 2 * k)
+noncomputable def t3OldGap (v : ℝ) : ℝ := 1 - 4 * v
+noncomputable def t3SpilloverExp (v : ℝ) : ℝ := max (29 / 3 : ℝ) (9 + 8 * v)
+noncomputable def t3NewGap (v : ℝ) : ℝ := t3SpilloverExp v - t2TargetExp v
+noncomputable def t3NewGapEta (v η₀ : ℝ) : ℝ := t3SpilloverExp v - t2TargetExpEta v η₀
+
+theorem t2Margin_eq_min (v : ℝ) : t2Margin v = min (8 * v) 1 := by
+  unfold t2Margin t2TargetExp t2SharpExp
+  rcases le_total (9 : ℝ) (8 + 8 * v) with h | h
+  · rw [max_eq_right h, min_eq_right (by linarith)]; ring
+  · rw [max_eq_left h, min_eq_left (by linarith)]; ring
+
+/-- `SYNC-i S3` `-16η₀` `T_2` margin: `min(8v, 1) - 16η₀`. -/
+theorem t2MarginEta_eq_min_sub (v η₀ : ℝ) :
+    t2MarginEta v η₀ = min (8 * v) 1 - 16 * η₀ ∧ t2MarginEta v 0 = t2Margin v := by
+  have hsub : ∀ e : ℝ, t2MarginEta v e = t2Margin v - 16 * e := fun e => by
+    unfold t2MarginEta t2Margin t2TargetExpEta t2TargetExp; ring
+  exact ⟨by rw [hsub η₀, t2Margin_eq_min], by rw [hsub 0]; ring⟩
+
+theorem t2MarginEta_pos {v η₀ : ℝ} (hv : 2 * η₀ < v) (hη : 16 * η₀ < 1) :
+    0 < t2MarginEta v η₀ := by
+  rw [(t2MarginEta_eq_min_sub v η₀).1]
+  have hlt : 16 * η₀ < min (8 * v) 1 := lt_min (by linarith) hη
+  linarith
+
+theorem t2Margin_pos {v : ℝ} (hv0 : 0 < v) (_hv1 : v < 1 / 4) : 0 < t2Margin v := by
+  rw [t2Margin_eq_min]; exact lt_min (by linarith) (by norm_num)
+
+theorem t2SharpExp_phase_transition (v : ℝ) :
+    (v ≤ 1 / 8 → t2SharpExp v = 9 ∧ t2Margin v = 8 * v) ∧
+    (1 / 8 ≤ v → t2SharpExp v = 8 + 8 * v ∧ t2Margin v = 1) := by
+  constructor
+  · intro hv
+    unfold t2Margin t2TargetExp t2SharpExp
+    rw [max_eq_left (by linarith : (8 : ℝ) + 8 * v ≤ 9)]
+    exact ⟨rfl, by ring⟩
+  · intro hv
+    unfold t2Margin t2TargetExp t2SharpExp
+    rw [max_eq_right (by linarith : (9 : ℝ) ≤ 8 + 8 * v)]
+    exact ⟨rfl, by ring⟩
+
+theorem t2Margin_bc_star_range {v : ℝ} (hvlo : (1 / 16 : ℝ) < v) (hvhi : v < 1 / 12) :
+    t2SharpExp v = 9 ∧ t2Margin v = 8 * v ∧ (1 / 2 : ℝ) < t2Margin v ∧ t2Margin v < 2 / 3 := by
+  have hph := (t2SharpExp_phase_transition v).1 (by linarith)
+  exact ⟨hph.1, hph.2, by linarith [hph.2], by linarith [hph.2]⟩
+
+theorem t2ShellMargin_ge_half {v k : ℝ} (hv : (1 / 16 : ℝ) < v) (hk0 : 0 ≤ k) (hk1 : k ≤ 1 / 4) :
+    (1 / 2 : ℝ) ≤ t2ShellMargin v k := by
+  unfold t2ShellMargin; exact le_min (by linarith) (by linarith)
+
+theorem t2_band_shell_eight_branches {v k x σ : ℝ}
+    (hv : (1 / 16 : ℝ) < v) (hk0 : 0 ≤ k) (hk1 : k ≤ 1 / 4)
+    (hx : x ≤ 2) (hσ_eq : σ = 3 / 2 - 2 * v) (hσ_lo : 1 + k ≤ σ) :
+    let r : ℝ := 1 - k
+    let E_tgt : ℝ := 23 - 4 * x - 4 * σ
+    let m : ℝ := t2ShellMargin v k
+    m ≤ E_tgt - (2 * r + 4 * σ) ∧ m ≤ E_tgt - (6 * r) ∧
+    m ≤ E_tgt - (r + 4 * x) ∧ m ≤ E_tgt - (3 * r + 3 * x) ∧
+    m ≤ E_tgt - (2 * r + 4 * x - 4 * σ) ∧ m ≤ E_tgt - (8 * x - 4 * σ - 2 * r) ∧
+    m ≤ E_tgt - (6 * r + 4 * x - 4 * σ) ∧ m ≤ E_tgt - (2 * r + 8 * x - 8 * σ) ∧
+    (1 / 2 : ℝ) ≤ m := by
+  dsimp only
+  have hm1 : t2ShellMargin v k ≤ 8 * v + k := min_le_left _ _
+  have hm2 : t2ShellMargin v k ≤ 1 - 2 * k := min_le_right _ _
+  exact ⟨by linarith, by linarith, by linarith, by linarith, by linarith,
+    by linarith, by linarith, by linarith, t2ShellMargin_ge_half hv hk0 hk1⟩
+
+/-- `SYNC-i S3` 8-branch band-shell ledger (`E_tgt` shifted by `-16η₀`). -/
+theorem t2_band_shell_eight_branches_eta {v k x σ η₀ : ℝ}
+    (hv : (1 / 16 : ℝ) < v) (hk0 : 0 ≤ k) (hk1 : k ≤ 1 / 4)
+    (hx : x ≤ 2) (hσ_eq : σ = 3 / 2 - 2 * v) (hσ_lo : 1 + k ≤ σ) :
+    let r : ℝ := 1 - k
+    let E_tgt : ℝ := 23 - 4 * x - 4 * σ - 16 * η₀
+    let m : ℝ := t2ShellMargin v k - 16 * η₀
+    m ≤ E_tgt - (2 * r + 4 * σ) ∧ m ≤ E_tgt - (6 * r) ∧
+    m ≤ E_tgt - (r + 4 * x) ∧ m ≤ E_tgt - (3 * r + 3 * x) ∧
+    m ≤ E_tgt - (2 * r + 4 * x - 4 * σ) ∧ m ≤ E_tgt - (8 * x - 4 * σ - 2 * r) ∧
+    m ≤ E_tgt - (6 * r + 4 * x - 4 * σ) ∧ m ≤ E_tgt - (2 * r + 8 * x - 8 * σ) ∧
+    (1 / 2 : ℝ) - 16 * η₀ ≤ m := by
+  dsimp only
+  have h0 := t2_band_shell_eight_branches hv hk0 hk1 hx hσ_eq hσ_lo
+  dsimp only at h0
+  rcases h0 with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩
+  exact ⟨by linarith, by linarith, by linarith, by linarith, by linarith,
+    by linarith, by linarith, by linarith, by linarith⟩
+
+theorem t3NewGap_eq_max_zero (v : ℝ) : t3NewGap v = max (2 / 3 - 8 * v) 0 := by
+  unfold t3NewGap t3SpilloverExp t2TargetExp
+  rcases le_total (29 / 3 : ℝ) (9 + 8 * v) with h | h
+  · rw [max_eq_right h, max_eq_right (by linarith)]; ring
+  · rw [max_eq_left h, max_eq_left (by linarith)]; ring
+
+/-- `SYNC-i S3` `-16η₀` `T_3` spillover gap: `max(2/3 - 8v, 0) + 16η₀`. -/
+theorem t3NewGapEta_eq_max_add (v η₀ : ℝ) :
+    t3NewGapEta v η₀ = max (2 / 3 - 8 * v) 0 + 16 * η₀ ∧ t3NewGapEta v 0 = t3NewGap v := by
+  have hsub : ∀ e : ℝ, t3NewGapEta v e = t3NewGap v + 16 * e := fun e => by
+    unfold t3NewGapEta t3NewGap t2TargetExpEta t2TargetExp; ring
+  exact ⟨by rw [hsub η₀, t3NewGap_eq_max_zero], by rw [hsub 0]; ring⟩
+
+theorem t3NewGap_eq_zero_of_ge_twelfth {v : ℝ} (hv : (1 / 12 : ℝ) ≤ v) : t3NewGap v = 0 := by
+  rw [t3NewGap_eq_max_zero, max_eq_right (by linarith)]
+
+theorem t3_gap_compression_bc_star {v : ℝ} (hvlo : (1 / 16 : ℝ) < v) (hvhi : v < 1 / 12) :
+    (2 / 3 : ℝ) < t3OldGap v ∧ t3OldGap v < 3 / 4 ∧
+    t3NewGap v = 2 / 3 - 8 * v ∧ 0 < t3NewGap v ∧ t3NewGap v < 1 / 6 ∧
+    t3OldGap v - t3NewGap v = 1 / 3 + 4 * v ∧ (7 / 12 : ℝ) < t3OldGap v - t3NewGap v := by
+  have hnew : t3NewGap v = 2 / 3 - 8 * v := by rw [t3NewGap_eq_max_zero, max_eq_left (by linarith)]
+  unfold t3OldGap
+  exact ⟨by linarith, by linarith, hnew, by linarith, by linarith, by linarith, by linarith⟩
+
+theorem e2_single_row_spillover_gap (v : ℝ) :
+    max (13 / 3 : ℝ) (4 + 4 * v) - (4 + 4 * v) = max (1 / 3 - 4 * v) 0 := by
+  rcases le_total (13 / 3 : ℝ) (4 + 4 * v) with h | h
+  · rw [max_eq_right h, max_eq_right (by linarith)]; ring
+  · rw [max_eq_left h, max_eq_left (by linarith)]; ring
+
+/-- `A2b` Lemma 1.1 Farey denominator elimination `(1.4)`–`(1.5)`. -/
+theorem farey_denominator_elimination
+    {R Q D L Δ S β₁ β₂ : ℝ} {q₁ q₂ : ℕ} {a₁ a₂ u₁ v₁ w₁ : ℤ}
+    (hR : 0 < R) (hQ : 0 < Q) (hD : 0 < D) (hL : 0 < L)
+    (hΔ : 0 ≤ Δ) (hS : 0 ≤ S)
+    (hq1_lo : R / 2 < (q₁ : ℝ)) (hq1_hi : (q₁ : ℝ) ≤ R)
+    (hq2_lo : R / 2 < (q₂ : ℝ)) (hq2_hi : (q₂ : ℝ) ≤ R)
+    (hβ1 : |β₁| ≤ 1 / ((q₁ : ℝ) * Q)) (hβ2 : |β₂| ≤ 1 / ((q₂ : ℝ) * Q))
+    (hu1 : |(u₁ : ℝ)| ≤ S) (hv1 : |(v₁ : ℝ)| ≤ S)
+    (happrox : |(u₁ : ℝ) * ((a₁ : ℝ) / (q₁ : ℝ) + β₁) -
+        (v₁ : ℝ) * ((a₂ : ℝ) / (q₂ : ℝ) + β₂) - (w₁ : ℝ)| ≤ 2 * Δ / (D * L)) :
+    (∃ m : ℤ,
+      |(q₂ : ℝ) * (u₁ : ℝ) * (a₁ : ℝ) / (q₁ : ℝ) - (m : ℝ)| ≤
+        2 * Δ * R / (D * L) + 3 * S / Q) ∧
+    (∃ b : ℤ,
+      (q₂ : ℤ) * u₁ * a₁ ≡ b [ZMOD (q₁ : ℤ)] ∧
+      |(b : ℝ)| ≤ 2 * Δ * R ^ 2 / (D * L) + 3 * R * S / Q) := by
+  have hq1_pos : (0 : ℝ) < (q₁ : ℝ) := by linarith
+  have hq2_pos : (0 : ℝ) < (q₂ : ℝ) := by linarith
+  set E : ℝ := (u₁ : ℝ) * ((a₁ : ℝ) / (q₁ : ℝ) + β₁) -
+      (v₁ : ℝ) * ((a₂ : ℝ) / (q₂ : ℝ) + β₂) - (w₁ : ℝ)
+  set m : ℤ := v₁ * a₂ + (q₂ : ℤ) * w₁
+  have hid : (q₂ : ℝ) * (u₁ : ℝ) * (a₁ : ℝ) / (q₁ : ℝ) - (m : ℝ) =
+      (q₂ : ℝ) * E - (q₂ : ℝ) * (u₁ : ℝ) * β₁ + (q₂ : ℝ) * (v₁ : ℝ) * β₂ := by
+    dsimp only [E, m]; push_cast; field_simp [hq1_pos.ne', hq2_pos.ne']; ring
+  have ht1 : (q₂ : ℝ) * |E| ≤ 2 * Δ * R / (D * L) :=
+    (mul_le_mul hq2_hi happrox (abs_nonneg _) hR.le).trans_eq (by ring)
+  have ht2 : (q₂ : ℝ) * |(u₁ : ℝ)| * |β₁| ≤ 2 * S / Q := by
+    have hq_ratio : (q₂ : ℝ) / (q₁ : ℝ) ≤ 2 := (div_le_iff₀ hq1_pos).mpr (by linarith)
+    have h1 := mul_le_mul (mul_le_mul_of_nonneg_left hu1 hq2_pos.le) hβ1 (abs_nonneg _)
+      (mul_nonneg hq2_pos.le hS)
+    have h2 : (q₂ : ℝ) * S * (1 / ((q₁ : ℝ) * Q)) = ((q₂ : ℝ) / (q₁ : ℝ)) * (S / Q) := by
+      field_simp [hq1_pos.ne', hQ.ne']
+    rw [h2] at h1
+    exact h1.trans ((mul_le_mul_of_nonneg_right hq_ratio (div_nonneg hS hQ.le)).trans_eq (by ring))
+  have ht3 : (q₂ : ℝ) * |(v₁ : ℝ)| * |β₂| ≤ S / Q := by
+    have h1 := mul_le_mul (mul_le_mul_of_nonneg_left hv1 hq2_pos.le) hβ2 (abs_nonneg _)
+      (mul_nonneg hq2_pos.le hS)
+    have h2 : (q₂ : ℝ) * S * (1 / ((q₂ : ℝ) * Q)) = S / Q := by field_simp [hq2_pos.ne', hQ.ne']
+    rwa [h2] at h1
+  have hm_bound :
+      |(q₂ : ℝ) * (u₁ : ℝ) * (a₁ : ℝ) / (q₁ : ℝ) - (m : ℝ)| ≤ 2 * Δ * R / (D * L) + 3 * S / Q := by
+    rw [hid]
+    set X : ℝ := (q₂ : ℝ) * E
+    set Y : ℝ := (q₂ : ℝ) * (u₁ : ℝ) * β₁
+    set Z : ℝ := (q₂ : ℝ) * (v₁ : ℝ) * β₂
+    have htri : |X - Y + Z| ≤ |X| + |Y| + |Z| :=
+      abs_le.mpr ⟨by linarith [neg_abs_le X, le_abs_self X, neg_abs_le Y, le_abs_self Y,
+            neg_abs_le Z, le_abs_self Z],
+        by linarith [neg_abs_le X, le_abs_self X, neg_abs_le Y, le_abs_self Y,
+            neg_abs_le Z, le_abs_self Z]⟩
+    have ha1 : |X| = (q₂ : ℝ) * |E| := by dsimp only [X]; rw [abs_mul, abs_of_pos hq2_pos]
+    have ha2 : |Y| = (q₂ : ℝ) * |(u₁ : ℝ)| * |β₁| := by
+      dsimp only [Y]; rw [abs_mul, abs_mul, abs_of_pos hq2_pos]
+    have ha3 : |Z| = (q₂ : ℝ) * |(v₁ : ℝ)| * |β₂| := by
+      dsimp only [Z]; rw [abs_mul, abs_mul, abs_of_pos hq2_pos]
+    have h3 : 2 * S / Q + S / Q = 3 * S / Q := by ring
+    linarith
+  refine ⟨⟨m, hm_bound⟩, ?_⟩
+  set b : ℤ := (q₂ : ℤ) * u₁ * a₁ - m * (q₁ : ℤ)
+  refine ⟨b, Int.modEq_iff_dvd.mpr ⟨-m, by dsimp only [b]; ring⟩, ?_⟩
+  have hb_eq : (b : ℝ) = (q₁ : ℝ) * ((q₂ : ℝ) * (u₁ : ℝ) * (a₁ : ℝ) / (q₁ : ℝ) - (m : ℝ)) := by
+    dsimp only [b]; push_cast; field_simp [hq1_pos.ne']
+  rw [hb_eq, abs_mul, abs_of_pos hq1_pos]
+  exact (mul_le_mul hq1_hi hm_bound (abs_nonneg _) hR.le).trans_eq (by ring)
+
+theorem farey_elimination_zero_residue_dvd {q₁ q₂ : ℕ} {a₁ u₁ : ℤ}
+    (hcop : Int.gcd (q₁ : ℤ) a₁ = 1)
+    (hmod : (q₂ : ℤ) * u₁ * a₁ ≡ 0 [ZMOD (q₁ : ℤ)]) :
+    (q₁ : ℤ) ∣ (q₂ : ℤ) * u₁ := by
+  have hdvd : (q₁ : ℤ) ∣ a₁ * ((q₂ : ℤ) * u₁) := by
+    have h0 := Int.modEq_iff_dvd.mp hmod
+    rw [zero_sub, dvd_neg, mul_comm] at h0; exact h0
+  exact Int.dvd_of_dvd_mul_right_of_gcd_one hdvd hcop
+
+/-- `A2b` Cor 1.1 `SYNC-i S3` accounting: main-shell `16η₀ + ξ` overrun, off-shell margin, `k ≥ 3` drop. -/
+theorem a2b_t3_eta0_overrun_and_k3_tree_drop (k : ℕ) (v k_shell x η₀ ξ : ℝ) :
+    (1 + 2 * (4 + 4 * v) - t2TargetExp v = 0) ∧
+    (1 + 2 * (4 + 4 * v) - (t2TargetExpEta v η₀ - ξ) = 16 * η₀ + ξ) ∧
+    (0 ≤ η₀ → 0 ≤ ξ → (0 < η₀ ∨ 0 < ξ) → t2TargetExpEta v η₀ - ξ < 1 + 2 * (4 + 4 * v)) ∧
+    ((1 + (k : ℝ) * (4 + 4 * v)) -
+        ((9 / 2 : ℝ) * (k : ℝ) + 4 * (k : ℝ) * v - 8 * (k : ℝ) * η₀) =
+      1 - (k : ℝ) * (1 / 2 - 8 * η₀)) ∧
+    (3 ≤ k → 0 ≤ η₀ → η₀ < 1 / 48 →
+      (1 + (k : ℝ) * (4 + 4 * v)) -
+          ((9 / 2 : ℝ) * (k : ℝ) + 4 * (k : ℝ) * v - 8 * (k : ℝ) * η₀) ≤
+        -(1 / 2 : ℝ) + 24 * η₀ ∧
+      (1 + (k : ℝ) * (4 + 4 * v)) -
+          ((9 / 2 : ℝ) * (k : ℝ) + 4 * (k : ℝ) * v - 8 * (k : ℝ) * η₀) < 0) ∧
+    (0 < v → 0 ≤ k_shell → x ≤ 2 →
+      16 * η₀ < min (8 * v + k_shell) (3 * k_shell + 4 * (2 - x)) →
+      0 < min (8 * v + k_shell) (3 * k_shell + 4 * (2 - x)) - 16 * η₀) ∧
+    (0 < v → 0 ≤ k_shell → x ≤ 2 → (0 < k_shell ∨ x < 2) →
+      0 < min (8 * v + k_shell) (3 * k_shell + 4 * (2 - x))) := by
+  refine ⟨by unfold t2TargetExp; ring, by unfold t2TargetExpEta; ring, ?_, by ring, ?_, ?_, ?_⟩
+  · intro hη hξ hpos
+    unfold t2TargetExpEta
+    rcases hpos with hηp | hξp <;> linarith
+  · intro hk hη0 hηhi
+    have hk' : (3 : ℝ) ≤ (k : ℝ) := by exact_mod_cast hk
+    have heq :
+        (1 + (k : ℝ) * (4 + 4 * v)) -
+            ((9 / 2 : ℝ) * (k : ℝ) + 4 * (k : ℝ) * v - 8 * (k : ℝ) * η₀) =
+          1 - (k : ℝ) * (1 / 2 - 8 * η₀) := by ring
+    rw [heq]
+    exact ⟨by nlinarith, by nlinarith⟩
+  · intro _ _ _ hlt; linarith
+  · intro hv hk hx hpos; refine lt_min (by linarith) ?_; rcases hpos with hkp | hxp <;> linarith
+
+end A2aAndA2bBridges
+
+end AgyNonbacktracking18

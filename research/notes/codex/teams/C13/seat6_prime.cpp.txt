@@ -1,0 +1,67 @@
+// Actual pre-HB prime-fibre scope check, not an asymptotic assertion.
+// g++ -O3 -std=c++17 seat6_prime.cpp -o seat6_prime && ./seat6_prime [beta_Gauss_order [bump_midpoints [carrier_cutoff]]]
+// Only the finite common carrier cutoff is tested. Both beta signs have counting (not probability) a-measure.
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <complex>
+#include <cstdlib>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <vector>
+using C=std::complex<double>; using V=std::vector<C>; using R=std::vector<double>; using std::vector;
+const double pi=std::acos(-1.); C e(double x){return std::polar(1.,2*pi*x);}
+constexpr int Q=1024,q=1019,D=256,M=32,L=16,H=32,dim=2*H,F=2048; // F>=2q-1
+int mu(int n){int v=1; for(int p=2;p*p<=n;++p)if(n%p==0){n/=p;v=-v;if(n%p==0)return 0;}return n==1?v:-v;}
+double mangoldt(int n){int p=2;while(n%p)++p;do{n/=p;}while(n%p==0);return n==1?std::log(p):0.;}
+// Prime-length positive DFT by Bluestein; its answer is checked against the direct fixed-beta Ramanujan formula.
+struct DFT{V root=V(F/2),chirp=V(q),kernel=V(F);vector<int>rev=vector<int>(F);
+ void fft(V&x,bool inv=false){for(int j=0;j<F;++j)if(j<rev[j])std::swap(x[j],x[rev[j]]);
+  for(int t=2;t<=F;t*=2)for(int i=0;i<F;i+=t)for(int b=0;b<t/2;++b){C w=root[b*(F/t)];C z=(inv?std::conj(w):w)*x[i+b+t/2];x[i+b+t/2]=x[i+b]-z;x[i+b]+=z;}
+  if(inv)for(C&z:x)z/=F;}
+ DFT(){for(int j=0;j<F/2;++j)root[j]=e(-double(j)/F);for(int j=1;j<F;++j)rev[j]=rev[j/2]/2+(j%2)*(F/2);
+  for(int r=0;r<q;++r){chirp[r]=e(double(r*r%(2*q))/(2*q));kernel[r]=std::conj(chirp[r]);if(r)kernel[F-r]=kernel[r];}fft(kernel);}
+ void apply(V&x){for(int r=0;r<q;++r)x[r]*=chirp[r];fft(x);for(int r=0;r<F;++r)x[r]*=kernel[r];fft(x,true);for(int a=0;a<q;++a)x[a]*=chirp[a];}
+};
+// Nodes and weights on [0,1], used with reflection (a,beta)->(q-a,-beta).
+vector<std::pair<double,double>> gauss(int n){vector<std::pair<double,double>> out;for(int j=1;j<=n;++j){double x=std::cos(pi*(j-.25)/(n+.5)),p=0,dp=0;
+ for(int it=0;it<10;++it){double u=1,v=x;for(int k=2;k<=n;++k){double z=((2*k-1)*x*v-(k-1)*u)/k;u=v;v=z;}p=v;dp=n*(x*v-u)/(x*x-1);if(std::abs(p/dp)<2e-16)break;x-=p/dp;}
+ out.emplace_back((1+x)/2,1/((1-x*x)*dp*dp));}return out;}
+// Symmetric Jacobi returns all eigenvalues, not a power method seeded in the all-ones direction.
+R eig(vector<R>a){for(int n=0;n<50;++n){double mx=0;for(int i=0;i<dim;++i)for(int j=i+1;j<dim;++j){double b=a[i][j];mx=std::max(mx,std::abs(b));if(std::abs(b)<1e-15)continue;
+ double z=(a[j][j]-a[i][i])/(2*b),t=std::copysign(1.,z)/(std::abs(z)+std::hypot(1.,z)),c=1/std::hypot(1.,t),s=c*t;
+ a[i][i]-=t*b;a[j][j]+=t*b;a[i][j]=a[j][i]=0;for(int k=0;k<dim;++k)if(k!=i&&k!=j){double l=a[k][i],r=a[k][j];a[k][i]=a[i][k]=c*l-s*r;a[k][j]=a[j][k]=s*l+c*r;}}
+ if(mx<3e-15)break;}R v;for(int i=0;i<dim;++i)v.push_back(a[i][i]);std::sort(v.begin(),v.end());return v;}
+int lag(int i){return i<H?i+1:-(i-H+1);} // +1,...,+H,-1,...,-H; T_0 is not in Gram.
+int main(int argc,char**argv){int ng=argc>1?std::atoi(argv[1]):24,nx=argc>2?std::atoi(argv[2]):1024,K=argc>3?std::atoi(argv[3]):128;
+ assert(ng>=4&&nx>=128&&K>=H&&2*K<q);int n=2*K+1,w=std::cbrt(Q);DFT dft;V rot(n);R pk(n),fh(K+2*L+1);for(int i=0;i<n;++i)rot[i]=e(double((i-K)%3)/3);
+ // One fixed real C-infinity critical bump: y=L||x|| in (1/2,1), f=exp(1-1/(1-(4y-3)^2)).
+ for(int j=0;j<int(fh.size());++j)for(int ix=0;ix<nx;++ix){double y=.5+.5*(ix+.5)/nx,t=4*y-3;fh[j]+=std::exp(1-1/(1-t*t))*std::cos(2*pi*j*y/L)/(L*nx);}
+ for(int i=0;i<n;++i)for(int b=L;b<2*L;++b)pk[i]+=fh[std::abs(i-K-b)];
+ // Strict M>L selects dm as the grouped variable. 8192<=dm<16384, b<32 -> dmb<Y/2; db>=4096>U=2^(23/2).
+ R c(16384);int pairs=0;for(int d=D;d<2*D;++d)for(int m=M;m<2*M;++m)if(8192<=d*m&&d*m<16384&&mu(d)&&mangoldt(m)){c[d*m]+=mu(d)*mangoldt(m);++pairs;}
+ vector<int> ss,keep;for(int s=8192;s<16384;++s)if(c[s]!=0)ss.push_back(s);
+ int Z=int(std::pow(Q,23./32));for(int a=1;a<q;++a){bool host=false;for(int r=1;r<=Z&&!host;++r){int b=(a*r+q/2)/q;host=Q*std::abs(a*r-b*q)<=2*q&&std::gcd(b,r)==1;}if(!host)keep.push_back(a);} // C0=2
+ assert(int(keep.size())==q-1-2*Z);vector<R>G(dim,R(dim));R out(2);double iv2=0,full=0,slide=0,errprobe=0,errslide=0,err0=0;
+ for(auto [xb,wb]:gauss(ng)){double beta=xb/(q*Q),wt=2*wb/(q*Q);vector<V>v(q,V(n));V x(F);
+  for(int i=0;i<n;++i){int k=i-K;std::fill(x.begin(),x.end(),C{});C probe=0;
+   for(int s:ss){int r=(k*s)%q;if(r<0)r+=q;C u=c[s]*e(k*beta*s);x[r]+=u;if(k==7)probe+=u*(e(double((101*r)%q)/q)-(r==0?1.:-1./(q-1)));}
+   dft.apply(x);C mean=std::accumulate(x.begin()+1,x.begin()+q,C{})/double(q-1);for(int a=1;a<q;++a){v[a][i]=pk[i]*(x[a]-mean);if(k==0){err0=std::max(err0,std::abs(v[a][i]));v[a][i]=0.;}}
+   if(k==7)errprobe=std::max(errprobe,std::abs(v[101][i]-pk[i]*probe));}
+  for(int a:keep){auto&u=v[a];V t(dim);double v0=0;for(C z:u)v0+=std::norm(z);iv2+=wt*v0*v0;
+   for(int h=1;h<=H;++h){C s=0;for(int i=0;i<n-h;++i)s+=u[i]*std::conj(u[i+h]);t[h-1]=s;t[H+h-1]=std::conj(s);}
+   for(int i=0;i<dim;++i)for(int j=0;j<=i;++j)G[i][j]+=wt*(t[i].real()*t[j].real()+t[i].imag()*t[j].imag());
+   // Independent pointwise check of signed sum via forward sliding prefixes, with and without cube-root rephasing.
+   // For the modulated diagnostic the negative half-arc instead reflects to the conjugate modulation.
+   for(int mode=-1;mode<=1;++mode){V p(n+1);for(int i=0;i<n;++i)p[i+1]=p[i]+u[i]*(mode>0?rot[i]:(mode<0?std::conj(rot[i]):C(1)));C s=0;for(int i=0;i<n;++i)s+=(p[i+1]-p[i])*std::conj(p[std::min(n,i+H+1)]-p[i+1]);out[mode!=0]+=wt*(mode?.5:1.)*std::pow(2*s.real(),2);
+    if(!mode){double windows=0;for(int b=1-w;b<n;++b)windows+=std::norm(p[std::min(b+w,n)]-p[std::max(b,0)])/w;double fejer=v0;for(int h=1;h<w;++h)fejer+=2*(1.-double(h)/w)*t[h-1].real();errslide=std::max(errslide,std::abs(windows-fejer)/(1+v0));full+=wt*std::norm(p[n])*std::norm(p[n]);slide+=wt*std::pow((n+w-1.)/w*windows,2);}}
+  }}
+ double tr=0;for(int i=0;i<dim;++i){tr+=G[i][i];for(int j=0;j<i;++j)G[j][i]=G[i][j];}for(auto&r:G)for(double&y:r)y/=tr;
+ R ev=eig(G);double l=ev.back(),srk=std::inner_product(ev.begin(),ev.end(),ev.begin(),0.)/(l*l),sf[2]={};for(int i=0;i<dim;++i)for(int j=0;j<dim;++j)for(int m=0;m<=1;++m)sf[m]+=G[i][j]*std::cos(2*pi*((lag(i)-lag(j))%3)*m/3.);
+ int bi=0,bj=0;double corr=0;for(int i=0;i<H;++i)for(int j=i+L/2;j<H;++j){double r=G[i][j]/std::sqrt(G[i][i]*G[j][j]);if(std::abs(r)>std::abs(corr)){corr=r;bi=i+1;bj=j+1;}}
+ double errgram=std::max(std::abs(sf[0]-out[0]/tr),std::abs(sf[1]-out[1]/tr));assert(ev.front()>-1e-11&&std::abs(std::accumulate(ev.begin(),ev.end(),0.)-1)<1e-9&&errprobe<1e-8&&err0<1e-8&&errgram<1e-9&&errslide<1e-10&&full<=slide*(1+1e-10));
+ std::cout<<std::setprecision(10)<<"Q="<<Q<<" q="<<q<<" D,M,L="<<D<<","<<M<<","<<L<<" pairs="<<pairs<<" s="<<ss.size()<<" hosts="<<q-1-keep.size()<<" keep="<<keep.size()<<" Kcut="<<K<<" signed_lags="<<dim<<" nodes="<<ng<<","<<nx<<"\n";
+ std::cout<<"physical_trace="<<tr<<" integral_JV^2="<<iv2<<" top/trace="<<l<<" tr/op="<<1/l<<" hs2/op2="<<srk<<" ones/trace="<<sf[0]<<" cube/trace="<<sf[1]<<" ones/(dim*op)="<<sf[0]/(dim*l)<<"\n";
+ std::cout<<"rho_far["<<bi<<","<<bj<<"]="<<corr<<" (positive lags, separation >=8); sliding_width="<<w<<" full4/sliding_upper="<<full/slide<<" errors(probe,k0,gram,Fejer)="<<errprobe<<","<<err0<<","<<errgram<<","<<errslide<<"\n";
+}

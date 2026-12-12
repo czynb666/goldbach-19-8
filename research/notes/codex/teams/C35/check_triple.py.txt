@@ -1,0 +1,245 @@
+"""Arithmetic checks for TRIPLE.md (2), (3), (6)–(8), including composite q."""
+from functools import lru_cache
+from itertools import product
+from math import gcd, pi
+from cmath import exp
+from collections import Counter
+
+
+def divisors(q):
+    return [d for d in range(1, q + 1) if q % d == 0]
+
+
+def mu(q):
+    if q == 1:
+        return 1
+    p = divisors(q)[1]
+    return -mu(q // p) if q % (p * p) else 0
+
+
+@lru_cache(None)
+def e(q, x):
+    return exp(2j * pi * (x % q) / q)
+
+
+@lru_cache(None)
+def units(q):
+    return tuple(x for x in range(q) if gcd(x, q) == 1)
+
+
+@lru_cache(None)
+def characters(q):
+    # Extend characters over each successive cyclic quotient of U_q.
+    group = {1 % q}
+    menu = [{1 % q: 1}]
+    for g in units(q):
+        if g in group:
+            continue
+        t = 1
+        while pow(g, t, q) not in group:
+            t += 1
+        extended = []
+        for chi in menu:
+            for b in range(t):
+                v = chi[pow(g, t, q)] ** (1 / t) * e(t, b)
+                ext = {(x * pow(g, i, q)) % q: y * v**i
+                       for (x, y) in chi.items() for i in range(t)}
+                extended.append(ext)
+        menu = extended
+        group = set(menu[0])
+    out = []
+    for chi in menu:
+        k = next(k for k in divisors(q)
+                 if all(abs(chi[x]-1) < 1e-8 for x in group if (x-1) % k == 0))
+        tau = sum(chi[x] * e(q, x) for x in group)
+        taubar = sum(chi[x].conjugate() * e(q, x) for x in group)
+        out.append((chi, k, tau, taubar))
+    assert len(out) == len(units(q))
+    return out
+
+
+@lru_cache(None)
+def kloosterman(q, b):
+    return sum(e(q, x+b*pow(x, -1, q)) for x in units(q))
+
+
+@lru_cache(None)
+def projection(k, b):
+    # b is the unit entering chi(b), including the signed factors.
+    return sum(mu(K)*len(units(k//K))*kloosterman(
+               k//K, pow(b*K*K, -1, k//K)) for K in divisors(k) if gcd(K, k//K) == 1)
+
+
+counts = Counter()
+worst = 0
+
+
+def test(tag, lhs, rhs):
+    global worst
+    counts[tag] += 1
+    delta = abs(lhs-rhs) / max(1,abs(lhs),abs(rhs))
+    worst = max(worst,delta)
+    assert delta < 1e-8, (tag, lhs, rhs, delta)
+
+
+for q in range(1, 65):
+    for chi, k, tau, taubar in characters(q):
+        core = {x % k: y for x, y in chi.items()}
+        h = q//k
+        t = sum(y.conjugate()*e(k, x) for x,y in core.items())
+        test('3', taubar, mu(h)*core.get(h % k, 0).conjugate()*t)
+        if k == q:
+            for m in range(q):
+                test('primitive-Poisson', sum(chi[x]*e(q,m*x) for x in units(q)),
+                     chi.get(m,0).conjugate()*tau)
+    for b in units(q):
+        lhs = sum(tau**2 * chi[b] for chi, k, tau, _ in characters(q) if k == q)
+        test('6',lhs,projection(q,b))
+        z = sum(tbar*chi[b] for chi, _, _, tbar in characters(q))/len(units(q))
+        test('2',z,e(q,b))
+    bs = {m: e(41,m*m+3*m) for m in range(-q-1,q+1) if gcd(m,q) == 1}
+    lhs = sum(abs(sum(y*kloosterman(q,w*m%q) for m,y in bs.items()))**2
+              for w in range(q))/q
+    rhs = sum(abs(sum(y*e(q,m*pow(z,-1,q)) for m,y in bs.items()))**2 for z in units(q))
+    test('8',lhs,rhs)
+
+# Whole expansion on discrete compact weights, Fourier series modulo k.
+def evaluate(q, a, arrays):
+    tot = 0j
+    for d1 in divisors(q):
+        for d2 in divisors(q//d1):
+            for d3 in divisors(q//(d1*d2)):
+                d = (d1,d2,d3)
+                qs = (q//d1,q//(d1*d2),q//(d1*d2*d3))
+                r = qs[-1]
+                for k in divisors(r):
+                    h = r//k
+                    if not mu(h) or gcd(h,k) != 1:
+                        continue
+                    opts = [[l for l in divisors(qi) if mu(l) and gcd(l,k)==1] for qi in qs]
+                    for l1,l2,l3 in product(*opts):
+                        L = l1*l2*l3
+                        dual = []
+                        for seq, di, li in zip(arrays,d,(l1,l2,l3)):
+                            dual.append({m: sum(y*e(k,-m*(x//(di*li)))
+                                         for x,y in seq.items() if x%(di*li)==0)/k for m in units(k)})
+                        val = 0j
+                        for m1,m2,m3 in product(units(k),repeat=3):
+                            b = -a*L*pow(h*m1*m2*m3,-1,k) % k
+                            val += dual[0][m1]*dual[1][m2]*dual[2][m3]*projection(k,b)
+                        tot += (mu(h)*mu(l1)*mu(l2)*mu(l3)*k/len(units(r)))*val
+    return tot
+
+
+for q in range(1, 25):
+    arrays = [{n: e(29,(n+s)**2+3*n) for n in range(1,15)} for s in (0,1,5)]
+    for a in units(q):
+        plain = sum(x*y*z*e(q,a*r*s*t) for r,x in arrays[0].items()
+                    for s,y in arrays[1].items() for t,z in arrays[2].items())
+        test('whole',plain,evaluate(q,a,arrays))
+print(dict(counts), 'max scaled error', worst)
+
+# Double completion over the full residues and the lowered product condition.
+for j in range(2, 36):
+    for P in sorted(set(divisors(j)+[2,3,4,6,12,18,25,36])):
+        G = gcd(P,j)
+        J = j//G
+        for z in units(j):
+            for n in (0,1,3,7,-8):
+                v1 = kloosterman(j, z*P*n%j)
+                v2 = 0j
+                if gcd(G,J) == 1 and mu(G):
+                    Z = z*(P//G)*pow(G,-1,J) % J
+                    v2 = mu(G)*kloosterman(J,Z*n%J)
+                test('18',v1,v2)
+    W = [[e(23,(x+1)**2+t*x) for x in range(j)] for t in (2,4)]
+    V = [[sum(b[x]*e(j,-x*m) for x in range(j)) for m in range(j)] for b in W]
+    for Z in units(j):
+        plain = sum(W[0][x]*W[1][y]*kloosterman(j,Z*x*y%j)
+                    for x in range(j) for y in range(j))
+        lowered = sum(mu(h)/h*sum(V[0][x]*V[1][y] for x in range(j)
+                  for y in range(j) if (x*y-Z)%(j//h)==0) for h in divisors(j))
+        test('20',plain,lowered)
+
+from itertools import permutations
+for q,u,L0,U0,V0 in [(13,5,13,1,1),(24,7,12,5,7),(45,14,15,4,2)]:
+    D0 = q//L0
+    xs = [(c,h) for c in range(1,5) for h in range(-3,4) if h and c*q+h*u>0]
+    reps = Counter()
+    for x1,x2,x3,x4 in permutations(xs,4):
+        C,H = [2*(x1[i]-x2[i])+3*(x3[i]-x4[i]) for i in range(2)]
+        v = C*q+H*u
+        for D in (-1,1,2,3):
+            if H%(D*D0*V0) or v%(D*D0*U0):
+                continue
+            m = -H//(D*D0*V0)
+            N = v//(D*D0*U0)
+            if not m or not N or gcd(m,L0)>1:
+                continue
+            Z = -V0*pow(U0,-1,L0)*u*m%L0
+            if C%D:
+                assert N%L0 != Z and gcd(D,L0)>1
+                counts["nonunit-carry"] += 1
+                continue
+            assert N%L0 == Z
+            t = (U0*N+V0*u*m)//L0
+            assert C == D*t and H == -D*D0*V0*m
+            reps[m,N] += 1
+            counts['28'] += 1
+    assert reps
+    test('29',sum(e(97,m+2*N) for m,N in reps),
+         sum(sum(e(97,m+2*N)/n for _ in range(n)) for (m,N),n in reps.items()))
+print(dict(counts),'all max scaled error',worst)
+
+# Physical integer column expansion (32) and complete short lifts (41)–(43).
+for j in range(2,41):
+    for D in (-4,-3,2,5):
+        d = abs(D)
+        N = d*j
+        for E in range(d):
+            v = [(x,kloosterman(j, ((x+E*j)//D)%j)) for x in range(N) if not (x+E*j)%D]
+            for h in range(N):
+                if gcd(h,j)>1:
+                    test('32',sum(y*e(N,-x*h) for x,y in v),0)
+    for omega in [1,units(j)[-1]]:
+        for b in range(1,9):
+            g = gcd(b,j)
+            if not mu(g) or gcd(b//g,j)>1:
+                continue
+            B,J=b//g,j//g
+            for A0 in range(-8,9):
+                if not A0 or gcd(A0,J)!=1 or gcd(A0,B)!=1:
+                    continue
+                left = 0j
+                for x in units(j):
+                    w = omega*pow(x,-1,j)%j
+                    if (B*w-A0)%J == 0 and gcd((B*w-A0)//J,b)==1:
+                        left += e(j,3*x if gcd(j,3)==1 else x)
+                right = 0j
+                for f in divisors(g):
+                    j0,H=f*J,g//f
+                    if gcd(A0,j0)!=1 or gcd(H,j0)!=1:
+                        continue
+                    m = 3 if gcd(j,3)==1 else 1
+                    right += mu(f)*mu(H)*e(j0,m*omega*B*pow(H*A0,-1,j0))
+                test('42',left,right)
+                if g>1:
+                    counts['42-nonunit']+=1
+print(dict(counts),'final max scaled error',worst)
+for S in (4,6,9,12):
+    for j in (S**3-1,S**3,S**3+1):
+        for D2 in (1,S//3,S//2):
+            for w in units(j):
+                raw = []
+                for b in range(1,D2+1):
+                    k = (2*b*w+j)//(2*j)
+                    a = b*w-k*j
+                    if b*j+S*S*abs(a)<=D2*j:
+                        raw.append((a,b,k))
+                red = [(a,b,k) for a,b,k in raw if gcd(b,k)==1]
+                assert len(red) == int(bool(raw))
+                for a,b,k in red:
+                    assert a and ((j*(D2-b))>=S*S*abs(a))
+                    assert gcd(a,b)==gcd(j,b)
+                counts['38'] += 1
+print('hard truncation',counts['38'])

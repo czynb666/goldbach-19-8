@@ -1,0 +1,102 @@
+"""Elementary finite checks for row-product.md.  No data files required."""
+from collections import Counter, defaultdict
+from functools import reduce
+from itertools import combinations
+from math import gcd, isqrt
+from random import Random
+from fractions import Fraction as F
+
+def prime(n):
+    return n > 1 and all(n % d for d in range(2, isqrt(n)+1))
+
+def cross(u, v):
+    return tuple(u[i-2]*v[i-1]-u[i-1]*v[i-2] for i in range(3))
+
+def relation(h, c, d, records):
+    r, s = pow(c,-1,h), pow(d,-1,h)
+    transformed = []
+    for a,b,t in records:
+        assert a*r % h == b and a*s % h == t
+        assert b%a and t%a
+        transformed.append((a, (b-r*a)//h, (t-s*a)//h))
+    u = cross(*transformed[:2])
+    scale = reduce(gcd, u)
+    j,m,n = (i//scale for i in u)
+    l = h*j-r*m-s*n
+    assert m*n and cross(*records[:2]) == tuple(h*scale*i for i in (l,m,n))
+    if any(l*a+m*b+n*t for a,b,t in records):
+        return 'rank3'
+    for a,b,t in records:
+        assert (m*b+n*t) % a == 0
+    for i,coeff in ((1,n),(2,m)):
+        points = sorted(records, key=lambda u:F(u[i],u[0]))
+        determinants = [y[i]*x[0]-x[i]*y[0] for x,y in zip(points, points[1:])]
+        assert all(t>0 and t%(h*abs(coeff))==0 for t in determinants)
+        assert sum(determinants) <= 2*max(u[0] for u in points)*max(u[i] for u in points)
+    return 'rank2'
+
+rng = Random(301733)
+counts = Counter()
+for h in [12150, 14400, 14641, 16384, 16807, 17797, 19845, 22500, 24414, 32768]:
+    assert not prime(h) and all(h>p*p for p in range(11,108))
+    ps = [n for n in range(11,108) if prime(n) and gcd(n,h)==1]
+    entries = defaultdict(dict)
+    for p,t in combinations(ps,2):
+        b=p*t
+        assert b<h
+        for a in ps:
+            if a==p or a==t:
+                continue
+            c=a*pow(b,-1,h)%h
+            assert a not in entries[c]
+            entries[c][a]=b
+            counts['records']+=1
+    common = defaultdict(list)
+    for c,data in entries.items():
+        for al,ar in combinations(sorted(data),2):
+            common[al,ar].append(c)
+    for (al,ar),cs in common.items():
+        for c,d in combinations(cs,2):
+            shared = sorted(set(entries[c]).intersection(entries[d]))
+            if (al,ar) != tuple(shared[:2]):
+                continue
+            rows = [(a, entries[c][a], entries[d][a]) for a in shared]
+            counts[relation(h,c,d,rows)]+=1
+            counts['records_in_comparisons']+=len(rows)
+
+# Exact multiplicative convolution in the prime field of (11), including signs.
+# The bound with the worst nonprincipal character is tested without an
+# asymptotic inference about GRH.
+from cmath import exp, pi
+for a in [17,19,29,31,37,53,59,67,79,97,109]:
+    gen=next(z for z in range(2,a) if len({pow(z,i,a) for i in range(a-1)})==a-1)
+    log={pow(gen,i,a):i for i in range(a-1)}
+    roots=[exp(2j*pi*i/(a-1)) for i in range(a-1)]
+    for L in range(1, isqrt(a)+1):
+        B=[i for i in range(-L,L+1) if i]
+        P=[p for p in range(a//2,3*a) if p!=a and prime(p) and rng.randrange(3)]
+        b=rng.randrange(1,a)
+        actual=sum((m*b+n*p*t)%a==0 for m in B for n in B for p in P for t in P)
+        total=upper=0
+        for i in range(a-1):
+            def chi(k):
+                return roots[(log[k%a]*i)%(a-1)]
+            u=sum(map(chi,B))
+            v=sum(map(chi,P))
+            total+=abs(u)**2 * v**2 * chi(-b).conjugate()
+            upper+=abs(u)**2 * abs(v)**2
+        assert abs(total/(a-1)-actual)<1e-7 and actual<=upper/(a-1)+1e-7
+        counts['character_tests']+=1
+for i in range(101):
+    for j in range(21):
+        for k in range(21):
+            e,d,f=F(i,50),F(j,40),F(k,40)
+            gamma=2*e+3*f+4*d-7
+            if 3*e+4*d+4*f>F(19,2):
+                assert e+2*f>2 and f>0 and gamma>0
+                assert e>2-2*gamma and e+f>F(5,2)-gamma
+            if 5*e+7*f+8*d>17:
+                assert e+2*f>2 and f>0 and gamma>0 and e+f>3-2*gamma
+            counts['exponent_tests']+=1
+print(dict(counts))
+assert counts['rank2']>100 and counts['character_tests']>30

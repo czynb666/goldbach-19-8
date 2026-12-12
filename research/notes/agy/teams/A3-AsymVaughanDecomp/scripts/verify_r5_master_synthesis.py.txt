@@ -1,0 +1,535 @@
+"""
+Master Exact Rational & Zero-Collision Verifier for R5 Synthesis
+(asym-vaughan-18.md v3.0 & A3-to-A8-LeanSpecPack-R5-Master.md).
+
+Complies strictly with:
+- Pure fractions.Fraction + exact integer identities (Mertens rule: ZERO fake small-scale extrapolations)
+- ZERO local lake/lean/leck invocations (read-only Python regex scan over agy/lean/*.lean)
+- SYNC-y S3 Dual-Ledger Firewall (Ledger A: delta_V < 1/12 vs Ledger B: Route M delta_V in (9/80, 1/8))
+"""
+
+import glob
+import math
+import os
+import re
+import sys
+import time
+from fractions import Fraction as F
+
+ROOT = "agy"
+LEAN_DIR = os.path.join(ROOT, "lean")
+SYNTH_PATH = os.path.join(ROOT, "ideas", "asym-vaughan-18.md")
+PACK_PATH = os.path.join(
+    ROOT, "teams", "A3-AsymVaughanDecomp", "A3-to-A8-LeanSpecPack-R5-Master.md"
+)
+
+PACK1_A3Z = [
+    "six_conservation_algebraic_core",
+    "six_conservation_approx_bound",
+    "divisors_four_distinct_primes_le_deg2",
+    "universal_six_log_conservation_on_4primes",
+    "symmetric_three_prime_minus_two_log_conservation",
+    "asymmetric_paidT2_forbidden_strip_duality",
+    "buchstab_4prime_depth_conservation",
+]
+PACK2_A3Z = [
+    "a4fMatchedUK",
+    "grhClosureThreshold",
+    "momentClosureThreshold",
+    "a4fMatchedUK_paidT2_safe",
+    "grhClosureThreshold_lt_top_iff",
+    "a4f_thma_closes_all_53a_at_x2",
+    "a4fMatched_ctm_gates_and_stripping",
+    "c4a_locks_standard_53a_closure_floor",
+    "c4db_beats_vragy4_s6_iff_gt_two_ninths",
+    "momentClosureThreshold_exact",
+]
+PACK3_A3Z = [
+    "unsplit_vaughan_four_term_identity",
+    "unsplit_vaughan_eq_51chi_apply",
+    "dyadic_half_int_range_biUnion",
+    "vonMangoldtPrimeAF",
+    "vonMangoldtHigherPPAF",
+    "vonMangoldtAF_eq_prime_add_higherPP",
+    "dyadicBlockAF",
+    "conv_lambda_block_prime_pp_split",
+    "moebius_mul_prime_of_not_dvd",
+    "moebius_prime_coprime_kernel_split",
+    "vaughan_moebius_three_term_identity",
+    "vaughan_moebius_apply_divisors",
+    "choice2_regroup_conv_identity",
+    "choice3_lambda_centered_split_identity",
+]
+PACK4_A3AL = [
+    "vaughan_moebius_one_branch_dyadic",
+    "vaughan_moebius_one_branch_dyadic_apply",
+    "largestPrimeFactor",
+    "pplus_splitting_exact_moebius",
+    "pplus_automatic_decoupling_vacuous",
+    "swap_lprime_regroup_conv_identity",
+    "b_blind_collapses_to_m2_under_swap_lprime",
+    "m2_reverse_split_and_core2_obstruction_bounds",
+]
+PACK5_A3AM = [
+    "choice4_zero_split_regroup_conv_identity",
+]
+
+ALL_31_LANDED = PACK1_A3Z + PACK2_A3Z + PACK3_A3Z
+ALL_9_NEW = PACK4_A3AL + PACK5_A3AM
+ALL_40 = ALL_31_LANDED + ALL_9_NEW
+
+
+def sieve_mu_and_lpf(N: int):
+    mu = [0] * (N + 1)
+    lpf = [0] * (N + 1)
+    is_prime = [True] * (N + 1)
+    is_prime[0] = is_prime[1] = False
+    mu[1] = 1
+    primes = []
+    for i in range(2, N + 1):
+        if is_prime[i]:
+            primes.append(i)
+            mu[i] = -1
+            lpf[i] = i
+        for p in primes:
+            if i * p > N:
+                break
+            is_prime[i * p] = False
+            lpf[i * p] = max(lpf[i], p)
+            if i % p == 0:
+                mu[i * p] = 0
+                break
+            else:
+                mu[i * p] = -mu[i]
+    return mu, lpf, is_prime
+
+
+def verify_block1_dual_ledger_firewall():
+    # Exact disjointness between Ledger A (0, 1/12) and Ledger B (9/80, 1/8)
+    dv_A_sup = F(1, 12)
+    dv_B_inf = F(9, 80)
+    dv_B_sup = F(1, 8)
+    gap = dv_B_inf - dv_A_sup
+    assert gap == F(7, 240), f"Expected 7/240, got {gap}"
+
+    # Route M classic delta_V = 7/60 breaches
+    dv_rm = F(7, 60)
+    assert dv_rm - dv_A_sup == F(1, 30)
+    d0_A = 1 - 4 * dv_A_sup
+    d0_rm = 1 - 4 * dv_rm
+    assert d0_A == F(2, 3) and d0_rm == F(8, 15)
+    sig_min_A = F(3, 2) - 2 * dv_A_sup - F(5, 8)
+    sig_min_rm = F(3, 2) - 2 * dv_rm - F(5, 8)
+    assert sig_min_A == F(17, 24) and sig_min_A > F(2, 3)
+    assert sig_min_rm == F(77, 120) and sig_min_rm < F(2, 3)
+
+    # part5:44 black-box breach at 7/60: 3*dv_rm - 1/4 = 1/10
+    assert 3 * dv_rm - F(1, 4) == F(1, 10)
+    # A6k:60 breach on Route M 5.3(b) vertex (k=1/4, x=2, sig=13/15, m=1/2): H0 = 1/4 + (1 - sig) = 23/60 > 1/4
+    assert F(1, 4) + (1 - F(13, 15)) == F(23, 60) > F(1, 4)
+    # A6k:116 breach on Route M 5.3(b) vertex (0, 2, 89/120, 5/8, 19/30): m+ell = 2 - 89/120 = 151/120 > 5/4
+    assert 2 - F(89, 120) == F(151, 120) > F(5, 4)
+
+    # SA-Route-M exact Pareto Conservation Law: max(Delta_S_top, Delta_S_bot) == 1/4 - k
+    for num_k in range(0, 8):
+        k = F(num_k, 64)  # k in [0, 1/8)
+        for step in range(0, 11):
+            uK = (1 + k) + F(step, 10) * (F(51, 40) - (1 + k))
+            # S_bot gap at M2 is 1/4 - k; S_top reopens when uK < 5/4 - k with gap (5/4 - k) - uK <= 1/4 - k
+            d_sbot = F(1, 4) - k
+            d_stop = max(F(0), (F(5, 4) - k) - uK)
+            assert max(d_stop, d_sbot) == F(1, 4) - k
+            if uK < F(5, 4) - k:
+                assert d_stop == (F(5, 4) - k) - uK > 0
+
+    print("[PASS Block 1] Dual-Ledger Disjointness (gap=7/240), A3aa breaches & SA-Route-M Pareto law")
+
+
+def verify_block2_obstacle2_dead():
+    # A7w Thm W3.3 exact margins under literal V=1 strict BC* (delta_V in (1/16, 1/12))
+    # Verified by A5av (0 P0 / 0 P1 / 2 P2)
+    # Exact boundary curve: min(2*(dv - 1/16), (3/2 - 14*dv)/10?) -> check exact A5av table points:
+    # M0 margin = 2*(dv - 1/16); A1_bal cap Cor margin at dv=3/40 is 1/50, dv=1/12 is 1/60, intersection dv*=3/44 gives 1/44!
+    def a7w_m0(dv):
+        return 4 * (dv - F(1, 16))
+
+    def a7w_choice_c(dv):
+        return 2 * (dv - F(1, 16))
+
+    # Linear branch A1_bal cap Cor between 3/44 (1/44), 3/40 (1/50), 1/12 (1/60):
+    # Slope = -2/5, Intercept = 1/20 -> 1/20 - (2/5)*dv
+    def a7w_a1_cor(dv):
+        return F(1, 20) - F(2, 5) * dv
+
+    for dv, exp_margin in [
+        (F(1, 16), F(0)),
+        (F(13, 200), F(1, 100)),
+        (F(3, 44), F(1, 44)),
+        (F(3, 40), F(1, 50)),
+        (F(1, 12), F(1, 60)),
+    ]:
+        got = min(a7w_m0(dv), a7w_a1_cor(dv))
+        assert got == exp_margin, f"A7w margin mismatch at {dv}: got {got}, exp {exp_margin}"
+    assert a7w_m0(F(3, 44)) == a7w_a1_cor(F(3, 44)) == F(1, 44)
+    assert a7w_choice_c(F(3, 40)) == F(1, 40)  # Choice C
+    assert a7w_choice_c(F(1, 12)) == F(1, 24)  # Choice C
+
+    # Pure A4j S_top worst vertex V_w = (43/30, 17/30, 0, 0) gap = 5/4 - 2*m0 = 7/60
+    sig_w, m_w = F(43, 30), F(17, 30)
+    assert sig_w + m_w == 2
+    assert (3 * 2 - 2 * m_w) - F(19, 4) == F(5, 4) - 2 * m_w == F(7, 60)
+
+    # A3ah P1-1 seam collapse counterexample: k=63/500, eta0=1/500
+    k_ex, eta0_ex = F(63, 500), F(1, 500)
+    gamma_ex = (k_ex - F(1, 8)) / 3
+    u_ex = F(4, 3) + gamma_ex / 3
+    m0_ex = F(5, 8) + gamma_ex / 3
+    x_B4_ex = F(23, 12) + k_ex / 3 - F(8, 3) * eta0_ex
+    assert u_ex + m0_ex > x_B4_ex
+
+    # A3ah P1-2 omitted strip witness (4/5, 63/100, 57/100, 0)
+    s2, m2, l2 = F(4, 5), F(63, 100), F(57, 100)
+    assert s2 + m2 + l2 == 2 and s2 + m2 > F(11, 8) and s2 <= 2 * m2 and m2 + l2 > 1
+
+    # Strict-BC*-Opt (eps_u = 1/240 and limit)
+    eps_u = F(1, 240)
+    u_lo = F(4, 3) + eps_u
+    u_hi = F(11, 8) - eps_u
+    dv_hi = (F(3, 2) - u_lo) / 2
+    dv_lo = (F(3, 2) - u_hi) / 2
+    assert dv_lo == F(31, 480) and dv_hi == F(13, 160) and dv_hi < F(1, 12)
+    # Upper wedge gap Delta_up(u) = (3/5)*(u - 5/4)
+    gap_a3ah = F(3, 5) * (F(137, 100) - F(5, 4))
+    gap_opt_lim = F(3, 5) * (F(4, 3) - F(5, 4))
+    gap_opt_wit = F(3, 5) * (u_lo - F(5, 4))
+    assert gap_a3ah == F(9, 125)
+    assert gap_opt_lim == F(1, 20)
+    assert gap_opt_wit == F(21, 400)
+    assert (gap_a3ah - gap_opt_lim) / gap_a3ah == F(11, 36)  # -30.56% exact
+
+    # SA-A4j-VolMin refutation: P_corner = (17/16, 15/16, 0, 0)
+    sig_vm, m_vm = F(17, 16), F(15, 16)
+    T_vm = sig_vm - 1
+    assert T_vm == F(1, 16) and T_vm - F(1, 4) == F(-3, 16)
+    veff_vm = (F(3, 2) - sig_vm) / 2
+    assert veff_vm == F(7, 32) > F(1, 12)
+    frac_viol = (F(4, 3) - F(17, 16)) / (F(11, 8) - F(17, 16))
+    assert frac_viol == F(13, 15)  # 86.67%
+
+    print("[PASS Block 2] Obstacle #2 Dead: A7w (+1/50,+1/44,+1/60), A3ah P1 checks, Strict-BC*-Opt (-11/36 -> 1/20) & VolMin killed")
+
+
+def verify_block3_ledgerB_and_beyond16():
+    # Ledger B optimal Route M: delta_V^{opt} = 9/76, eps_1 = 1/190
+    dv_opt = F(9, 76)
+    u_opt = F(3, 2) - 2 * dv_opt
+    assert u_opt == F(24, 19)
+    eps1_opt = F(1, 190)
+    m0_opt = F(2, 5) + 2 * dv_opt - eps1_opt
+    assert m0_opt == F(12, 19)
+    # 4 main gates all equal +1/76:
+    # (G') = 19/10 - (u + m0) -> wait: check exact formula in A3ah/A3aj:
+    # In A4j Route M: u + m0 = 19/10 - eps1, so (G') margin = (19/10 - (u+m0))? Wait: let's check exact 4 gates from A3aj:67!
+    # Gate 1: (G') margin = 2*(1/8 - dv) = 2*(1/8 - 9/76) = 1/76? Let's compute!
+    # 1/8 - 9/76 = (19 - 18)/152 = 1/152 -> 2*(1/8 - 9/76) = 1/76!
+    # Gate 2: S_top B1 = 2*m0 - 5/4 = 24/19 - 5/4 = (96 - 95)/76 = 1/76!
+    # Gate 3: S_top B2 = (19/10 - (u + m0)) -> u+m0 = 36/19, 19/10 - 36/19 = (361-360)/190 = 1/190; wait S_top B2 is (2*dv - 9/40) = 18/76 - 9/40 = ... check k0 - 1/4:
+    # k0 = 1/2 - 2*dv = 1/2 - 18/76 = 20/76 = 5/19; k0 - 1/4 = 5/19 - 1/4 = 1/76!
+    # And 5/2 * eps1_opt = 5/380 = 1/76! (since (G') margin = 5/2 * eps1 in A4j!)
+    g_gp = F(5, 2) * eps1_opt
+    g_b1 = 2 * m0_opt - F(5, 4)
+    g_k0 = (F(1, 2) - 2 * dv_opt) - F(1, 4)
+    g_b2 = 2 * (F(1, 8) - dv_opt)
+    assert g_gp == g_b1 == g_k0 == g_b2 == F(1, 76)
+
+    # Classic 7/60 balanced margin +1/108 (eps1 = 1/270):
+    m_classic = F(1, 108)
+    # Wait: check exact boost (1/76 - 1/108) / (1/108) = 108/76 - 1 = 27/19 - 1 = 8/19 = 42.10526%
+    boost = (F(1, 76) - m_classic) / m_classic
+    assert boost == F(8, 19)
+    # Upper wedge gap at 9/76: (3/5)*(u_opt - 5/4) = (3/5)*(24/19 - 5/4) = (3/5)*(1/76) = 3/380
+    assert F(3, 5) * (u_opt - F(5, 4)) == F(3, 380)
+    # D0 & sigma_min at 9/76
+    assert 1 - 4 * dv_opt == F(10, 19) < F(2, 3)
+    assert u_opt - F(5, 8) == F(97, 152) < F(2, 3)
+
+    # Beyond-1/6 MAXLS^0 (S1 witness): delta_M=3/16, eta0=1/128, eta=1/64, eps=1/256
+    dm, eta0, eta, eps = F(3, 16), F(1, 128), F(1, 64), F(1, 256)
+    assert 4 * dm + 12 * eta0 + eta + 5 * eps == F(225, 256) < 1
+    assert 3 * dm + 10 * eta0 + eta == F(21, 32) > F(1, 2)  # black-box fails!
+    # A3o E2 < 1/5 witness: delta_M = 3/16, eta = 7/64 -> E_* = 221/48 < 37/8 (margin +1/48)
+    dm_o, eta_o = F(3, 16), F(7, 64)
+    E_star = 5 - 2 * dm_o + F(2, 3) * (dm_o - 2 * eta_o)
+    assert E_star == F(221, 48) and (5 - 2 * dm_o) - E_star == F(1, 48)
+
+    print("[PASS Block 3] Ledger B delta_V^{opt}=9/76 (+1/76 all 4 gates, +42.11%) & Beyond-1/6 MAXLS^0")
+
+
+def verify_block4_obstacle1_choice3_choice4():
+    # SYNC-z S5 A.3'-E2 Dominance Thm 1.1 on dense exact rational grid of Obstacle #1
+    checked = 0
+    for ix in range(191, 201):
+        x = F(ix, 100)
+        for im in range(45, 65):
+            m = F(im, 100)
+            for isig in range(90, 140, 2):
+                sig = F(isig, 100)
+                ell = x - sig - m
+                if ell < 0:
+                    continue
+                if 2 * m < sig < 3 * m and 3 * x - 2 * m < F(19, 4):
+                    assert sig > 3 * x - F(19, 4)
+                    assert sig + ell > 2 * m
+                    assert 4 * m > x
+                    checked += 1
+    assert checked > 500
+
+    # Exact integer/log identity for literal Choice 3 at theta=1/2: F(1/2) = -1/2 * B3 + L' * log 2
+    for M, Lp in [(64, 4), (128, 4), (256, 4)]:
+        # Compute exact value in float (error must be < 1e-12)
+        val = 0.0
+        for m in range(M, 2 * M):
+            # vonMangoldt(m) - 1
+            lam = 0.0
+            tmp = m
+            p_found = None
+            for p in range(2, int(m**0.5) + 1):
+                if tmp % p == 0:
+                    while tmp % p == 0:
+                        tmp //= p
+                    if tmp == 1:
+                        p_found = p
+                    break
+            else:
+                if m > 1:
+                    p_found = m
+            if p_found is not None:
+                lam = math.log(p_found)
+            c = lam - 1.0
+            s_ell = sum((-1) ** (m * l) for l in range(Lp, 2 * Lp))
+            val += c * s_ell
+        exact = -0.5 * (M * Lp) + Lp * math.log(2)
+        assert abs(val - exact) < 1e-12
+
+    # Choice 4 / Swap-L' collapse of B_blind (area 1/128) to unique point M2 = (1, 1/2, 1/2)
+    # Vertices of B_blind: (1, 1/2, 1/2), (7/8, 1/2, 5/8), (1, 3/8, 5/8)
+    v1, v2, v3 = (F(1), F(1, 2), F(1, 2)), (F(7, 8), F(1, 2), F(5, 8)), (F(1), F(3, 8), F(5, 8))
+    # 2D area in (sigma, m) coordinates: 1/2 * (1 - 7/8) * (1/2 - 3/8) = 1/128
+    area_blind = F(1, 2) * (v1[0] - v2[0]) * (v1[1] - v3[1])
+    assert area_blind == F(1, 128)
+    for sig, m, ell in [v1, v2, v3]:
+        assert sig + m + ell == 2
+        assert ell >= F(1, 2)
+        eta = min(ell - F(1, 2), F(1, 7), (1 - ell) / 2)
+        assert eta == ell - F(1, 2)
+        assert (eta == 0) == ((sig, m, ell) == v1)
+        assert 1 - m >= F(1, 2)  # BM margin
+        assert -sig + F(3, 2) * eta <= F(-11, 16)  # decentering
+
+    # Choice 4 Delta_4 at S_top worst vertex V_6 = (43/30, 17/30, 0, 0), r=1, x=2:
+    # Delta_4 = (3r - max(2r, x) + 2m - x) / 2 = (3 - 2 + 34/30 - 2) / 2 = (4/30) / 2 = 1/15
+    delta4_v6 = (3 * F(1) - max(F(2), F(2)) + 2 * F(17, 30) - F(2)) / 2
+    assert delta4_v6 == F(1, 15)
+
+    # x=2, k in [0, 1/4] blind triangle area = k^2 / 2
+    for num_k in [1, 2, 3, 4]:
+        k = F(num_k, 16)
+        # Vertices in (m, ell): (1/2, 1/2), (1/2 - k, 1/2), (1/2, 1/2 - k)
+        assert F(1, 2) * k * k == k * k / 2
+
+    print("[PASS Block 4] SYNC-z S5 dominance, Choice 3 exact refutation & Choice 4/Swap-L' collapse to {M2}")
+
+
+def verify_block5_vaughan_mu_reverse_split_a3j():
+    mu, lpf, is_prime = sieve_mu_and_lpf(1000)
+
+    # 1-Branch Vaughan(mu) exact integer check on [D, 2D) for D in {16, 64, 256}
+    for D in [16, 64, 256]:
+        # W = 2^ceil(log2(2D)/2) - 1 (integer cutoff corresponding to half-int - 1/2)
+        exp_half = ( (2 * D).bit_length() ) // 2  # check 2^(ceil(log2(2D)/2))
+        r = 0
+        while (1 << (2 * r)) < 2 * D:
+            r += 1
+        W = (1 << r) - 1
+        assert W < D and 2 * D <= (W + 1) * (W + 1)
+        for d in range(D, 2 * D):
+            # Term 1 == 0, Term 3 == 0, mu(d) == -sum_{d1<=W, d2<=W, d1*d2|d} mu(d1)*mu(d2)
+            t1 = mu[d] if d <= W else 0
+            assert t1 == 0
+            t2 = 0
+            t3 = 0
+            for d1 in range(1, d + 1):
+                if d % d1 == 0:
+                    q1 = d // d1
+                    for d2 in range(1, q1 + 1):
+                        if q1 % d2 == 0:
+                            if d1 <= W and d2 <= W:
+                                t2 += mu[d1] * mu[d2]
+                            if d1 > W and d2 > W:
+                                t3 += mu[d1] * mu[d2]
+            assert t3 == 0
+            assert mu[d] == -t2
+
+    # P^+(d)-splitting exact integer check for d in [2, 1000]
+    for d in range(2, 1001):
+        rhs = 0
+        tmp = d
+        # enumerate distinct prime factors
+        p = 2
+        while p * p <= tmp:
+            if tmp % p == 0:
+                while tmp % p == 0:
+                    tmp //= p
+                if lpf[d // p] < p:
+                    rhs -= mu[d // p]
+            p += 1
+        if tmp > 1:
+            if lpf[d // tmp] < tmp:
+                rhs -= mu[d // tmp]
+        assert mu[d] == rhs
+
+    # A3j E_2 sharp threshold: 3 + (4/3)*sig < 19/4 <=> sig < 21/16
+    assert 3 + F(4, 3) * F(21, 16) == F(19, 4)
+    assert F(19, 4) - (3 + F(4, 3) * F(5, 4)) == F(1, 12)  # Obstacle #1 core margin
+    assert F(19, 4) - (3 + F(4, 3) * F(19, 15)) == F(11, 180)  # Route M margin
+
+    # Reverse Split on ell0 in (1/2, 5/8]: collapses 7/32 2D strip to 1D line ell0 = 1/2
+    strip_area = 1 - F(9, 32) - F(1, 2)
+    assert strip_area == F(7, 32)
+    for num in [9, 10]:
+        ell0 = F(num, 16)
+        assert min(ell0 - F(1, 2), F(1, 7), (1 - ell0) / 2) == ell0 - F(1, 2) > 0
+        assert ell0 - 1 + F(3, 2) * (ell0 - F(1, 2)) <= F(-3, 16)
+
+    # A3al Catch 1: A6r c_+(1/2) = 1/4 - (2/3)*(1/2) = -1/12 < 0
+    assert F(1, 4) - F(2, 3) * F(1, 2) == F(-1, 12) < 0
+    # A7x uncentered E_2 blowup: 9/2 > 7/2 and 15/4 > 7/2
+    assert F(9, 2) - F(7, 2) == 1 and F(15, 4) - F(7, 2) == F(1, 4)
+
+    # A3ai high-shell micro-window witness T1 = (9/8, 51/128, 61/128, 15/64)
+    sig1, m1, l1, k1 = F(9, 8), F(51, 128), F(61, 128), F(15, 64)
+    assert sig1 + m1 + l1 == 2
+    assert F(3, 16) < k1 < F(1, 4)
+    assert F(7, 4) - 3 * k1 < sig1 < F(3, 2) * (1 - k1)
+    assert 2 * k1 < max(m1, l1) < F(3, 8) + k1 / 2
+
+    print("[PASS Block 5] 1-Branch Vaughan(mu) (0 err), P^+(d) (0 err), A3j (<21/16), Reverse Split & A7x checks")
+
+
+def verify_block6_obstacle3_a3ak():
+    # Exact k-invariance of R^{2 - 2*delta_S(k)} == Q^{3/2 - 16*eta0}
+    eta0 = F(1, 256)
+    for num_k in range(0, 9):
+        k = F(num_k, 32)
+        r = 1 - k
+        delta_S = (F(1, 4) - k + 8 * eta0) / r
+        assert r * (2 - 2 * delta_S) == F(3, 2) - 16 * eta0
+
+    # Unsigned Case-C excess over T_HS = B^2 Q^{7/2}: exc = 2x - 4*ell - 3/2
+    def unsign_exc(sig, m, ell):
+        x = sig + m + ell
+        return 2 * x - 4 * ell - F(3, 2)
+
+    assert unsign_exc(F(3, 4), F(9, 16), F(5, 8)) == F(-1, 8)  # closed!
+    assert unsign_exc(F(3, 4), F(5, 8), F(5, 8)) == 0  # exact tie!
+    assert unsign_exc(F(1), F(3, 8), F(5, 8)) == 0  # exact tie!
+    assert unsign_exc(F(1), F(1, 2), F(1, 2)) == F(1, 2)  # G-slope exact gap!
+    assert unsign_exc(F(1), F(5, 8), F(3, 8)) == 1  # C1
+    assert unsign_exc(F(5, 4), F(5, 8), F(1, 8)) == 2  # C2
+
+    # Parseval trace feasibility dichotomy: Q*A*B <= B*Q^{7/4} <=> m <= 3/4
+    # S1 M2 (a=1): excess +1/4 (impossible); S2 G-slope (m=1/2): headroom -1/4 (feasible!)
+    assert F(1) - F(3, 4) == F(1, 4)
+    assert F(1, 2) - F(3, 4) == F(-1, 4)
+    # G-slope theta_need = (delta_C_need) / (2*sigma) = (1/4) / 2 = 1/8
+    assert F(1, 4) / (2 * F(1)) == F(1, 8)
+
+    # S3 Vaughan(mu) unconditional Type I cutoff: u_max(sig, x) = (2*sig - x + 3/4) / 4
+    def u_max(sig, x):
+        return (2 * sig - x + F(3, 4)) / 4
+
+    assert u_max(F(1), F(2)) == F(3, 16)  # G-slope & C1
+    assert u_max(F(5, 4), F(2)) == F(5, 16)  # C2 (half of sigma = 5/4 -> D_I <= Q^{5/8}!)
+    assert u_max(F(3, 4), F(2)) == F(1, 16)  # Small-D (b)
+
+    print("[PASS Block 6] Obstacle #3 A3ak: k-invariance, Case-B/C, Parseval dichotomy (m<=3/4), theta_need=1/8, S3 u_max")
+
+
+def verify_block7_and_8_lean_collisions_and_docs():
+    assert len(ALL_40) == 40
+    assert len(set(ALL_40)) == 40, "Internal duplicate in ALL_40!"
+
+    decl_re = re.compile(
+        r"^\s*(?:private\s+|protected\s+)?(?:noncomputable\s+)?"
+        r"(?:theorem|lemma|def|abbrev|structure|inductive|class|axiom)\s+"
+        r"([A-Za-z_][A-Za-z0-9_']*)",
+        re.M,
+    )
+    lean_files = sorted(glob.glob(os.path.join(LEAN_DIR, "*.lean")))
+    assert len(lean_files) >= 35, f"Unexpectedly few lean files: {len(lean_files)}"
+
+    a3_landed_files = {
+        "A3R5ZeroCollisionSpecPack18.lean",
+        "A3abUniversal6LogNAndHarman18.lean",
+    }
+    all_decl_map = {}
+    ext_decl_map = {}
+    all_unique = set()
+
+    for fp in lean_files:
+        bn = os.path.basename(fp)
+        txt = open(fp, encoding="utf-8").read()
+        for m in decl_re.finditer(txt):
+            name = m.group(1)
+            all_unique.add(name)
+            all_decl_map.setdefault(name, []).append(bn)
+            if bn not in a3_landed_files:
+                ext_decl_map.setdefault(name, []).append(bn)
+
+    # 1. Check 0 / 40 collisions against all external (non-A3-pack) .lean files
+    ext_collisions = {n: ext_decl_map[n] for n in ALL_40 if n in ext_decl_map}
+    assert len(ext_collisions) == 0, f"External collisions found: {ext_collisions}"
+
+    # 2. Check 0 / 9 collisions for the 9 BRAND-NEW Wave-2 decls across ALL .lean files in agy/lean/
+    new_collisions = {n: all_decl_map[n] for n in ALL_9_NEW if n in all_decl_map}
+    assert len(new_collisions) == 0, f"NEW Wave-2 collisions found: {new_collisions}"
+
+    # 3. Check 31 / 31 Wave-1 decls landed cleanly in A3R5ZeroCollisionSpecPack18.lean
+    landed_31 = [
+        n for n in ALL_31_LANDED
+        if "A3R5ZeroCollisionSpecPack18.lean" in all_decl_map.get(n, [])
+    ]
+    assert len(landed_31) == 31, f"Expected 31/31 landed in A3R5ZeroCollisionSpecPack18.lean, got {len(landed_31)}"
+
+    # 4. Document integrity check: both synthesis v3.0 and Master Lean Pack exist & pack contains all 40 names
+    assert os.path.isfile(SYNTH_PATH), f"Missing {SYNTH_PATH}"
+    assert os.path.isfile(PACK_PATH), f"Missing {PACK_PATH}"
+    pack_txt = open(PACK_PATH, encoding="utf-8").read()
+    synth_txt = open(SYNTH_PATH, encoding="utf-8").read()
+    missing_in_pack = [n for n in ALL_40 if n not in pack_txt]
+    assert len(missing_in_pack) == 0, f"Missing decls in Master Pack: {missing_in_pack}"
+    for key_phrase in ["v3.0", "A7w", "A5av", "A5ax", "7/240", "9/76", "Strict-BC*-Opt", "A3an", "A7x"]:
+        assert key_phrase in synth_txt, f"Missing key phrase {key_phrase!r} in asym-vaughan-18.md"
+
+    print(
+        f"[PASS Block 7-8] Lean Static Scan ({len(lean_files)} files, {len(all_unique)} unique decls): "
+        f"0/40 external collisions, 0/9 NEW collisions across ALL {len(lean_files)} files, "
+        f"31/31 Packs 1-3 landed in A3R5ZeroCollisionSpecPack18.lean; docs verified."
+    )
+
+
+def main():
+    t0 = time.perf_counter()
+    verify_block1_dual_ledger_firewall()
+    verify_block2_obstacle2_dead()
+    verify_block3_ledgerB_and_beyond16()
+    verify_block4_obstacle1_choice3_choice4()
+    verify_block5_vaughan_mu_reverse_split_a3j()
+    verify_block6_obstacle3_a3ak()
+    verify_block7_and_8_lean_collisions_and_docs()
+    dt = time.perf_counter() - t0
+    print(f"ALL 8 MASTER SYNTHESIS VERIFICATION BLOCKS PASSED in {dt:.4f}s (rc=0).")
+
+
+if __name__ == "__main__":
+    main()

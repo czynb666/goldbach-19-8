@@ -1,0 +1,95 @@
+"""Exact walk checks on actual finite auxiliary graphs for row-walk.md."""
+from itertools import combinations
+from collections import Counter,defaultdict
+from math import gcd,isqrt
+from cmath import pi,exp
+from random import Random
+
+def prime(n):
+    return n>1 and all(n%d for d in range(2,isqrt(n)+1))
+rng=Random(33777)
+check=Counter()
+for h in [400,625,729,845,1024,1215,1331,2025,2079]:
+    assert not prime(h)
+    R=[r for r in range(3,isqrt(h)) if prime(r) and gcd(r,h)==1]
+    inv=lambda x:pow(x,-1,h)
+    X={x for x in range(h) if gcd(x,h)==1 and rng.randrange(5)<2}
+    cstars=defaultdict(set)
+    wstars=defaultdict(set)
+    for x in X:
+        for r in R:
+            cstars[x*inv(r)%h].add(r)
+            wstars[x*r%h].add(r)
+    E=[]
+    for c,T in cstars.items():
+        for p in T:
+            for t in T:
+                if p!=t and len(T)>=3 and rng.randrange(5)<2:
+                    x,y,w=c*t%h,c*p%h,c*p*t%h
+                    assert x*p%h==y*t%h==w and {p,t}<=wstars[w]
+                    E.append((x,y,p,t,c,w))
+    C={c for _,_,_,_,c,_ in E}
+    W={w for _,_,_,_,_,w in E}
+    assert len(E)<=2*len(C)*len(W)
+    P={y:{u for u in R if y*inv(u)%h in C} for y in X}
+    walks=defaultdict(list)
+    actual=Counter()
+    for x,y,p,t,c,w in E:
+        assert p in P[y]
+        for u in P[y]-{p,t}:
+            z=y*inv(u)%h
+            assert t*u==p*x*inv(z)%h
+            walks[x,p].append((z,y,t,u))
+            actual[x,p,z]+=1
+    assert max(actual.values(),default=0)<=2
+    groups=defaultdict(Counter)
+    for (x,p),ws in walks.items():
+        for z,y,t,u in ws:
+            for v,b,r,d in ws:
+                groups[x,z,v][p]+=1
+                if y==b:
+                    check['same_endpoint']+=1
+    assert sum(len(ws)**2 for ws in walks.values())==sum(sum(s.values()) for s in groups.values())
+    assert all(max(s.values())<=4 for s in groups.values())
+    check['many_prime_triples']+=sum(len(s)>1 for s in groups.values())
+    check['graphs']+=1
+    check['marked_edges']+=len(E)
+    check['paired_walks']+=sum(len(ws)**2 for ws in walks.values())
+for p in [11,13,17,19,23,31,37,41,43,53,59,61]:
+    gen=next(z for z in range(2,p) if len({pow(z,i,p) for i in range(p-1)})==p-1)
+    log={pow(gen,i,p):i for i in range(p-1)}
+    roots=[exp(2j*pi*i/(p-1)) for i in range(p-1)]
+    pool=[u for u in range(3,4*p) if prime(u) and p!=u]
+    for j in range(12):
+        t,r=rng.sample(pool,2)
+        U=[u for u in pool if u!=t and rng.randrange(3)==0]
+        V=[u for u in pool if u!=r and rng.randrange(3)<2]
+        L=1+rng.randrange(isqrt(p))
+        B=[i for i in range(-L,L+1) if i]
+        true=sum((m*t*u+n*r*v)%p==0 for m in B for n in B for u in U for v in V)
+        total=cap=0
+        for i in range(p-1):
+            def chi(k):
+                return roots[log[k%p]*i%(p-1)]
+            a=sum(map(chi,U))
+            b=sum(map(chi,V))
+            l=sum(map(chi,B))
+            total+=abs(l)**2*chi(t)*a*(chi(-r)*b).conjugate()
+            cap+=abs(l)**2*abs(a)*abs(b)
+        assert abs(total/(p-1)-true)<1e-7 and true<=cap/(p-1)+1e-7
+        check['irregular_character_tests']+=1
+# Exact grid of exponents, all scaled by 60.
+for e in range(121):
+    for R in range(61):
+        for S in range(61):
+            if e+2*R+2*S>240:
+                continue
+            d,f=min(R,30),min(S,30)
+            if 5*e+2*d+f>660:
+                r=e-60-R
+                gamma=4*e+2*R+S-540
+                assert r>0 and gamma>0 and r+gamma>30
+                check['contradictions']+=1
+            check['exponents']+=1
+print(dict(check))
+assert check['many_prime_triples'] and check['contradictions']

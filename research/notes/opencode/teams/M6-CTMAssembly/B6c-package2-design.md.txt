@@ -1,0 +1,161 @@
+# B6c 设计稿：参数包 II（`PurePhysMaxlsParams`）、非对称 `UV=2Y` 协议与 `lean/OneEighthPackage2.lean` 打包方案
+
+- **上游基准**：`lean/OneEighthBlueprint.lean`（`[omitted]`，62.9 KiB，20 条定理）、`lean/OneEighthAdapters.lean`（11.7 KiB）、`ideas/CTM-18-hybrid-assembly.md` §1.2 & §4、`teams/M6-CTMAssembly/B11c-alignment.md:49-55`、`teams/M3-BoundaryHB/asym-vaughan-sweetspot-audit.md`、`teams/M12-CrossAuditSync/B12a-hb2-at-18.md` §5。
+
+---
+
+## §1. 模块分工与设计目标
+
+1. **为什么拆为独立模块 `lean/OneEighthPackage2.lean`**：
+   - 独立设计 `lean/OneEighthPackage2.lean`（命名空间 `BCleafOneEighthPkg2`，仅 `import Mathlib`），目标体积 **`~18–24 KiB`（严格 `< 30 KiB`，距 `build-check` 128 KiB 上限留 >98 KiB 冗余）**，一次性承载：(i) 参数包 II（`PurePhysMaxlsParams`）、(ii) `UV=2Y` 非对称光滑协议（`AsymVaughanParams`）、(iii) `B11c-alignment.md:49-55` 的 6 条待补算术引理（含包 I `引理 7.8` 精确 `4η₀` 补强）。
+
+---
+
+## §2. 参数包 II（`PurePhysMaxlsParams`）精确 Lean 4 定义与核心定理
+
+### 2.1 结构体与派生尺度定义（对齐 `CTM-18-hybrid-assembly.md` §1.2）
+
+参数包 II 禁用未中心化 `(BC*)`（$\mathcal{B}_7$），整步删去 `引理 7.8`、`c₁, δBC` 与 `v + 4η₀ ≤ 1/8`，将 `v = δ_V` 放宽至 `(1/16, 1/4)`（满足 `B12-1′` 所需的 `A < 128 Q^{1/2+2v} ≪ Q` 与 `D₀ = Q^{1-4v}/16 > 1`）：
+
+```lean
+namespace BCleafOneEighthPkg2
+
+noncomputable def deltaOneEighth : ℝ := 1 / 8
+noncomputable def typeIL1Exp : ℝ := 1 / 2 + deltaOneEighth
+
+/-- 参数包 II (`Pure-Physical / MAXLS⁰`): `v ∈ (1/16, 1/4)`, `η₀ ∈ (0, 1/32)`,
+无需 `c₁`, `δBC`, `v < 1/12` 及 `v + 4η₀ ≤ 1/8`。 -/
+structure PurePhysMaxlsParams where
+  v : ℝ
+  η₀ : ℝ
+  hv_lo : 1 / 16 < v
+  hv_hi : v < 1 / 4
+  hη₀_pos : 0 < η₀
+  hη₀_lt : η₀ < 1 / 32
+
+noncomputable def PurePhysMaxlsParams.k0 (P : PurePhysMaxlsParams) : ℝ := 1 / 2 - 2 * P.v
+noncomputable def PurePhysMaxlsParams.bdryUExp (P : PurePhysMaxlsParams) : ℝ := 3 / 2 - 2 * P.v
+noncomputable def PurePhysMaxlsParams.cutoffL0Exp (P : PurePhysMaxlsParams) : ℝ := 1 / 2 + 2 * P.v
+noncomputable def PurePhysMaxlsParams.cutoffD0Exp (P : PurePhysMaxlsParams) : ℝ := 1 - 4 * P.v
+/-- `log_Q Λ_K = max(0, (1/2 + 2v) - (1 - k)) = max(0, k - k₀)`，用于 `v ∈ [1/8, 1/4)` 的 `B4` 支。 -/
+noncomputable def PurePhysMaxlsParams.logQLambdaK (P : PurePhysMaxlsParams) (k : ℝ) : ℝ :=
+  max 0 (k - P.k0)
+
+/-- 与 `OneEighthBlueprint.maxlsShellExp` 定义完全一致的壳依赖 `δ_S(k)`。 -/
+noncomputable def maxlsShellExp (η₀ k : ℝ) : ℝ :=
+  (1 / 4 - min k (1 / 4) + 8 * η₀) / (1 - min k (1 / 4))
+```
+
+### 2.2 参数包 II 装配结构、两支混合叶与核心定理（含证明草图）
+
+1. **`PurePhysAssemblySystem (P : PurePhysMaxlsParams)`**：与 `OneEighthBlueprint.HybridAssemblySystem` 字段签名完全平行，仅将参数类型由 `OneEighthParams` 换为 `PurePhysMaxlsParams`（且不再依赖 `c₁, δBC`）。
+2. **两支纯物理 / `MAXLS⁰` 混合叶谓词**（删除第三分支 `BC*` 及 `v + 2η₀ ≤ 1/8`、`k < k₀` 限制）：
+```lean
+def PurePhysMaxlsLeaf (P : PurePhysMaxlsParams) (S : PurePhysAssemblySystem P) : Prop :=
+  ∀ ε : ℝ, 0 < ε → ∃ C_leaf : ℝ, 0 < C_leaf ∧ ∃ Y_leaf : ℕ, ∀ Y : ℕ, Y_leaf ≤ Y →
+    ∀ i : ℕ, (2 : ℝ) ^ i ≤ 2 * (Y : ℝ) ^ (1 / 8 : ℝ) →
+      ∀ m : Fin (S.typeIICount Y),
+        let Q := Real.sqrt (Y : ℝ)
+        let K := (2 : ℝ) ^ i
+        let k := Real.log K / Real.log Q
+        let δS := maxlsShellExp P.η₀ k
+        (S.typeIID4 Y i m ≤ C_leaf * (Y : ℝ) ^ (19 / 8 + ε)) ∨
+        (S.typeIID4 Y i m ≤
+          C_leaf * (Y : ℝ) ^ (4 * P.η₀ + ε) * Q ^ (5 : ℕ) * K⁻¹ * (Q / K) ^ (-δS))
+```
+3. **核心定理表与证明草图（均 0 `sorry`）**：
+   - `purePhys_params_valid (P : PurePhysMaxlsParams)`：
+     陈述：`(0 < P.v ∧ P.v < 1 / 4) ∧ 0 < P.cutoffD0Exp ∧ P.cutoffL0Exp < 1 ∧ (1 < P.bdryUExp ∧ P.bdryUExp < 11 / 8) ∧ deltaOneEighth < 2 * P.v ∧ typeIL1Exp < P.cutoffL0Exp ∧ (∀ k, 0 ≤ k → k ≤ 1 / 4 → 0 < maxlsShellExp P.η₀ k ∧ maxlsShellExp P.η₀ k ≤ 1 / 4 + 8 * P.η₀)`。
+     草图：前 6 项由 `P.hv_lo, P.hv_hi` 直接 `linarith`；末项先用 `min_eq_left hk_hi`，分母 `1 - k > 0` 上用 `div_pos` 与 `(div_le_iff₀ hden).2 (by nlinarith [P.hη₀_lt])` 闭合。
+   - `purePhys_k0_dichotomy (P : PurePhysMaxlsParams)`：
+     陈述：`((∀ k : ℝ, k ≤ 1 / 4 → k < P.k0) ↔ P.v < 1 / 8) ∧ (P.v < 1 / 8 → ∀ k : ℝ, k ≤ 1 / 4 → P.logQLambdaK k = 0)`。
+     草图：正向代 `k = 1 / 4` 得 `1/4 < 1/2 - 2*P.v`，反向 `linarith`；第二支由 `k - P.k0 ≤ 0` 调 `max_eq_left` 闭合（精确刻画 `v < 1/8` 时 `D4 = ∅, Λ_K = 1` 与 `v ∈ [1/8, 1/4)` 出现高壳 `k > k₀` 的分界）。
+   - `purePhys_strictly_extends_package1`：
+     构造两个显式见证：`midPurePhysWitness`（`v = 5/48, η₀ = 1/64`，处于 `(1/12, 1/8)` 保持 `D4 = ∅` 但违背 `v < 1/12` 与 `v + 4η₀ ≤ 1/8`）与 `widePurePhysWitness`（`v = 3/16, η₀ = 1/64`，处于 `[1/8, 1/4)`）；同时给出遗忘投影 `ofPackage1 (v η₀ : ℝ) (hv_lo : 1/16 < v) (hv_hi : v < 1/12) (hη0 : 0 < η₀) (hη1 : η₀ < 1/32) : PurePhysMaxlsParams`。
+     草图：`norm_num` 与 `linarith`。
+   - `purePhys_shell_sum_le (P : PurePhysMaxlsParams) (S : PurePhysAssemblySystem P) (hLeaf : PurePhysMaxlsLeaf P S)` 与 `purePhys_to_mean_square`：
+     陈述：`PurePhysMaxlsLeaf P S → D4BoundAt S.totalD4 deltaOneEighth`，并在 `(hE1, hCross, hSplit)` 下输出 `MeanSquareBoundAt MS deltaOneEighth`。
+     草图：复用 `OneEighthBlueprint.lean:436-566` 的 `b12_A0_reduction_at_one_eighth`（该定理本来就只依赖 `0 < η₀ < 1/32`，完全不依赖 `v < 1/12`、`c₁`、`δBC` 或 `v + 4η₀ ≤ 1/8`），在两支 `rcases` 上完成带壳 Minkowski + `log_pow_le_rpow 25` 汇总并接 `one_eighth_D4_implies_mean_square`。
+
+---
+
+## §3. 非对称光滑 Vaughan 协议 `UV = 2Y`（`AsymVaughanParams`）精确定义与核心定理
+
+依据 `B12a-hb2-at-18.md` §5、`asym-vaughan-sweetspot-audit.md` §1 与 `cross-sync-18-diff.md` §7.1，在 $U = Q^{11/8-\eta}, V = 2Y/U \asymp 2Q^{5/8+\eta}$（$0 < \eta < 1/8$）下，`T₄` 恒为零，彻底消去 `χ(dℓ/U)`、`5.4χ` 与 `M3` 边界 `(c)` 块，并将 `T₃ = -μ_{\le U} * Λ_V * 1` 的残余核无损送入 `5.3(a)/(b)`（无 `μ_Q * μ_Q` 与 `D₀ ↓ Q^{3/8}` 退化）。
+
+### 3.1 结构体与 `T₃` 块指数定义
+
+```lean
+/-- 非对称光滑 Vaughan 甜点参数 (`UV = 2Y`, `U = Q^{11/8-η}`, `V = 2 Q^{5/8+η}`):
+`η ∈ (0, 1/8)` 为甜点偏移，`η₀ ∈ (0, 1/32)` 为 `HS-1` 损失，
+`η₁ ∈ (2*η₀, 1/8)` 为 `VRHB2 F4` 的 `WP-TI` 边界偏移。 -/
+structure AsymVaughanParams where
+  η : ℝ
+  η₀ : ℝ
+  η₁ : ℝ
+  hη_pos : 0 < η
+  hη_lt : η < 1 / 8
+  hη₀_pos : 0 < η₀
+  hη₀_lt : η₀ < 1 / 32
+  hη₁_gt : 2 * η₀ < η₁
+  hη₁_lt : η₁ < 1 / 8
+
+noncomputable def AsymVaughanParams.uExp (A : AsymVaughanParams) : ℝ := 11 / 8 - A.η
+noncomputable def AsymVaughanParams.vExp (A : AsymVaughanParams) : ℝ := 5 / 8 + A.η
+/-- `T₁ = Λ_V` 全圆 `L⁴` 指数 `3 * vExp`。 -/
+noncomputable def AsymVaughanParams.t1L4Exp (A : AsymVaughanParams) : ℝ := 3 * A.vExp
+/-- `T₂ = μ_{≤U} * log` 引理 6.1 `L⁴` 指数 `2 * uExp + 2 = 19/4 - 2η`。 -/
+noncomputable def AsymVaughanParams.t2L4Exp (A : AsymVaughanParams) : ℝ := 2 * A.uExp + 2
+/-- `T₃` 块（单原子 `Λ_V` 不做 HB 拆）：`σ = log_Q D`, `m = log_Q M`, `ℓ = log_Q L'`。 -/
+structure AsymT3BlockExp where
+  σ : ℝ
+  m : ℝ
+  ℓ : ℝ
+
+def AsymT3BlockExp.totalX (b : AsymT3BlockExp) : ℝ := b.σ + b.m + b.ℓ
+
+/-- `WP-TI` 在任意 `x` 处的无损阈值 `θ_k(x) = x - 11/8 - k/2`（`x = 2` 时退回 `5/8 - k/2`）。 -/
+noncomputable def asymThetaK (x k : ℝ) : ℝ := x - 11 / 8 - k / 2
+
+def IsValidAsymT3Exp (A : AsymVaughanParams) (b : AsymT3BlockExp) : Prop :=
+  0 ≤ b.σ ∧ 0 ≤ b.m ∧ 0 ≤ b.ℓ ∧ b.σ ≤ A.uExp ∧ b.m ≤ A.vExp ∧ b.totalX ≤ 2
+```
+
+### 3.2 核心定理陈述与证明草图
+
+1. **`asym_vaughan_T4_vanishes`**（`T₄ · ψ(·/Y) ≡ 0` 边界块彻底消去）：
+   - 陈述：`∀ {Y U V m k : ℝ}, 0 < Y → 0 < U → U * V = 2 * Y → V / 2 < m → U < k → Y < m * k`（配套 `AsymVaughanParams.uExp_add_vExp : A.uExp + A.vExp = 2`）。
+   - 草图：由 `hY, hU, hUV` 得 `0 < V`，故 `0 < V / 2 < m` 且 `0 < U < k`，由 `mul_lt_mul` / `nlinarith` 得 `Y = (V / 2) * U < m * k`，从而 `ψ(mk/Y) = 0`。
+2. **`asym_vaughan_sweetspot_iff_lt_one_sixth`**（专属于 `δ_M < 1/6` 的充要刻画）：
+   - 陈述：`∀ δ : ℝ, (∃ η : ℝ, 0 < η ∧ 1 / 2 + δ + η < 1 - 2 * δ) ↔ δ < 1 / 6`。
+   - 草图：正向 `linarith`；反向取见证 `η = (1 / 2 - 3 * δ) / 2`，`linarith` 闭合。
+3. **`asym_vaughan_T1_T2_bounds`**（`T₁, T₂` 严格幂余量）：
+   - 陈述：`A.t1L4Exp < 9 / 4 ∧ A.t1L4Exp < 19 / 4 ∧ A.t2L4Exp = 19 / 4 - 2 * A.η ∧ A.t2L4Exp < 19 / 4 ∧ (∀ k ≤ 1 / 4, A.vExp < 1 - k)`。
+   - 草图：展开 `uExp, vExp, t1L4Exp, t2L4Exp`，`ring` + `linarith [A.hη_pos, A.hη_lt]`。
+4. **`asym_vaughan_wp_ti_covers`**（`WP-TI` 含 `η₁ > 2η₀` 偏移在全 `x ≤ 2` 精准相消）：
+   - 陈述：对 `0 ≤ k ≤ 1/4`、`b.totalX ≤ 2`、`asymThetaK b.totalX k + A.η₁ < b.ℓ`、`b.ℓ < 11/8 + k/2 - 2*A.η₀`，四项 `wpTIE1..4` 最大值严格 `< 19/4`（特别 `E₂ = 19/4 - 2*(A.η₁ - 2*A.η₀) < 19/4`，`x` 与 `k` 恒等相消）。
+   - 草图：逐项 `linarith [A.hη₀_pos, A.hη₀_lt, A.hη₁_gt]` 后 `max_lt`。
+5. **`asym_T3_sigma_lower` & `asym_T3_sigma_gt_two_thirds`**（残余核 `D` 下界，无 `D₀ ↓ Q^{3/8}` 退化）：
+   - 陈述：对 `IsValidAsymT3Exp A b` 且 `b.ℓ ≤ asymThetaK b.totalX k + A.η₁`，有 `3/4 + k/2 - A.η - A.η₁ ≤ b.σ` 与 `1/2 < b.σ`（`0 ≤ k`）；若再有 `A.η + A.η₁ < 1/12`，则 `2/3 < b.σ`。
+   - 草图：`b.σ = b.totalX - b.m - b.ℓ`，代入 `b.m ≤ 5/8 + A.η` 与 `b.ℓ ≤ b.totalX - 11/8 - k/2 + A.η₁`，`b.totalX` 精确抵消，`linarith` 闭合。
+6. **`asym_T3_grouping_N1_N2`**（`5.3(a)/(b)` 规范分组 `(N1)(N2)` 与无 `A ≈ 1` 退化）：
+   - 陈述：对 `0 ≤ k ≤ 1/4`、`IsValidAsymT3Exp A b`、`b.ℓ ≤ asymThetaK b.totalX k + A.η₁`：
+     - **Case `5.3(a)`（`1 + k ≤ b.σ`）**：`β = μ_D`（`log_Q N^♮ = 0 < 1 - k`），`α = Λ_V * 1_{L'}` 满足 `b.m + b.ℓ ≤ 1 - k`；且当 `19/10 ≤ b.totalX` 时 `21/40 + A.η ≤ b.m + b.ℓ`（`A ≥ Q^{0.525+η}`，彻底排除 `A ≈ 1` / `μ_Q * μ_Q`）。
+     - **Case `5.3(b)`（`b.σ < 1 + k`）**：`β = μ_D * 1_{L'}` 满足 `b.ℓ < 1 - k`（余量 `> 1/4`），`α = Λ_V` 满足 `b.m < 1 - k`（余量 `≥ 1/8 - A.η`），且 `3/8 - k/2 - A.η₁ < b.m`（故 `1/4 - A.η₁ < b.m`，无损 `η₁ = 0` 时 `1/4 < b.m`）。
+   - 草图：全为线性不等式组合，由 `linarith` 一步闭合。
+7. **显式开盒甜点见证 `canonicalAsymVaughanParams`**：取 `η := 1/40`（`0.025`）、`η₀ := 1/128`、`η₁ := 1/48`，`norm_num` 证毕 `uExp = 27/20 = 1.35`、`vExp = 13/20 = 0.65 > 0.645`（全包 `M3` 开盒）且 `η + η₁ = 11/240 < 1/12`（保证 `σ > 2/3`）。
+
+---
+
+## §4. 对照 `M6/B11c-alignment.md:49-55` 的 6 条待补算术引理精确声明与证明草图
+
+下列 6 条引理全数收入 `lean/OneEighthPackage2.lean` 第 3 节（`section SixPendingArithmeticLemmas`），并附逐条方向性与口径核查：
+
+| 序号 | `B11c-alignment.md` 条目 | `OneEighthPackage2.lean` 精确声明 | 证明草图与方向性核查 |
+|---|---|---|---|
+| **#1** | 包 I `引理 7.8` 耦合（`:50`） | `theorem lemma78_exact_4eta_margin {δV η₀ : ℝ} (h : δV + 4 * η₀ ≤ 1 / 8) : 9 / 4 + δV + 4 * η₀ ≤ 5 / 2 - 1 / 8`（另配 `b12_A_reduction_exact_4eta` 将 `OneEighthBlueprint.lean:571` 中 `2*P.η₀` 升级为精确 `4*P.η₀`） | `linarith`；`b12_A_reduction_exact_4eta` 仅用 `Real.rpow_le_rpow_of_exponent_le` + `linarith` 把 `Y^{9/4+v+4η₀} ≤ Y^{19/8}` 严格闭合，对齐 `CTM-18-hybrid-assembly.md` §1.2 与 `B6a:113-114` |
+| **#2** | `§1.1` Type I 门槛一致性（`:51`） | `theorem typeI_cutoff_consistent_at_one_eighth {δV : ℝ} (h : 1 / 16 ≤ δV) : 1 / 2 + 1 / 8 ≤ 1 / 2 + 2 * δV ∧ min (2 * δV) (1 / 8) = 1 / 8` | `exact ⟨by linarith, min_eq_right (by linarith)⟩`；同时覆盖口径 (T1) 端点 `δV = 1/16` 与包 II 全域 `δV ∈ (1/16, 1/4)` |
+| **#3** | $\mathcal{B}_3$ 三原子物理边界（`:52`） | (a) `theorem b3_three_atom_branch1 {x η₀ r a : ℝ} (hx : x < 19 / 10) : (3 / 2) * x + min x (4 * η₀ + r + max (x - 1) (max r a)) < 19 / 4`<br>(b) `theorem b3_three_atom_top_shell_iff {x η₀ : ℝ} (hη₀ : 0 < η₀) (hηlt : η₀ < 1 / 32) : (3 / 2) * x + min x (4 * η₀ + 3 / 4 + max (x - 1) (3 / 4)) < 19 / 4 ↔ x < 2 - 8 * η₀ / 5`<br>(c) 包 II 一般第二枝 `b3_three_atom_branch2`（含 `a = log_Q A_{5.3}`） | **方向核查**：`B11c-alignment:52` 写“推出”易误读；实为 `(a)` 充分性（`min_le_left` + `linarith`）与 `(b)` 在 `k = 1/4` (`r = 3/4`) 上的**精确充要 `↔`**（正向用 `min_lt_iff` 与 `le_max_left`；反向按 `x < 19/10` 分情况，对 `19/10 ≤ x` 有 `3/4 ≤ x - 1` 故 `max_eq_left` + `min_le_right`） |
+| **#4** | $\mathcal{B}_4$ 短积傅里叶边界（`:53`） | `theorem b4_short_fourier_iff (x k η₀ lamK : ℝ) : x + 3 * (1 - k) + 2 * max (x - 2 + k) 0 + 8 * η₀ + lamK < 19 / 4 ↔ x < 7 / 4 + 3 * k - 8 * η₀ - lamK ∧ 3 * x < 23 / 4 + k - 8 * η₀ - lamK`（及 `lamK = 0` 特例 `b4_short_fourier_unit_lambda_iff`） | `by_cases h : x - 2 + k ≤ 0`，分别以 `max_eq_right h` 与 `max_eq_left (le_of_not_ge h)` 改写后双方全由 `linarith` 闭合；当包 II 满足 `v < 1/8` 且 `k ≤ 1/4` 时取 `lamK = P.logQLambdaK k = 0` 退回原式 |
+| **#5** | $\mathcal{B}_5$ 全圆 Type I / 加性大筛（`:54`） | (a) `theorem b5a_full_circle_iff (x : ℝ) : 3 * x < 19 / 4 ↔ x < 19 / 12`<br>(b) `theorem b5b_additive_ls_implies_farey {x k η₀ : ℝ} (hk0 : 0 ≤ k) (hk1 : k ≤ 1 / 4) (hη0 : 0 < η₀) (hηlt : η₀ < 1 / 32) (hx : x < (3 / 2 - 16 * η₀) * (1 - k)) : max x (2 * (1 - k)) < (2 - maxlsShellExp η₀ k) * (1 - k) + 4 * η₀ + max 0 ((1 - k) - x / 2)` | `(a)` `constructor <;> intro h <;> linarith`；`(b)` 记 `r := 1 - k > 0`，由 `hx` 得 `x < 2*r`（`max_eq_right`）与 `0 ≤ r - x/2`（`max_eq_right`），再由 #6 的 `maxlsShellExp η₀ k * r ≤ (1/4 + 8*η₀) * r` 配合 `nlinarith` 闭合 |
+| **#6** | $\mathcal{B}_6$ 壳依赖 `δ_S(k)` 恒等式与一致上界（`:55`） | `theorem b6_maxls_shell_deltaS_identity_and_uniform {k η₀ : ℝ} (hk0 : 0 ≤ k) (hk1 : k ≤ 1 / 4) (hη0 : 0 < η₀) (hηlt : η₀ < 3 / 32) : 0 < (1 / 4 - k + 8 * η₀) / (1 - k) ∧ (1 / 4 - k + 8 * η₀) / (1 - k) ≤ 1 / 4 + 8 * η₀ ∧ 5 - k - (1 - k) * ((1 / 4 - k + 8 * η₀) / (1 - k)) + 8 * η₀ = 19 / 4` | 在放宽区间 `η₀ < 3/32` 上同时合并 `OneEighthBlueprint.maxls_shell_exponent_eq_one_eighth` 与 `OneEighthAdapters.shell_deltaS_le_uniform`：`div_pos` + `(div_le_iff₀ hden).2 (by nlinarith)` + `field_simp [hden.ne']; ring` |

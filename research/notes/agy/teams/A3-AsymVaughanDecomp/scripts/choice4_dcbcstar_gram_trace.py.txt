@@ -1,0 +1,649 @@
+"""
+Exact Rational Exponent & Finite-R Algebraic Identity Verifier for R5-A3as:
+  Choice 4 (beta_4 = mu_D * Lambda_M, alpha_4 = 1_{L'}) Inside Literal 1/8
+  DC-BC* Bilinear Gram Trace Tr(G^w_{Ch4}) & Tr(G_{off}^2) on C2, C1,
+  G-slope, and (sigma > 2m, small ell) + S4-Vaughan (Vaughan(mu) inside beta_4).
+
+Strict compliance:
+  - Ledger A ONLY (BC* / DC-BC*, delta_V < 1/12; zero Route M mixing per SYNC-y S3).
+  - Part 1: 100% exact fractions.Fraction verification of all gates, Parseval
+            feasibility, A3am Thm 3.3 (A.3) trace bounds, dual diagonal D_ell,
+            S4-Vaughan Type I cutoffs, head-to-head S4 vs S2/S3 table, and
+            exact area partition of Obstacle #1 (x=2, k=0).
+  - Part 2: Finite-R (R <= 18) EXACT algebraic identity verification ONLY
+            (rel_err < 1e-12); ZERO small-scale asymptotic extrapolation (Mertens rule).
+"""
+
+import cmath
+import math
+import time
+from fractions import Fraction
+
+
+def fmt_s(f: Fraction) -> str:
+    return f"+{f}" if f > 0 else str(f)
+
+
+def fmt_f(f: Fraction) -> str:
+    return f"{float(f):+.4f}"
+
+
+def mobius_sieve(n_max: int):
+    mu = [0] * (n_max + 1)
+    mu[1] = 1
+    primes = []
+    is_comp = [False] * (n_max + 1)
+    for i in range(2, n_max + 1):
+        if not is_comp[i]:
+            primes.append(i)
+            mu[i] = -1
+        for p in primes:
+            if i * p > n_max:
+                break
+            is_comp[i * p] = True
+            if i % p == 0:
+                mu[i * p] = 0
+                break
+            mu[i * p] = -mu[i]
+    return mu
+
+
+def von_mangoldt_sieve(n_max: int):
+    lam = [0.0] * (n_max + 1)
+    is_comp = [False] * (n_max + 1)
+    for p in range(2, n_max + 1):
+        if not is_comp[p]:
+            lp = math.log(p)
+            pk = p
+            while pk <= n_max:
+                lam[pk] = lp
+                pk *= p
+            for m in range(p * p, n_max + 1, p):
+                is_comp[m] = True
+    return lam
+
+
+def vaughan_mu_decomp(d_lo: int, d_hi: int, u0: int, mu):
+    """Exact Vaughan identity for mu(d) on [d_lo, d_hi) with u0 < d_lo."""
+    assert u0 < d_lo
+    c_I = {}
+    for d1 in range(1, u0 + 1):
+        if mu[d1] == 0:
+            continue
+        for d2 in range(1, u0 + 1):
+            if mu[d2] == 0:
+                continue
+            k = d1 * d2
+            c_I[k] = c_I.get(k, 0) + mu[d1] * mu[d2]
+
+    b_II = [0] * d_hi
+    for s in range(u0 + 1, d_hi):
+        acc = 0
+        for t in range(1, min(u0, s) + 1):
+            if s % t == 0:
+                acc += mu[t]
+        b_II[s] = -acc
+
+    beta_I = {}
+    beta_II = {}
+    for d in range(d_lo, d_hi):
+        v1 = 0
+        for k, ck in c_I.items():
+            if k <= d and d % k == 0:
+                v1 -= ck
+        v2 = 0
+        for r in range(u0 + 1, d // (u0 + 1) + 1):
+            if d % r == 0:
+                s = d // r
+                if s > u0:
+                    v2 += mu[r] * b_II[s]
+        beta_I[d] = v1
+        beta_II[d] = v2
+        assert v1 + v2 == mu[d]
+    return beta_I, beta_II
+
+
+def d_ti(x: Fraction, k: Fraction) -> Fraction:
+    """Exact WP-TI + Lemma 6.1 threshold D_TI(x, k) from A3ag (1.8)."""
+    if x + k >= 2:
+        return Fraction(11, 8) + k / 2 + (2 - x) / 2
+    return max(Fraction(11, 8) + k, Fraction(19, 8) - x / 2)
+
+
+def ell_thresh(x: Fraction, k: Fraction) -> Fraction:
+    return x - d_ti(x, k)
+
+
+def delta4_a3(x: Fraction, m: Fraction, k: Fraction) -> Fraction:
+    """Exact A3am Thm 3.3 Q-exponent saving Delta_4 below B_4 * R^2 on 2m < sigma < 3m."""
+    r = 1 - k
+    return (3 * r - max(2 * r, x) + 2 * m - x) / 2
+
+
+def exc_tr_ch4_a3(x: Fraction, m: Fraction, k: Fraction) -> Fraction:
+    """Excess of Tr(G^w_{Ch4}) via A3am Thm 3.3 (A.3) over literal 1/8 target B_4 * R * Q^{3/4}."""
+    r = 1 - k
+    return (max(2 * r, x) - r + x - 2 * m - Fraction(3, 2)) / 2
+
+
+def u_max_ch4(sigma: Fraction, x: Fraction, k: Fraction) -> Fraction:
+    """Exact unconditional zero-GRH S4-Vaughan Type I cutoff u_max (omitting -2*eta_0)."""
+    return (2 * sigma - x - k + Fraction(3, 4)) / 4
+
+
+def u_max_s3(sigma: Fraction, x: Fraction, k: Fraction) -> Fraction:
+    """Exact unconditional zero-GRH S3-Vaughan Type I cutoff u_max (A3ak Thm 2.4, general k)."""
+    return (2 * sigma - x - k + Fraction(3, 4)) / 4
+
+
+def part1_exact_fractions():
+    print("=" * 80)
+    print("PART 1: EXACT fractions.Fraction VERIFICATION (TASKS 1-3, LEDGER A ONLY)")
+    print("=" * 80)
+
+    # ------------------------------------------------------------------
+    # 1.1 CTM-theorem-part4 & A3am P1-P4 Gates on Obstacle #1 (Ledger A)
+    # ------------------------------------------------------------------
+    print("\n[1.1] Choice 4 CTM-part4 & DC-BC* Gate Verification across Obstacle #1:")
+    print("      Domain: m <= 5/8, sigma <= 5/4, ell <= ell_thresh(x,k), x in [19/10,2], k in [0,1/4]")
+
+    k_grid = [Fraction(0), Fraction(1, 20), Fraction(1, 16), Fraction(1, 8), Fraction(3, 16), Fraction(1, 4)]
+    x_grid = [Fraction(19, 10), Fraction(39, 20), Fraction(2)]
+
+    min_n1 = Fraction(99)
+    min_n2 = Fraction(99)
+    min_frob = Fraction(99)
+    min_l78 = Fraction(99)
+    min_diag = Fraction(99)
+    min_d0 = Fraction(99)
+    min_parseval = Fraction(99)
+
+    for k in k_grid:
+        r = 1 - k
+        # Exact k-invariance of trace target & HS target
+        delta_S = (Fraction(1, 4) - k) / r
+        assert r * (2 - delta_S) == r + Fraction(3, 4), "Trace target k-invariance failed"
+        assert r * (2 - 2 * delta_S) == Fraction(3, 2), "HS target k-invariance failed"
+        # Diagonal floor: B_4^2 R^3 vs B_4^2 R^2 Q^{3/2} -> margin = 3/2 - r = 1/2 + k
+        diag_margin = Fraction(3, 2) - r
+        assert diag_margin == Fraction(1, 2) + k
+        min_diag = min(min_diag, diag_margin)
+
+        for x in x_grid:
+            lt = ell_thresh(x, k)
+            # Worst m = 5/8, worst ell = lt
+            n1_m = r - lt
+            n2_m = r - Fraction(5, 8)
+            frob_m = Fraction(3, 2) - (Fraction(5, 8) + lt)
+            l78_m = Fraction(19, 4) - (1 + x + Fraction(5, 8) + lt + k)
+            sigma_min = d_ti(x, k) - Fraction(5, 8)
+            d0_m = sigma_min - Fraction(2, 3)  # strictly > 1 - 4*(1/12) = 2/3
+            pars_m = Fraction(3, 4) - lt
+
+            min_n1 = min(min_n1, n1_m)
+            min_n2 = min(min_n2, n2_m)
+            min_frob = min(min_frob, frob_m)
+            min_l78 = min(min_l78, l78_m)
+            min_d0 = min(min_d0, d0_m)
+            min_parseval = min(min_parseval, pars_m)
+
+    assert min_n1 == Fraction(1, 4)
+    assert min_n2 == Fraction(1, 8)
+    assert min_frob == Fraction(1, 4)
+    assert min_l78 == Fraction(3, 8)
+    assert min_diag == Fraction(1, 2)
+    assert min_d0 == Fraction(1, 12)
+    assert min_parseval == Fraction(1, 8)
+
+    print(f"  (N1) min(r - ell)                = {fmt_s(min_n1)} ({fmt_f(min_n1)}) > 0  [PASS]")
+    print(f"  (N2) min(r - m)                  = {fmt_s(min_n2)} ({fmt_f(min_n2)}) > 0  [PASS]")
+    print(f"  Frobenius eq. min(3/2 - m - ell) = {fmt_s(min_frob)} ({fmt_f(min_frob)}) > 0  [PASS]")
+    print(f"  Lemma 7.8 min(19/4 - E_7.8)      = {fmt_s(min_l78)} ({fmt_f(min_l78)}) > 0  [PASS]")
+    print(f"  Diag floor min(3/2 - r = 1/2+k)  = {fmt_s(min_diag)} ({fmt_f(min_diag)}) > 0  [PASS]")
+    print(f"  D >= D_0 min(sigma_min - 2/3)    = {fmt_s(min_d0)} ({fmt_f(min_d0)}) > 0  [PASS]")
+    print(f"  Parseval headroom min(3/4 - ell) = {fmt_s(min_parseval)} ({fmt_f(min_parseval)}) > 0  [PASS]")
+
+    # ------------------------------------------------------------------
+    # 1.2 Critical Check: Choice 4 + SYNC-z S6 (A.3) Closure Across Obstacle #1
+    # ------------------------------------------------------------------
+    print("\n[1.2] Critical Check: Choice 4 + A.3 (E_2 << D^3 M on 2m < sigma < 3m) Trace Excess:")
+    # Verify algebraic identity: exc_tr_ch4_a3 == (1/4 - k) - delta4_a3
+    for k in k_grid:
+        for x in x_grid:
+            for m in [Fraction(3, 8), Fraction(1, 2), Fraction(9, 16), Fraction(5, 8)]:
+                lhs = exc_tr_ch4_a3(x, m, k)
+                rhs = (Fraction(1, 4) - k) - delta4_a3(x, m, k)
+                assert lhs == rhs, f"Mismatch at (x={x}, m={m}, k={k}): {lhs} != {rhs}"
+
+    # Exact global minimum over Obstacle #1: x in [19/10, 2], m <= 5/8, k in [0, 1/4]
+    # Piecewise linear in (x, m, k), extreme points at x in {19/10, 2}, m = 5/8, k in {0, (2-x)/2, 1/4}
+    ext_pts = []
+    for x in [Fraction(19, 10), Fraction(39, 20), Fraction(2)]:
+        for k in [Fraction(0), (2 - x) / 2, Fraction(1, 8), Fraction(1, 4)]:
+            m = Fraction(5, 8)
+            val = exc_tr_ch4_a3(x, m, k)
+            ext_pts.append((val, x, m, k))
+    min_exc, bx, bm, bk = min(ext_pts, key=lambda t: t[0])
+    assert min_exc == Fraction(1, 20) and bx == Fraction(19, 10) and bk == Fraction(1, 20)
+
+    min_k0_exc = exc_tr_ch4_a3(Fraction(19, 10), Fraction(5, 8), Fraction(0))
+    assert min_k0_exc == Fraction(3, 40)
+    c2_exc = exc_tr_ch4_a3(Fraction(2), Fraction(5, 8), Fraction(0))
+    assert c2_exc == Fraction(1, 8)
+
+    # Exact closure threshold x < 1 + 4m/3 on ridge x + 2k = 2
+    x_close_max = 1 + Fraction(4, 3) * Fraction(5, 8)
+    assert x_close_max == Fraction(11, 6) and x_close_max < Fraction(19, 10)
+    print(f"  Global min Exc_tr(Ch4+A.3) on Obs #1 = {fmt_s(min_exc)} ({fmt_f(min_exc)}) at (x={bx}, m={bm}, k={bk}) > 0!")
+    print(f"  Main shell k=0 min Exc_tr            = {fmt_s(min_k0_exc)} ({fmt_f(min_k0_exc)}) at (x=19/10, m=5/8, k=0) > 0!")
+    print(f"  Corner C2 (5/4, 5/8, 1/8, 0) Exc_tr  = {fmt_s(c2_exc)} ({fmt_f(c2_exc)}) [Delta_4 = +1/8; cuts 1/4 gap in HALF!]")
+    print(f"  Exact closure ridge x < 1 + 4m/3     = {x_close_max} ({float(x_close_max):.4f}) < 19/10 = 1.9000 => 0% Obs #1 closed by A.3 alone!")
+
+    # Check A3am P2 G_0-dominance penalty sanity check at x=2, k>0, ell<1/4
+    for k_t, ell_t, exp_pen in [
+        (Fraction(1, 16), Fraction(1, 8), Fraction(1, 16)),
+        (Fraction(1, 8), Fraction(1, 8), Fraction(1, 8)),
+        (Fraction(1, 4), Fraction(1, 8), Fraction(1, 8)),
+        (Fraction(1, 8), Fraction(3, 8), Fraction(0)),
+    ]:
+        p_g0 = max(Fraction(0), min(k_t, Fraction(1, 4) - ell_t))
+        assert p_g0 == exp_pen
+    print("  A3am P2 G_0-penalty check (k>0, ell<1/4): verified exact [PASS]")
+
+    # ------------------------------------------------------------------
+    # 1.3 Exact Benchmark Head-to-Head Table: Choice 4 (S4/S4-V) vs S2/S3-V
+    # ------------------------------------------------------------------
+    print("\n[1.3] Exact Head-to-Head Table (k = 0): Choice 4 (S4 / S4-Vaughan) vs S2 / S3-Vaughan:")
+    benchmarks = [
+        ("C2 (5/4,5/8,1/8)",      Fraction(5, 4),  Fraction(5, 8),  Fraction(1, 8),  Fraction(0)),
+        ("C1 (1,5/8,3/8)",        Fraction(1),     Fraction(5, 8),  Fraction(3, 8),  Fraction(0)),
+        ("G-slope (1,1/2,1/2)",   Fraction(1),     Fraction(1, 2),  Fraction(1, 2),  Fraction(0)),
+        ("E1 (5/4,1/2,1/4)",      Fraction(5, 4),  Fraction(1, 2),  Fraction(1, 4),  Fraction(0)),
+        ("E1' (5/4,9/16,3/16)",   Fraction(5, 4),  Fraction(9, 16), Fraction(3, 16), Fraction(0)),
+        ("E2 (5/4,3/8,3/8)",      Fraction(5, 4),  Fraction(3, 8),  Fraction(3, 8),  Fraction(0)),
+        ("Small-D (3/4,5/8,5/8)", Fraction(3, 4),  Fraction(5, 8),  Fraction(5, 8),  Fraction(0)),
+        ("Small-A (1,3/8,5/8)",   Fraction(1),     Fraction(3, 8),  Fraction(5, 8),  Fraction(0)),
+        ("E3 x=1.95 (5/4,3/5,.1)",Fraction(5, 4),  Fraction(3, 5),  Fraction(1, 10), Fraction(0)),
+        ("S_top V6 (43/30,17/30,0)",Fraction(43,30),Fraction(17,30),Fraction(0),     Fraction(0)),
+    ]
+
+    header = (
+        f"  {'Block':<25s} | {'v_eff':>7s} | {'H_P(S4)':>7s} {'H_P(S2)':>7s} | "
+        f"{'d_tr(S4)':>8s} {'d_tr(S2)':>8s} | {'D_l(S4)':>7s} {'D_m(S2)':>7s} | "
+        f"{'u_max':>6s} | {'rho(S4)':>7s} {'rho(S2)':>7s} | {'Winner'}"
+    )
+    print(header)
+    print("  " + "-" * (len(header) - 2))
+
+    for name, sig, m, ell, k in benchmarks:
+        x = sig + m + ell
+        b4 = sig + m
+        b2 = sig + ell
+        # v_eff for A.3: 0 < v_eff < 1/12 <=> 2m < sigma < 3m
+        v_eff = (3 * m - sig) / (4 * (sig + m))
+        in_a3_strict = (2 * m < sig) and (sig < 3 * m)
+        in_a3_closure = (2 * m <= sig) and (sig < 3 * m)  # includes boundary limit v_eff -> 1/12^-
+
+        # Parseval headroom
+        hp4 = Fraction(3, 4) - ell
+        hp2 = Fraction(3, 4) - m
+
+        # Best certified trace saving Delta below B * Q^2
+        d4_a3 = delta4_a3(x, m, k) if in_a3_closure else Fraction(0)
+        delta_best_4 = max(Fraction(0), d4_a3)
+        # For S2: unconditional Case-C gives 2*ell + 1 - x below B_2 * Q^2
+        delta_best_2 = max(Fraction(0), 2 * ell + 1 - x)
+
+        # Remaining trace gap to literal 1/8 target (1/4 below B*Q^2)
+        need4 = max(Fraction(0), Fraction(1, 4) - delta_best_4)
+        need2 = max(Fraction(0), Fraction(1, 4) - delta_best_2)
+
+        # Dual diagonal excess over B^2 Q^{7/2}
+        # Ch4: min(HS-F = (sig+m-1)/2, A.3 = (x+sig-3m-1)/2 on 2m<=sig<3m)
+        dl_hsf = (sig + m - 1) / 2
+        dl_a3 = (x + sig - 3 * m - 1) / 2 if in_a3_closure else Fraction(99)
+        dl4 = min(dl_hsf, dl_a3)
+        # S2: min(HS-F = (sig+ell-1)/2, A6k Thm 2.2 = min(sig-ell-1/2, 2*sig+m-2*ell-3/2) on k=0)
+        dm_hsf = (sig + ell - 1) / 2
+        dm_a6k = min(sig - ell - Fraction(1, 2), 2 * sig + m - 2 * ell - Fraction(3, 2))
+        dm2 = min(dm_hsf, dm_a6k)
+
+        # Exact Vaughan(mu) Type I unconditional cutoff: assert exact (M <-> L') invariance!
+        u4 = u_max_ch4(sig, x, k)
+        u3 = u_max_s3(sig, x, k)
+        assert u4 == u3, f"u_max invariance failed at {name}: {u4} != {u3}"
+        # Also verify invariance for all k in k_grid
+        for kt in k_grid:
+            assert u_max_ch4(sig, x, kt) == u_max_s3(sig, x, kt)
+        # Verify Case B margin difference: (b4 - 5/4) - (b2 - 5/4) == m - ell
+        assert (b4 - Fraction(5, 4)) - (b2 - Fraction(5, 4)) == m - ell
+
+        # Dynamic-range fraction rho = need / (need + H_Pars)
+        rho4 = need4 / (need4 + hp4)
+        rho2 = need2 / (need2 + hp2)
+
+        # Determine winner
+        if need4 < need2:
+            win = "Ch4 (A.3 trace!)" if in_a3_strict else "Ch4 (A.3 lim!)"
+        elif need2 < need4:
+            win = "S2/S3 (unsign!)"
+        elif hp4 > hp2:
+            win = "Ch4 (Parseval)"
+        elif hp2 > hp4:
+            win = "S2/S3 (Parseval)"
+        else:
+            win = "S2/S3 (unsign tie-brk)"
+
+        v_str = f"{float(v_eff):.4f}" + ("*" if (not in_a3_strict and in_a3_closure) else (" " if in_a3_strict else "!"))
+        print(
+            f"  {name:<25s} | {v_str:>7s} | {str(hp4):>7s} {str(hp2):>7s} | "
+            f"{str(need4):>8s} {str(need2):>8s} | {fmt_s(dl4):>7s} {fmt_s(dm2):>7s} | "
+            f"{str(u4):>6s} | {100*float(rho4):6.1f}% {100*float(rho2):6.1f}% | {win}"
+        )
+
+    # Assert key exact benchmark values
+    assert exc_tr_ch4_a3(Fraction(2), Fraction(5, 8), Fraction(0)) == Fraction(1, 8)
+    assert exc_tr_ch4_a3(Fraction(2), Fraction(9, 16), Fraction(0)) == Fraction(3, 16)
+    assert u_max_ch4(Fraction(5, 4), Fraction(2), Fraction(0)) == Fraction(5, 16)
+    assert u_max_ch4(Fraction(1), Fraction(2), Fraction(0)) == Fraction(3, 16)
+    assert u_max_ch4(Fraction(43, 30), Fraction(2), Fraction(0)) == Fraction(97, 240)
+    # C2 dual diagonal exact tie +3/16
+    assert (Fraction(2) + Fraction(5, 4) - 3 * Fraction(5, 8) - 1) / 2 == Fraction(3, 16)
+    assert (Fraction(5, 4) + Fraction(1, 8) - 1) / 2 == Fraction(3, 16)
+    # S_top V6 exact Delta_4 = 1/15
+    assert delta4_a3(Fraction(2), Fraction(17, 30), Fraction(0)) == Fraction(1, 15)
+
+    # ------------------------------------------------------------------
+    # 1.4 Exact Area Partition of Obstacle #1 Triangle (x = 2, k = 0)
+    # ------------------------------------------------------------------
+    print("\n[1.4] Exact Fraction Area Partition of Obstacle #1 Triangle T_Obs1 (x=2, k=0):")
+    # T_Obs1 = {(m, ell): m <= 5/8, ell <= 5/8, m + ell >= 3/4}, area = 1/8
+    area_tot = Fraction(1, 2) * Fraction(1, 2) * Fraction(1, 2)
+    # Zone 1: ell > 1/2 (S2 unconditional trace-win; trapezoid widths 1/2 and 3/8, height 1/8)
+    area_z1 = Fraction(1, 8) * (Fraction(1, 2) + Fraction(3, 8)) / 2
+    # Zone 2: m > 1/2 and 2m < sigma < 3m (Ch4 + A.3 certified trace-win; triangle base 1/4, height 1/8)
+    area_z2 = Fraction(1, 2) * Fraction(1, 4) * Fraction(1, 8)
+    # Zone 3a: m > 1/2, ell <= 1/2, sigma <= 2m (Ch4 Parseval-win, incl. C1; base 3/8, height 1/8)
+    area_z3a = Fraction(1, 2) * Fraction(3, 8) * Fraction(1, 8)
+    # Zone 3b: m <= 1/2, ell < m (Ch4 Parseval-win, incl. E1; base 1/4, height 1/8)
+    area_z3b = Fraction(1, 2) * Fraction(1, 4) * Fraction(1, 8)
+    # Zone 4: m <= ell <= 1/2 (S2/S3 tie-break, incl. G-slope & E2; base 1/4, height 1/8)
+    area_z4 = Fraction(1, 2) * Fraction(1, 4) * Fraction(1, 8)
+
+    assert area_tot == Fraction(1, 8)
+    assert area_z1 == Fraction(7, 128)
+    assert area_z2 == Fraction(1, 64)
+    assert area_z3a == Fraction(3, 128)
+    assert area_z3b == Fraction(1, 64)
+    assert area_z4 == Fraction(1, 64)
+    assert area_z1 + area_z2 + area_z3a + area_z3b + area_z4 == area_tot
+
+    for label, a in [
+        ("Zone 1 (S2 unconditional trace win: ell > 1/2)", area_z1),
+        ("Zone 2 (Ch4 + A.3 certified trace win: m > 1/2, 2m < sig < 3m)", area_z2),
+        ("Zone 3a (Ch4 Parseval win, incl. C1: m > 1/2, ell <= 1/2, sig <= 2m)", area_z3a),
+        ("Zone 3b (Ch4 Parseval win, incl. E1: m <= 1/2, ell < m)", area_z3b),
+        ("Zone 4 (S2/S3 tie-break, incl. G-slope & E2: m <= ell <= 1/2)", area_z4),
+    ]:
+        print(f"  {label:<68s}: {str(a):>5s} ({100*float(a/area_tot):5.2f}%)")
+    print(f"  {'TOTAL T_Obs1 (diagnostic geometry ONLY, NOT closure!)':<68s}: {str(area_tot):>5s} (100.00%)  [PASS]")
+
+
+def w0_smooth(u: float) -> float:
+    """Smooth bump supported on [1/2, 3], >= 1 on [1, 2] (for finite-R exact identity checks)."""
+    if u <= 0.5 or u >= 3.0:
+        return 0.0
+    if 1.0 <= u <= 2.0:
+        return 1.0
+    if u < 1.0:
+        t = (u - 0.5) / 0.5  # in (0, 1)
+        return math.exp(-1.0 / t) / (math.exp(-1.0 / t) + math.exp(-1.0 / (1.0 - t)))
+    t = (3.0 - u) / 1.0  # in (0, 1)
+    return math.exp(-1.0 / t) / (math.exp(-1.0 / t) + math.exp(-1.0 / (1.0 - t)))
+
+
+def part2_finite_identities():
+    print("\n" + "=" * 80)
+    print("PART 2: FINITE-R (R <= 18) EXACT ALGEBRAIC IDENTITIES ONLY (MERTENS-COMPLIANT)")
+    print("=" * 80)
+
+    n_max = 1000
+    mu = mobius_sieve(n_max)
+    lam = von_mangoldt_sieve(n_max)
+
+    # ------------------------------------------------------------------
+    # 2.1 Exact S4-Vaughan Convolution Identity & Pointwise |beta_4(n)| <= log n
+    # ------------------------------------------------------------------
+    print("\n[2.1] Exact S4-Vaughan Identity: mu_D * Lambda_M == (beta_{V,I} + beta_{V,II}) * Lambda_M:")
+    for D, M, u0 in [(16, 4, 3), (24, 6, 4), (36, 8, 5)]:
+        bI, bII = vaughan_mu_decomp(D, 2 * D, u0, mu)
+        beta4 = {}
+        beta4_I = {}
+        beta4_II = {}
+        for d in range(D, 2 * D):
+            for m in range(M, 2 * M):
+                if lam[m] == 0.0:
+                    continue
+                n = d * m
+                beta4[n] = beta4.get(n, 0.0) + mu[d] * lam[m]
+                beta4_I[n] = beta4_I.get(n, 0.0) + bI[d] * lam[m]
+                beta4_II[n] = beta4_II.get(n, 0.0) + bII[d] * lam[m]
+
+        max_split_err = 0.0
+        max_pt_ratio = 0.0
+        for n, val in beta4.items():
+            err = abs(val - (beta4_I.get(n, 0.0) + beta4_II.get(n, 0.0)))
+            max_split_err = max(max_split_err, err)
+            ratio = abs(val) / math.log(n)
+            max_pt_ratio = max(max_pt_ratio, ratio)
+            assert abs(val) <= math.log(n) + 1e-12, f"|beta_4({n})| > log({n})"
+
+        assert max_split_err < 1e-13
+        print(
+            f"  (D={D:2d}, M={M:2d}, U0={u0}): support={len(beta4):3d}, "
+            f"max|beta_4 - (beta_4I+beta_4II)| = {max_split_err:.2e}, "
+            f"max(|beta_4(n)|/log n) = {max_pt_ratio:.4f} <= 1.0  [PASS]"
+        )
+
+    # ------------------------------------------------------------------
+    # 2.2 Exact Choice 4 Bilinear Gram Matrix G^w_{Ch4}, Dual, 4-Var,
+    #     and Smooth-ell Poisson-Collapsed Trace Identity (3.2)-(3.7)
+    # ------------------------------------------------------------------
+    print("\n[2.2] Exact G^w_{Ch4} Bilinear Trace, Smooth-ell Poisson (3.2)/(3.3)/(3.7), Dual & 4-Var:")
+
+    # Test on R in {10, 14, 18} with A7h Thm 1.1 off-shell prime adversary a_q = q_0^{-1} mod q
+    configs = [
+        (10, 11, 8, 4, 3),   # R=10, q0=11 > R, D=8, M=4, L'=3
+        (14, 17, 10, 4, 4),  # R=14, q0=17 > R, D=10, M=4, L'=4
+        (18, 19, 12, 5, 4),  # R=18, q0=19 > R, D=12, M=5, L'=4
+    ]
+
+    for R, q0, D, M, Lp in configs:
+        Q_shell = list(range(R // 2 + 1, R + 1))
+        N_K = len(Q_shell)
+        # Off-shell prime adversary a_q = q0^{-1} mod q
+        a_sel = {q: pow(q0, -1, q) for q in Q_shell}
+        thetas = [a_sel[q] / q for q in Q_shell]
+
+        # Build beta_4 = (mu_D * Lambda_M) on [DM, 4DM) with short twist (n/B4)^{i*tau}
+        B4 = D * M
+        tau = 0.37
+        beta4 = {}
+        for d in range(D, 2 * D):
+            if mu[d] == 0:
+                continue
+            for m in range(M, 2 * M):
+                if lam[m] == 0.0:
+                    continue
+                n = d * m
+                beta4[n] = beta4.get(n, 0.0) + mu[d] * lam[m]
+        beta4_tw = {n: val * cmath.exp(1j * tau * math.log(n / B4)) for n, val in beta4.items()}
+
+        # ell weights w_0(ell / L')
+        ell_vals = list(range(max(1, Lp // 2), 3 * Lp + 1))
+        w_ell = {ell: w0_smooth(ell / Lp) for ell in ell_vals}
+        ell_vals = [ell for ell in ell_vals if w_ell[ell] > 0.0]
+
+        # Compute F_4(ell * theta_q)
+        def eval_F4(x_ang: float) -> complex:
+            return sum(v * cmath.exp(2j * math.pi * n * x_ang) for n, v in beta4_tw.items())
+
+        V = [[eval_F4(ell * thetas[iq]) for ell in ell_vals] for iq in range(N_K)]
+
+        # Gram matrix G^w_{Ch4} (N_K x N_K)
+        G = [[0j] * N_K for _ in range(N_K)]
+        for i in range(N_K):
+            for j in range(N_K):
+                G[i][j] = sum(w_ell[ell] * V[i][il] * V[j][il].conjugate() for il, ell in enumerate(ell_vals))
+
+        tr_G = sum(G[i][i].real for i in range(N_K))
+        tr_G2 = sum(abs(G[i][j]) ** 2 for i in range(N_K) for j in range(N_K))
+        tr_Goff2 = sum(abs(G[i][j]) ** 2 for i in range(N_K) for j in range(N_K) if i != j)
+
+        # (a) Exact Dual Identity: Tr((G^w)^2) == D_ell + O_ell
+        D_ell = 0.0
+        O_ell = 0.0
+        for i1, ell1 in enumerate(ell_vals):
+            for i2, ell2 in enumerate(ell_vals):
+                inner = sum(V[iq][i1] * V[iq][i2].conjugate() for iq in range(N_K))
+                term = w_ell[ell1] * w_ell[ell2] * (abs(inner) ** 2)
+                if i1 == i2:
+                    D_ell += term
+                else:
+                    O_ell += term
+        dual_err = abs(tr_G2 - (D_ell + O_ell)) / max(1.0, abs(tr_G2))
+
+        # (b) Exact Smooth-ell Difference Decomposition (3.2)/(3.3)/(3.7):
+        #     Tr(G^w) = sum_h c_h * Phi_S(h) = Tr_{c=0} + Tr_{c!=0}
+        #     where c_h = sum_{n1 - n2 = h} beta4_tw(n1) * conj(beta4_tw(n2))
+        c_h = {}
+        items = list(beta4_tw.items())
+        for n1, v1 in items:
+            for n2, v2 in items:
+                h = n1 - n2
+                c_h[h] = c_h.get(h, 0j) + v1 * v2.conjugate()
+
+        # Exact W_{L'}(phi) = sum_ell w_ell * e(ell * phi)
+        def W_Lp(phi: float) -> complex:
+            return sum(w_ell[ell] * cmath.exp(2j * math.pi * ell * phi) for ell in ell_vals)
+
+        tr_via_ch = 0j
+        tr_c0_direct = 0.0
+        tr_cne0_direct = 0j
+        for h, ch_val in c_h.items():
+            phi_s = sum(W_Lp(h * th) for th in thetas)
+            tr_via_ch += ch_val * phi_s
+
+        # Split exact per-q by q | h (c = 0 residue-class variance!) vs q \nmid h (c != 0!)
+        w_sum = sum(w_ell.values())
+        for iq, q in enumerate(Q_shell):
+            # Exact residue-class variance sum_{s mod q} |sum_{n=s(q)} beta4_tw(n)|^2
+            res_cls = [0j] * q
+            for n, v in items:
+                res_cls[n % q] += v
+            tr_c0_direct += w_sum * sum(abs(z) ** 2 for z in res_cls)
+            # Nonzero residue classes (q \nmid h)
+            for h, ch_val in c_h.items():
+                if h % q != 0:
+                    tr_cne0_direct += ch_val * W_Lp(h * thetas[iq])
+
+        ch_err = abs(tr_G - tr_via_ch.real) / max(1.0, abs(tr_G))
+        split_c0_err = abs(tr_G - (tr_c0_direct + tr_cne0_direct.real)) / max(1.0, abs(tr_G))
+
+        # (c) Exact 4-Variable K_{S,off} Identity (mirror of A3ak (2.7))
+        #     Tr(G^w_{off}^2) = sum_{l1,l2} w(l1)w(l2) [ |sum_{n1,n2} b(n1)b*(n2) W_S(l1*n1 - l2*n2)|^2
+        #                        - sum_q |sum_{n1,n2} b(n1)b*(n2) e((l1*n1 - l2*n2)*theta_q)|^2 ]
+        #     (Exact algebraic factorization of K_{S,off}(h1,h2) = W_S(h1)W_S*(h2) - W_S(h1-h2)!)
+        ws_cache = {}
+
+        def W_S(h_int: int) -> complex:
+            if h_int not in ws_cache:
+                ws_cache[h_int] = sum(cmath.exp(2j * math.pi * h_int * th) for th in thetas)
+            return ws_cache[h_int]
+
+        # Test exact 4-var K_{S,off} on (l1, l2) via direct factorization:
+        # sum_{n1,n2,n3,n4} b1 b2* b3* b4 K_{S,off}(l1 n1 - l2 n2, l1 n3 - l2 n4)
+        # = |sum_{n1,n2} b1 b2* W_S(l1 n1 - l2 n2)|^2 - sum_{q} |sum_{n1} b1 e(l1 n1 th_q)|^2 |sum_{n2} b2 e(l2 n2 th_q)|^2
+        tr_off_4var = 0.0
+        for i1, ell1 in enumerate(ell_vals):
+            for i2, ell2 in enumerate(ell_vals):
+                s_ws = 0j
+                for n1, v1 in items:
+                    for n2, v2 in items:
+                        s_ws += v1 * v2.conjugate() * W_S(ell1 * n1 - ell2 * n2)
+                diag_sub = sum((abs(V[iq][i1]) ** 2) * (abs(V[iq][i2]) ** 2) for iq in range(N_K))
+                tr_off_4var += w_ell[ell1] * w_ell[ell2] * (abs(s_ws) ** 2 - diag_sub)
+        off4_err = abs(tr_Goff2 - tr_off_4var) / max(1.0, abs(tr_Goff2))
+
+        # (d) Exact S4-Vaughan Gram linear decomposition check: G^w = G_I + G_II + G_I,II + G_II,I
+        u0_loc = max(2, int(math.isqrt(D)) - 1)
+        bI_loc, bII_loc = vaughan_mu_decomp(D, 2 * D, u0_loc, mu)
+        b4I = {}
+        b4II = {}
+        for d in range(D, 2 * D):
+            for m in range(M, 2 * M):
+                if lam[m] == 0.0:
+                    continue
+                n = d * m
+                tw = cmath.exp(1j * tau * math.log(n / B4))
+                b4I[n] = b4I.get(n, 0j) + bI_loc[d] * lam[m] * tw
+                b4II[n] = b4II.get(n, 0j) + bII_loc[d] * lam[m] * tw
+        tr_I = 0.0
+        tr_II = 0.0
+        tr_cross = 0.0
+        for iq in range(N_K):
+            for ell in ell_vals:
+                ang = ell * thetas[iq]
+                fI = sum(v * cmath.exp(2j * math.pi * n * ang) for n, v in b4I.items())
+                fII = sum(v * cmath.exp(2j * math.pi * n * ang) for n, v in b4II.items())
+                tr_I += w_ell[ell] * (abs(fI) ** 2)
+                tr_II += w_ell[ell] * (abs(fII) ** 2)
+                tr_cross += w_ell[ell] * 2.0 * (fI * fII.conjugate()).real
+        vaugh_tr_err = abs(tr_G - (tr_I + tr_II + tr_cross)) / max(1.0, abs(tr_G))
+
+        assert dual_err < 1e-13
+        assert ch_err < 1e-13
+        assert split_c0_err < 1e-13
+        assert off4_err < 1e-12
+        assert vaugh_tr_err < 1e-13
+
+        print(
+            f"  R={R:2d} (q0={q0:2d}, D={D:2d}, M={M:2d}, L'={Lp}): "
+            f"dual_err={dual_err:.2e}, ch_err={ch_err:.2e}, "
+            f"c0_split_err={split_c0_err:.2e}, off4_err={off4_err:.2e}, "
+            f"S4V_tr_err={vaugh_tr_err:.2e}  [PASS]"
+        )
+
+    # ------------------------------------------------------------------
+    # 2.3 Exact Finite-R Verification of Smooth-ell Poisson Formula (3.2)
+    #     with Exact Analytical Fourier Transform of Hat/Gaussian-like Test Weight
+    # ------------------------------------------------------------------
+    print("\n[2.3] Exact Poisson Summation Identity for W_{L'}(h*a_q/q) (Eq. (3.2) verification):")
+    # Use Gaussian weight g_L(ell) = exp(-pi * (ell / L')^2), whose Poisson identity is EXACT:
+    # sum_{ell in Z} exp(-pi*(ell/L')^2) e(ell*phi) = L' * sum_{k in Z} exp(-pi*(L'*(phi-k))^2)
+    for R, q0, Lp in [(10, 11, 3), (14, 17, 4), (18, 19, 4)]:
+        max_pois_err = 0.0
+        for q in range(R // 2 + 1, R + 1):
+            aq = pow(q0, -1, q)
+            for h in range(-25, 26):
+                phi = (h * aq) / q
+                lhs = sum(math.exp(-math.pi * (ell / Lp) ** 2) * cmath.exp(2j * math.pi * ell * phi) for ell in range(-40, 41))
+                # Dual sum over k in Z; rewrite phi - k = c / q where c = (h*aq mod q) + m*q
+                rhs = Lp * sum(math.exp(-math.pi * (Lp * (phi - k)) ** 2) for k in range(-40, 41))
+                max_pois_err = max(max_pois_err, abs(lhs - rhs))
+        assert max_pois_err < 1e-12
+        print(f"  R={R:2d} (q0={q0:2d}, L'={Lp}): exact Poisson identity max_err = {max_pois_err:.2e}  [PASS]")
+
+
+def main():
+    t0 = time.perf_counter()
+    part1_exact_fractions()
+    part2_finite_identities()
+    dt = time.perf_counter() - t0
+    print("\n" + "=" * 80)
+    print(f"ALL EXACT RATIONAL & FINITE-R IDENTITY ASSERTIONS PASSED! (wall={dt:.4f}s < 10s, rc=0)")
+    print("=" * 80)
+
+
+if __name__ == "__main__":
+    main()

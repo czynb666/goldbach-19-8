@@ -1,0 +1,106 @@
+"""Integer checks for the substitutions and dimension formulas in AFFINEHIGH."""
+from itertools import product
+from fractions import Fraction
+from math import comb
+
+def count(B,t):
+    return sum((-1)**sum(c)*comb(max(0,t+2-sum((b+1)*r for b,r in zip(B,c))),2)
+                for c in product(range(2),repeat=3))
+def S(B,verify=False):
+    T=sum(B)
+    L=[count(B,t) for t in range(T+1)]
+    M=(B[0]+1)*(B[1]+1)*(B[2]+1)
+    assert sum(L)==M
+    u=[min(t,T-t) for t in range(T+1)]
+    v=(T+1)*M-2*sum(abs(2*t-T)*L[t] for t in range(T+1))-(T%2==0)*L[T//2]
+    if verify:
+        assert v==2*sum(j*l-sum(L[:j]) for j,l in zip(u,L))
+        assert v==2*sum(sum(l-L[j-1] for l,r in zip(L,u) if r>=j)
+                        for j in range(1,T//2+1))
+    return v//2
+
+for B in product(range(15),repeat=3):
+    S(B,True)
+print("verified rectangular sums",15**3)
+for n in (100,1000):
+    m=(n+1)**3
+    s=S((n,n,n))
+    for d in ((1,1,1),(1,1,2),(1,5,6),(1,1,18),(2,7,11),(7,6,7)):
+        s1=S(tuple(n-i for i in d))
+        v=(n+1-d[0])*(n+1-d[1])*(n+1-d[2])
+        N=m-v
+        D=sum(d)
+        assert abs(12*(s-s1)-11*D*n**3)<=80*D**2*n*n
+        j=0
+        while comb(j+2,2)<N:
+            j+=1
+        T=j*N-comb(j+2,3)
+        diff=Fraction(5,2)*(s-s1)-3*n*N+Fraction(15,32)*T
+        print(n,d,"Sdiff",round((s-s1)/D/n**3,7),"max c",round(float(diff/v*2/5),6))
+        assert diff>0
+
+def excludes(D,c):
+    return 2*D*Fraction(5,16)**2 > (Fraction(17,24)+Fraction(5*c,2*D))**2
+
+for c,d in enumerate((3,7,9,11,13,14,15,17,18,19)):
+    assert excludes(d,c)
+    if d>3: assert not excludes(d-1,c)
+assert excludes(20,10)
+print("threshold checks passed")
+
+# Cut cube tests. The thresholds here are strict and use the actual slope.
+def corner(l):
+    return (comb(l+2,3),2*comb(l+2,4))
+for l in range(1,1000):
+    assert corner(l)==(sum(comb(j+2,2) for j in range(l)),
+                       sum(j*(j+1)*(j+2)//3 for j in range(l)))
+def lower(D,k,x,bound):
+    A=D-Fraction(k,2)*x**2
+    B=1-x**3/3
+    C=Fraction(11*D,12)-k*x**3/3
+    target=bound*B+3*A-Fraction(5,2)*C
+    assert target>0
+    assert Fraction(5,16)**2*2*A**3>target**2
+    print("D, k, cutoff, target",D,k,x,bound,"squared excess",Fraction(5,16)**2*2*A**3-target**2)
+for k in (10,11):
+    lower(12,k,Fraction(3,5),Fraction(61,6))
+for k in (6,7,8):
+    lower(9,k,Fraction(3,4),Fraction(37,6))
+
+for d,lo,hi in ((4,5,6),(4,5,7),(3,3,5),(3,3,6),(3,3,4),(3,4,5)):
+    n=2000
+    b=(n*3)//(5 if d==4 else 4)
+    m=(n+1)**3-2*corner(b)[0]
+    mp=(n+1-d)**3-corner(b-lo)[0]-corner(b-3*d+hi)[0]
+    s=S((n,)*3)-2*corner(b)[1]
+    sp=S((n-d,)*3)-corner(b-lo)[1]-corner(b-3*d+hi)[1]
+    N=m-mp
+    j=0
+    while comb(j+2,2)<N:
+        j+=1
+    T=j*N-comb(j+2,3)
+    z=(Fraction(5,2)*(s-sp)-3*n*N+Fraction(15,32)*T)/mp
+    print("finite cut",n,d,lo,hi,float(z))
+    assert z>Fraction(61 if d==4 else 37,6)
+
+for k in (2,3,4,5):
+    lower(6,k,Fraction(3,5),Fraction(201,100))
+
+def LS4(n,t):
+    t=min(t,4*n-t)
+    L=comb(t+3,3)-4*comb(max(0,t-n+2),3)
+    S=t*L-comb(t+3,4)+4*comb(max(0,t-n+2),4)
+    return L,S
+for degree,x in ((3,Fraction(13,6)),(4,2)):
+    for n in (1200,12000):
+        t=int(x*n)
+        m,s=LS4(n,t)
+        mp,sp=LS4(n-2,t-degree)
+        N=m-mp
+        j=0
+        while comb(j+2,2)<N:
+            j+=1
+        W=j*N-comb(j+2,3)
+        E=(Fraction(5,2)*(s-sp)-4*n*N+Fraction(117,250)*W)/mp
+        print("homogeneous",degree,n,N,mp,s-sp,W,float(E))
+        assert E>Fraction(13,2) if degree==3 else E>Fraction(627,100)

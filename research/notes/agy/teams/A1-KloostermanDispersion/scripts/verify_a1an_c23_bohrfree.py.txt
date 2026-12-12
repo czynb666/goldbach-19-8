@@ -1,0 +1,445 @@
+"""
+Exact rational & finite-scale structural verification for:
+  A1an-C23-BohrFree-SignedOffDiagGratMinusJT
+
+Mertens Rule compliance:
+  - All exponent checks use exact `fractions.Fraction` arithmetic.
+  - All finite-scale numerical checks verify exact algebraic identities,
+    exact uniqueness/counting bounds, or finite-scale structural witnesses
+    (with explicit Q and log(Y) reported), NEVER extrapolating asymptotic
+    power-saving from finite scales.
+"""
+
+import cmath
+import math
+import time
+from fractions import Fraction
+
+
+def gcd(a: int, b: int) -> int:
+    return math.gcd(a, b)
+
+
+def mu_sieve(n: int) -> list[int]:
+    mu = [1] * (n + 1)
+    mu[0] = 0
+    is_prime = [True] * (n + 1)
+    for p in range(2, n + 1):
+        if is_prime[p]:
+            for m in range(p, n + 1, p):
+                is_prime[m] = False
+                mu[m] = -mu[m]
+            p2 = p * p
+            for m in range(p2, n + 1, p2):
+                mu[m] = 0
+    return mu
+
+
+def part1_audit_joint_thm31_and_specs():
+    print("=== PART 1: Hostile Audit of A1ag Joint Thm 3.1, N(b0/r) Uniqueness & Lean Specs ===")
+
+    # 1A. Exact Fraction exponents for A1ac Thm 1.2(3) x A2ab Thm 2.1 on all 5.3(b) corners
+    corners = {
+        "M2":      (Fraction(1, 1),   Fraction(1, 2), Fraction(1, 2)),
+        "C23":     (Fraction(7, 8),   Fraction(5, 8), Fraction(1, 2)),
+        "Small-A": (Fraction(1, 1),   Fraction(5, 8), Fraction(3, 8)),
+        "Small-D": (Fraction(3, 4),   Fraction(5, 8), Fraction(5, 8)),
+    }
+    for name, (sigma, ell, a) in corners.items():
+        assert sigma + ell + a == 2, f"{name}: sigma+ell+a != 2"
+        b = sigma + ell
+        mu0 = 2 - 2 * ell
+        assert mu0 == max(2 - 2 * ell, 2 - b, a), f"{name}: mu0 mismatch"
+        tr_exp = 1 + mu0  # Tr(G^w) << B Q^{3 - 2*ell}
+        assert tr_exp == 3 - 2 * ell
+
+        # Cross-block product: ||G_{B_i}||_op * Tr(G^w) << Y^{2 eta0} B^2 Q^{1 + (3 - 2*ell)} W
+        # Summing over disjoint B_i with W <= |B_i| * alpha and sum |B_i| <= Q gives Q^{5 - 2*ell + alpha}
+        # Compare with target B^2 Q^{7/2} => alpha_main = 2*ell - 3/2
+        alpha_main = 2 * ell - Fraction(3, 2)
+        r_full = 1 - alpha_main          # W ~ r/Q <= Q * Q^{alpha_main} => r <= Q^{2 - alpha_main}? Wait:
+        # Check carefully: W(r, 1) = r/Q <= Q * alpha => r <= Q^2 * alpha!
+        r_full = 2 + alpha_main          # 2 + (2*ell - 3/2) = 2*ell + 1/2
+        k_full = 1 + alpha_main          # K <= Q * alpha => K <= Q^{2*ell - 1/2}
+        h0_exp = 1 - sigma               # H_0 = A L'/Q = Q/D = Q^{1 - sigma}
+        assert r_full == 2 * ell + Fraction(1, 2)
+        assert k_full == 2 * ell - Fraction(1, 2)
+        assert h0_exp < k_full or (name == "M2" and h0_exp == 0), f"{name}: H0 check"
+
+        # Exact eta0 bookkeeping check (Y = Q^2 => Y^{2 eta0} = Q^{4 eta0}, Y^{4 eta0} = Q^{8 eta0})
+        # LHS has Q^{4 eta0} (from Prop 3.1+nat; Tr(G^w) has ZERO Y^{2 eta0}!).
+        # Convention 1 (DC-BC* target Y^{4 eta0} B^2 Q^{7/2 - 16 eta0} = B^2 Q^{7/2 - 8 eta0}):
+        #   4*eta0 + alpha_eta0 <= -8*eta0  <=>  alpha_eta0 <= -12*eta0.
+        #   A1ag sets alpha_eta0 = -16*eta0 => surplus +4*eta0 under DC-BC* convention!
+        # Convention 2 (Bare target B^2 Q^{7/2 - 16 eta0}, no Y^{4 eta0} on RHS):
+        #   4*eta0 + alpha_eta0 <= -16*eta0 <=>  alpha_eta0 <= -20*eta0.
+        #   A1ag:121,123 sets alpha_eta0 = -16*eta0 yet writes bare B^2 Q^{7/2 - 16 eta0} => -4*eta0 slip under general HS-1!
+        lhs_eta0_general_hs1 = 4
+        rhs_eta0_dcbc_star = 8 - 16      # = -8
+        rhs_eta0_bare = -16
+        assert lhs_eta0_general_hs1 + (-16) == -12 <= rhs_eta0_dcbc_star  # +4 eta0 surplus
+        assert lhs_eta0_general_hs1 + (-16) == -12 > rhs_eta0_bare        # -4 eta0 slip in bare convention!
+        assert lhs_eta0_general_hs1 + (-20) == -16 <= rhs_eta0_bare       # exact bare fix
+
+        # Exact intersection of M_peel(R1) = R1 * Q^{-(1 + alpha_main)} and M_light(R1) = Q^{4*ell - 1/2} / R1
+        # R1^2 = Q^{(4*ell - 1/2) + (1 + 2*ell - 3/2)}? Wait:
+        # M_peel(R1) = (R1/Q) / Q^{alpha_main} = R1 * Q^{-(1 + 2*ell - 3/2)} = R1 * Q^{1/2 - 2*ell}
+        # M_light(R1) = Q^{4*ell - 1/2} / R1  (A1ac:166)
+        # Equate: R1^2 = Q^{(4*ell - 1/2) - (1/2 - 2*ell)}? Wait: R1 * Q^{1/2 - 2*ell} = Q^{4*ell - 1/2} / R1
+        # => R1^2 = Q^{6*ell - 1}? NO! Check M_light exponent carefully!
+        # In A1ac:166: sum M(q0)^2 (G_max)^2 <= R1 * M_light * B^2 Q^{4 - 4*ell} <= B^2 Q^{7/2}
+        # => M_light = Q^{4*ell - 1/2} / R1.
+        #Wait: at ell = 5/8: 4*ell - 1/2 = 2, and M_peel = R1 * Q^{1/2 - 5/4} = R1 * Q^{-3/4}.
+        # Equate: R1 * Q^{-3/4} = Q^2 / R1 => R1^2 = Q^{11/4} => R1 = Q^{11/8} = Q^{3/4 + 5/8}!
+        # Let's check for general ell:
+        # M_peel(R1) = R1 * Q^{-(1 + alpha_main)} = R1 * Q^{1/2 - 2*ell}.
+        # Equating to Q^{4*ell - 1/2} / R1 gives R1^2 = Q^{6*ell - 1} => R1 = Q^{3*ell - 1/2}!
+        # WAIT A SECOND! CHECK R1_allM(ell) = 3/4 + ell vs 3*ell - 1/2!
+        r1_all_m = Fraction(3, 4) + ell
+        r1_peel_light = (Fraction(4, 1) * ell - Fraction(1, 2) - (Fraction(1, 2) - 2 * ell)) / 2
+        assert r1_peel_light == 3 * ell - Fraction(1, 2)
+        if ell == Fraction(5, 8):
+            assert r1_peel_light == r1_all_m == Fraction(11, 8)
+        else:
+            # At ell = 1/2 (M2): r1_all_m = 5/4, while r1_peel_light = 1!
+            # WHY? Because at ell = 1/2, M_peel(R1) = R1 * Q^{-1/2} < M_light(R1) = Q^{3/2}/R1 only for R1 < Q,
+            # while at R1 = Q^{5/4}: M_peel = Q^{3/4}, M_light = Q^{1/4}!
+            assert r1_all_m == Fraction(5, 4) and r1_peel_light == Fraction(1, 1)
+
+        # Compare M_peel(R1) vs Johnson M_*(R1) = R1^{1/2}:
+        # R1 * Q^{1/2 - 2*ell} < R1^{1/2} <=> R1^{1/2} < Q^{2*ell - 1/2} <=> R1 < Q^{4*ell - 1}
+        r1_johnson_cross = 4 * ell - 1
+        if ell == Fraction(5, 8):
+            assert r1_johnson_cross == Fraction(3, 2)
+        print(f"  [PASS] {name:7s}: mu0={mu0}, alpha={alpha_main}, r_full={r_full}, K_full={k_full}, "
+              f"R1_allM={r1_all_m}, peel=light@{r1_peel_light}, peel<M* below {r1_johnson_cross}")
+
+    # 1B. Elementary zero-spectral-theory Loewner-Frobenius matrix inequality check (Spec 1)
+    # Check Tr(A^2) <= Tr(B^2) <= 8 Tr((G^0)^2) + 8 ||M||_F^4, Tr(A E) = ||W^* V||_F^2 >= 0, Tr(H^2) <= (Tr H)^2
+    max_ratio = 0.0
+    for seed in range(1, 101):
+        n, m = 4, 3
+        def mat_mul(X, Y):
+            return [[sum(X[i][k] * Y[k][j] for k in range(len(Y))) for j in range(len(Y[0]))] for i in range(len(X))]
+        def mat_adj(X):
+            return [[X[j][i].conjugate() for j in range(len(X))] for i in range(len(X[0]))]
+        def mat_tr(X):
+            return sum(X[i][i] for i in range(len(X))).real
+        def frob_sq(X):
+            return sum(abs(X[i][j]) ** 2 for i in range(len(X)) for j in range(len(X[0])))
+
+        V0 = [[complex(math.sin(seed * (i + 1) + 3 * j), math.cos(seed * (j + 2) - i)) for j in range(m)] for i in range(n)]
+        M = [[complex(math.cos(2 * seed + i * j), math.sin(seed + 5 * i - j)) for j in range(m)] for i in range(n)]
+        V = [[V0[i][j] + M[i][j] for j in range(m)] for i in range(n)]
+        W = [[V0[i][j] - M[i][j] for j in range(m)] for i in range(n)]
+        A = mat_mul(V, mat_adj(V))
+        E = mat_mul(W, mat_adj(W))
+        G0 = mat_mul(V0, mat_adj(V0))
+        H = mat_mul(M, mat_adj(M))
+        B_mat = [[2 * G0[i][j] + 2 * H[i][j] for j in range(n)] for i in range(n)]
+
+        # Check exact identity B = A + E
+        for i in range(n):
+            for j in range(n):
+                assert abs(B_mat[i][j] - (A[i][j] + E[i][j])) < 1e-11
+        # Check exact identity Tr(A E) = ||W^* V||_F^2 >= 0
+        tr_AE = mat_tr(mat_mul(A, E))
+        wsv_frob = frob_sq(mat_mul(mat_adj(W), V))
+        assert abs(tr_AE - wsv_frob) < 1e-9 and tr_AE >= -1e-12
+        # Check Tr(H^2) <= (Tr H)^2 = ||M||_F^4
+        tr_H2 = mat_tr(mat_mul(H, H))
+        frob_M4 = frob_sq(M) ** 2
+        assert tr_H2 <= frob_M4 + 1e-9
+        # Check main bridge
+        lhs = mat_tr(mat_mul(A, A))
+        rhs = 8 * mat_tr(mat_mul(G0, G0)) + 8 * frob_M4
+        assert lhs <= rhs + 1e-9
+        max_ratio = max(max_ratio, lhs / rhs)
+    print(f"  [PASS] Spec 1 elementary Loewner-Frobenius bridge verified on 100 matrices (max LHS/RHS = {max_ratio:.4f} <= 1)")
+
+    # 1C. Exact check of A1ag 3-line zero-eps N(b0/r) uniqueness proof (Spec 2)
+    # Test composite witnesses (g=(r,q)>1, v!=0 and v=0) + exhaustive finite shell
+    # Witness 1 (v != 0, composite g = gcd(6, 10) = 2):
+    r, q, b0, aq, v = 6, 10, 5, 3, 4
+    assert gcd(aq, q) == 1 and gcd(b0, r) == 1 and (b0 * q + v) % r == 0
+    # (5*10 + 4)/6 = 9 => 3*m == 9 (mod 10) => unique m = 3 in [1, 9]
+    sols = [m for m in range(1, q) if (r * m * aq - (b0 * q + v)) % (r * q) == 0]
+    assert sols == [3], f"Expected unique m=3, got {sols}"
+    # Witness 2 (v = 0, composite g = gcd(6, 12) = 6):
+    r2, q2, b02, aq2, v2 = 6, 12, 5, 5, 0
+    assert gcd(aq2, q2) == 1 and gcd(b02, r2) == 1 and (b02 * q2 + v2) % r2 == 0
+    sols2 = [m for m in range(1, q2) if (r2 * m * aq2 - (b02 * q2 + v2)) % (r2 * q2) == 0]
+    assert sols2 == [2], f"Expected unique m=2, got {sols2}"
+
+    # Exhaustive check on Q=80, A=10 (3A=30 < Q/2=40 < q), D=24, including composite r, q and v=0
+    Q_t, A_t, D_t = 80, 10, 24
+    # Worst-case deterministic selector a_q = smallest unit > q/3
+    selector = {}
+    for qq in range(Q_t // 2 + 1, Q_t + 1):
+        aa = qq // 3 + 1
+        while gcd(aa, qq) != 1:
+            aa += 1
+        selector[qq] = aa
+    coords_checked = 0
+    tuple_to_m = {}
+    for qq, aa in selector.items():
+        for m in range(A_t // 2, 3 * A_t):
+            # Find Dirichlet approx |m*aa/qq - b/r| <= 1/(10*D_t*r) or tightest r <= 2*D_t
+            best = None
+            for rr in range(1, 2 * D_t + 1):
+                bb_full = round(rr * m * aa / qq)
+                vv = rr * m * aa - bb_full * qq
+                if abs(vv) <= qq // (2 * D_t) + 1:
+                    g = gcd(abs(bb_full), rr)
+                    rr_red = rr // g
+                    bb_red = bb_full // g
+                    vv_red = vv // g
+                    b0_red = bb_red % rr_red
+                    best = (b0_red, rr_red, vv_red, qq)
+                    break
+            if best is not None:
+                coords_checked += 1
+                if best in tuple_to_m:
+                    assert tuple_to_m[best] == m, f"Collision on {best}: {tuple_to_m[best]} vs {m}"
+                else:
+                    tuple_to_m[best] = m
+    print(f"  [PASS] Spec 2 N(b0/r) zero-eps uniqueness verified (composite v!=0/v=0 witnesses + {coords_checked} shell coords, 0 collisions)")
+
+
+def part2_channel_a_grat_minus_jt():
+    print("\n=== PART 2: Channel A — C23 Bohr-Free Signed (G_rat - J_T)_off & 1_D*1_L' Collapse ===")
+
+    # 2A. Exact Fraction exponents on all 3 ell=5/8 corners
+    corners = {
+        "C23":     (Fraction(7, 8), Fraction(5, 8), Fraction(1, 2)),
+        "Small-A": (Fraction(1, 1), Fraction(5, 8), Fraction(3, 8)),
+        "Small-D": (Fraction(3, 4), Fraction(5, 8), Fraction(5, 8)),
+    }
+    for name, (sigma, ell, a) in corners.items():
+        b = sigma + ell
+        assert a + b == 2
+        # (i) m1=m2 diagonal Sigma_diag^{(m)} << A Q^2 D^4 = B^2 Q^{7/2 - a}
+        diag_m_exp = a + 2 + 4 * sigma - 2 * b
+        assert diag_m_exp == Fraction(7, 2) - a
+        margin_diag_m = Fraction(7, 2) - diag_m_exp
+        assert margin_diag_m == a > 0
+
+        # (ii) Unconditional 1_D * 1_L' (and e(. phi0) 1_D * 1_L') trace collapse:
+        # G_rat[1_D * 1_L']_{qq} << B Q^a  =>  Tr(G_rat) << B Q^{1+a}, Tr(G_rat^2) << B^2 Q^{2+2a}
+        # Proof check: (Q/D)^2 * D^2 = Q^2 = B * Q^{2 - b} = B * Q^a
+        assert 2 * (1 - sigma) + 2 * sigma == 2
+        assert 2 - b == a
+        pos_tr_sq_exp = 2 + 2 * a
+        margin_pos = Fraction(7, 2) - pos_tr_sq_exp
+        assert margin_pos > 0  # +1/2 (C23), +3/4 (Small-A), +1/4 (Small-D)
+
+        # (iii) Route B E2(beta_tau) GRH surplus vs A2ab Thm 2.3 threshold B^2 Q^{1/2}:
+        # E2 << D^2 B = B^2 Q^{sigma - ell}
+        e2_excess = sigma - ell
+        surplus_e2_route_b = Fraction(1, 2) - e2_excess
+        assert surplus_e2_route_b > 0  # +1/4 (C23), +1/8 (Small-A), +3/8 (Small-D)
+
+        # (iv) Dual D x D kernel K = K^(0) + K^(neq 0) on C23:
+        # Target: D * ||K^(neq 0)||_F < B Q^{7/4} <=> ||K^(neq 0)||_F^2 < (L')^2 Q^{7/2} = Q^{2*ell + 7/2}
+        # Random selector value: D^2 * (L')^2 * (Q A) = Q^{2*sigma + 2*ell + 1 + a} = Q^{3 + b}
+        k_frob_target = 2 * ell + Fraction(7, 2)
+        k_frob_rand = 2 * sigma + 2 * ell + 1 + a
+        k_frob_margin = k_frob_target - k_frob_rand
+        # Check: (2*ell + 7/2) - (2*b + 1 + a) = 2*ell + 7/2 - (b + 3) = ell - sigma + 1/2
+        assert k_frob_margin == ell - sigma + Fraction(1, 2)
+        assert k_frob_margin > 0  # +1/4 (C23), +1/8 (Small-A), +3/8 (Small-D)
+
+        print(f"  [PASS] {name:7s}: diag_m={diag_m_exp} (margin +{margin_diag_m}), "
+              f"1_D*1_L' Tr^2={pos_tr_sq_exp} (margin +{margin_pos}), "
+              f"RouteB E2 surplus=+{surplus_e2_route_b}, K_F^2 rand={k_frob_rand} < target={k_frob_target} (+{k_frob_margin})")
+
+    # 2B. C23 Diophantine coupling & H=0 host scale check
+    sigma, ell, a = Fraction(7, 8), Fraction(5, 8), Fraction(1, 2)
+    u_star = Fraction(1, 64)
+    # ||m2 b1/r1 - m1 b2/r2|| << A U_* / D^2
+    coupling_exp = a + u_star - 2 * sigma
+    assert coupling_exp == Fraction(-79, 64)  # -5/4 + 1/64
+    # H = 0 => R_q <= 30 A D = 30 Q^{11/8}
+    rq_h0_exp = a + sigma
+    assert rq_h0_exp == Fraction(11, 8)
+    # Route B adjoint implies I4 <= A^2 * B^2 Q^{1/2} = Q^{9/2} = Y^{9/4}
+    assert 2 * a + 2 * (sigma + ell) + Fraction(1, 2) == Fraction(9, 2)
+    print(f"  [PASS] C23 Diophantine coupling: A*U_*/D^2 = Q^({coupling_exp}), H=0 host R_q <= 30*Q^({rq_h0_exp}), RouteB => I4 <= Q^(9/2)")
+
+    # 2C. Finite-scale exact check of the period-count lemma (A.11)-(A.12) & Bohr-free N0 ~ Q^{7/4} selector
+    # Mertens rule note: finite scales Q in {48, 64, 96} (log Y in [9.13, 10.52]) verify exact deterministic
+    # counting bounds and cluster avoidance, NOT asymptotic power-saving.
+    for Q in (48, 64, 96):
+        logY = math.log(4 * Q * Q)
+        A = max(4, int(round(Q ** 0.5)))
+        D = max(8, int(round(Q ** 0.875)))
+        L = max(4, int(round(Q ** 0.625)))
+        # Pick prime N0 near Q^{7/4}
+        target_N0 = int(round(Q ** 1.75))
+        N0 = target_N0
+        while True:
+            if N0 > 2 and all(N0 % p != 0 for p in range(2, int(N0 ** 0.5) + 1)):
+                break
+            N0 += 1
+        # Selector a_q = -N0^{-1} mod q for q in (Q/2, Q] coprime to N0
+        q_list = [q for q in range(Q // 2 + 1, Q + 1) if gcd(q, N0) == 1]
+        sel = {q: (-pow(N0, -1, q)) % q for q in q_list}
+
+        # Verify exact period-count bound (A.11) on N = m*l for every q in q_list and U=1
+        max_hit_ratio = 0.0
+        for q, aq in sel.items():
+            # Count N in [A*L//2, 6*A*L) with ||N*aq/q|| <= 1/D
+            # Note: exact bound without divisor loss is ceil(5.5*A*L / q) * (2*floor(q/D) + 1)
+            hits_N = 0
+            for N in range((A * L) // 2, 6 * A * L):
+                rem = (N * aq) % q
+                dist = min(rem, q - rem)
+                if dist * D <= q:
+                    hits_N += 1
+            bound_N = (math.ceil((6 * A * L - (A * L) // 2) / q)) * (2 * (q // D) + 1)
+            assert hits_N <= bound_N, f"Period count violated at Q={Q}, q={q}: {hits_N} > {bound_N}"
+            max_hit_ratio = max(max_hit_ratio, hits_N / bound_N)
+        print(f"  [PASS] Q={Q} (log Y={logY:.2f}), prime N0={N0}~Q^1.75: |Q_shell|={len(q_list)}, "
+              f"period-count bound 100% verified (max hits/bound = {max_hit_ratio:.3f} <= 1)")
+
+
+def part3_channel_b_e2_localization_and_diagonal():
+    print("\n=== PART 3: Channel B — E2(mu_D * 1_L') Diagonal Collapse, GRH Localization & Vaughan Wall ===")
+
+    # 3A. Exact Fraction checks for Theorem B.1 on all 3 ell=5/8 corners
+    corners = {
+        "C23":     (Fraction(7, 8), Fraction(5, 8), Fraction(1, 2)),
+        "Small-A": (Fraction(1, 1), Fraction(5, 8), Fraction(3, 8)),
+        "Small-D": (Fraction(3, 4), Fraction(5, 8), Fraction(5, 8)),
+    }
+    for name, (sigma, ell, a) in corners.items():
+        b = sigma + ell
+        # (i) Full (v1, v2)-diagonal collapse:
+        # Sigma_diag^{(v)} << B^2 + L' D^{5/2}
+        # Ratio L' D^{5/2} / B^2 = D^{1/2} / L'
+        ratio_diag_v = sigma / 2 - ell
+        assert ratio_diag_v < 0, f"{name}: L' <= D^(1/2)!"
+        # Whitney-GRH coprime g'=1 bound: B^2 + D^3 => ratio D^3 / B^2 = D / (L')^2
+        ratio_whitney = sigma - 2 * ell
+        assert ratio_whitney < 0
+
+        # (ii) Exact GRH minor-arc localization to top Farey shell q ~ D:
+        # On R0 <= L': min(R0 D^3, B^2 + B^2 L'/R0) peaks at R0 = sqrt((L')^3 / D),
+        # giving D^2 B * sqrt(L'/D).
+        # On R0 in [L', D]: D^2 B * (R0/D + L'/D).
+        e2_grh = 2 * sigma + b
+        loc_saving = (sigma - ell) / 2  # sqrt(L'/D) saving below D^2 B!
+        assert loc_saving > 0
+        # Verify balance point R0 = sqrt((L')^3 / D) <= L' (since L' < D)
+        r0_bal = (3 * ell - sigma) / 2
+        assert r0_bal < ell
+        assert r0_bal + 3 * sigma == 2 * b + ell - r0_bal == e2_grh - loc_saving
+
+        # (iii) Vaughan Type-II wall on top Farey shell U_top:
+        # Type I clears U < D/L' (exp sigma - ell).
+        # Type II band U, V in [D/L', L'] is non-empty iff ell > sigma/2.
+        # At midpoint U = V = D^{1/2}, CS diagonal sqrt(U B) = D * (L'/D^{1/2})^{1/2} >> D!
+        type2_excess_over_D = (ell - sigma / 2) / 2
+        assert type2_excess_over_D > 0
+
+        # (iv) Route A p=2 Holder threshold delta_2^{req} vs GRH delta_2 = sigma - ell:
+        # From A1ag Thm 4.1: delta_2^{req} = 2*(3/4 - 1/2) - a = 1/2 - a = b - 3/2? Wait:
+        # Check A1ag (4.2): 1 + 1/2 + a/2 + delta_2/2 < 7/4 <=> delta_2 < 1/2 - a!
+        delta2_req = Fraction(1, 2) - a
+        delta2_grh = sigma - ell
+        assert delta2_grh - delta2_req == Fraction(1, 4)  # universal 1/4 identity!
+
+        print(f"  [PASS] {name:7s}: diag-(v) surplus={-ratio_diag_v}, Whitney surplus={-ratio_whitney}, "
+              f"non-top-shell saving={loc_saving}, Vaughan Type-II wall=+{type2_excess_over_D} above D, "
+              f"p=2 req delta2<{delta2_req} (GRH={delta2_grh})")
+
+    # 3B. Exact finite-scale algebraic verification of the (v1, v2)-diagonal identity (B.14)-(B.15)
+    # Verify exact integer identity:
+    #   sum_{v1,v2 in [L,2L)} sum_m |sum_{v1 d1 + v2 d2 = m} mu(d1) mu(d2)|^2
+    #   == L^2 * D_*^2 + sum_{g'<=2L} sum_{v1',v2' in [L/g',2L/g'), gcd=1} sum_{h != 0} C_mu(v1' h) C_mu(v2' h)
+    for D_t, L_t in ((24, 12), (32, 16)):
+        mu = mu_sieve(4 * D_t)
+        d_range = list(range(D_t, 2 * D_t))
+        v_range = list(range(L_t, 2 * L_t))
+
+        # Direct LHS
+        lhs = 0
+        for v1 in v_range:
+            for v2 in v_range:
+                counts = {}
+                for d1 in d_range:
+                    m1 = mu[d1]
+                    if m1 == 0:
+                        continue
+                    for d2 in d_range:
+                        m2 = mu[d2]
+                        if m2 == 0:
+                            continue
+                        s = v1 * d1 + v2 * d2
+                        counts[s] = counts.get(s, 0) + m1 * m2
+                lhs += sum(c * c for c in counts.values())
+
+        # Exact C_mu(n) = sum_{d in [D,2D), d+n in [D,2D)} mu(d) mu(d+n)
+        C_mu = {}
+        for n in range(-D_t + 1, D_t):
+            val = 0
+            for d in d_range:
+                d2 = d + n
+                if D_t <= d2 < 2 * D_t:
+                    val += mu[d] * mu[d2]
+            C_mu[n] = val
+
+        # Exact RHS via (g', v1', v2', h)
+        D_star = sum(mu[d] * mu[d] for d in d_range)
+        rhs = (len(v_range) ** 2) * (D_star ** 2)
+        for v1 in v_range:
+            for v2 in v_range:
+                g = gcd(v1, v2)
+                u1, u2 = v1 // g, v2 // g
+                max_h = (D_t - 1) // max(u1, u2)
+                for h in range(-max_h, max_h + 1):
+                    if h == 0:
+                        continue
+                    rhs += C_mu[u1 * h] * C_mu[u2 * h]
+
+        assert lhs == rhs, f"Identity mismatch at D={D_t}, L={L_t}: {lhs} != {rhs}"
+        # Also verify the Mobius-inverted form
+        rhs_mob = (len(v_range) ** 2) * (D_star ** 2)
+        mu_small = mu_sieve(2 * L_t)
+        for g in range(1, 2 * L_t):
+            # v1', v2' in [ceil(L/g), floor((2L-1)/g)]
+            lo = (L_t + g - 1) // g
+            hi = (2 * L_t - 1) // g
+            if lo > hi:
+                continue
+            for e in range(1, hi + 1):
+                if mu_small[e] == 0:
+                    continue
+                w_lo = (lo + e - 1) // e
+                w_hi = hi // e
+                if w_lo > w_hi:
+                    continue
+                max_h = (D_t - 1) // (e * w_lo)
+                inner = 0
+                for h in range(-max_h, max_h + 1):
+                    if h == 0:
+                        continue
+                    s_w = sum(C_mu.get(e * h * w, 0) for w in range(w_lo, w_hi + 1))
+                    inner += s_w * s_w
+                rhs_mob += mu_small[e] * inner
+        assert lhs == rhs_mob, f"Mobius-inverted identity mismatch at D={D_t}, L={L_t}: {lhs} != {rhs_mob}"
+        print(f"  [PASS] Exact (v1,v2)-diagonal & Mobius-inverted identity at D={D_t}, L={L_t}: "
+              f"LHS = RHS = RHS_mob = {lhs} (exact integer match!)")
+
+
+def main():
+    t0 = time.perf_counter()
+    part1_audit_joint_thm31_and_specs()
+    part2_channel_a_grat_minus_jt()
+    part3_channel_b_e2_localization_and_diagonal()
+    dt = time.perf_counter() - t0
+    print(f"\nALL CHECKS PASSED in {dt:.3f}s (exit 0).")
+
+
+if __name__ == "__main__":
+    main()

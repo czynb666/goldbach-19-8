@@ -1,0 +1,109 @@
+"""Finite checks for TWO-SIDED-RANK, using integer arithmetic only."""
+from math import comb
+from fractions import Fraction
+from itertools import product
+from random import Random
+from check_pole import det, valuation
+
+
+def comps(degree, length):
+    if length == 1:
+        yield (degree,)
+    else:
+        for j in range(degree + 1):
+            for rem in comps(degree-j, length-1):
+                yield (j,) + rem
+
+
+def matched(x, y):
+    free, pairs = 0, 0
+    yield pairs
+    for a, b in zip(x, y):
+        take = min(free,b)
+        pairs += take
+        free += a - take
+        yield pairs
+
+
+def combinatorial():
+    count, all_deg = 0, 0
+    for n in range(1, 6):
+        gamma = Fraction((2*n+1)*(7*n+13), 30*(n+1)*(n+2))
+        assert gamma < Fraction(1,2)
+        for a in range(3, 7):
+            for c in range(3, a+1):
+                totals = [0]*(c+1)
+                distribution = [0]*(n+1)
+                N = comb(n+a-1,a-1)*comb(n+c-1,c-1)
+                for x, y in product(comps(n,a), comps(n,c)):
+                    count += 1
+                    matches = list(matched(x,y))
+                    for j in range(c+1):
+                        w = sum(x[j:])+sum(y[j:])+2*matches[j]
+                        totals[j] += w
+                        assert w <= 2*n
+                    distribution[n-matches[-1]] += 1
+                assert min(totals) >= 2*n*gamma*N
+                all_deg += c+1
+                if a == c:
+                    for d in range(1, n+1):
+                        assert sum(distribution[d:]) == comb(n-d+a-1,a-1)*comb(n+d+a-1,a-1)
+                if a == c == 3:
+                    assert totals[-1] == 2*n*gamma*N
+    print("monomial pairs", count, "prefix inequalities", all_deg, flush=True)
+
+
+def dot(x,y):
+    return sum(a*b for a,b in zip(x,y))
+
+
+def local_trials():
+    rng = Random(341800)
+    trials, nonzero, degenerate = 0, 0, 0
+    for n,a,c in [(1,3,3),(1,4,3),(2,3,3)]:
+        xy = list(product(comps(n,a),comps(n,c)))
+        N = len(xy)
+        for p,e in [(2,3),(3,2),(5,1),(7,3)]:
+            for first in range(4):
+                nu = sorted([0]+[rng.randrange(e+1) for _ in range(c-1)])+[e]*(a-c)
+                if first == 0:
+                    nu = [0]*c+[e]*(a-c)
+                mu = nu[:c]
+                total = sum(dot(x,nu)+dot(y,mu)
+                            for x,y in xy)
+                for level in range(1,e+1):
+                    s = sum(w<=e-level for w in nu)
+                    total += 2*sum(list(matched(x,y))[s] for x,y in xy)
+                def make_side():
+                    result = []
+                    for _ in range(N):
+                        z = rng.choice([k for k in range(1,2*p) if k%p])
+                        y = [rng.randrange(1,11) for _ in range(c)]
+                        x = [u*z+rng.randrange(-8,9)*p**(e-w) for u,w in zip(y,mu)]
+                        x += [rng.randrange(1,11) for _ in range(a-c)]
+                        result.append((x,y))
+                    return result
+                left, right = make_side(), make_side()
+                rows = []
+                for x,y in left:
+                    row = []
+                    for u,v in right:
+                        P = sum(s*t*p**w for s,t,w in zip(x,u,nu))
+                        T = sum(s*t*p**w for s,t,w in zip(y,v,mu))
+                        row.append((P*T)**n)
+                    rows.append(row)
+                for missing in [0,1,2]:
+                    m = N-missing
+                    z = abs(det([row[:m] for row in rows[:m]]))
+                    trials += 1
+                    if z:
+                        nonzero += 1
+                        assert valuation(z,p) >= total-2*n*e*missing
+                        if max(nu):
+                            degenerate += 1
+    print("integer minors", trials, "nonzero", nonzero, "positive weights", degenerate)
+
+
+if __name__ == '__main__':
+    combinatorial()
+    local_trials()

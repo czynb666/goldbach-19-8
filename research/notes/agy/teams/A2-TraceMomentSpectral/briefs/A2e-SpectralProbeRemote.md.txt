@@ -1,0 +1,39 @@
+# A2e-SpectralProbeRemote 底层契约（Wave 1）
+
+- **输出文件**：`agy/teams/A2-TraceMomentSpectral/A2e-spectral-probe-remote.md`
+
+- `agy/README.md:1-17`
+- `opencode/ideas/tstar-18-analysis.md:40-65`
+- `opencode/teams/M4-TStar/TSG3-trace-check.md:35-85`
+
+### 实验设计规格（精确对齐解析理论）
+1. **尺度与模型**：
+   - 取 $Q \in \{64, 128, 256, 512\}$（模数取 $q \in (Q/2, Q]$ 的全体整数，矩阵维度 $N = Q/2 \in \{32, 64, 128, 256\}$，对 $N\le 256$ 做精确稠密 Hermite 特征值分解与 $\mathrm{Tr}(H^4), \mathrm{Tr}(H^6)$ 只需数秒！）。
+   - 取两个典型 $v$ 点：
+     - **临界 $T^\star$ 点**：$v = 0.07 \in (1/16, 1/12)$（$\sigma = 1.36$, $D = \lfloor Q^{1.36} \rfloor$, $M = \lfloor Q^{0.64} \rfloor$）；
+     - **相变/开盒点**：$v = 1/12 \approx 0.0833$（$\sigma = 4/3$, $D = \lfloor Q^{4/3} \rfloor$, $M = \lfloor Q^{2/3} \rfloor$）。
+   - 测试两类算术权重 $\alpha$：
+     - **(A) 纯 $\Lambda_M$**：$\alpha_m = \Lambda(m)$，$m \in [M, 2M)$；中心化 $\alpha^\circ_m = \Lambda(m) - 1$（以及检查是否用精确区间均值 $\Lambda(m) - \bar\Lambda$ 对比差异）。
+     - **(B) 代表性非负 HB / `UV=2Y` 块**：$\alpha = \Lambda_{V_0} * 1_{L'}$ 或 $\log_{N_1} * 1_{N_2}$ 落于 $[M, 2M)$，剥离光滑密度模型 $\widetilde\alpha_m$ 得 $\alpha^\circ_m$。
+   - 核函数：光滑非负核 $w_0(x) = \max(0, 1-|2x-3|)^2$ 或标准余弦窗自卷积（支持在 $[1/2, 5/2]$ 且 $K_D(x) = \sum_d w_0(d/D) e(dx) \ge 0$，直接用 $\Phi^\circ_{q,d} = \sum_{m\sim M} \alpha^\circ_m e(dm\theta_q)$ 和 $G^{\alpha,\circ} = \Phi^\circ \mathrm{diag}(w_0(d/D)) (\Phi^\circ)^*$ 计算保证数值精度与半正定性！注意 $D$ 最大在 $Q=512$ 时约 $512^{1.36} \approx 4850$，所以 $\Phi^\circ$ 仅为 $256 \times 4850$ 复矩阵，BLAS 乘法 < 0.2 秒！）。
+
+2. **四类选择器构形 $\{\theta_q = a_q/q + \beta_q\}$ 对比**：
+   - **S1（随机基准）**：$a_q \in U_q$ 随机均匀，$\beta_q = 0$（以及对照组随机 $|\beta_q| \le 1/(qQ)$）。
+   - **S2（`IS-2` 互反构形）**：取素数 $N_0 \in [100Q, 200Q]$，对全部与 $N_0$ 互素的 $q \in (Q/2, Q]$ 取 $a_q \equiv \overline{N_0} \pmod q, \beta_q = 0$。同时测**未中心化 $G^\alpha$** 与 **中心化 $G^{\alpha,\circ}$**，直接实证 `TS-G3` 证伪与 `TS-G3⁰` 压制！
+   - **S3（对抗贪心/坐标上升寻极值选择器 $a_q^*$）**：对 $Q \in \{64, 128, 256\}$（至少在 $Q=64, 128$ 做完整坐标上升，$Q=256$ 做抽样/多轮坐标上升，注意控制总时间 < 50s！），分别优化 $a_q \in U_q$ 以最大化：
+     - (S3a) $\|G^{\alpha,\circ}\|_{\mathrm{op}}$（通过固定当前顶特征向量 $v$，对每个 $q$ 枚举或搜寻使 $|\langle v, \text{row } q\rangle|$ 或 Rayleigh 商增大的 $a_q$！）；
+     - (S3b) 真实双线性能量 $\sum_q |\sum_m \alpha^\circ_m \widehat{b}^0_q(m a_q/q)|^2$（即真实的逐模最优选择器 $a_q^* = \arg\max_{a\in U_q} |\sum_m \alpha^\circ_m \widehat{b}^0_q(ma/q)|^2$，这只需逐 $q$ 独立最大化，**对 $Q \le 512$ 精确求解极快**！！）；
+     - (S3c) 固定 $q_1$ 时最大化单行能量 $E_2(q_1) = \sum_{q_2\neq q_1} |H_{q_1 q_2}|^2$ 的“星型对抗选择器”$a_{q_2}^*(q_1)$（逐 $q_2$ 独立最大化 $|H_{q_1 q_2}(a_{q_2})|$，**同样精确且极快**，直接检验 `A2b` 的单行能量天花板！）。
+
+3. **必须精确测量的物理量（全部写入数据表与报告）**：
+   - **谱与对角**：$\max_q G^{\alpha,\circ}_{qq}$、$\|G^{\alpha,\circ}\|_{\mathrm{op}}$、$\|H\|_{\mathrm{op}}$、$\lambda_{\min}(H)$、$\max_q E_2(q)$ 及比值 $\sqrt{\max_q E_2(q)} / \|H\|_{\mathrm{op}}$。
+   - **$\mathrm{Tr}(H^4)$ 精确三拆**：$\mathrm{Tr}(H^4)$、$\mathcal{T}_2 = \sum_{u\neq v}|H_{uv}|^4$、$\mathcal{T}_3 = 2\sum_u E_2(u)^2 - 2\mathcal{T}_2$、以及 **$\mathcal{T}_4 = \mathrm{Tr}(H^4) - \mathcal{T}_2 - \mathcal{T}_3$（务必报告正负号与占比！）**。与目标基准 $Q^{9+8v}$ 及无抵消天花板对照比值（附 $\log_Q$ 有效指数并标注 Mertens 警示）。
+   - **$\mathrm{Tr}(H^6)$ 与非回溯谱半径检验**（对 $Q=64, 128$）：
+     - 精确算 $\mathrm{Tr}(H^6)$ 及 $(\mathrm{Tr}(H^6))^{1/6} / \|H\|_{\mathrm{op}}$；
+     - 在 $Q=64$（或随机/顶度稀疏子图 / 精确二次特征值束 $\det(I - z\widetilde{H}(z) + z^2\widetilde{D}(z))=0$，无需显式构造 $N^2\times N^2$ 矩阵即可用 1D 实轴二分找 $\lambda_{\min}(I - z\widetilde{H}(z) + z^2\widetilde{D}(z))=0$ 的最小正/负零点 $1/\rho_{\mathrm{real}}(B)$！）检验 `A2c` 的加权 Ihara–Bass 谱传递恒等式！
+   - **`OPN_max` 低秩投影 $P\tilde\alpha^\circ$ 与双谱对齐测量**（对 $Q \in \{64, 128, 256\}$，使用真实 $\mu(d)$ 构造中心化 $F^0$ 矩阵，$f_q^0(m; a_q) = \widehat{\mu}_D^0(m a_q/q)$）：
+     - 计算 $F^0$ 的奇异值谱、高谱投影 $P$（取截断秩 $r = \lceil Q^{1/4} \rceil$ 及 $r = \lceil 2 Q^{1/4} \rceil$ 与对应能量阈值 $\lambda_0$），精确报告 **$\|P\tilde\alpha^\circ\|_2 / \|\tilde\alpha^\circ\|_2$** 与各向同性基准 $\sqrt{r/M}$ 的比值！
+     - 报告 $F^0$ 左顶奇异子空间 $V_r$ 与 $G^{\alpha,\circ}$ 顶特征向量 $v_{\max}$ 的**投影重叠度 $\|V_r^* v_{\max}\|_2$** 以及双谱压缩比 $\|V_r^* G^{\alpha,\circ} V_r\|_{\mathrm{op}} / \|G^{\alpha,\circ}\|_{\mathrm{op}}$！
+     - 测量 S3b 真实极值选择器 $a_q^*$ 与 S2 `IS-2` 下，极值特征向量 $v_{\max}$ 的结构（$\|v_{\max}\|_\infty / \|v_{\max}\|_2$、集中于哪些 $q$、是否存在异常小公因子或近共振构形！）。
+
+## 交付

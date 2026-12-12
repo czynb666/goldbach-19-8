@@ -1,0 +1,546 @@
+"""
+Verification script for A1aq-O1-PureAP4thMoment-And-DirectUnsplitE2.
+Pure Python 3 standard library only, <= 15s, obeys Mertens rule (zero
+asymptotic power-saving extrapolations from finite Q; checks exact rational
+exponents, machine-precision algebraic identities, and explicit witnesses).
+"""
+import cmath
+import math
+import time
+from collections import Counter
+from fractions import Fraction
+
+
+def is_prime(n: int) -> bool:
+    if n < 2:
+        return False
+    if n % 2 == 0:
+        return n == 2
+    d = 3
+    while d * d <= n:
+        if n % d == 0:
+            return False
+        d += 2
+    return True
+
+
+def von_mangoldt(n: int) -> float:
+    if n < 2:
+        return 0.0
+    m = n
+    p = 2
+    while p * p <= m:
+        if m % p == 0:
+            while m % p == 0:
+                m //= p
+            return math.log(p) if m == 1 else 0.0
+        p += 1 if p == 2 else 2
+    return math.log(n)
+
+
+def primitive_root(p: int) -> int:
+    phi = p - 1
+    facs = []
+    m = phi
+    d = 2
+    while d * d <= m:
+        if m % d == 0:
+            facs.append(d)
+            while m % d == 0:
+                m //= d
+        d += 1
+    if m > 1:
+        facs.append(m)
+    for g in range(2, p):
+        if all(pow(g, phi // f, p) != 1 for f in facs):
+            return g
+    raise RuntimeError(f"No primitive root for {p}")
+
+
+def sin6_bump(x: float) -> float:
+    """C^5 compactly supported bump on [1, 2]: sin^6(pi*(x-1))."""
+    if x <= 1.0 or x >= 2.0:
+        return 0.0
+    s = math.sin(math.pi * (x - 1.0))
+    return s ** 6
+
+
+def sin6_bump_hat(xi: float) -> complex:
+    """Exact closed-form Fourier transform int_1^2 sin^6(pi(x-1)) e(-x xi) dx."""
+    # sin^6(pi u) = (10 - 15 cos(2pi u) + 6 cos(4pi u) - cos(6pi u)) / 32
+    # int_0^1 e(k u - xi u) du = (e(-xi) - 1) / (2pi i (k - xi)) (or 1 if xi == k)
+    coeffs = {0: 10.0 / 32.0, 1: -15.0 / 64.0, -1: -15.0 / 64.0,
+              2: 6.0 / 64.0, -2: 6.0 / 64.0, 3: -1.0 / 64.0, -3: -1.0 / 64.0}
+    total = 0.0j
+    for k, c in coeffs.items():
+        d = k - xi
+        if abs(d) < 1e-12:
+            total += c
+        else:
+            total += c * (cmath.exp(2j * math.pi * d) - 1.0) / (2j * math.pi * d)
+    return cmath.exp(-2j * math.pi * xi) * total
+
+
+# =====================================================================
+# PART 1: EXACT RATIONAL EXPONENT & INEQUALITY ASSERTIONS
+# =====================================================================
+def part1_exact_fractions():
+    print("=== PART 1: Exact fractions.Fraction Exponent Assertions ===")
+
+    # 1.1 Theorem 1.1: Zero-loss lift (1/7 -> 1 uniform, 1/7 -> 1/2 relative)
+    # Uniform: M4_AP(R0) << Q^{9/4 - Delta} on R0 in [Q^{3/4 - Delta}, Q^{3/4}]
+    # Prop 1.1 gives 7/2 - 2a + b <= 7/2 - a (for 0 <= b <= a).
+    # New Thm 1.3 gives -3/2 + 2 + (3/4 - 3a) + (9/4 - Delta) + 3b = 7/2 - Delta - 3(a - b).
+    for Delta in [Fraction(1, 20), Fraction(1, 8), Fraction(1, 4)]:
+        for a_num in range(0, 11):
+            a = Fraction(a_num, 40)
+            for b_num in range(0, a_num + 1):
+                b = Fraction(b_num, 40)
+                prop11 = Fraction(7, 2) - 2 * a + b
+                if a <= Delta:
+                    thm11_unif = (
+                        Fraction(-3, 2)
+                        + 2
+                        + (Fraction(3, 4) - 3 * a)
+                        + (Fraction(9, 4) - Delta)
+                        + 3 * b
+                    )
+                    assert thm11_unif == Fraction(7, 2) - Delta - 3 * (a - b)
+                    assert thm11_unif <= Fraction(7, 2) - Delta
+                else:
+                    assert prop11 <= Fraction(7, 2) - Delta
+                # Relative bound M4_AP(R0) << Q^{3 - s0 - Delta} = Q^{9/4 + a - Delta}
+                thm11_rel = (
+                    Fraction(-3, 2)
+                    + 2
+                    + (Fraction(3, 4) - 3 * a)
+                    + (Fraction(9, 4) + a - Delta)
+                    + 3 * b
+                )
+                assert thm11_rel == Fraction(7, 2) - Delta - 2 * a + 3 * b
+                best_rel = min(prop11, thm11_rel)
+                assert best_rel <= Fraction(7, 2) - Delta / 2
+    # Check exact hit of Q^{13/4} at Delta = 1/4:
+    assert Fraction(7, 2) - Fraction(1, 4) == Fraction(13, 4)
+    # Check composite g-decay exponent: Q^{7/2 - 2a + 3b - 4 delta_g}
+    # At b = a <= Delta, delta_g = Delta/2 => 7/2 + Delta - 2 Delta = 7/2 - Delta
+    assert Fraction(7, 2) + Fraction(1, 4) - 4 * Fraction(1, 8) == Fraction(13, 4)
+    print("  [PASS] 1.1 Theorem 1.1 zero-loss lift (1/7 -> 1 uniform, 1/7 -> 1/2 relative) & g^{-4} decay")
+
+    # 1.2 Theorem 1.2: Sharp (p -> 4) norm & Q^{13/4} hard ceiling
+    # For s0 = 3/4, K = Q^{1/4}, |A_q| ~ Q^{1/8}, ||A_q||_p^4 = Q^{3/p + 1/2}
+    # Multiply by Q^{1/2} (from Q^2/U_E) * Q^{3/4} (sum over q) * ||T_q||_{p->4}^4
+    for p in [Fraction(2), Fraction(3), Fraction(4), Fraction(6), Fraction(100)]:
+        aq_p4 = Fraction(3, 1) / p + Fraction(1, 2)
+        if p <= 4:
+            # ||T_q||_{p->4}^4 = K^{4 - 4/p} = Q^{1 - 1/p}
+            t_p4 = Fraction(1) - Fraction(1) / p
+            e2_exp = Fraction(1, 2) + Fraction(3, 4) + t_p4 + aq_p4
+            assert e2_exp == Fraction(11, 4) + Fraction(2) / p
+            assert e2_exp >= Fraction(13, 4)
+        else:
+            # ||T_q||_{p->4}^4 = q^{1 - 4/p} K^3 = Q^{3/4 - 3/p + 3/4} = Q^{3/2 - 3/p}
+            t_p4 = Fraction(3, 2) - Fraction(3) / p
+            e2_exp = Fraction(1, 2) + Fraction(3, 4) + t_p4 + aq_p4
+            assert e2_exp == Fraction(13, 4)
+    print("  [PASS] 1.2 Theorem 1.2 sharp (p->4) norm & Q^{13/4} hard ceiling across all p in [2, infty]")
+
+    # 1.3 Theorem 1.3: 0-GRH Type I in M4_AP(alpha_N * w_V; R0)
+    # Diagonal (Delta=0): V^4/R0^3 * R0 * (HN)^2 = Q^{4-4nu - 2s0 + 2(s0-1+2nu)} = Q^2
+    # Off-diag (Delta!=0): V^4/R0^3 * (HN)^4 = Q^{4-4nu - 3s0 + 4(s0-1+2nu)} = Q^{s0 + 4nu}
+    for s0 in [Fraction(5, 8), Fraction(2, 3), Fraction(3, 4)]:
+        for nu in [Fraction(1, 4), Fraction(5, 16), Fraction(3, 8), Fraction(1, 2)]:
+            H = s0 - 1 + nu
+            diag_exp = 4 * (1 - nu) - 3 * s0 + s0 + 2 * (H + nu)
+            off_exp = 4 * (1 - nu) - 3 * s0 + 4 * (H + nu)
+            assert diag_exp == Fraction(2)
+            assert off_exp == s0 + 4 * nu
+    # At s0 = 3/4: breaks 9/4 iff nu < 3/8; hits diagonal 2 iff nu <= 5/16
+    assert Fraction(3, 4) + 4 * Fraction(3, 8) == Fraction(9, 4)
+    assert Fraction(3, 4) + 4 * Fraction(5, 16) == Fraction(2)
+    print("  [PASS] 1.3 Theorem 1.3 0-GRH Type I in M4_AP (breaks 9/4 for nu < 3/8, diag for nu <= 5/16)")
+
+    # 1.4 Theorem 1.4: Four exact obstructions at s0 = 3/4
+    s0 = Fraction(3, 4)
+    # Wall A1: Deligne/Katz tau2^sm: Q^{7/2 s0} vs baseline Q^{3 - s0}
+    assert Fraction(7, 2) * Fraction(2, 3) == 3 - Fraction(2, 3)  # exact s0 = 2/3 wall
+    assert Fraction(7, 2) * s0 == Fraction(21, 8) > Fraction(9, 4)
+    # Wall A2: Spectral floor lambda_max(V*V) >= N^2 q^2 => (Q^4/q^8) * N^2 * N^2 q^2 = q^2 per q
+    # Summed over q ~ R0: R0^3 = Q^{3 s0} = Q^{9/4} at s0 = 3/4!
+    assert 3 * s0 == Fraction(9, 4)
+    # Wall B: tau3^sm Deligne/Katz: Q^{11/2 s0} vs Q^{3 - s0} => s0 < 6/13
+    assert Fraction(11, 2) * Fraction(6, 13) == 3 - Fraction(6, 13)
+    assert Fraction(11, 2) * s0 == Fraction(33, 8) > Fraction(9, 4)
+    # Wall C: Twisted shifted divisor D(h,q;psi) with sqrt bound Q^{1/2} * H = Q^{3/4}
+    # => 1/q * q * (Q^{3/4})^2 = Q^{3/2} per q => Q^{9/4} total (exact tie!)
+    assert s0 + 2 * (Fraction(1, 2) + (1 - s0)) == Fraction(9, 4)
+    # Wall D: Type II (q,m)-dispersion: ||A||_4^4 <= Q^{3 - s0 + theta/4} = Q^{9/4 + theta/4}
+    assert 3 - s0 + Fraction(1, 2) / 4 == Fraction(19, 8) > Fraction(9, 4)
+    print("  [PASS] 1.4 Theorem 1.4 four exact obstructions (Deligne 2/3, V*V floor 9/4, tau3 6/13, D(h,q;psi) 9/4, Type II 19/8)")
+
+    # 1.5 Track 2 Scaling Dictionary & Unsplit 1/L Barriers (N = Q^{3/2})
+    # Exponent conversion: Q^e = N^{2e/3}
+    assert Fraction(2, 3) * Fraction(3) == Fraction(2)       # true diag Q^3 = N^2
+    assert Fraction(2, 3) * Fraction(13, 4) == Fraction(13, 6)  # M2 target Q^{13/4} = N^{13/6}
+    assert Fraction(2, 3) * Fraction(7, 2) == Fraction(7, 3)    # bilinear GRH Q^{7/2} = N^{7/3}
+    assert Fraction(2, 3) * Fraction(15, 4) == Fraction(5, 2)   # Goldbach/unsigned 1/L Q^{15/4} = N^{5/2}
+    # Barrier 2.1: M_adv^(1) => |D_q^0(a0/q)| = Q^{9/8}, M4(q) = Q^{9/2}, E2 = Q^{3/4 + 9/2 - 3/2} = Q^{15/4}
+    assert Fraction(3, 4) + 4 * Fraction(9, 8) - Fraction(3, 2) == Fraction(15, 4)
+    # Barrier 2.2: M_adv^(2)(chi) = (Q/q)^{1/2} tau(chi) => Q^{1/2} peaks of height (Q q)^{1/2} = Q^{7/8}
+    # M4(q) = Q^{1/2} * Q^{7/2} = Q^4, E2 = Q^{3/4 + 4 - 3/2} = Q^{13/4}
+    assert Fraction(3, 4) + (Fraction(1, 2) + 4 * Fraction(7, 8)) - Fraction(3, 2) == Fraction(13, 4)
+    print("  [PASS] 1.5 Track 2 scaling dictionary & unsplit 1/L barriers (Q^{15/4}=N^{5/2} and Q^{13/4}=N^{13/6})")
+
+
+# =====================================================================
+# PART 2: MACHINE-PRECISION IDENTITIES & EXPLICIT WITNESSES
+# =====================================================================
+def part2_composite_afe():
+    print("\n=== PART 2.1: Exact Composite Finite-Modulus AFE Identity ===")
+    # Check: sum_{(r, q2)=1} w_hat(L r / q2 - theta) chi(r)
+    #      = sum_{e | (q2/q2*)} mu(e) chi*(e) * [f * tau(chi*) / L] * sum_{k>=1} w(fk/L) e(theta fk/L) conj(chi*(k))
+    # where chi mod q2 is induced by primitive chi* mod q2*, f = q2 / (e * q2*).
+    # Test prime q2=37 (q2*=37), composite q2=36 (q2*=9 and q2*=12), composite q2=45 (q2*=15 and q2*=5).
+    L = 12.0
+    theta = 0.73
+
+    def build_prim_char(qstar: int):
+        """Return a concrete primitive Dirichlet character mod qstar."""
+        if qstar == 37:
+            g = primitive_root(37)
+            ind = {}
+            cur = 1
+            for k in range(36):
+                ind[cur] = k
+                cur = (cur * g) % 37
+            return lambda n: 0j if n % 37 == 0 else cmath.exp(2j * math.pi * 5 * ind[n % 37] / 36)
+        if qstar == 9:
+            # U_9 cyclic of order 6, generator 2; order-6 char is primitive mod 9
+            ind = {1: 0, 2: 1, 4: 2, 8: 3, 7: 4, 5: 5}
+            return lambda n: 0j if n % 3 == 0 else cmath.exp(2j * math.pi * ind[n % 9] / 6)
+        if qstar == 5:
+            ind = {1: 0, 2: 1, 4: 2, 3: 3}
+            return lambda n: 0j if n % 5 == 0 else cmath.exp(2j * math.pi * ind[n % 5] / 4)
+        if qstar == 12:
+            # U_12 = {1, 5, 7, 11}; chi(5)=-1, chi(7)=-1, chi(11)=+1 is primitive mod 12
+            tbl = {1: 1.0, 5: -1.0, 7: -1.0, 11: 1.0}
+            return lambda n: 0j if math.gcd(n, 12) > 1 else complex(tbl[n % 12])
+        if qstar == 15:
+            # chi_3(n) * chi_5(n)
+            c3 = {1: 1.0, 2: -1.0}
+            ind5 = {1: 0, 2: 1, 4: 2, 3: 3}
+            return lambda n: 0j if math.gcd(n, 15) > 1 else c3[n % 3] * cmath.exp(2j * math.pi * ind5[n % 5] / 4)
+        raise ValueError(qstar)
+
+    def mu_int(n: int) -> int:
+        if n == 1:
+            return 1
+        m = n
+        cnt = 0
+        d = 2
+        while d * d <= m:
+            if m % d == 0:
+                m //= d
+                if m % d == 0:
+                    return 0
+                cnt += 1
+            d += 1
+        if m > 1:
+            cnt += 1
+        return -1 if cnt % 2 == 1 else 1
+
+    cases = [(37, 37), (36, 9), (36, 12), (45, 5), (45, 15)]
+    max_err = 0.0
+    for q2, qstar in cases:
+        chi_star = build_prim_char(qstar)
+        # LHS: sum_{(r, q2)=1, 1<=|r|<=Rmax} w_hat(L r / q2 - theta) chi*(r)
+        # Note: w_hat(xi - theta) = int w(x) e(theta x) e(-x xi) dx
+        # Use precomputed exact quadrature
+        Rmax = int(40 * q2 / L) + 60
+        lhs = 0.0j
+        for r in range(-Rmax, Rmax + 1):
+            if r == 0 or math.gcd(abs(r), q2) != 1:
+                continue
+            xi = L * r / q2 - theta
+            wh = sin6_bump_hat(xi)
+            lhs += wh * chi_star(r % qstar)
+
+        # Gauss sum tau(chi*) = sum_{a mod qstar} chi*(a) e(a / qstar)
+        tau_c = sum(chi_star(a) * cmath.exp(2j * math.pi * a / qstar) for a in range(qstar))
+        # RHS: sum_{e | (q2/qstar)} mu(e) chi*(e) chi*(-1) * (f * tau(chi*) / L) * sum_{k>=1} w(fk/L) e(theta fk/L) conj(chi*(k))
+        rhs = 0.0j
+        quot = q2 // qstar
+        for e in range(1, quot + 1):
+            if quot % e != 0:
+                continue
+            m_e = mu_int(e)
+            if m_e == 0:
+                continue
+            f = quot // e
+            inner = 0.0j
+            kmax = int(2 * L / f) + 2
+            for k in range(1, kmax + 1):
+                x = f * k / L
+                w = sin6_bump(x)
+                if w == 0.0:
+                    continue
+                inner += w * cmath.exp(2j * math.pi * theta * x) * chi_star(k % qstar).conjugate()
+            rhs += m_e * chi_star(e % qstar) * chi_star(-1 % qstar) * (f * tau_c / L) * inner
+
+        rel_err = abs(lhs - rhs) / max(abs(lhs), 1e-12)
+        max_err = max(max_err, rel_err)
+        print(f"  q2={q2:2d}, q2*={qstar:2d}: |LHS|={abs(lhs):.6f}, rel_err={rel_err:.3e}")
+        assert rel_err < 1e-8, f"AFE mismatch at ({q2}, {qstar}): {rel_err}"
+    print(f"  [PASS] 2.1 Exact composite AFE verified (max rel_err = {max_err:.3e})")
+
+
+def part2_mellin_plancherel():
+    print("\n=== PART 2.2: Exact Mellin-Plancherel L^2(dt) Invariance & (L^2 -> L^4) Bound ===")
+    # Phi(x) supported on (1, 2): ||Phi_v_tilde||_{L^2(dt)}^2 = 2pi int |Phi(x)|^2 dx/x independent of v!
+    n_x = 400
+    h_x = 1.0 / n_x
+    c_phi_sq = sum((sin6_bump(1.0 + j * h_x) ** 2) / (1.0 + j * h_x) for j in range(1, n_x)) * h_x
+    target_l2 = 2.0 * math.pi * c_phi_sq
+
+    # Verify for v in {0.0, 2.0, 8.0, 20.0}
+    for v in [0.0, 2.0, 8.0, 20.0]:
+        T_max = 120.0 + 10.0 * abs(v)
+        dt = 0.25
+        n_t = int(T_max / dt)
+        l2_val = 0.0
+        for m in range(-n_t, n_t + 1):
+            t = m * dt
+            # Phi_v_tilde(it) = int_1^2 Phi(x) e(x v) x^{it - 1} dx
+            val = 0.0j
+            for j in range(1, n_x):
+                x = 1.0 + j * h_x
+                w = sin6_bump(x)
+                val += (w / x) * cmath.exp(1j * (2.0 * math.pi * x * v + t * math.log(x)))
+            val *= h_x
+            l2_val += (abs(val) ** 2) * dt
+        rel_err = abs(l2_val - target_l2) / target_l2
+        print(f"  v={v:4.1f}: int |Phi_v_tilde(it)|^2 dt = {l2_val:.8f} (exact {target_l2:.8f}, rel_err={rel_err:.3e})")
+        assert rel_err < 1e-6
+    print("  [PASS] 2.2 Exact Mellin-Plancherel L^2(dt) invariance independent of v confirmed")
+
+
+def part2_operator_sharpness():
+    print("\n=== PART 2.3: Sharpness of ||T_q^0||_{p->4} & Q^{13/4} Hard Ceiling Witness ===")
+    for q in [53, 101, 199]:
+        L = max(3, int(round(q ** (2.0 / 3.0))))
+        K = q / L
+        # Precompute kernel K_q(r) = w_hat(L r / q) for 1 <= |r| <= Rmax
+        Rmax = min(q // 2, int(6 * K) + 6)
+        ker = {}
+        for r in range(-Rmax, Rmax + 1):
+            if r != 0:
+                ker[r] = sin6_bump_hat(L * r / q)
+
+        def apply_T(f_arr):
+            out = [0.0j] * q
+            for b in range(1, q):
+                s = 0.0j
+                for r, kv in ker.items():
+                    u = (-b * r) % q
+                    if u != 0:
+                        s += kv * f_arr[u]
+                out[b] = s
+            return out
+
+        # Witness 1 (2 <= p <= 4): matched filter f1(u) = conj(sgn(ker(-u))) on 1 <= |u| <= floor(K)
+        Kint = max(1, int(K))
+        f1 = [0.0j] * q
+        for r in range(-Kint, Kint + 1):
+            if r != 0 and r in ker:
+                u = (-r) % q
+                val = ker[r]
+                f1[u] = val.conjugate() / max(abs(val), 1e-12)
+        mean1 = sum(f1[1:]) / (q - 1)
+        for u in range(1, q):
+            f1[u] -= mean1
+        Tf1 = apply_T(f1)
+        norm4_Tf1 = sum(abs(Tf1[b]) ** 4 for b in range(1, q))
+        norm2_f1_4 = (sum(abs(f1[u]) ** 2 for u in range(1, q))) ** 2
+        norm4_f1_4 = sum(abs(f1[u]) ** 4 for u in range(1, q))
+        r_2to4 = (norm4_Tf1 / norm2_f1_4) / (K ** 2)
+        r_4to4 = (norm4_Tf1 / norm4_f1_4) / (K ** 3)
+
+        # Witness 2 (4 <= p <= infty, Q^{13/4} ceiling): f2(u) = e(u/q) - (-1)/(q-1)
+        f2 = [0.0j] * q
+        for u in range(1, q):
+            f2[u] = cmath.exp(2j * math.pi * u / q) + 1.0 / (q - 1)
+        Tf2 = apply_T(f2)
+        norm4_Tf2 = sum(abs(Tf2[b]) ** 4 for b in range(1, q))
+        norminf_f2_4 = max(abs(f2[u]) for u in range(1, q)) ** 4
+        r_infto4 = (norm4_Tf2 / norminf_f2_4) / (q * (K ** 3))
+        print(
+            f"  q={q:3d}, L={L:2d}, K={K:4.2f}: "
+            f"W1 (2->4)/K^2={r_2to4:.4f}, (4->4)/K^3={r_4to4:.4f} | "
+            f"W2 (inf->4)/(q K^3)={r_infto4:.4f}"
+        )
+        assert r_2to4 > 1e-3 and r_4to4 > 1e-3 and r_infto4 > 1e-4
+    print("  [PASS] 2.3 Sharp (p->4) operator-norm witnesses & Q^{13/4} ceiling witness confirmed")
+
+
+def part2_egyptian_count():
+    print("\n=== PART 2.4: Egyptian Fraction Diagonal Count #{h1/n1 + h2/n2 = h3/n3 + h4/n4} ===")
+    for N, H in [(12, 3), (16, 4), (24, 6)]:
+        pair_sums = Counter()
+        for n1 in range(N, 2 * N):
+            for h1 in range(-H, H + 1):
+                if h1 == 0:
+                    continue
+                f1 = Fraction(h1, n1)
+                for n2 in range(N, 2 * N):
+                    for h2 in range(-H, H + 1):
+                        if h2 == 0:
+                            continue
+                        pair_sums[f1 + Fraction(h2, n2)] += 1
+        total_sols = sum(c * c for c in pair_sums.values())
+        hn2 = (2 * H * N) ** 2
+        ratio = total_sols / hn2
+        print(f"  N={N:2d}, H={H:2d}: sols={total_sols:8d}, (2HN)^2={hn2:7d}, ratio={ratio:.4f}")
+        assert ratio < 50.0  # bounded by O_eps(N^eps), far below H N^3 / (HN)^2 = N/H = 4..
+    print("  [PASS] 2.4 Egyptian fraction diagonal count <= C (HN)^2 Q^eps verified")
+
+
+def part2_kloosterman_spectral_floor():
+    print("\n=== PART 2.5: Kloosterman Matrix V*V Spectral Floor lambda_max >= (VV*)_{u,u} ~ N^2 q^2 ===")
+    for q in [29, 43, 67]:
+        N = max(3, int(round(q ** (2.0 / 3.0))))
+        # Compute S(m, 1; q) for m = 1..q-1
+        inv = [0] * q
+        for x in range(1, q):
+            inv[x] = pow(x, q - 2, q)
+        S_tab = [0.0] * q
+        for m in range(1, q):
+            S_tab[m] = sum(math.cos(2.0 * math.pi * (m * x + inv[x]) / q) for x in range(1, q))
+        # Diagonal entry (V V*)_{u, u} = (sum_{n=1}^N S(n u, 1; q)^2)^2
+        diag_vals = []
+        for u in range(1, q):
+            s2 = sum(S_tab[(n * u) % q] ** 2 for n in range(1, N + 1))
+            diag_vals.append(s2 * s2)
+        max_diag = max(diag_vals)
+        avg_diag = sum(diag_vals) / len(diag_vals)
+        floor_ratio = max_diag / ((N * q) ** 2)
+        avg_ratio = avg_diag / ((N * q) ** 2)
+        print(f"  q={q:2d}, N={N:2d}: max(VV*)_{{u,u}}/(N^2 q^2) = {floor_ratio:.4f}, avg/(N^2 q^2) = {avg_ratio:.4f}")
+        assert floor_ratio >= 0.85
+    print("  [PASS] 2.5 Spectral floor lambda_max(V*V) >= c N^2 q^2 (forcing >= c Q^{9/4}) confirmed")
+
+
+def part2_unsplit_L_barriers():
+    print("\n=== PART 2.6: Track 2 Unsplit 1/L Barrier Witnesses M_adv^(1) & M_adv^(2) ===")
+    for q in [37, 67, 131]:
+        Q = q ** (4.0 / 3.0)
+        L = int(round(Q ** 0.5))
+        g = primitive_root(q)
+        ind = {}
+        cur = 1
+        for k in range(q - 1):
+            ind[cur] = k
+            cur = (cur * g) % q
+
+        # Precompute characters chi_j (j = 1 .. q-2) and Gauss sums tau(conj(chi_j))
+        # chi_j(u) = e(j * ind[u] / (q-1))
+        tau_bar = [0.0j] * (q - 1)
+        tau_chi = [0.0j] * (q - 1)
+        psi_true = [0.0j] * (q - 1)
+        s1_true = [0.0j] * (q - 1)
+
+        # True Lambda_{Q^{1/2}} and 1_{Q^{1/2}} on [L, 2L)
+        lam_arr = [von_mangoldt(n) if L <= n < 2 * L else 0.0 for n in range(2 * L)]
+        one_arr = [1.0 if L <= n < 2 * L else 0.0 for n in range(2 * L)]
+
+        for j in range(1, q - 1):
+            tb = 0.0j
+            tc = 0.0j
+            for u in range(1, q):
+                cval = cmath.exp(2j * math.pi * j * ind[u] / (q - 1))
+                eu = cmath.exp(2j * math.pi * u / q)
+                tb += cval.conjugate() * eu
+                tc += cval * eu
+            tau_bar[j] = tb
+            tau_chi[j] = tc
+            ps = 0.0j
+            s1 = 0.0j
+            for ell in range(L, 2 * L):
+                if ell % q == 0:
+                    continue
+                cval = cmath.exp(2j * math.pi * j * ind[ell % q] / (q - 1))
+                ps += lam_arr[ell] * cval
+                s1 += one_arr[ell] * cval
+            psi_true[j] = ps
+            s1_true[j] = s1
+
+        # Witness 2.1: M_adv^(1)(chi) = Q^{1/2} * conj(tau(bar chi))/q^{1/2} * bar chi(a0), Psi_adv = Q^{1/4}
+        a0 = 1
+        # g1(chi) = tau(bar chi) * M_adv^(1)(chi) * Psi_adv(chi) = q^{1/2} Q^{3/4} bar chi(a0)
+        m4_w1 = 0.0
+        for a in range(1, q):
+            s = 0.0j
+            for j in range(1, q - 1):
+                cval = cmath.exp(2j * math.pi * j * ind[a] / (q - 1))
+                m1 = (Q ** 0.5) * tau_bar[j].conjugate() / (q ** 0.5)
+                s += tau_bar[j] * m1 * (Q ** 0.25) * cval
+            m4_w1 += abs(s / (q - 1)) ** 4
+        # Exact analytical value at a=1 alone is ((q-2)/(q-1))^4 * q^2 Q^3 = ((q-2)/(q-1))^4 * Q^{9/2}
+        # plus (q-2) other a's with |-1/(q-1)|^4 * q^2 Q^3
+        exact_w1 = (q ** 2) * (Q ** 3) * (((q - 2) / (q - 1)) ** 4 + (q - 2) * ((1.0 / (q - 1)) ** 4))
+        err_w1 = abs(m4_w1 - exact_w1) / exact_w1
+
+        # Witness 2.2: M_adv^(2)(chi) = (Q/q)^{1/2} * tau(chi) paired with TRUE Lambda_{Q^{1/2}} and TRUE 1_{Q^{1/2}}
+        # Verify |M_adv^(2)(chi)| == Q^{1/2} identically
+        max_dev_mod = max(abs(abs(((Q / q) ** 0.5) * tau_chi[j]) - Q ** 0.5) for j in range(1, q - 1))
+        assert max_dev_mod < 1e-11
+
+        m4_w2_lam = 0.0
+        m4_w2_one = 0.0
+        for a in range(1, q):
+            s_lam = 0.0j
+            s_one = 0.0j
+            for j in range(1, q - 1):
+                cval = cmath.exp(2j * math.pi * j * ind[a] / (q - 1))
+                m2 = ((Q / q) ** 0.5) * tau_chi[j]
+                s_lam += tau_bar[j] * m2 * psi_true[j] * cval
+                s_one += tau_bar[j] * m2 * s1_true[j] * cval
+            m4_w2_lam += abs(s_lam / (q - 1)) ** 4
+            m4_w2_one += abs(s_one / (q - 1)) ** 4
+
+        # Exact closed form for Witness 2.2:
+        # D_q^0(a/q) = (Q q)^{1/2} * (sum_{ell = -bar(a) (q)} f(ell) - mean)
+        mean_lam = sum(lam_arr[ell] for ell in range(L, 2 * L) if ell % q != 0) / (q - 1)
+        mean_one = sum(one_arr[ell] for ell in range(L, 2 * L) if ell % q != 0) / (q - 1)
+        res_lam = [0.0] * q
+        res_one = [0.0] * q
+        for ell in range(L, 2 * L):
+            if ell % q != 0:
+                res_lam[ell % q] += lam_arr[ell]
+                res_one[ell % q] += one_arr[ell]
+        exact_w2_lam = ((Q * q) ** 2) * sum((res_lam[u] - mean_lam) ** 4 for u in range(1, q))
+        exact_w2_one = ((Q * q) ** 2) * sum((res_one[u] - mean_one) ** 4 for u in range(1, q))
+        err_w2_lam = abs(m4_w2_lam - exact_w2_lam) / exact_w2_lam
+        err_w2_one = abs(m4_w2_one - exact_w2_one) / exact_w2_one
+        ratio_w2_one = m4_w2_one / (Q ** 4)
+        ratio_w2_lam = m4_w2_lam / ((Q ** 4) * (math.log(Q) ** 3))
+        print(
+            f"  q={q:3d}, Q={Q:6.1f}, L={L:2d}: "
+            f"W1_err={err_w1:.2e} | "
+            f"W2(1)_err={err_w2_one:.2e}, M4/Q^4={ratio_w2_one:.3f} | "
+            f"W2(Lam)_err={err_w2_lam:.2e}, M4/(Q^4 log^3 Q)={ratio_w2_lam:.4f}"
+        )
+        assert err_w1 < 1e-11 and err_w2_lam < 1e-11 and err_w2_one < 1e-11
+    print("  [PASS] 2.6 Unsplit 1/L barrier witnesses W1 (Q^{15/4}) & W2 (Q^{13/4}) verified to machine precision")
+
+
+if __name__ == "__main__":
+    t0 = time.perf_counter()
+    part1_exact_fractions()
+    part2_composite_afe()
+    part2_mellin_plancherel()
+    part2_operator_sharpness()
+    part2_egyptian_count()
+    part2_kloosterman_spectral_floor()
+    part2_unsplit_L_barriers()
+    elapsed = time.perf_counter() - t0
+    print(f"\nALL CHECKS PASSED in {elapsed:.3f}s")

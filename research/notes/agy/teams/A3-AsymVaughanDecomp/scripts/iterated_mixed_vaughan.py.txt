@@ -1,0 +1,1379 @@
+"""
+Exact Rational Verification Engine for A3i-IteratedAndMixedIdentities (Wave 2).
+
+Pure fractions.Fraction exact arithmetic (zero floating-point rounding in geometry/LP/integrals;
+finite-n arithmetic checks verified to exact/machine precision). Target runtime: < 10s.
+
+Modules:
+  [M1] Finite-n exact algebraic identities:
+       - Iterated Asymmetric Vaughan (sharp U_K*V_K >= Y, U_2*V_2 >= V_K; smooth U_K*V_K = 2Y)
+       - Coupled multi-cutoff averaging (continuous probability rho & signed 2-point mixture)
+       - Exact identity W_3(d,m) = W_1(m) + W_2(d) - 1 on dm <= Y
+       - Explicit s=2 parity spike on pure divisor block tau_log = log_{N2} * 1_{L'} vs Lambda_M * 1_{L'}
+  [M2] Task 1: Exact 4D/5D/6D rational volumes, 4D projections, worst-case gaps, and B1..B6
+       dominance for Iterated Asymmetric Vaughan (T_3a, T_3b, T_3c) across 6 (u_2, v_2) regimes
+       at (eta=0, eta0=0) and finite (eta=0.01, eta0=0.005).
+  [M3] Task 2: Exact 4D support polytope expansion under coupled probability averaging on
+       [u_min, u_max], exact slice conservation law int W_3^rho d(sigma) = ell + (2 - x) for
+       signed measures, and exact 7D volumes for piecewise Vaughan + HB(2) mixing.
+  [M4] Task 4: Exact 4D true-vertex enumeration & coordinate interface cards for:
+       - A2-TraceMomentSpectral: 5.3(a) Paid-T2 (shell-adaptive vs static) AND Supercritical
+         Pure-5.3(a) (T_3 + T_2^hi strip), including A2a T_2 term-by-term audit across shells.
+       - A6-BCAtH1Minus: 5.3(b) total, invariant sub-core 5.3(b)&(ell>=m), compressed sub-core
+         5.3(b)&(m>ell), exact (DC-BC*) qualification (i) H_0 vs thr_K^DC margins, N^nat < D
+         margins, and Lemma 7.8 margins.
+"""
+import math
+import time
+from fractions import Fraction
+
+F = Fraction
+
+
+# ==============================================================================
+# 0. Exact Rational Linear Algebra, DD Vertex Enumerator, Triangulation, Integrals
+# ==============================================================================
+def affine_rank(pts):
+    if len(pts) <= 1:
+        return 0
+    v0 = pts[0]
+    d = len(v0)
+    basis = []
+    for p in pts[1:]:
+        vec = [p[i] - v0[i] for i in range(d)]
+        for piv_col, bvec in basis:
+            fac = vec[piv_col]
+            if fac:
+                for j in range(piv_col, d):
+                    vec[j] -= fac * bvec[j]
+        piv = next((j for j in range(d) if vec[j] != 0), None)
+        if piv is not None:
+            inv = F(1) / vec[piv]
+            vec = [x * inv for x in vec]
+            basis.append((piv, vec))
+            if len(basis) == d:
+                return d
+    return len(basis)
+
+
+def vector_rank(vecs):
+    if not vecs:
+        return 0
+    d = len(vecs[0])
+    basis = []
+    for v in vecs:
+        vec = list(v)
+        for piv_col, bvec in basis:
+            fac = vec[piv_col]
+            if fac:
+                for j in range(piv_col, d):
+                    vec[j] -= fac * bvec[j]
+        piv = next((j for j in range(d) if vec[j] != 0), None)
+        if piv is not None:
+            inv = F(1) / vec[piv]
+            vec = [x * inv for x in vec]
+            basis.append((piv, vec))
+            if len(basis) == d:
+                return d
+    return len(basis)
+
+
+def det_exact(mat):
+    n = len(mat)
+    M = [list(row) for row in mat]
+    sign = 1
+    det = F(1)
+    for col in range(n):
+        piv = next((r for r in range(col, n) if M[r][col] != 0), None)
+        if piv is None:
+            return F(0)
+        if piv != col:
+            M[col], M[piv] = M[piv], M[col]
+            sign = -sign
+        pv = M[col][col]
+        det *= pv
+        for r in range(col + 1, n):
+            if M[r][col] != 0:
+                fac = M[r][col] / pv
+                for j in range(col + 1, n):
+                    M[r][j] -= fac * M[col][j]
+    return det if sign > 0 else -det
+
+
+def solve_dd_box(lbs, ubs, extra_ineqs):
+    """Exact Motzkin Double Description starting from box [lbs, ubs] in Q^d."""
+    d = len(lbs)
+    all_ineqs = []
+    for i in range(d):
+        a_lo = tuple(F(-1) if j == i else F(0) for j in range(d))
+        a_hi = tuple(F(1) if j == i else F(0) for j in range(d))
+        all_ineqs.append((a_lo, -F(lbs[i])))
+        all_ineqs.append((a_hi, F(ubs[i])))
+    for a, b in extra_ineqs:
+        all_ineqs.append((tuple(F(x) for x in a), F(b)))
+
+    verts = []
+    masks = []
+    for bits in range(1 << d):
+        pt = []
+        mask = 0
+        for i in range(d):
+            if (bits >> i) & 1:
+                pt.append(F(ubs[i]))
+                mask |= 1 << (2 * i + 1)
+            else:
+                pt.append(F(lbs[i]))
+                mask |= 1 << (2 * i)
+        verts.append(tuple(pt))
+        masks.append(mask)
+
+    bit_idx = 2 * d
+    for a, b in extra_ineqs:
+        a = tuple(F(x) for x in a)
+        b = F(b)
+        vals = [sum(ai * xi for ai, xi in zip(a, v)) - b for v in verts]
+        neg = [i for i, val in enumerate(vals) if val < 0]
+        zero = [i for i, val in enumerate(vals) if val == 0]
+        pos = [i for i, val in enumerate(vals) if val > 0]
+        if not pos:
+            for i in zero:
+                masks[i] |= 1 << bit_idx
+            bit_idx += 1
+            continue
+        if not neg and not zero:
+            return [], [], all_ineqs
+        if not neg:
+            verts = [verts[i] for i in zero]
+            masks = [masks[i] | (1 << bit_idx) for i in zero]
+            bit_idx += 1
+            continue
+        new_verts = [verts[i] for i in neg] + [verts[i] for i in zero]
+        new_masks = [masks[i] for i in neg] + [masks[i] | (1 << bit_idx) for i in zero]
+        all_masks = masks
+        for i in neg:
+            mi = all_masks[i]
+            vi = verts[i]
+            di = vals[i]
+            for j in pos:
+                common = mi & all_masks[j]
+                if common.bit_count() < d - 1:
+                    continue
+                adj = True
+                for k_idx, mk in enumerate(all_masks):
+                    if k_idx != i and k_idx != j and (mk & common) == common:
+                        adj = False
+                        break
+                if adj:
+                    dj = vals[j]
+                    t = (-di) / (dj - di)
+                    new_pt = tuple(vi[r] + t * (verts[j][r] - vi[r]) for r in range(d))
+                    new_verts.append(new_pt)
+                    new_masks.append(common | (1 << bit_idx))
+        verts = new_verts
+        masks = new_masks
+        bit_idx += 1
+    return verts, masks, all_ineqs
+
+
+def pulling_triangulate(verts, masks, num_ineqs, dim, pivot_idx=0):
+    if len(verts) <= dim or affine_rank(verts) < dim:
+        return []
+    if dim == 1:
+        assert len(verts) == 2
+        return [(verts[0], verts[1])]
+    v0 = verts[pivot_idx]
+    m0 = masks[pivot_idx]
+    all_tight = masks[0]
+    for m in masks[1:]:
+        all_tight &= m
+    simplices = []
+    seen_facets = set()
+    for bit in range(num_ineqs):
+        bit_mask = 1 << bit
+        if (all_tight & bit_mask) or (m0 & bit_mask):
+            continue
+        idxs = [i for i, m in enumerate(masks) if m & bit_mask]
+        if len(idxs) < dim:
+            continue
+        f_verts = [verts[i] for i in idxs]
+        if affine_rank(f_verts) != dim - 1:
+            continue
+        key = frozenset(idxs)
+        if key in seen_facets:
+            continue
+        seen_facets.add(key)
+        f_masks = [masks[i] for i in idxs]
+        sub_simps = pulling_triangulate(f_verts, f_masks, num_ineqs, dim - 1, pivot_idx=0)
+        for s in sub_simps:
+            simplices.append((v0,) + s)
+    return simplices
+
+
+def simplex_volume_exact(simp):
+    d = len(simp) - 1
+    v0 = simp[0]
+    mat = [[simp[i][j] - v0[j] for j in range(d)] for i in range(1, d + 1)]
+    fact = 1
+    for i in range(2, d + 1):
+        fact *= i
+    return abs(det_exact(mat)) / F(fact)
+
+
+def polytope_exact(lbs, ubs, extra_ineqs, check_inv=False):
+    d = len(lbs)
+    verts, masks, all_ineqs = solve_dd_box(lbs, ubs, extra_ineqs)
+    if len(verts) <= d or affine_rank(verts) < d:
+        return F(0), verts, []
+    simps = pulling_triangulate(verts, masks, len(all_ineqs), d, pivot_idx=0)
+    vol = sum((simplex_volume_exact(s) for s in simps), F(0))
+    if check_inv and len(verts) > 1:
+        simps2 = pulling_triangulate(verts, masks, len(all_ineqs), d, pivot_idx=len(verts) - 1)
+        vol2 = sum((simplex_volume_exact(s) for s in simps2), F(0))
+        assert vol == vol2
+    return vol, verts, simps
+
+
+def integrate_linear_power(simp, a_vec, b_const, power):
+    d = len(simp) - 1
+    vol = simplex_volume_exact(simp)
+    if vol == 0:
+        return F(0)
+    ys = [sum(a_vec[j] * v[j] for j in range(d)) + b_const for v in simp]
+    if power == 0:
+        return vol
+    if power == 1:
+        return vol * sum(ys, F(0)) / F(d + 1)
+    h = [F(0)] * (power + 1)
+    h[0] = F(1)
+    for y in ys:
+        for kk in range(1, power + 1):
+            h[kk] += y * h[kk - 1]
+    num = 1
+    for i in range(2, power + 1):
+        num *= i
+    den = 1
+    for i in range(d + 1, d + power + 1):
+        den *= i
+    return vol * F(num, den) * h[power]
+
+
+def filter_true_outer_vertices(cells_data, dim):
+    """
+    Given a list of convex cells [(lbs, ubs, ineqs, outer_flags)], filter true outer vertices
+    of the union by keeping only outer facets (facets not shared internally) and checking full rank.
+    Even simpler & 100% exact: collect all candidate vertices and all outer half-spaces
+    (inequalities that are genuine boundary planes of the union, not internal partition splits),
+    then keep vertices where the tight outer planes have rank == dim.
+    """
+    # Collect all candidate vertices and outer facet planes per cell
+    cand_verts = set()
+    outer_planes = set()
+    for lbs, ubs, ineqs, internal_set in cells_data:
+        verts, masks, all_ineqs = solve_dd_box(lbs, ubs, ineqs)
+        if len(verts) <= dim or affine_rank(verts) < dim:
+            continue
+        for v in verts:
+            cand_verts.add(v)
+        # Check which inequalities of this cell are genuine outer facets (not internal splits)
+        for bit, (a, b) in enumerate(all_ineqs):
+            key = canonical_plane(a, b)
+            if key in internal_set:
+                continue
+            idxs = [i for i, m in enumerate(masks) if m & (1 << bit)]
+            if len(idxs) >= dim and affine_rank([verts[i] for i in idxs]) == dim - 1:
+                outer_planes.add((a, b))
+
+    # A candidate vertex is a true outer vertex iff the normals of tight outer planes containing it
+    # (and belonging to cells containing it? Wait: better, track per-plane which outer planes
+    # actually pass through v and bound the union locally! For our piecewise-linear cells, every
+    # outer plane is an actual outer facet of at least one cell incident to v.)
+    # Let's check using exact per-cell outer facets incident to v!
+    vert_to_normals = {v: set() for v in cand_verts}
+    for lbs, ubs, ineqs, internal_set in cells_data:
+        verts, masks, all_ineqs = solve_dd_box(lbs, ubs, ineqs)
+        if len(verts) <= dim or affine_rank(verts) < dim:
+            continue
+        for bit, (a, b) in enumerate(all_ineqs):
+            key = canonical_plane(a, b)
+            if key in internal_set:
+                continue
+            idxs = [i for i, m in enumerate(masks) if m & (1 << bit)]
+            if len(idxs) >= dim and affine_rank([verts[i] for i in idxs]) == dim - 1:
+                for i in idxs:
+                    vert_to_normals[verts[i]].add(a)
+
+    true_verts = []
+    for v in sorted(cand_verts):
+        if vector_rank(list(vert_to_normals[v])) == dim:
+            true_verts.append(v)
+    return true_verts
+
+
+def canonical_plane(a, b):
+    """Canonical representation of hyperplane a.x = b (up to positive/negative scaling)."""
+    nz = next((x for x in a if x != 0), None)
+    if nz is None:
+        return (a, b)
+    inv = F(1) / nz
+    return (tuple(x * inv for x in a), b * inv)
+
+
+# ==============================================================================
+# 1. Exact Criteria Evaluator (B1..B6, Type I) & 4D Residual Cell Builder
+# ==============================================================================
+def eval_all_criteria(sigma, m, ell, k, eta0=F(0), ell_star=None):
+    if ell_star is None:
+        ell_star = ell
+    x = sigma + m + ell
+    r = F(1) - k
+    target = F(19, 4)
+    a53 = (x - sigma) if sigma >= 1 + k else m
+
+    g_TI = 2 * (x - ell_star) + 2 - target
+    g_B1 = (2 - k) + 4 * eta0 + 2 * max(x - 1 + k, x - ell_star, ell_star, r) - target
+    l2 = min(x, 4 * eta0 + r + max(x - 1, r, a53))
+    w_sup = max(x - ell_star, F(1), x - 1 + k)
+    g_B2 = 2 * w_sup + l2 - target
+    v_arc = max(F(3, 4) * x, x - (sigma + min(r, x - r)) / 2)
+    g_B3 = 2 * v_arc + l2 - target
+    g_B4 = x + 3 * r + 2 * max(x - 2 + k, F(0)) + 8 * eta0 - target
+    g_B5a = 3 * x - target
+
+    B_shell = x + (F(7, 4) - k - 8 * eta0) + 4 * eta0 + max(F(0), r - x / 2)
+    L_F = x + max(x, 2 * r)
+    L_S = r + 2 * min(w_sup, v_arc)
+    L_I = r + 2 * max(x - ell_star, r) + min(k, ell_star)
+    L_C8 = r + 2 * v_arc
+
+    g_B6_F = L_F - B_shell
+    g_B6_S = L_S - B_shell
+    g_B6_I = L_I - B_shell
+    g_B6_C8 = L_C8 - B_shell
+    g_B6 = min(g_B6_F, g_B6_S, g_B6_I, g_B6_C8)
+
+    g_phys = min(g_TI, g_B1, g_B2, g_B3, g_B4, g_B5a)
+    g_all = min(g_phys, g_B6)
+    return {
+        "x": x, "a53": a53,
+        "TI": g_TI, "B1": g_B1, "B2": g_B2, "B3": g_B3, "B4": g_B4, "B5a": g_B5a,
+        "B6_F": g_B6_F, "B6_S": g_B6_S, "B6_I": g_B6_I, "B6_C8": g_B6_C8,
+        "B6": g_B6, "gap_phys": g_phys, "gap_all": g_all,
+    }
+
+
+def x_low_exact(k, eta0=F(0)):
+    x_b3_u = F(19, 10)
+    if k <= F(1, 14) + F(8, 7) * eta0:
+        x_b3_g = F(11, 6) + F(4, 3) * k - F(8, 3) * eta0
+    else:
+        x_b3_g = F(19, 10) + F(2, 5) * k - F(8, 5) * eta0
+    x_b3 = max(x_b3_u, x_b3_g)
+    if k <= F(1, 16) + 2 * eta0:
+        x_b4 = F(7, 4) + 3 * k - 8 * eta0
+    else:
+        x_b4 = (F(23) + 4 * k) / 12 - F(8, 3) * eta0
+    return max(x_b3, x_b4)
+
+
+def x_low_segments(eta0=F(0)):
+    """Return exact sorted list of (k_lo, k_hi, slope, intercept) for x_low(k, eta0) on [0, 1/4]."""
+    k_pts = {F(0), F(1, 4)}
+    raw_switches = [4 * eta0, F(1, 14) + F(8, 7) * eta0, F(1, 16) + 2 * eta0]
+    for s in raw_switches:
+        if 0 < s < F(1, 4):
+            k_pts.add(s)
+    pieces = [
+        (F(0), F(19, 10)),
+        (F(4, 3), F(11, 6) - F(8, 3) * eta0),
+        (F(2, 5), F(19, 10) - F(8, 5) * eta0),
+        (F(3), F(7, 4) - 8 * eta0),
+        (F(1, 3), F(23, 12) - F(8, 3) * eta0),
+    ]
+    for i in range(len(pieces)):
+        for j in range(i + 1, len(pieces)):
+            a1, b1 = pieces[i]
+            a2, b2 = pieces[j]
+            if a1 != a2:
+                kx = (b2 - b1) / (a1 - a2)
+                if 0 < kx < F(1, 4):
+                    k_pts.add(kx)
+    ks = sorted(k_pts)
+    segs = []
+    for k0, k1 in zip(ks[:-1], ks[1:]):
+        km = (k0 + k1) / 2
+        # Identify active linear piece at km
+        val_m = x_low_exact(km, eta0)
+        val_0 = x_low_exact(k0, eta0)
+        slope = (val_m - val_0) / (km - k0)
+        intercept = val_0 - slope * k0
+        assert slope * k1 + intercept == x_low_exact(k1, eta0)
+        segs.append((k0, k1, slope, intercept))
+    return segs
+
+
+def build_4d_residual_cells(mode="adaptive", eta=F(0), eta0=F(0), delta_extra=F(0),
+                            extra_constraints=None, u_min_fn=None):
+    """
+    Build exact piecewise-linear convex 4D cells in (sigma, m, ell, k) for residual polytope.
+    Modes:
+      - "static": u_K = 11/8 - eta + delta_extra, v_K = 2 - u_K
+      - "adaptive": u_K = 11/8 + (k/2 - 2*eta0)_+ - eta + delta_extra, v_K = 2 - u_K
+      - "coupled_avg": sigma <= u_max(k), m <= 2 - u_min(k) (where u_min_fn(k) = (slope, intercept))
+    Each cell returned as dict with keys: lbs, ubs, ineqs, t_vec, t_const, u_slope, u_int, v_slope, v_int, internal_planes
+    where ell_thresh = t_vec . (sigma, m, ell, k) + t_const (note t_vec has 0 in ell entry!).
+    Wait: ell_thresh is linear in (x, k) = (sigma+m+ell, k), so let's express:
+      ell <= c_x * (sigma + m + ell) + c_k * k + c_0
+    => (1 - c_x)*ell - c_x*sigma - c_x*m - c_k*k <= c_0!
+    And in terms of (sigma, m, ell, k), t = c_x*(sigma + m + ell) + c_k*k + c_0!
+    """
+    segs = x_low_segments(eta0)
+    # Also ensure k = 4*eta0 is a breakpoint
+    k_breaks = set()
+    for k0, k1, _, _ in segs:
+        k_breaks.add(k0)
+        k_breaks.add(k1)
+    if 0 < 4 * eta0 < F(1, 4):
+        k_breaks.add(4 * eta0)
+    # Rebuild refined k-segments
+    ks = sorted(k_breaks)
+    ref_segs = []
+    for k0, k1 in zip(ks[:-1], ks[1:]):
+        km = (k0 + k1) / 2
+        val_m = x_low_exact(km, eta0)
+        val_0 = x_low_exact(k0, eta0)
+        slope = (val_m - val_0) / (km - k0)
+        intercept = val_0 - slope * k0
+        ref_segs.append((k0, k1, slope, intercept))
+
+    cells = []
+    for k0, k1, xl_slope, xl_int in ref_segs:
+        km = (k0 + k1) / 2
+        # u_K(k) = u_s * k + u_c, v_K(k) = v_s * k + v_c
+        if mode == "static":
+            u_s, u_c = F(0), F(11, 8) - eta + delta_extra
+            v_s, v_c = -u_s, F(2) - u_c
+        elif mode == "adaptive":
+            if km <= 4 * eta0:
+                u_s, u_c = F(0), F(11, 8) - eta + delta_extra
+            else:
+                u_s, u_c = F(1, 2), F(11, 8) - 2 * eta0 - eta + delta_extra
+            v_s, v_c = -u_s, F(2) - u_c
+        elif mode == "coupled_avg":
+            if km <= 4 * eta0:
+                u_s, u_c = F(0), F(11, 8) - eta + delta_extra
+            else:
+                u_s, u_c = F(1, 2), F(11, 8) - 2 * eta0 - eta + delta_extra
+            um_s, um_c = u_min_fn(km)
+            v_s, v_c = -um_s, F(2) - um_c
+        else:
+            raise ValueError(mode)
+
+        # Three B2 branches on x = sigma + m + ell:
+        # Branch R1 (Parseval): x <= 2 - 2*k + 4*eta0  (if km <= 4*eta0, holds on all x <= 2)
+        #   ell <= 3/2 x - 19/8
+        # Branch R2 (GRH mid): 2 - 2*k + 4*eta0 <= x <= 2 - k  (only when k >= 4*eta0)
+        #   ell <= x - 11/8 - k + 2*eta0
+        # Branch R3 (GRH hi): 2 - k <= x <= 2  (only when k >= 4*eta0)
+        #   ell <= 3/2 x - 19/8 - k/2 + 2*eta0
+        if km <= 4 * eta0:
+            branches = [
+                ("R1", [], (F(3, 2), F(0), F(-19, 8))),
+            ]
+        else:
+            branches = [
+                (
+                    "R1",
+                    [((F(1), F(1), F(1), F(2)), F(2) + 4 * eta0)],
+                    (F(3, 2), F(0), F(-19, 8)),
+                ),
+                (
+                    "R2",
+                    [
+                        ((F(-1), F(-1), F(-1), F(-2)), -(F(2) + 4 * eta0)),
+                        ((F(1), F(1), F(1), F(1)), F(2)),
+                    ],
+                    (F(1), F(-1), F(-11, 8) + 2 * eta0),
+                ),
+                (
+                    "R3",
+                    [((F(-1), F(-1), F(-1), F(-1)), F(-2))],
+                    (F(3, 2), F(-1, 2), F(-19, 8) + 2 * eta0),
+                ),
+            ]
+
+        for bname, b_ineqs, (cx, ck, c0) in branches:
+            lbs = [F(0), F(0), F(0), k0]
+            ubs = [F(2), F(2), F(2), k1]
+            # Base inequalities:
+            # 1. x <= 2
+            # 2. x >= xl_slope * k + xl_int  => -sig - m - ell + xl_slope*k <= -xl_int
+            # 3. sigma <= u_s*k + u_c        => sig - u_s*k <= u_c
+            # 4. m <= v_s*k + v_c            => m - v_s*k <= v_c
+            # 5. ell <= cx*(sig+m+ell) + ck*k + c0 => -cx*sig - cx*m + (1-cx)*ell - ck*k <= c0
+            ineqs = [
+                ((F(1), F(1), F(1), F(0)), F(2)),
+                ((F(-1), F(-1), F(-1), xl_slope), -xl_int),
+                ((F(1), F(0), F(0), -u_s), u_c),
+                ((F(0), F(1), F(0), -v_s), v_c),
+                ((-cx, -cx, F(1) - cx, -ck), c0),
+            ]
+            ineqs.extend(b_ineqs)
+            if extra_constraints:
+                ineqs.extend(extra_constraints)
+
+            # Track internal split planes (k=k0 if k0>0, k=k1 if k1<1/4, and branch dividers b_ineqs)
+            internal_planes = set()
+            if k0 > 0:
+                internal_planes.add(canonical_plane((F(0), F(0), F(0), F(1)), k0))
+            if k1 < F(1, 4):
+                internal_planes.add(canonical_plane((F(0), F(0), F(0), F(1)), k1))
+            for ba, bb in b_ineqs:
+                internal_planes.add(canonical_plane(ba, bb))
+
+            vol, verts, simps = polytope_exact(lbs, ubs, ineqs)
+            if vol > 0:
+                cells.append({
+                    "k0": k0, "k1": k1, "branch": bname,
+                    "lbs": lbs, "ubs": ubs, "ineqs": ineqs,
+                    "vol": vol, "verts": verts, "simps": simps,
+                    "cx": cx, "ck": ck, "c0": c0,
+                    "u_s": u_s, "u_c": u_c, "v_s": v_s, "v_c": v_c,
+                    "internal_planes": internal_planes,
+                })
+    return cells
+
+
+def clip_cells_by_planes(cells, split_planes):
+    """
+    Subdivide each cell by a list of splitting hyperplanes (a, b) into sub-cells where
+    every linear form a.x - b has constant sign (>= 0 or <= 0).
+    Fast exact pre-check on cell vertices skips planes that do not strictly bisect a cell.
+    """
+    current = cells
+    for a, b in split_planes:
+        nxt = []
+        for c in current:
+            vals = [sum(ai * xi for ai, xi in zip(a, v)) - b for v in c["verts"]]
+            if max(vals) <= 0 or min(vals) >= 0:
+                nxt.append(c)
+                continue
+            for sign in (1, -1):
+                ineq = (tuple(sign * ai for ai in a), sign * b)
+                new_ineqs = c["ineqs"] + [ineq]
+                vol, verts, simps = polytope_exact(c["lbs"], c["ubs"], new_ineqs)
+                if vol > 0:
+                    nc = dict(c)
+                    nc["ineqs"] = new_ineqs
+                    nc["vol"] = vol
+                    nc["verts"] = verts
+                    nc["simps"] = simps
+                    nxt.append(nc)
+        current = nxt
+    return current
+
+
+def cell_centroid(c):
+    n = len(c["verts"])
+    d = len(c["verts"][0])
+    return tuple(sum((v[j] for v in c["verts"]), F(0)) / F(n) for j in range(d))
+
+
+# ==============================================================================
+# MODULE 1: Finite-n Exact Identities & s=2 Parity Spike Verification
+# ==============================================================================
+def run_module_1():
+    print("=" * 88)
+    print("[M1] FINITE-n EXACT IDENTITIES (ITERATED VAUGHAN, COUPLED AVG, SIGNED MIX, s=2 SPIKE)")
+    print("=" * 88)
+
+    N_max = 300
+    # Compute exact mobius and mangoldt up to N_max
+    mu = [0] * (N_max + 1)
+    mu[1] = 1
+    for i in range(1, N_max + 1):
+        for j in range(2 * i, N_max + 1, i):
+            mu[j] -= mu[i]
+
+    lam = [0.0] * (N_max + 1)
+    is_prime = [True] * (N_max + 1)
+    is_prime[0] = is_prime[1] = False
+    for p in range(2, N_max + 1):
+        if is_prime[p]:
+            for mult in range(2 * p, N_max + 1, p):
+                is_prime[mult] = False
+            pk = p
+            lp = math.log(p)
+            while pk <= N_max:
+                lam[pk] = lp
+                pk *= p
+
+    # 1A. Sharp outer + sharp inner iterated asymmetric Vaughan (U_K*V_K >= Y, U_2*V_2 >= V_K)
+    Y = 300
+    U_K = 25.0
+    V_K = Y / U_K  # 12.0, exact U_K * V_K = Y
+    U_2 = 3.0
+    V_2 = V_K / U_2  # 4.0, exact U_2 * V_2 = V_K
+
+    max_err_sharp = 0.0
+    max_t4_out = 0.0
+    max_t4_in = 0.0
+    for n in range(1, Y + 1):
+        T1 = lam[n] if n <= V_K else 0.0
+        T2 = sum(mu[d] * math.log(n // d) for d in range(1, int(U_K) + 1) if n % d == 0)
+        # T3a = -mu_{<=U_K} * Lambda_{<=V_2} * 1
+        T3a = 0.0
+        T3b = 0.0
+        T3c = 0.0
+        T4_out = 0.0
+        T4_in = 0.0
+        for d in range(1, n + 1):
+            if n % d != 0:
+                continue
+            rem = n // d
+            for m in range(1, rem + 1):
+                if rem % m != 0:
+                    continue
+                if d > U_K and m > V_K:
+                    T4_out += mu[d] * lam[m]
+                if d <= U_K and m <= V_K:
+                    # Inner decomposition of m
+                    if m <= V_2:
+                        T3a -= mu[d] * lam[m]
+                    # T3b: -mu_{<=U_K} * ((mu_{<=U_2} * log) 1_{<=V_K}) * 1
+                    for d2 in range(1, min(int(U_2), m) + 1):
+                        if m % d2 == 0:
+                            n2 = m // d2
+                            T3b -= mu[d] * mu[d2] * math.log(n2)
+                    # T3c: +mu_{<=U_K} * ((mu_{<=U_2} * Lambda_{<=V_2} * 1) 1_{<=V_K}) * 1
+                    for d2 in range(1, min(int(U_2), m) + 1):
+                        if m % d2 == 0:
+                            rem2 = m // d2
+                            for m2 in range(1, min(int(V_2), rem2) + 1):
+                                if rem2 % m2 == 0:
+                                    T3c += mu[d] * mu[d2] * lam[m2]
+                    # T4_in: -mu_{<=U_K} * ((mu_{>U_2} * Lambda_{>V_2} * 1) 1_{<=V_K}) * 1
+                    for d2 in range(int(U_2) + 1, m + 1):
+                        if m % d2 == 0:
+                            rem2 = m // d2
+                            for m2 in range(int(V_2) + 1, rem2 + 1):
+                                if rem2 % m2 == 0:
+                                    T4_in -= mu[d] * mu[d2] * lam[m2]
+        rhs = T1 + T2 + T3a + T3b + T3c
+        max_err_sharp = max(max_err_sharp, abs(lam[n] - rhs))
+        max_t4_out = max(max_t4_out, abs(T4_out))
+        max_t4_in = max(max_t4_in, abs(T4_in))
+
+    assert max_err_sharp < 1e-12 and max_t4_out == 0.0 and max_t4_in == 0.0
+    print(f"  [1A] Sharp Iterated Vaughan (Y={Y}, U_K={U_K}, V_K={V_K}, U_2={U_2}, V_2={V_2}):")
+    print(f"       max|Lambda - (T1+T2+T3a+T3b+T3c)| = {max_err_sharp:.2e}, max|T4_out| = {max_t4_out}, max|T4_in| = {max_t4_in} [PASS]")
+
+    # 1B. Smooth outer (U_K*V_K = 2Y) + sharp inner (U_2*V_2 = V_K)
+    def eta_smooth(t):
+        if t <= 0.5:
+            return 1.0
+        if t >= 1.0:
+            return 0.0
+        s = 2.0 * t - 1.0  # in (0, 1)
+        return 1.0 - 3 * s * s + 2 * s * s * s
+
+    V_K_sm = 2.0 * Y / U_K  # 24.0
+    U_2_sm = 4.0
+    V_2_sm = V_K_sm / U_2_sm  # 6.0 <= V_K_sm / 2 = 12.0 so eta_smooth(m/V_K_sm) == 1 on m <= V_2_sm!
+    max_err_sm = 0.0
+    max_t4_sm = 0.0
+    for n in range(1, Y):  # n < Y where psi(n/Y) supported
+        T1 = lam[n] * eta_smooth(n / V_K_sm)
+        T2 = sum(mu[d] * math.log(n // d) for d in range(1, int(U_K) + 1) if n % d == 0)
+        T3a = T3b = T3c = T4_sm = 0.0
+        for d in range(1, n + 1):
+            if n % d != 0:
+                continue
+            rem = n // d
+            for m in range(1, rem + 1):
+                if rem % m != 0:
+                    continue
+                wV = eta_smooth(m / V_K_sm)
+                if d > U_K:
+                    T4_sm += mu[d] * lam[m] * (1.0 - wV)
+                if d <= U_K and wV > 0.0:
+                    if m <= V_2_sm:
+                        assert wV == 1.0  # automatic because V_2_sm <= V_K_sm / 2!
+                        T3a -= mu[d] * lam[m]
+                    for d2 in range(1, min(int(U_2_sm), m) + 1):
+                        if m % d2 == 0:
+                            T3b -= mu[d] * mu[d2] * math.log(m // d2) * wV
+                            rem2 = m // d2
+                            for m2 in range(1, min(int(V_2_sm), rem2) + 1):
+                                if rem2 % m2 == 0:
+                                    T3c += mu[d] * mu[d2] * lam[m2] * wV
+        max_err_sm = max(max_err_sm, abs(lam[n] - (T1 + T2 + T3a + T3b + T3c)))
+        max_t4_sm = max(max_t4_sm, abs(T4_sm))
+
+    assert max_err_sm < 1e-12 and max_t4_sm == 0.0
+    print(f"  [1B] Smooth-Outer / Sharp-Inner Iterated Vaughan (U_K*V_K=2Y, U_2*V_2=V_K, V_2<=V_K/2):")
+    print(f"       max|Lambda - (T1+T2+T3a+T3b+T3c)| = {max_err_sm:.2e}, max|T4_sm| = {max_t4_sm}, wV==1 on T3a [PASS]")
+
+    # 1C. Coupled Multi-Cutoff Averaging & Signed 2-Point Mixture + W_3 = W_1 + W_2 - 1 on dm <= Y
+    Q1 = math.sqrt(Y)
+    u_min, u_max = 1.0, 1.375
+
+    def F_unif(u):
+        if u <= u_min:
+            return 0.0
+        if u >= u_max:
+            return 1.0
+        return (u - u_min) / (u_max - u_min)
+
+    max_err_avg = 0.0
+    max_w3_id_err = 0.0
+    for n in range(1, Y + 1):
+        W1_n = F_unif(2.0 - math.log(n) / math.log(Q1))
+        T1 = lam[n] * W1_n
+        T2 = 0.0
+        T3 = 0.0
+        for d in range(1, n + 1):
+            if n % d != 0:
+                continue
+            W2_d = 1.0 - F_unif(math.log(d) / math.log(Q1))
+            T2 += mu[d] * W2_d * math.log(n // d)
+            rem = n // d
+            for m in range(1, rem + 1):
+                if rem % m != 0:
+                    continue
+                a_log = math.log(d) / math.log(Q1)
+                b_log = 2.0 - math.log(m) / math.log(Q1)
+                W3_dm = max(0.0, F_unif(b_log) - F_unif(a_log))
+                W1_m = F_unif(b_log)
+                # Since d*m <= n <= Y, W3(d,m) == W1(m) + W2(d) - 1 EXACTLY!
+                max_w3_id_err = max(max_w3_id_err, abs(W3_dm - (W1_m + W2_d - 1.0)))
+                T3 -= mu[d] * lam[m] * W3_dm
+        max_err_avg = max(max_err_avg, abs(lam[n] - (T1 + T2 + T3)))
+
+    assert max_err_avg < 1e-12 and max_w3_id_err < 1e-14
+    print(f"  [1C] Coupled Continuous Averaging (uniform rho on [{u_min}, {u_max}], Q1=sqrt({Y})):")
+    print(f"       max|Lambda - (T1_W1 + T2_W2 + T3_W3)| = {max_err_avg:.2e}, max|W3 - (W1+W2-1)| = {max_w3_id_err:.2e} [PASS]")
+
+    # Signed 2-point mixture: c1*Vaughan(u1) + c2*Vaughan(u2), c1 = 3, c2 = -2 (c1+c2 = 1)
+    u1, u2 = 1.1, 1.35
+    c1, c2 = 3.0, -2.0
+    max_err_signed = 0.0
+    for n in range(1, Y + 1):
+        W1 = c1 * (1.0 if n <= Q1 ** (2 - u1) else 0.0) + c2 * (1.0 if n <= Q1 ** (2 - u2) else 0.0)
+        T1 = lam[n] * W1
+        T2 = 0.0
+        T3 = 0.0
+        for d in range(1, n + 1):
+            if n % d != 0:
+                continue
+            W2 = c1 * (1.0 if d <= Q1 ** u1 else 0.0) + c2 * (1.0 if d <= Q1 ** u2 else 0.0)
+            T2 += mu[d] * W2 * math.log(n // d)
+            rem = n // d
+            for m in range(1, rem + 1):
+                if rem % m != 0:
+                    continue
+                W3 = (
+                    c1 * (1.0 if (d <= Q1 ** u1 and m <= Q1 ** (2 - u1)) else 0.0)
+                    + c2 * (1.0 if (d <= Q1 ** u2 and m <= Q1 ** (2 - u2)) else 0.0)
+                )
+                T3 -= mu[d] * lam[m] * W3
+        max_err_signed = max(max_err_signed, abs(lam[n] - (T1 + T2 + T3)))
+    assert max_err_signed < 1e-12
+    print(f"  [1D] Signed 2-Point Mixture (3*Vaughan({u1}) - 2*Vaughan({u2})): max err = {max_err_signed:.2e} [PASS]")
+
+    # 1E. Small-denominator s=2 parity spike: tau_log = log_{N2} * 1_{L'} vs Lambda_{M} * 1_{L'}
+    M_test = 64
+    L_test = 64
+    # Sieve lam up to 2*M_test
+    lim = 2 * M_test
+    lam2 = [0.0] * (lim + 1)
+    ip2 = [True] * (lim + 1)
+    ip2[0] = ip2[1] = False
+    for p in range(2, lim + 1):
+        if ip2[p]:
+            for mult in range(2 * p, lim + 1, p):
+                ip2[mult] = False
+            pk = p
+            while pk <= lim:
+                lam2[pk] = math.log(p)
+                pk *= p
+
+    sum_tau_tot = sum_tau_par = 0.0
+    sum_lam_tot = sum_lam_par = 0.0
+    for m in range(M_test, 2 * M_test):
+        lm_log = math.log(m)
+        lm_lam = lam2[m]
+        for l in range(L_test, 2 * L_test):
+            sgn = 1.0 if ((m * l) % 2 == 0) else -1.0
+            sum_tau_tot += lm_log
+            sum_tau_par += sgn * lm_log
+            sum_lam_tot += lm_lam
+            sum_lam_par += sgn * lm_lam
+    r_tau = sum_tau_par / sum_tau_tot
+    r_lam = sum_lam_par / sum_lam_tot
+    assert abs(r_tau - 0.5) < 0.02 and abs(r_lam) < 0.05
+    print(f"  [1E] s=2 Parity Spike (M=L'=64..127):")
+    print(f"       tau_log = log_N2 * 1_L': sum((-1)^a alpha)/sum(alpha) = {r_tau:+.6f} (theory: +1/2!)")
+    print(f"       Lambda_M * 1_L'        : sum((-1)^a alpha)/sum(alpha) = {r_lam:+.6f} (theory: O(1/M) -> 0!) [PASS]")
+
+
+# ==============================================================================
+# MODULE 2: Task 1 Exact 4D/5D/6D Iterated Asymmetric Vaughan Analysis
+# ==============================================================================
+def analyze_iterated_vaughan(mode="adaptive", eta=F(0), eta0=F(0)):
+    print("\n" + "=" * 88)
+    print(f"[M2] TASK 1: ITERATED ASYMMETRIC VAUGHAN ({mode}, eta={eta}, eta0={eta0})")
+    print("=" * 88)
+    base_cells = build_4d_residual_cells(mode=mode, eta=eta, eta0=eta0)
+    V4_tot = sum((c["vol"] for c in base_cells), F(0))
+    # Split base into 5.3(a) and 5.3(b)
+    def filter_side(cells, a, b):
+        """Restrict cells to half-space a.x <= b."""
+        out = []
+        for c in cells:
+            vals = [sum(ai * xi for ai, xi in zip(a, v)) - b for v in c["verts"]]
+            if max(vals) <= 0:
+                out.append(c)
+                continue
+            if min(vals) >= 0:
+                continue
+            new_ineqs = c["ineqs"] + [(a, b)]
+            vol, verts, simps = polytope_exact(c["lbs"], c["ubs"], new_ineqs)
+            if vol > 0:
+                nc = dict(c)
+                nc["ineqs"] = new_ineqs
+                nc["vol"] = vol
+                nc["verts"] = verts
+                nc["simps"] = simps
+                out.append(nc)
+        return out
+
+    cells_53a = filter_side(base_cells, (F(-1), F(0), F(0), F(1)), F(-1))
+    cells_53b = filter_side(base_cells, (F(1), F(0), F(0), F(-1)), F(1))
+    V4_a = sum((c["vol"] for c in cells_53a), F(0))
+    V4_b = sum((c["vol"] for c in cells_53b), F(0))
+    assert V4_a + V4_b == V4_tot
+    print(f"  Baseline single-layer 4D vol = {V4_tot} ({float(V4_tot):.10f}), "
+          f"5.3(a) = {V4_a} ({100*float(V4_a/V4_tot):.2f}%), 5.3(b) = {V4_b} ({100*float(V4_b/V4_tot):.2f}%)")
+
+    # Define 6 inner cutoff strategies (v2_s, v2_c) where v2(k) = v2_s * k + v2_c,
+    # and u2(k) = v_K(k) - v2(k) on each cell (so u2 + v2 = v_K identically!).
+    # Note: for finite eta0, on k <= 4*eta0 vs k > 4*eta0, v_K(k) = v_s*k + v_c is already exact per cell!
+    strategies = [
+        ("Pure-a T3a: v2=3/8-k/2-2eta0-eta", lambda c: (F(-1, 2), F(3, 8) - 2 * eta0 - eta)),
+        ("Fixed v2=1/4 (u2=v_K-1/4)",        lambda c: (F(0), F(1, 4))),
+        ("Fixed u2=3/8 (v2=v_K-3/8)",        lambda c: (c["v_s"], c["v_c"] - F(3, 8))),
+        ("Balanced u2=v2=v_K/2 (HB scale)",  lambda c: (c["v_s"] / 2, c["v_c"] / 2)),
+        ("Short u2=1/10 (v2=v_K-1/10)",      lambda c: (c["v_s"], c["v_c"] - F(1, 10))),
+        ("Extreme v2=0, u2=v_K (mu*log)",    lambda c: (F(0), F(0))),
+    ]
+
+    results = []
+    for name, v2_fn in strategies:
+        # Compute exact T3a (4D), T3b (5D), T3c (6D) volumes and 4D projections!
+        T3a_vol = F(0)
+        T3a_a = F(0)
+        T3a_b = F(0)
+
+        T3b_5d_tot = F(0)
+        T3b_5d_saved = F(0)
+        T3b_5d_a_rem = F(0)
+        T3b_5d_b_rem = F(0)
+        T3b_4d_proj = F(0)
+
+        T3c_6d_tot = F(0)
+        T3c_6d_saved = F(0)
+        T3c_6d_a_rem = F(0)
+        T3c_6d_b_rem = F(0)
+        T3c_4d_proj = F(0)
+
+        for tag, sub_base in (("a", cells_53a), ("b", cells_53b)):
+            for c in sub_base:
+                v2_s, v2_c = v2_fn(c)
+                u2_s, u2_c = c["v_s"] - v2_s, c["v_c"] - v2_c
+                # t(sigma, m, ell, k) = cx*(sig + m + ell) + ck*k + c0
+                cx, ck, c0 = c["cx"], c["ck"], c["c0"]
+                # Linear forms in x = (sig, m, ell, k):
+                # L_m = (0, 1, 0, 0), 0
+                # L_v2 = (0, 0, 0, v2_s), v2_c
+                # L_u2 = (0, 0, 0, u2_s), u2_c
+                # L_t = (cx, cx, cx, ck), c0
+                # L_{m - v2} = (0, 1, 0, -v2_s), -v2_c
+                # L_{m - u2} = (0, 1, 0, -u2_s), -u2_c
+                # L_{m - t}  = (-cx, 1 - cx, -cx, -ck), -c0
+                # L_{m - t - u2} = (-cx, 1 - cx, -cx, -ck - u2_s), -c0 - u2_c
+                # L_{m - t - v2} = (-cx, 1 - cx, -cx, -ck - v2_s), -c0 - v2_c
+                planes = [
+                    ((F(0), F(1), F(0), -v2_s), v2_c),
+                    ((F(0), F(1), F(0), -u2_s), u2_c),
+                    ((-cx, F(1) - cx, -cx, -ck), c0),
+                    ((-cx, F(1) - cx, -cx, -ck - u2_s), c0 + u2_c),
+                    ((-cx, F(1) - cx, -cx, -ck - v2_s), c0 + v2_c),
+                ]
+                subcells = clip_cells_by_planes([c], planes)
+                for sc in subcells:
+                    cent = cell_centroid(sc)
+                    sig_c, m_c, ell_c, k_c = cent
+                    x_c = sig_c + m_c + ell_c
+                    t_c = cx * x_c + ck * k_c + c0
+                    v2_val = v2_s * k_c + v2_c
+                    u2_val = u2_s * k_c + u2_c
+
+                    # 1. T3a: m <= v2
+                    if m_c <= v2_val and v2_val > 0:
+                        T3a_vol += sc["vol"]
+                        if tag == "a":
+                            T3a_a += sc["vol"]
+                        else:
+                            T3a_b += sc["vol"]
+
+                    # 2. T3b: fiber delta2 in [0, min(m, u2)], saved delta2 in [0, min(u2, (m-t)_+)]
+                    # Residual fiber exists iff min(m, u2) > min(u2, (m-t)_+), i.e. m - t < u2 (and u2 > 0)
+                    if u2_val > 0:
+                        # Total fiber = min(m, u2)
+                        if m_c <= u2_val:
+                            f_tot = sum((integrate_linear_power(s, (F(0), F(1), F(0), F(0)), F(0), 1) for s in sc["simps"]), F(0))
+                        else:
+                            f_tot = sum((integrate_linear_power(s, (F(0), F(0), F(0), u2_s), u2_c, 1) for s in sc["simps"]), F(0))
+                        # Saved fiber = min(u2, (m - t)_+)
+                        if m_c <= t_c:
+                            f_sav = F(0)
+                        elif m_c - t_c <= u2_val:
+                            f_sav = sum((integrate_linear_power(s, (-cx, F(1) - cx, -cx, -ck), -c0, 1) for s in sc["simps"]), F(0))
+                        else:
+                            f_sav = sum((integrate_linear_power(s, (F(0), F(0), F(0), u2_s), u2_c, 1) for s in sc["simps"]), F(0))
+
+                        f_rem = f_tot - f_sav
+                        assert f_rem >= 0
+                        T3b_5d_tot += f_tot
+                        T3b_5d_saved += f_sav
+                        if tag == "a":
+                            T3b_5d_a_rem += f_rem
+                        else:
+                            T3b_5d_b_rem += f_rem
+                        if f_rem > 0:
+                            T3b_4d_proj += sc["vol"]
+
+                    # 3. T3c: 2D fiber (delta2, m2): 0<=delta2<=u2, 0<=m2<=v2, delta2+m2<=m
+                    # Area_tot = 1/2 * (m^2 - (m-u2)_+^2 - (m-v2)_+^2)  [since m <= v_K = u2 + v2]
+                    # Area_sav (where ell2 = m - delta2 - m2 > t <=> delta2 + m2 < m - t):
+                    #   = 1/2 * ((m-t)_+^2 - (m-t-u2)_+^2 - (m-t-v2)_+^2)
+                    if u2_val > 0 and v2_val > 0:
+                        a_tot = F(1, 2) * sum((integrate_linear_power(s, (F(0), F(1), F(0), F(0)), F(0), 2) for s in sc["simps"]), F(0))
+                        if m_c > u2_val:
+                            a_tot -= F(1, 2) * sum((integrate_linear_power(s, (F(0), F(1), F(0), -u2_s), -u2_c, 2) for s in sc["simps"]), F(0))
+                        if m_c > v2_val:
+                            a_tot -= F(1, 2) * sum((integrate_linear_power(s, (F(0), F(1), F(0), -v2_s), -v2_c, 2) for s in sc["simps"]), F(0))
+                        a_sav = F(0)
+                        if m_c > t_c:
+                            a_sav += F(1, 2) * sum((integrate_linear_power(s, (-cx, F(1) - cx, -cx, -ck), -c0, 2) for s in sc["simps"]), F(0))
+                            if m_c - t_c > u2_val:
+                                a_sav -= F(1, 2) * sum((integrate_linear_power(s, (-cx, F(1) - cx, -cx, -ck - u2_s), -c0 - u2_c, 2) for s in sc["simps"]), F(0))
+                            if m_c - t_c > v2_val:
+                                a_sav -= F(1, 2) * sum((integrate_linear_power(s, (-cx, F(1) - cx, -cx, -ck - v2_s), -c0 - v2_c, 2) for s in sc["simps"]), F(0))
+                        a_rem = a_tot - a_sav
+                        assert a_rem >= 0
+                        T3c_6d_tot += a_tot
+                        T3c_6d_saved += a_sav
+                        if tag == "a":
+                            T3c_6d_a_rem += a_rem
+                        else:
+                            T3c_6d_b_rem += a_rem
+                        if a_rem > 0:
+                            T3c_4d_proj += sc["vol"]
+
+        # Assertions
+        if "Pure-a T3a" in name:
+            assert T3a_b == 0, f"Expected T3a 5.3(b) == 0, got {T3a_b}"
+        if "Extreme v2=0" not in name:
+            assert T3c_4d_proj == V4_tot, f"Expected T3c 4D projection == 100%, got {T3c_4d_proj} vs {V4_tot}"
+        else:
+            assert T3a_vol == 0 and T3c_6d_tot == 0 and T3b_4d_proj == V4_tot
+
+        t3b_pct = 100 * float(T3b_5d_saved / T3b_5d_tot) if T3b_5d_tot > 0 else 0.0
+        t3c_pct = 100 * float(T3c_6d_saved / T3c_6d_tot) if T3c_6d_tot > 0 else 0.0
+        print(f"\n  Strategy: {name}")
+        print(f"    T3a (4D): vol = {T3a_vol} ({100*float(T3a_vol/V4_tot):.2f}% of R_K), 5.3(a) = {T3a_a}, 5.3(b) = {T3a_b}")
+        print(f"    T3b (5D): tot = {T3b_5d_tot} ({float(T3b_5d_tot):.8f}), saved = {T3b_5d_saved} ({t3b_pct:.4f}%), "
+              f"4D-proj = {100*float(T3b_4d_proj/V4_tot):.4f}% of R_K")
+        if T3b_5d_tot > 0:
+            rem_b = T3b_5d_tot - T3b_5d_saved
+            print(f"              5D rem 5.3(a) = {100*float(T3b_5d_a_rem/rem_b):.2f}%, 5.3(b) = {100*float(T3b_5d_b_rem/rem_b):.2f}%")
+        if T3c_6d_tot > 0:
+            rem_c = T3c_6d_tot - T3c_6d_saved
+            print(f"    T3c (6D): tot = {T3c_6d_tot} ({float(T3c_6d_tot):.8f}), saved = {T3c_6d_saved} ({t3c_pct:.4f}%), "
+                  f"4D-proj = {100*float(T3c_4d_proj/V4_tot):.4f}% of R_K")
+            print(f"              6D rem 5.3(a) = {100*float(T3c_6d_a_rem/rem_c):.2f}%, 5.3(b) = {100*float(T3c_6d_b_rem/rem_c):.2f}%")
+        else:
+            print(f"    T3c (6D): IDENTICALLY ZERO (v2 = 0)")
+        results.append((name, T3a_vol, T3a_b, T3b_5d_tot, T3b_5d_saved, T3b_4d_proj, T3c_6d_tot, T3c_6d_saved, T3c_4d_proj))
+
+    # Explicit B1..B6 evaluation at M2 balanced main shell (1, 1/2, 1/2, 0) & W17 (11/8, 5/8, 0, 0)
+    print("\n  Explicit B1..B6 audit on T3b & T3c landmarks (eta=eta0=0, u2=1/4, v2=3/8):")
+    landmarks = [
+        ("M2 bal T3b (d2=1, pure divisor)",  F(1),    F(1,2), F(1,2), F(0), F(1,2)),  # ell_star = max(1/2, 1/2) = 1/2
+        ("M2 bal T3b (d2=Q^{1/8}, n2=3/8)",  F(1),    F(1,2), F(1,2), F(0), F(1,2)),  # ell_star = max(1/2, 3/8) = 1/2
+        ("M2 bal T3b (d2=Q^{1/4}, n2=1/4)",  F(1),    F(1,2), F(1,2), F(0), F(1,2)),  # ell_star = max(1/2, 1/4) = 1/2
+        ("M2 bal T3c (d2=1/4,m2=1/4,l2=0)",  F(1),    F(1,2), F(1,2), F(0), F(1,2)),
+        ("W17 T* T3b (d2=1, n2=5/8, l=0)",   F(11,8), F(5,8), F(0),   F(0), F(5,8)),  # ell_star = 5/8 -> B2=0 boundary!
+        ("W17 T* T3b (d2=1/4, n2=3/8, l=0)", F(11,8), F(5,8), F(0),   F(0), F(3,8)),  # ell_star = 3/8 -> gap=1/4!
+        ("W17 T* T3c (d2=1/4,m2=3/8,l2=0)",  F(11,8), F(5,8), F(0),   F(0), F(0)),    # ell_star = 0 -> gap=1/4!
+        ("T3a worst (sig=11/8,m2=3/8,l=1/4)",F(11,8), F(3,8), F(1,4), F(0), F(1,4)),  # T3a worst point -> gap=1/4!
+    ]
+    for label, s, m, l, k, lstar in landmarks:
+        ev = eval_all_criteria(s, m, l, k, eta0=F(0), ell_star=lstar)
+        print(f"    {label:35s} | TI={ev['TI']} B1={ev['B1']} B2={ev['B2']} B3={ev['B3']} "
+              f"B4={ev['B4']} B6={ev['B6']} => gap={ev['gap_all']}")
+    return results
+
+
+# ==============================================================================
+# MODULE 3: Task 2 Coupled Averaging Polytope Expansion, Slice Law & Piecewise HB(2)
+# ==============================================================================
+def run_module_3():
+    print("\n" + "=" * 88)
+    print("[M3] TASK 2: COUPLED AVERAGING EXPANSION, SIGNED SLICE CONSERVATION & PIECEWISE HB(2)")
+    print("=" * 88)
+
+    # 3A. Compare single-point shell-adaptive vs coupled averaging support polytopes
+    base_ad = build_4d_residual_cells(mode="adaptive", eta=F(0), eta0=F(0))
+    V_single = sum((c["vol"] for c in base_ad), F(0))
+    V_single_b = sum((polytope_exact(c["lbs"], c["ubs"], c["ineqs"] + [((F(1), F(0), F(0), F(-1)), F(1))])[0] for c in base_ad), F(0))
+
+    # Full window u in [1+k, u_K^max]: u_min(k) = 1 + k
+    avg_full = build_4d_residual_cells(mode="coupled_avg", eta=F(0), eta0=F(0),
+                                       u_min_fn=lambda km: (F(1), F(1)))
+    V_full = sum((c["vol"] for c in avg_full), F(0))
+    V_full_b = sum((polytope_exact(c["lbs"], c["ubs"], c["ineqs"] + [((F(1), F(0), F(0), F(-1)), F(1))])[0] for c in avg_full), F(0))
+
+    # Narrow window u in [u_K^max - 1/8, u_K^max]: u_min(k) = 5/4 + k/2
+    avg_half = build_4d_residual_cells(mode="coupled_avg", eta=F(0), eta0=F(0),
+                                       u_min_fn=lambda km: (F(1, 2), F(5, 4)))
+    V_half = sum((c["vol"] for c in avg_half), F(0))
+    V_half_b = sum((polytope_exact(c["lbs"], c["ubs"], c["ineqs"] + [((F(1), F(0), F(0), F(-1)), F(1))])[0] for c in avg_half), F(0))
+
+    print(f"  [3A] 4D Support Polytope Volume (eta=eta0=0):")
+    print(f"       Single-pt adaptive (u=u_K)         : tot = {V_single} ({float(V_single):.8f}), 5.3(b) = {V_single_b} ({float(V_single_b):.8f})")
+    print(f"       Coupled avg [u_K - 1/8, u_K]       : tot = {V_half} ({float(V_half):.8f}, +{100*float((V_half-V_single)/V_single):.2f}%), "
+          f"5.3(b) = {V_half_b} (+{100*float((V_half_b-V_single_b)/V_single_b):.2f}%)")
+    print(f"       Coupled avg [1+k, u_K] (full win)  : tot = {V_full} ({float(V_full):.8f}, +{100*float((V_full-V_single)/V_single):.2f}%), "
+          f"5.3(b) = {V_full_b} (+{100*float((V_full_b-V_single_b)/V_single_b):.2f}%)")
+    assert V_full > V_half > V_single and V_full_b > V_half_b > V_single_b
+
+    # 3B. Exact Slice Conservation Law for Signed Measures:
+    # int_0^{x-ell} W_3^rho(Q1^sigma, Q1^{x-ell-sigma}) d(sigma) == ell + (2 - x)
+    # Test discrete signed measure rho = 3*delta_{u1} - 2*delta_{u2} + 0*... and polynomial density
+    # g(u) = (1/du) * (1 + 6*(t - 1/2) - 12*(t - 1/2)^2 + 1) => let's pick exact g(t) = 1 + 10*(t - 1/2) on [0,1] (has negative values: g(0) = -4, g(1) = 6, int_0^1 g = 1!)
+    u_lo, u_hi = F(5, 4), F(11, 8)
+    du = u_hi - u_lo  # 1/8
+
+    def F_signed_poly(u):
+        if u <= u_lo:
+            return F(0)
+        if u >= u_hi:
+            return F(1)
+        t = (u - u_lo) / du  # in [0, 1]
+        # g(t) = 1 + 10*(t - 1/2) = 10t - 4 => F(t) = 5t^2 - 4t (F(0)=0, F(1)=1, F(2/5) = -4/5 < 0!)
+        return 5 * t * t - 4 * t
+
+    def exact_int_W3_signed(x, ell):
+        # W3(sig) = F(2 - (x - ell - sig)) - F(sig) = F(sig + ell + (2 - x)) - F(sig) on sig in [0, x - ell]
+        # Let delta = ell + (2 - x). Note: int_0^{x-ell} (F(sig+delta) - F(sig)) dsig
+        # = int_delta^{x-ell+delta} F(s) ds - int_0^{x-ell} F(s) ds
+        # = int_{x-ell}^{2} F(s) ds - int_0^{delta} F(s) ds
+        # Since delta <= 5/8 < u_lo = 5/4, F == 0 on [0, delta]; and x - ell >= 19/10 - 5/8 = 51/40... wait:
+        # at x=19/10, ell=19/40, x-ell = 57/40 > u_hi = 11/8 = 55/40! So F == 1 on [x-ell, 2]!
+        # Let's compute by exact piecewise antiderivative G(u) = int_0^u F(s) ds!
+        def G(u):
+            if u <= u_lo:
+                return F(0)
+            if u >= u_hi:
+                # int_{u_lo}^{u_hi} F(s) ds = du * int_0^1 (5t^2 - 4t) dt = du * (5/3 - 2) = -du/3
+                return -du / 3 + (u - u_hi)
+            t = (u - u_lo) / du
+            return du * (F(5, 3) * t ** 3 - 2 * t ** 2)
+
+        delta = ell + (2 - x)
+        return (G(x - ell + delta) - G(delta)) - (G(x - ell) - G(F(0)))
+
+    test_slices = [
+        (F(2), F(1, 2)),
+        (F(2), F(1, 4)),
+        (F(2), F(1, 100)),
+        (F(19, 10), F(19, 40)),
+        (F(31, 16), F(1, 2)),
+        (F(47, 24), F(1, 3)),
+    ]
+    for x, ell in test_slices:
+        val = exact_int_W3_signed(x, ell)
+        assert val == ell + (2 - x), f"Slice law failed at ({x},{ell}): {val} != {ell+2-x}"
+    print(f"  [3B] Exact Slice Conservation Law verified on {len(test_slices)} slices for signed density g(t)=10t-4 (min F=-4/5):")
+    print(f"       int_0^{{x-ell}} W_3^rho(Q1^sigma, Q1^{{x-ell-sigma}}) d(sigma) == ell + (2 - x) EXACTLY [PASS]")
+
+    # 3C. Piecewise Vaughan + HB(2) mixing by m-interval: split at v_star
+    # On m <= v_star: unsplit single-atom Lambda (0% extra HB cut);
+    # On m > v_star: HB(2) fiber F2(m) = (m^3 - 2*(m - v_K/2)_+^3)/6, saved = (m - t)_+^3 / 3.
+    print(f"  [3C] Piecewise Vaughan + HB(2) Mixing (shell-adaptive, eta=eta0=0):")
+    for label, v_star_fn in [
+        ("Full HB(2) (v*=0)",              lambda c: (F(0), F(0))),
+        ("Piecewise v*=3/8-k/2 (pure-a)",  lambda c: (F(-1, 2), F(3, 8))),
+        ("Piecewise v*=19/40 (min ell_th)", lambda c: (F(0), F(19, 40))),
+    ]:
+        V4_unsplit = F(0)
+        V7_hb_tot = F(0)
+        V7_hb_sav = F(0)
+        for c in base_ad:
+            vs_s, vs_c = v_star_fn(c)
+            cx, ck, c0 = c["cx"], c["ck"], c["c0"]
+            vh_s, vh_c = c["v_s"] / 2, c["v_c"] / 2
+            planes = [
+                ((F(0), F(1), F(0), -vs_s), vs_c),
+                ((F(0), F(1), F(0), -vh_s), vh_c),
+                ((-cx, F(1) - cx, -cx, -ck), c0),
+            ]
+            for sc in clip_cells_by_planes([c], planes):
+                sig_c, m_c, ell_c, k_c = cell_centroid(sc)
+                t_c = cx * (sig_c + m_c + ell_c) + ck * k_c + c0
+                vs_val = vs_s * k_c + vs_c
+                vh_val = vh_s * k_c + vh_c
+                if m_c <= vs_val:
+                    V4_unsplit += sc["vol"]
+                else:
+                    f2 = F(1, 6) * sum((integrate_linear_power(s, (F(0), F(1), F(0), F(0)), F(0), 3) for s in sc["simps"]), F(0))
+                    if m_c > vh_val:
+                        f2 -= F(1, 3) * sum((integrate_linear_power(s, (F(0), F(1), F(0), -vh_s), -vh_c, 3) for s in sc["simps"]), F(0))
+                    f2_s = F(0)
+                    if m_c > t_c:
+                        f2_s = F(1, 3) * sum((integrate_linear_power(s, (-cx, F(1) - cx, -cx, -ck), -c0, 3) for s in sc["simps"]), F(0))
+                    V7_hb_tot += f2
+                    V7_hb_sav += f2_s
+        print(f"       {label:33s}: unsplit 4D = {100*float(V4_unsplit/V_single):5.2f}%, "
+              f"HB2 7D tot = {float(V7_hb_tot):.6e}, saved = {V7_hb_sav} ({100*float(V7_hb_sav/V7_hb_tot):.4f}%)")
+        if "Full HB(2)" in label:
+            assert V7_hb_tot == F(156054547231861, 6764573491200000000)  # Exact cross-check with A3d!
+
+
+# ==============================================================================
+# MODULE 4: Task 4 Exact Minimal Core Coordinate Interface Cards for A2 & A6
+# ==============================================================================
+def extract_subcore_card(title, cells, group, dim=4):
+    """
+    Extract exact volume, outer true vertices, and exact linear-form bounds on a 4D sub-core.
+    group == "a": 5.3(a) grouping (beta = mu_D, N^nat = 1, A_53 = m + ell).
+    group == "b": 5.3(b-fixed) grouping (beta = mu_D * 1_{L'}, N^nat = ell, A_53 = m).
+    """
+    vol = sum((c["vol"] for c in cells), F(0))
+    cells_data = [(c["lbs"], c["ubs"], c["ineqs"], c["internal_planes"]) for c in cells]
+    true_verts = filter_true_outer_vertices(cells_data, dim)
+    all_v = sorted({v for c in cells for v in c["verts"]})
+    assert set(true_verts).issubset(set(all_v))
+
+    def bounds(fn):
+        vals = [fn(v) for v in all_v]
+        return min(vals), max(vals)
+
+    sig_b = bounds(lambda v: v[0])
+    m_b = bounds(lambda v: v[1])
+    ell_b = bounds(lambda v: v[2])
+    k_b = bounds(lambda v: v[3])
+    x_b = bounds(lambda v: v[0] + v[1] + v[2])
+    if group == "a":
+        a53_fn = lambda v: v[1] + v[2]
+        nnat_fn = lambda v: F(0)
+        h0_fn = lambda v: (v[1] + v[2]) - (F(1) - v[3])  # A/Q_K (since N^nat = 1 => 2A/Q_K)
+    else:
+        a53_fn = lambda v: v[1]
+        nnat_fn = lambda v: v[2]
+        h0_fn = lambda v: (v[1] + v[2]) - (F(1) - v[3])  # A*N^nat / Q_K = (M*L')/Q_K
+    a53_b = bounds(a53_fn)
+    nnat_b = bounds(nnat_fn)
+    sig_m_ell = bounds(lambda v: v[0] - v[2])
+    r_m_a = bounds(lambda v: (F(1) - v[3]) - a53_fn(v))
+    r_m_nnat = bounds(lambda v: (F(1) - v[3]) - nnat_fn(v))
+    # Unified exact Lemma 7.8 exponent: 1 + k + x + log_Q(A * N^nat) = 1 + k + x + (m + ell)
+    lem78_b = bounds(lambda v: F(1) + v[3] + (v[0] + v[1] + v[2]) + (v[1] + v[2]))
+    # (DC-BC*) Qual-(i) thr_K^DC - H_0 margin at eta0=0: (1/2 + k) - max(0, h0)
+    # Note: on 5.3(a), H_0 = 2A/Q_K <= 2 => log_Q H_0 <= 0, so margin vs max(0, h0) is >= 1/2 + k!
+    dc_h0_b = bounds(h0_fn)
+    dc_margin_b = bounds(lambda v: (F(1, 2) + v[3]) - max(F(0), h0_fn(v)))
+    gap_b = bounds(lambda v: eval_all_criteria(v[0], v[1], v[2], v[3])["gap_all"])
+
+    print(f"\n  --- {title} ---")
+    print(f"    Exact 4D Volume = {vol} ({float(vol):.10f}), True 4D Vertices = {len(true_verts)}")
+    print(f"    sigma in [{sig_b[0]}, {sig_b[1]}], m in [{m_b[0]}, {m_b[1]}], ell in [{ell_b[0]}, {ell_b[1]}], k in [{k_b[0]}, {k_b[1]}]")
+    print(f"    x in [{x_b[0]}, {x_b[1]}], A_53 in [{a53_b[0]}, {a53_b[1]}], N^nat in [{nnat_b[0]}, {nnat_b[1]}], sigma - ell in [{sig_m_ell[0]}, {sig_m_ell[1]}]")
+    print(f"    (N1) r-A_53 in [{r_m_a[0]}, {r_m_a[1]}], (N2) r-N^nat in [{r_m_nnat[0]}, {r_m_nnat[1]}]")
+    print(f"    Lemma 7.8 exact exp in [{lem78_b[0]}, {lem78_b[1]}] (margin to 19/4 >= {F(19,4) - lem78_b[1]})")
+    print(f"    log_Q H_0 in [{dc_h0_b[0]}, {dc_h0_b[1]}], (DC-BC*) Qual-(i) thr_K^DC - H_0+ margin in [{dc_margin_b[0]}, {dc_margin_b[1]}], max gap = {gap_b[1]}")
+    for idx, v in enumerate(true_verts, 1):
+        ev = eval_all_criteria(v[0], v[1], v[2], v[3])
+        print(f"      V{idx:02d} = ({str(v[0]):>6s}, {str(v[1]):>6s}, {str(v[2]):>6s}, {str(v[3]):>5s}) | "
+              f"x={str(ev['x']):>5s}, gap={str(ev['gap_all']):>4s}")
+    return vol, true_verts
+
+
+def run_module_4():
+    print("\n" + "=" * 88)
+    print("[M4] TASK 4: EXACT MINIMAL RESIDUAL CORE INTERFACE CARDS FOR A2 & A6 (eta=eta0=0)")
+    print("=" * 88)
+
+    # 4A. Paid-T2 Shell-Adaptive 5.3(a) vs Static 5.3(a)
+    a_adap = build_4d_residual_cells(mode="adaptive", eta=F(0), eta0=F(0),
+                                     extra_constraints=[((F(-1), F(0), F(0), F(1)), F(-1))])
+    v_a_adap, verts_a_adap = extract_subcore_card("A2 CORE 1: Paid-T2 Shell-Adaptive 5.3(a)", a_adap, group="a")
+    assert v_a_adap == F(262961, 163840000)
+
+    a_stat = build_4d_residual_cells(mode="static", eta=F(0), eta0=F(0),
+                                     extra_constraints=[((F(-1), F(0), F(0), F(1)), F(-1))])
+    v_a_stat, verts_a_stat = extract_subcore_card("A2 REF: Paid-T2 Static 5.3(a)", a_stat, group="a")
+    assert v_a_stat == F(36419, 24576000)
+
+    # 4B. Supercritical Pure-5.3(a) (delta_extra = +1/4 => u_K = 13/8 + k/2, v_K = 3/8 - k/2)
+    pure_a_t3 = build_4d_residual_cells(mode="adaptive", eta=F(0), eta0=F(0), delta_extra=F(1, 4))
+    # Verify 5.3(b) is identically ZERO!
+    pure_a_b_check = build_4d_residual_cells(mode="adaptive", eta=F(0), eta0=F(0), delta_extra=F(1, 4),
+                                             extra_constraints=[((F(1), F(0), F(0), F(-1)), F(1))])
+    assert sum((c["vol"] for c in pure_a_b_check), F(0)) == 0
+    v_pure_t3, verts_pure_t3 = extract_subcore_card("A2 CORE 2A: Supercritical Pure-5.3(a) T3 (delta_extra=+1/4, 5.3(b)==0!)", pure_a_t3, group="a")
+    # Exact Involution Theorem Check: Theta(sig, m, ell, k) = (m + 1 + k, sig - 1 - k, ell, k)
+    theta_imgs = sorted((v[1] + 1 + v[3], v[0] - 1 - v[3], v[2], v[3]) for v in verts_a_adap)
+    assert v_pure_t3 == v_a_adap and theta_imgs == verts_pure_t3
+    print("  [Exact Involution Check]: Theta(sig,m,ell,k)=(m+1+k, sig-1-k, ell, k) maps all 23 vertices of Paid-T2 5.3(a) bijectively onto Supercritical Pure-5.3(a) T3! [PASS]")
+
+    # Supercritical T2^hi strip (3D in (sigma, m, k) with ell=0, u_K^max <= sigma <= u_K^max + 1/4, x_low(k) <= sigma + m <= 2)
+    print("\n  --- A2 CORE 2B: Supercritical Pure-5.3(a) T2^hi Strip (ell=0, mu_D * log_M) ---")
+    t2_segs = x_low_segments(F(0))
+    t2_cells = []
+    t2_vol = F(0)
+    for k0, k1, xl_s, xl_c in t2_segs:
+        lbs = [F(0), F(0), k0]
+        ubs = [F(2), F(2), k1]
+        # (sigma, m, k):
+        # sigma >= 11/8 + k/2 => -sig + k/2 <= -11/8
+        # sigma <= 13/8 + k/2 => sig - k/2 <= 13/8
+        # sig + m <= 2
+        # sig + m >= xl_s*k + xl_c => -sig - m + xl_s*k <= -xl_c
+        ineqs = [
+            ((F(-1), F(0), F(1, 2)), F(-11, 8)),
+            ((F(1), F(0), F(-1, 2)), F(13, 8)),
+            ((F(1), F(1), F(0)), F(2)),
+            ((F(-1), F(-1), xl_s), -xl_c),
+        ]
+        internal = set()
+        if k0 > 0:
+            internal.add(canonical_plane((F(0), F(0), F(1)), k0))
+        if k1 < F(1, 4):
+            internal.add(canonical_plane((F(0), F(0), F(1)), k1))
+        vol, verts, simps = polytope_exact(lbs, ubs, ineqs)
+        if vol > 0:
+            t2_vol += vol
+            t2_cells.append((lbs, ubs, ineqs, internal))
+    t2_verts = filter_true_outer_vertices(t2_cells, 3)
+    print(f"    Exact 3D Volume (sigma, m, k) = {t2_vol} ({float(t2_vol):.10f}), True 3D Vertices = {len(t2_verts)}")
+    for idx, (s, m, k) in enumerate(t2_verts, 1):
+        ev = eval_all_criteria(s, m, F(0), k)
+        print(f"      T{idx:02d} = (sig={str(s):>5s}, m={str(m):>6s}, ell=0, k={str(k):>5s}) | x={str(s+m):>5s}, gap={ev['gap_all']}")
+
+    # Audit A2a Theorem 1 unconditional T_2 bound across Paid-T2 & Supercritical Pure-5.3(a)!
+    print("\n  --- A2a Theorem 1 Unconditional T_2 Audit across 5.3(a) Corners (x=2, target 15 - 4*sigma) ---")
+    a2a_pts = [
+        ("Main bal (k=0, sig=1)",              F(1),     F(0)),
+        ("Paid-T2 W17 (k=0, sig=11/8)",        F(11, 8), F(0)),
+        ("Supercrit T2 edge (k=0, sig=13/8)",  F(13, 8), F(0)),
+        ("Paid-T2 W18 (k=1/4, sig=3/2)",       F(3, 2),  F(1, 4)),
+        ("Supercrit mid (k=1/8, sig=27/16)",   F(27,16), F(1, 8)),
+        ("Supercrit top (k=1/4, sig=7/4)",     F(7, 4),  F(1, 4)),
+    ]
+    for label, sig, k in a2a_pts:
+        r = F(1) - k
+        m = F(2) - sig
+        # 7 terms of A2a Thm 1: R^2 D^4, R^6, R D^4 M^4, R^3 D^3 M^3, D^4 M^8 / R^2, R^6 M^4, R^2 M^8
+        terms = [
+            2 * r + 4 * sig,
+            6 * r,
+            r + 4 * sig + 4 * m,
+            3 * r + 3 * sig + 3 * m,
+            4 * sig + 8 * m - 2 * r,
+            6 * r + 4 * m,
+            2 * r + 8 * m,
+        ]
+        t2_max = max(terms)
+        tar_phys = F(15) - 4 * sig          # physical-theta_q target (zero B12-2 k-loss)
+        tar_b122 = F(15) - 4 * sig - 4 * k  # B12-2 mode-split target
+        print(f"    {label:35s} | T2_abs={str(t2_max):>5s} (term#1={str(terms[0]):>5s}) | "
+              f"phys-tar={str(tar_phys):>5s} (margin={str(tar_phys-t2_max):>5s}) | "
+              f"B12-2-tar={str(tar_b122):>5s} (margin={str(tar_b122-t2_max):>5s})")
+
+    # 4C. A6-BCAtH1Minus: 5.3(b) total, invariant 5.3(b)&(ell>=m), compressed 5.3(b)&(m>ell)
+    b_adap = build_4d_residual_cells(mode="adaptive", eta=F(0), eta0=F(0),
+                                     extra_constraints=[((F(1), F(0), F(0), F(-1)), F(1))])
+    v_b_adap, _ = extract_subcore_card("A6 CORE 1: Paid-T2 Shell-Adaptive 5.3(b) Total", b_adap, group="b")
+    assert v_b_adap == F(54011, 163840000)
+
+    # Invariant sub-core: sigma <= 1+k AND m <= ell
+    b_inv_adap = build_4d_residual_cells(mode="adaptive", eta=F(0), eta0=F(0),
+                                         extra_constraints=[
+                                             ((F(1), F(0), F(0), F(-1)), F(1)),
+                                             ((F(0), F(1), F(-1), F(0)), F(0)),
+                                         ])
+    b_inv_stat = build_4d_residual_cells(mode="static", eta=F(0), eta0=F(0),
+                                         extra_constraints=[
+                                             ((F(1), F(0), F(0), F(-1)), F(1)),
+                                             ((F(0), F(1), F(-1), F(0)), F(0)),
+                                         ])
+    v_inv_a, verts_inv_a = extract_subcore_card("A6 SUB-CORE 1A: Invariant 5.3(b) & (ell >= m)", b_inv_adap, group="b")
+    v_inv_s = sum((c["vol"] for c in b_inv_stat), F(0))
+    assert v_inv_a == v_inv_s == F(1673, 15360000)
+
+    # Compressed sub-core: sigma <= 1+k AND m >= ell
+    b_comp_adap = build_4d_residual_cells(mode="adaptive", eta=F(0), eta0=F(0),
+                                          extra_constraints=[
+                                              ((F(1), F(0), F(0), F(-1)), F(1)),
+                                              ((F(0), F(-1), F(1), F(0)), F(0)),
+                                          ])
+    b_comp_stat = build_4d_residual_cells(mode="static", eta=F(0), eta0=F(0),
+                                          extra_constraints=[
+                                              ((F(1), F(0), F(0), F(-1)), F(1)),
+                                              ((F(0), F(-1), F(1), F(0)), F(0)),
+                                          ])
+    v_comp_a, verts_comp_a = extract_subcore_card("A6 SUB-CORE 1B: Compressed 5.3(b) & (m > ell) [Shell-Adaptive]", b_comp_adap, group="b")
+    v_comp_s, verts_comp_s = extract_subcore_card("A6 REF: 5.3(b) & (m > ell) [Static UV=2Y]", b_comp_stat, group="b")
+    assert v_comp_a == F(108497, 491520000) and v_comp_s == F(169, 491520)
+    assert v_inv_a + v_comp_a == v_b_adap
+    red_pct = 100 * float((v_comp_s - v_comp_a) / v_comp_s)
+    print(f"\n  [A6 Compression Exact Check]: 5.3(b)&(m>ell) static={v_comp_s} -> adaptive={v_comp_a} (-{red_pct:.2f}%) [PASS]")
+
+    # Finite-parameter summary check (eta=0.01, eta0=0.005)
+    print("\n  --- Finite-Parameter Calibration (eta=1/100, eta0=1/200) ---")
+    fin_a = build_4d_residual_cells(mode="adaptive", eta=F(1, 100), eta0=F(1, 200),
+                                    extra_constraints=[((F(-1), F(0), F(0), F(1)), F(-1))])
+    fin_b = build_4d_residual_cells(mode="adaptive", eta=F(1, 100), eta0=F(1, 200),
+                                    extra_constraints=[((F(1), F(0), F(0), F(-1)), F(1))])
+    v_fa = sum((c["vol"] for c in fin_a), F(0))
+    v_fb = sum((c["vol"] for c in fin_b), F(0))
+    assert v_fa + v_fb == F(7596323743, 3200000000000)
+    all_fb = [v for c in fin_b for v in c["verts"]]
+    min_sig_m_ell_fb = min(v[0] - v[2] for v in all_fb)
+    max_78_fb = max(1 + v[3] + (v[0] + v[1] + v[2]) + (v[1] + v[2]) + 8 * F(1, 200) for v in all_fb)
+    min_dc_marg_fb = min((F(1, 2) + v[3] - 24 * F(1, 200)) - (v[1] + v[2] - 1 + v[3]) for v in all_fb)
+    print(f"    4D vol: 5.3(a) = {float(v_fa):.8f} ({100*float(v_fa/(v_fa+v_fb)):.2f}%), 5.3(b) = {float(v_fb):.8f} ({100*float(v_fb/(v_fa+v_fb)):.2f}%)")
+    print(f"    5.3(b): min(sigma-ell) = {min_sig_m_ell_fb} ({float(min_sig_m_ell_fb):.4f} > 0, ZERO B12c:57!), "
+          f"max Lemma7.8(with 8eta0) = {max_78_fb} ({float(max_78_fb):.4f}, margin={float(F(19,4)-max_78_fb):.4f}), "
+          f"min (DC-BC*) thr_K^DC - H_0 = {min_dc_marg_fb} ({float(min_dc_marg_fb):.4f} > 0!)")
+
+
+def main():
+    t0 = time.time()
+    run_module_1()
+    analyze_iterated_vaughan(mode="adaptive", eta=F(0), eta0=F(0))
+    analyze_iterated_vaughan(mode="static", eta=F(0), eta0=F(0))
+    analyze_iterated_vaughan(mode="adaptive", eta=F(1, 100), eta0=F(1, 200))
+    run_module_3()
+    run_module_4()
+    dt = time.time() - t0
+    print("\n" + "=" * 88)
+    print(f"ALL EXACT RATIONAL ASSERTIONS PASSED! Total runtime: {dt:.3f}s")
+    print("=" * 88)
+
+
+if __name__ == "__main__":
+    main()

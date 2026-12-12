@@ -1,0 +1,79 @@
+"""Exact rational checks of the limiting inequalities in asymmetric-margin.md.
+All boundaries are included. Strictness at the open u+w<.06
+boundary is checked by recording any equality locations.
+"""
+from fractions import Fraction as F
+from itertools import product
+from pathlib import Path
+from collections import defaultdict
+
+def solve(rows):
+    rows = [list(map(F, row)) for row in rows]
+    for i in range(len(rows)):
+        pivot = next((k for k in range(i, len(rows)) if rows[k][i]), None)
+        if pivot is None: return None
+        rows[pivot], rows[i] = rows[i], rows[pivot]
+        rows[i] = [x / rows[i][i] for x in rows[i]]
+        for k in range(len(rows)):
+            if k != i:
+                v = rows[k][i]
+                rows[k] = [x - v*y for x,y in zip(rows[k], rows[i])]
+    return tuple(-row[-1] for row in rows)
+
+# Variables w,u,d,sigma,e where a=.4+d and b=.4+e. Work in units of 1/100.
+# Eliminate e first at either end of [max(d,-w-d),-d/4].
+# For sigma bounds and the graph check lambda <= w+2d when positive.
+from itertools import combinations
+def vertices(constraints):
+    for group in combinations(constraints, 4):
+        x = solve(group)
+        if x is not None and all(sum(a*b for a,b in zip(row,(*x,1))) >= 0 for row in constraints):
+            yield x
+
+base=[
+    (1,0,0,0,0), (0,1,0,0,0), (-1,-1,0,0,6),
+    (4,0,3,0,0), (0,0,-1,0,0), (0,1,0,-1,0),(0,0,0,1,0),
+]
+mins={}
+def check(name,gap,x):
+    if name not in mins or gap < mins[name][0]:
+        mins[name] = gap, x
+    assert gap>=0 and (gap>0 or x[0]+x[1]==6), (name,gap,x)
+for br in (0,1):
+    for w,u,d,s in set(vertices(base+[(2*br-1,0,2*(2*br-1),0,0)])):
+        lam=max(0,w+2*d)
+        h=2*(u+s)+lam
+        z=120+w+2*u+4*s+2*lam
+        a=40+d
+        g=80-w
+        k=u-s
+        x=(w,u,d,s)
+        check("min_degree", 2*a-h-56,x)
+        check("single_label", a-h-s,x)
+        check("full_rank", 4*a-z,x)
+        check("angle", 200-a-z,x)
+        check("small_D",g-2*h-max(0,250-200-a,125-100+k),x)
+        check("nonprimitive", g+a-2*h-max(0,2*z-200-a,z-100+k),x)
+        if br:
+            check("positive_lambda_closed_case",80-(6*u+F(15,2)*w+8*d),x)
+# Add (5) at lambda=0, split at d=-w/2.
+for br in (0,1):
+    cells=base+[(2*br-1,0,2*(2*br-1),0,0),(5,12,-4,20,-160)]
+    for w,u,d,s in set(vertices(cells)):
+        for e in {max(d,-w-d),-d/4}:
+            a=40+d
+            b=40+e
+            assert a<=b and 2*a+3*b<=200
+            x=(w,u,d,s,e)
+            f=120+w-u
+            j=a+2*b-u+s
+            check("sigma",s-4,x)
+            check("w_limit",F(3,2)-w,x)
+            check("rank3_and_simple_rank1", j-f,x)
+            check("rank2_area",j-f-(u+2*(2*a+3*b-200))/3,x)
+            check("rank2_line",j-(3*a+4*b-200+20+w+u-s),x)
+            check("rank1_multiple",b-u,x)
+            check("E_cap",F(130)-a-2*b,x)
+for key,(value,x) in mins.items():
+    print(key,'gap',value/100,'at',list(map(lambda y:str(y/100),x)))
+print('verified affine extrema. Zero margins are confined to the excluded u+w=.06 boundary.')

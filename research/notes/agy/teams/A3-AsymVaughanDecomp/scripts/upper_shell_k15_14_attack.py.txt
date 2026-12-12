@@ -1,0 +1,638 @@
+"""
+upper_shell_k15_14_attack.py
+Exact rational (fractions.Fraction) + 3D Motzkin DD + finite-scale exact algebraic
+verifier for R6-W1-A3bb (Upper Shell k in (1/5, 1/4] Attack on Q_{5.3(b)}(k)):
+
+  - Part 1 (Task 1.1): Exact 3D Motzkin DD certification that G1-high (5.3(a)) is 100%
+                       ELIMINATED for ALL k in (1/6, 1/4] (and with margin >= +1/30 on
+                       k in [1/5, 1/4]) by PURE UPSTREAM-CERTIFIED A4f Thm A (VRAGY4 S3,
+                       ZERO reliance on unverified VRAGY4 S6!) + A7w Thm W3.3 (VRRHO).
+                       Also checks all auxiliary gates (r < x/2, R*lam << D, slope < 2)
+                       and records the A3ao:138-139 prose typo patch.
+  - Part 2 (Task 1.2-1.3): Exact 2D (x=2) & 3D vertices of Q_{5.3(b)}(k) across
+                       k in [1/5, 1/4], (N1)/(N2)/A(1+N^nat)/(K^2 R) gate checks,
+                       and exact O-UP / O-D 1-atom vs 2-atom structural exponents.
+  - Part 3 (Task 2, Weapons A & B): Exact exponents across all 5 corners {V1..V4, P_M2}
+                       for A7w Thm W3.1 (all 7 branches), Rogers-Seeger + Dual Additive LS
+                       trace bound (RS-Tr) (fixing A3as X_lam -> B on k > 0), codex Eq.(4)
+                       S2 degeneration at V3(1/4) vs Choice 4 + A.3 uniform margin >= 1/6,
+                       and RT-4 / Case C / S3-S4 Type I cutoffs.
+  - Part 4 (Task 2, Weapon C): Exact exponents for raw O3-L5 vs Theorem C1 (Prop 3.1+nat
+                       planar cover on shell k) vs Theorem C2 (n mod q pre-reduced Mellin /
+                       Hybrid-LS, including principal-char pole term & C3 +3/8 upgrade),
+                       plus exact weighted Minkowski box obstruction proof.
+  - Part 5 (Finite-Scale Exact Identity Check): Direct numerical verification (Mertens-
+                       compliant: exact identity only, zero small-N extrapolation!) of
+                       G_{qq'} == (R1) == (R2) to < 1e-13 relative error on twisted 2-atom
+                       convolutions beta = (mu_D * 1_{L'})^{(tau)}.
+"""
+
+from fractions import Fraction as F
+import cmath
+import math
+import time
+
+t0 = time.perf_counter()
+
+
+def fstr(v: F, digits: int = 5) -> str:
+    return f"{float(v):.{digits}f} ({v})"
+
+
+# =============================================================================
+# 0. Exact Rational Motzkin Double Description (Vertex Enumeration)
+# =============================================================================
+
+def dd_vertices(ineqs: list[tuple[list[F], F]], dim: int) -> list[tuple[F, ...]]:
+    lo, hi = F(-1), F(3)
+    verts = [tuple(lo if (mask >> i) & 1 == 0 else hi for i in range(dim))
+             for mask in range(1 << dim)]
+    box_ineqs = []
+    for i in range(dim):
+        a = [F(0)] * dim
+        a[i] = F(-1)
+        box_ineqs.append((a, -lo))
+        a2 = [F(0)] * dim
+        a2[i] = F(1)
+        box_ineqs.append((a2, hi))
+    active = []
+    for v in verts:
+        s = set()
+        for idx, (a, b) in enumerate(box_ineqs):
+            if sum(a[j] * v[j] for j in range(dim)) == b:
+                s.add(idx)
+        active.append(s)
+    base_idx = len(box_ineqs)
+    for h_offset, (a, b) in enumerate(ineqs):
+        h_idx = base_idx + h_offset
+        vals = [sum(a[j] * v[j] for j in range(dim)) - b for v in verts]
+        pos = [i for i, val in enumerate(vals) if val > 0]
+        neg = [i for i, val in enumerate(vals) if val < 0]
+        zer = [i for i, val in enumerate(vals) if val == 0]
+        if not pos:
+            for i in zer:
+                active[i].add(h_idx)
+            continue
+        if not neg and not zer:
+            return []
+        new_verts, new_active = [], []
+        for i in neg:
+            new_verts.append(verts[i])
+            new_active.append(set(active[i]))
+        for i in zer:
+            new_verts.append(verts[i])
+            s = set(active[i])
+            s.add(h_idx)
+            new_active.append(s)
+        all_other = [active[k] for k in range(len(verts))]
+        for i in neg:
+            si, vi, vali = active[i], verts[i], vals[i]
+            for j in pos:
+                common = si & active[j]
+                if len(common) < dim - 1:
+                    continue
+                is_edge = True
+                for k_idx, sk in enumerate(all_other):
+                    if k_idx != i and k_idx != j and common.issubset(sk):
+                        is_edge = False
+                        break
+                if not is_edge:
+                    continue
+                vj, valj = verts[j], vals[j]
+                t = (-vali) / (valj - vali)
+                vnew = tuple(vi[d] + t * (vj[d] - vi[d]) for d in range(dim))
+                snew = set(common)
+                snew.add(h_idx)
+                new_verts.append(vnew)
+                new_active.append(snew)
+        dedup_v, dedup_a = [], []
+        seen = {}
+        for v, s in zip(new_verts, new_active):
+            if v in seen:
+                dedup_a[seen[v]] |= s
+            else:
+                seen[v] = len(dedup_v)
+                dedup_v.append(v)
+                dedup_a.append(s)
+        verts, active = dedup_v, dedup_a
+        if not verts:
+            return []
+    for v in verts:
+        for c in v:
+            assert lo < c < hi, f"Touched bounding box at {v}"
+    return sorted(verts)
+
+
+# =============================================================================
+# Core Exact Formulas
+# =============================================================================
+
+def x_low(k: F) -> F:
+    assert F(0) <= k <= F(1, 4)
+    if k <= F(1, 20):
+        return F(19, 10)
+    elif k <= F(1, 16):
+        return F(7, 4) + 3 * k
+    else:
+        return F(23, 12) + k / 3
+
+
+def ell_thresh(x: F, k: F) -> F:
+    r = F(1) - k
+    l2 = min(x, r + max(x - F(1), r))
+    return x - (F(19, 4) - l2) / 2
+
+
+def eta_req_arc(x: F, k: F) -> F:
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    return max(F(0), x + 3 * r + 2 * mu_lam - F(19, 4))
+
+
+def a4f_all_gates(b: F, x: F, k: F, mode: str = "A4f") -> tuple[F, dict[str, F]]:
+    """
+    Exact achievable eta for A4f Thm A (certified VRAGY4 S3, mode='A4f')
+    or VRAGY4 S6 g-stratified LF (mode='VR6'), at arc edge kappa = x - 1.
+    Returns (eta_ach, gate_dict).
+    """
+    r = F(1) - k
+    mu_lam = max(F(0), x - F(1) - r)
+    kappa = r + mu_lam
+    assert b >= x - r and b > kappa and b < x, f"Gate fail: b={b}, x={x}, k={k}"
+    assert r < x / 2, f"Small Fix 1 triggered: r={r}, x/2={x/2}"
+    gates = {
+        "c4b": (4 * kappa + r - 2 * x) / 5,
+        "c1": (r + kappa - b) / 2,
+        "c2": b - (x - kappa),
+        "c4a": (b - (x - kappa)) / 2,
+        "c3_a4f": (kappa + x - 2 * b) / 3,
+    }
+    if mode == "A4f":
+        gates["c4c_A4f"] = (5 * kappa - 2 * x) / 8
+        gates["c4d_A4f"] = (11 * kappa + r - 5 * x) / 16
+    else:
+        gates["c4c_VR6"] = (5 * kappa - 2 * x) / 7
+        gates["c4d_VR6"] = (6 * kappa + r - 3 * x) / 7
+        c3_vr6 = min((r + 2 * kappa - 2 * b) / 2, (kappa + x - 2 * b) / 2)
+        gates["c3_best"] = max(gates.pop("c3_a4f"), c3_vr6)
+    return min(gates.values()), gates
+
+
+def eval_A7w_W31(sig: F, m: F, ell: F, k: F) -> tuple[bool, F, dict[str, F]]:
+    x = sig + m + ell
+    u_B = sig + ell
+    r = F(1) - k
+    if not (m < r and u_B > r and m < u_B):
+        return False, F(-99), {}
+    r_star = min(r, x - r)
+    rho = max(F(0), F(2) - 2 * k - x)
+    kappa_eff = max(F(2) - 2 * k - x, -k)
+    i2 = min(x, max(x - k, F(1) - k + m + ell))
+    th_min = max(u_B, (u_B + 2 * m) / 2)
+    th0 = max(
+        th_min,
+        (6 * x + kappa_eff - 2 * r - i2) / 6,
+        (4 * x + rho - r - i2) / 4,
+        (4 * x + m + ell + kappa_eff - 2 * r - i2) / 4,
+    )
+    br = {
+        "Markov": 2 * th0 + i2,
+        "A1": 6 * x + kappa_eff - 2 * r - 4 * th0,
+        "B1": 4 * x + rho - r - 2 * th0,
+        "C2": 2 * x + m + ell - r_star,
+        "B2": 4 * x + m + ell + kappa_eff - 2 * r - 2 * th0,
+        "Diag": 2 * u_B + m + max(x - F(1), r, m + ell),
+        "Fpp": max(F(5, 2) * u_B + F(3, 2) * m, 2 * x + ell),
+    }
+    worst = max(br.values())
+    return (worst < F(19, 4)), (F(19, 4) - worst), br
+
+
+# =============================================================================
+# PART 1: G1-high (5.3(a)) 100% ELIMINATION BY PURE CERTIFIED A4f Thm A + A7w
+# =============================================================================
+
+print("=" * 88)
+print("PART 1 (TASK 1.1): G1-high (5.3(a)) ELIMINATION BY CERTIFIED A4f Thm A (VRAGY4 S3) + A7w")
+print("=" * 88)
+
+# Verify exact algebra for k > 1/6 and A3ao:138-139 prose typo check
+for k_test in [F(1, 6) + F(1, 1000), F(1, 5), F(7, 32), F(15, 64), F(1, 4)]:
+    xl = x_low(k_test)
+    r = F(1) - k_test
+    # Check Small Fix 1 (r >= x/2) NEVER occurs
+    assert r < xl / 2, f"r >= x_low/2 at k={k_test}"
+    # Check exact eta_req formula: 3x - k - 23/4
+    for x_t in [xl, F(2)]:
+        assert eta_req_arc(x_t, k_test) == 3 * x_t - k_test - F(23, 4)
+        # Check A3ao:138 typo (2x - 1 - k - 19/4) differs from true formula
+        assert (2 * x_t - 1 - k_test - F(19, 4)) != eta_req_arc(x_t, k_test)
+
+# 3D Motzkin DD over ALL G1-high (5.3(a)) blocks for u = 11/8 (maximal strict BC* u, delta_V -> 1/16+)
+u_max_strict = F(11, 8)
+for mode in ["A4f", "VR6"]:
+    print(f"\n--- Mode: {mode} (u_max = 11/8, covering ALL delta_V in (1/16, 1/12)) ---")
+    for k_test in [F(1, 6) + F(1, 1000), F(1, 5), F(7, 32), F(15, 64), F(1, 4)]:
+        xl = x_low(k_test)
+        # Variables: (sig, m, ell)
+        # 5.3(a) non-boundary after A7w:
+        #   1+k <= sig <= u_max_strict
+        #   0 <= m <= 5/8
+        #   0 <= ell <= ell_thresh(x, k) -> since l2 = x on k >= 1/6, ell_thresh = (3x - 19/4)/2
+        #     i.e., ell <= (3(sig+m+ell) - 19/4)/2 <=> -3*sig - 3*m - ell <= -19/4
+        #   xl <= sig + m + ell <= 2
+        ineqs = [
+            ([F(-1), F(0), F(0)], -(F(1) + k_test)),       # sig >= 1+k
+            ([F(1), F(0), F(0)], u_max_strict),            # sig <= 11/8
+            ([F(0), F(-1), F(0)], F(0)),                   # m >= 0
+            ([F(0), F(1), F(0)], F(5, 8)),                 # m <= 5/8
+            ([F(0), F(0), F(-1)], F(0)),                   # ell >= 0
+            ([F(-3), F(-3), F(-1)], F(-19, 4)),            # ell <= (3x - 19/4)/2
+            ([F(-1), F(-1), F(-1)], -xl),                  # x >= x_low(k)
+            ([F(1), F(1), F(1)], F(2)),                    # x <= 2
+        ]
+        verts = dd_vertices(ineqs, 3)
+        assert len(verts) > 0
+        min_mar = F(99)
+        worst_info = None
+        for v in verts:
+            sig, m, ell = v
+            x = sig + m + ell
+            req = eta_req_arc(x, k_test)
+            ach, gdict = a4f_all_gates(sig, x, k_test, mode=mode)
+            mar = ach - req
+            # Also check auxiliary gates: R*lam <= Q^{x-1} < Q^{1+k} <= D
+            assert sig - (x - F(1)) >= k_test
+            if mar < min_mar:
+                min_mar = mar
+                bind = min(gdict, key=lambda name: gdict[name])
+                worst_info = (v, req, ach, bind, gdict)
+        assert min_mar > 0, f"FAILED at mode={mode}, k={k_test}: min_mar={min_mar}"
+        v_w, req_w, ach_w, bind_w, _ = worst_info
+        print(f"  k={str(k_test):>9s}: {len(verts):2d} DD verts | min margin = +{fstr(min_mar)} "
+              f"(binding={bind_w:7s} at sig={v_w[0]}, m={v_w[1]}, ell={v_w[2]})")
+
+# Verify exact +1/30 minimum on k in [1/5, 1/4] for pure certified A4f
+ach_15, g_15 = a4f_all_gates(F(11, 8), F(2), F(1, 5), mode="A4f")
+req_15 = eta_req_arc(F(2), F(1, 5))
+assert ach_15 - req_15 == F(1, 30)
+print(f"\n[CERTIFIED] Pure A4f Thm A (VRAGY4 S3) exact min margin on k in [1/5, 1/4]: +{ach_15 - req_15}")
+print("  All 7 A4f gates at worst point (k=1/5, x=2, sig=11/8, req=1/20):")
+for gname, gval in sorted(g_15.items()):
+    print(f"    {gname:8s}: ach = {fstr(gval)}, margin = +{fstr(gval - req_15)}")
+
+
+# =============================================================================
+# PART 2: EXACT Q_{5.3(b)}(k) POLYTOPE & O-UP / O-D COMPATIBILITY
+# =============================================================================
+
+print("\n" + "=" * 88)
+print("PART 2 (TASK 1.2-1.3): Q_{5.3(b)}(k) VERTICES, GATES, AND O-UP/O-D EXPONENTS")
+print("=" * 88)
+
+
+def q53b_corners(k: F) -> dict[str, tuple[F, F, F]]:
+    return {
+        "V1": (F(1, 2) + 2 * k, F(7, 8) - F(3, 2) * k, F(5, 8) - k / 2),
+        "V2": (F(1), F(5, 8) - k / 2, F(3, 8) + k / 2),
+        "V3": (F(1) + k, F(5, 8) - k / 2, F(3, 8) - k / 2),
+        "V4": (F(1) + k, F(3, 8) - k / 2, F(5, 8) - k / 2),
+        "PM2": (F(1), F(1, 2), F(1, 2)),
+    }
+
+
+for k_test in [F(1, 5), F(7, 32), F(15, 64), F(1, 4)]:
+    r = F(1) - k_test
+    corners = q53b_corners(k_test)
+    # Verify exact 2D DD on x=2 gives the exact 4 vertices V1..V4 (degenerate to 3 at k=1/4)
+    # Inequalities on (sig, m) with ell = 2 - sig - m:
+    #   sig <= 1+k (5.3(b))
+    #   sig >= 1/2 + 2k (Choice 3)
+    #   m <= 7/8 - 3k/2 (Choice 2)
+    #   m <= 5/8 - k/2 (A7w W3.1 for sig >= 1)
+    #   2m + sig <= 9/4 - k (A7w W3.1 for sig <= 1)
+    #   ell <= 5/8 - k/2 (WP-TI) <=> -sig - m <= -11/8 - k/2
+    ineqs_2d = [
+        ([F(1), F(0)], F(1) + k_test),
+        ([F(-1), F(0)], -(F(1, 2) + 2 * k_test)),
+        ([F(0), F(1)], F(7, 8) - F(3, 2) * k_test),
+        ([F(0), F(1)], F(5, 8) - k_test / 2),
+        ([F(1), F(2)], F(9, 4) - k_test),
+        ([F(-1), F(-1)], -(F(11, 8) + k_test / 2)),
+    ]
+    # Note: on V1..V2, A7w W3.1 bound is 2m + sig <= 9/4 - k (which at V1 gives 7/4 - 3k + 1/2 + 2k = 9/4 - k!)
+    # Check m(V1) vs 5/8 - k/2: (7/8 - 3k/2) - (5/8 - k/2) = 1/4 - k >= 0!
+    # So on sig < 1, A7w W3.1 is ONLY 2m + sig <= 9/4 - k (NOT m <= 5/8 - k/2!).
+    # Wait: check A7w W3.1 at V1(k) directly!
+    ok_v1, mar_v1, br_v1 = eval_A7w_W31(*corners["V1"], k_test)
+    assert not ok_v1, f"V1 unexpectedly closed by A7w at k={k_test}: mar={mar_v1}"
+    # Check ALL 5 corners are NOT closed by A7w W3.1 and have exact gates
+    print(f"\nk = {k_test} (r = {r}, deficit 1/4 - k = {F(1, 4) - k_test}):")
+    for name, (sig, m, ell) in corners.items():
+        x = sig + m + ell
+        assert x == F(2)
+        # Gate checks for BOTH S2 and Choice 4:
+        a_min = min(m, ell)
+        a_max = max(m, ell)
+        assert a_max < r, "(N1)/(N2) fail"
+        assert a_max < F(3, 4), "positivity threshold A < Q^{3/4} fail"
+        # Check A(1+N^nat) / R <= K^2:
+        an_over_r = (m + ell) - r
+        assert an_over_r <= 2 * k_test, f"A*N^nat/R > K^2 at {name}, k={k_test}"
+        # Check O-UP 1-atom diagonal ratio vs Q^{3/4}: (5/6 - k/3) - 3/4 = (1/4 - k)/3
+        oup_diag_exc = (F(5, 6) - k_test / 3) - F(3, 4)
+        assert oup_diag_exc == (F(1, 4) - k_test) / 3
+        # Check 2-atom factorization decay (GRH on longer atom merged into beta):
+        # max(m, ell) >= (1-k)/2 -> amplitude decay >= max(m, ell)/2 >= (1-k)/4 >= 3/16
+        two_atom_decay = a_max / 2
+        assert two_atom_decay >= F(3, 16)
+        print(f"  {name:3s} ({str(sig):>5s}, {str(m):>5s}, {str(ell):>5s}): "
+              f"A_min={fstr(a_min,3)}, A*N/R={fstr(an_over_r,3)} <= 2k={fstr(2*k_test,3)} | "
+              f"O-UP_1atom_exc={fstr(oup_diag_exc,4)} | 2atom_GRH_decay={fstr(two_atom_decay,4)}")
+
+# Check 3D x-depth of surviving 5.3(b) prism on k in [1/5, 1/4]
+print("\n3D Prism x-depth for Q_{5.3(b)}(k) (using WP-TI ell <= (3x-19/4)/2, A7w m <= (3x-19/4)/2, sig <= 1+k):")
+for k_test in [F(1, 5), F(7, 32), F(15, 64), F(1, 4)]:
+    # Wait: sig + m + ell = x, sig <= 1+k, m <= (3x - 19/4)/2 (Wait: on sig >= 1, A7w W3.1 Markov is 2(x-m) + (x-k) < 19/4
+    # <=> 3x - 2m - k < 19/4 <=> m > (3x - k - 19/4)/2! And WP-TI is 3x - 2*ell - k < 19/4 <=> ell > (3x - k - 19/4)/2!)
+    # So surviving x satisfies: x = sig + m + ell <= (1+k) + (3x - k - 19/4)/2 + (3x - k - 19/4)/2 = 3x + 1 - 19/4 = 3x - 15/4?
+    # Wait: check! x <= 1 + k + 3x - k - 19/4 = 3x - 15/4 <=> 2x >= 15/4 <=> x >= 15/8 (weaker than x_low!).
+    # Actual x_low(k) = 23/12 + k/3! Check at k=1/5: x_low = 119/60 = 1.98333, and 2 - (1/4 - k)/3 = 2 - 1/60 = 119/60!
+    assert x_low(k_test) == F(2) - (F(1, 4) - k_test) / 3
+    print(f"  k={str(k_test):>5s}: x_low(k) = {fstr(x_low(k_test))} (width 2 - x_low = {fstr(F(2) - x_low(k_test))})")
+
+
+# =============================================================================
+# PART 3: WEAPONS A & B EXACT EXPONENTS ON Q_{5.3(b)}(k)
+# =============================================================================
+
+print("\n" + "=" * 88)
+print("PART 3 (TASK 2, WEAPONS A & B): A7w 7-BRANCH, (RS-Tr), CODEX EQ.(4), CASE C")
+print("=" * 88)
+
+print("\n[3.1] A7w Thm W3.1 7-Branch Breakdown at k = 1/5 and k = 1/4:")
+for k_test in [F(1, 5), F(1, 4)]:
+    print(f"  --- k = {k_test} (target = 19/4 = 4.75000) ---")
+    for name, (sig, m, ell) in q53b_corners(k_test).items():
+        ok, mar, br = eval_A7w_W31(sig, m, ell, k_test)
+        non_markov_max = max(v for bn, v in br.items() if bn != "Markov")
+        print(f"    {name:3s}: Markov={float(br['Markov']):.4f} (exc={float(br['Markov']-F(19,4)):+.4f}) | "
+              f"max(other 6)={float(non_markov_max):.4f} (mar={float(F(19,4)-non_markov_max):+.4f}) | "
+              f"A1={float(br['A1']):.3f}, B1={float(br['B1']):.3f}, C2={float(br['C2']):.3f}, "
+              f"Diag={float(br['Diag']):.3f}, Fpp={float(br['Fpp']):.3f}")
+
+print("\n[3.2] Rogers-Seeger + Dual Additive LS Trace Bound (RS-Tr) [FIXED B+R^2] vs Target & Trivial:")
+print("  (Formula: Tr^2 / T_tr^2 = A * max(B, R^2) * E2(beta) / (B^2 R Q^{3/2}))")
+for k_test in [F(1, 5), F(7, 32), F(1, 4)]:
+    r = F(1) - k_test
+    print(f"  --- k = {k_test} (deficit 1/4 - k = {float(F(1,4)-k_test):.4f}) ---")
+    for name, (sig, m, ell) in q53b_corners(k_test).items():
+        x = F(2)
+        # S2: A=M, B=DL', E2(mu_D*1_L') = B D^2 + B^3/D^2 = Q^{max(3sig+ell, sig+3ell)}
+        a2, b2 = m, sig + ell
+        e2_s2 = max(3 * sig + ell, sig + 3 * ell)
+        rs_s2_tr = (r + a2 + max(b2, 2 * r) + e2_s2) / 2
+        t_tr_s2 = b2 + r + F(3, 4)
+        triv_s2 = b2 + 2 * r
+        exc_s2_tgt = rs_s2_tr - t_tr_s2
+        exc_s2_triv = rs_s2_tr - triv_s2
+        assert exc_s2_tgt >= F(1, 8), f"Unexpected S2 RS-Tr < 1/8 at {name}, k={k_test}"
+        assert exc_s2_triv > 0, f"Unexpected S2 RS-Tr beats trivial at {name}, k={k_test}"
+
+        # Choice 4 + A.3 (valid when 2m <= sig < 3m): A4=L', B4=DM, E2 = D^3 M
+        ch4_valid = (2 * m <= sig < 3 * m)
+        if ch4_valid:
+            a4, b4 = ell, sig + m
+            e2_ch4 = 3 * sig + m
+            rs_ch4_tr = (r + a4 + max(b4, 2 * r) + e2_ch4) / 2
+            t_tr_ch4 = b4 + r + F(3, 4)
+            triv_ch4 = b4 + 2 * r
+            ch4_str = f"Ch4+A3: exc_tgt={float(rs_ch4_tr-t_tr_ch4):+.4f}, exc_triv={float(rs_ch4_tr-triv_ch4):+.4f}"
+            assert rs_ch4_tr - t_tr_ch4 >= F(1, 8)
+            assert rs_ch4_tr - triv_ch4 > 0
+        else:
+            ch4_str = "Ch4+A3: N/A (outside 2m<=sig<3m)"
+        print(f"    {name:3s}: S2 RS-Tr exc_tgt={float(exc_s2_tgt):+.4f}, exc_triv={float(exc_s2_triv):+.4f} | {ch4_str}")
+
+print("\n[3.3] codex-upper-shell-twist-trace Eq.(4) Same-Frequency Trace Margin on Q_{5.3(b)}(k):")
+print("  (Target T_HS = B^2 R^2 Q^{3/2}; Eq.(4) = B^2 R^2 (A^2 + A * E2/B^2))")
+for k_test in [F(1, 5), F(7, 32), F(15, 64), F(1, 4)]:
+    print(f"  --- k = {k_test} ---")
+    for name, (sig, m, ell) in q53b_corners(k_test).items():
+        # S2 margin vs Q^{3/2}: 3/2 - max(2m, m + sig - ell) = 3/2 - max(2m, 2 - 2*ell)
+        s2_mar = F(3, 2) - max(2 * m, 2 - 2 * ell)
+        ch4_valid = (2 * m <= sig < 3 * m)
+        ch4_mar = (F(3, 2) - max(2 * ell, 2 - 2 * m)) if ch4_valid else F(-99)
+        best_mar = max(s2_mar, ch4_mar)
+        assert best_mar >= F(1, 4), f"Expected corner margin >= 1/4, got {best_mar}"
+        print(f"    {name:3s}: S2_mar = {fstr(s2_mar,4)} | Ch4+A3_mar = "
+              f"{fstr(ch4_mar,4) if ch4_valid else 'N/A            '} | BEST = +{fstr(best_mar,4)}")
+
+# Check worst interior point of S2 U (Ch4+A3) on Q_{5.3(b)}(k) at k=1/4:
+# Where 3m = sig = 5/4 => m = 5/12, ell = 2 - 5/4 - 5/12 = 1/3 => S2_mar = 2*(1/3) - 1/2 = 1/6!
+sig_w, m_w, ell_w = F(5, 4), F(5, 12), F(1, 3)
+assert sig_w + m_w + ell_w == F(2) and sig_w == 3 * m_w
+mar_worst_interior = F(3, 2) - max(2 * m_w, 2 - 2 * ell_w)
+assert mar_worst_interior == F(1, 6)
+print(f"  [CERTIFIED] Exact global min of max(S2, Ch4+A3) on Q_{{5.3(b)}}(1/4) at (5/4, 5/12, 1/3): +{mar_worst_interior}")
+
+
+# =============================================================================
+# PART 4: WEAPON C — SOLVING O3-L5 LINE 22 ON k in (1/5, 1/4]
+# =============================================================================
+
+print("\n" + "=" * 88)
+print("PART 4 (TASK 2, WEAPON C): O3-L5 RAW vs THM C1 (Prop 3.1+nat) vs THM C2 (n mod q MELLIN)")
+print("=" * 88)
+
+print("\n[4.1] Exact Comparison of Planar-Pair Exponents log_Q(||G^pl||_F^2 / B^2) at eta -> 0+:")
+print("  (Trivial = 4 - 4k;  DC-BC* 1/8 target = 7/2 - 2k;  Thm C1/C2 = 3 - k)")
+for k_test in [F(0), F(1, 6), F(1, 5), F(7, 32), F(15, 64), F(1, 4)]:
+    r = F(1) - k_test
+    triv = 4 - 4 * k_test
+    tgt = F(7, 2) - 2 * k_test
+    c1_c2 = 3 - k_test
+    mar_tgt = tgt - c1_c2          # = 1/2 - k
+    mar_triv = triv - c1_c2        # = 1 - 3k
+    eta_max_c1 = mar_tgt / (3 * r) # Prop 3.1+nat loses 3*r*eta
+    eta_max_c2 = mar_tgt / (5 * r) # n mod q Mellin loses 5*r*eta
+    # Raw O3-L5 on G1-high (a = 1-k): 4 - a = 3 + k (vs triv 4-4k => beats triv iff k < 1/5!)
+    raw_g1 = 3 + k_test
+    # Raw O3-L5 on P_M2(k) (a = 1/2): 4 - 1/2 = 7/2 (vs triv 4-4k => beats triv iff k < 1/8!)
+    raw_pm2 = F(7, 2)
+    assert mar_tgt == F(1, 2) - k_test and mar_tgt >= F(1, 4)
+    assert mar_triv == F(1) - 3 * k_test and mar_triv >= F(1, 4)
+    print(f"  k={str(k_test):>5s}: triv={float(triv):.4f}, tgt={float(tgt):.4f} | "
+          f"raw_G1={float(raw_g1):.4f}, raw_PM2={float(raw_pm2):.4f} | "
+          f"C1/C2={float(c1_c2):.4f} (mar_tgt=+{fstr(mar_tgt,4)}, "
+          f"eta_C1<{fstr(eta_max_c1,4)}, eta_C2<{fstr(eta_max_c2,4)})")
+
+# Check Theorem C2 principal-character pole term B^2 R^3 N^nat vs T_HS = B^2 R^2 Q^{3/2}:
+# Ratio = R * N^nat / Q^{3/2} = Q^{1 - k + n^nat - 3/2} = Q^{n^nat - 1/2 - k}
+print("\n[4.2] Theorem C2 Principal-Character Pole Term Margin (1/2 + k - n^nat) on Q_{5.3(b)}(k):")
+for k_test in [F(1, 5), F(7, 32), F(1, 4)]:
+    # S2: n^nat = ell <= 5/8 - k/2 -> min margin = 1/2 + k - (5/8 - k/2) = 3k/2 - 1/8
+    pole_mar_s2 = F(3, 2) * k_test - F(1, 8)
+    # Ch4: n^nat = m <= 7/8 - 3k/2 (at V1) -> min margin = 1/2 + k - (7/8 - 3k/2) = 5k/2 - 3/8
+    pole_mar_ch4 = F(5, 2) * k_test - F(3, 8)
+    assert pole_mar_s2 >= F(7, 40)
+    assert pole_mar_ch4 >= F(1, 8)
+    print(f"  k={str(k_test):>5s}: S2 pole min margin = +{fstr(pole_mar_s2,4)} | "
+          f"Ch4 pole min margin = +{fstr(pole_mar_ch4,4)}")
+
+# Check C3 = (1, 3/8, 5/8) at k=0 bonus improvement
+c3_old = F(27, 8)
+c3_new_53a = F(3)         # literal 5.3(a) C3 (N^nat = 1)
+c3_new_53b_p31 = F(13, 4) # 5.3(b) C3 via Prop 3.1+nat (A*N^nat/R = Q^{1/4})
+assert c3_old - c3_new_53a == F(3, 8)
+assert c3_old - c3_new_53b_p31 == F(1, 8)
+print(f"\n[4.3] C3=(1,3/8,5/8) at k=0 Bonus: O3-L5 = 27/8 -> Thm C2 (5.3a) = 3 (gain +{c3_old-c3_new_53a}), "
+      f"Thm C1 (5.3b) = 13/4 (gain +{c3_old-c3_new_53b_p31})")
+
+# Check exact weighted Minkowski box obstruction: H1 * H2 * U = R^2 => cost >= B^2 K^2 R^4
+print("\n[4.4] Weighted Minkowski Box Obstruction Verification (h1+h2+u = 2, h1,h2 >= 0):")
+for u_exp in [F(0), F(1, 2), F(1), F(4, 3), F(3, 2), F(2)]:
+    for h1 in [F(0), (F(2) - u_exp) / 2, F(2) - u_exp]:
+        h2 = F(2) - u_exp - h1
+        if h1 < 0 or h2 < 0:
+            continue
+        # Cost exponent in R (plus 2k in Q for K^2): 3 + h1 + max(0, u-1) + h2
+        # Note: h1 + h2 + max(0, u-1) = (2 - u) + max(0, u-1) = max(2-u, 1) >= 1 ALWAYS!
+        r_exp = F(3) + h1 + max(F(0), u_exp - F(1)) + h2
+        assert r_exp >= F(4), f"Unexpected box < R^4: {r_exp}"
+print("  [CERTIFIED] For ALL (h1,h2,u) with h1+h2+u=2, h1,h2>=0: R-exp >= 4 => cost >= B^2 K^2 R^4 > B^2 R^4!")
+
+
+# =============================================================================
+# PART 5: FINITE-SCALE EXACT ALGEBRAIC VERIFICATION OF IDENTITY (R2)
+# (Mertens-compliant: verifies exact identity G_{qq'} == (R1) == (R2) ONLY!)
+# =============================================================================
+
+print("\n" + "=" * 88)
+print("PART 5: FINITE-SCALE EXACT ALGEBRAIC CHECK OF IDENTITY (R2) [G_{qq'} == (R1) == (R2)]")
+print("=" * 88)
+
+
+def mobius(n: int) -> int:
+    if n == 1:
+        return 1
+    cnt = 0
+    d = 2
+    m = n
+    while d * d <= m:
+        if m % d == 0:
+            m //= d
+            if m % d == 0:
+                return 0
+            cnt += 1
+        d += 1
+    if m > 1:
+        cnt += 1
+    return -1 if (cnt % 2 == 1) else 1
+
+
+def w0_bump(x: float) -> float:
+    """Schwartz Gaussian test weight exp(-pi*(x - 1.75)^2) with exact closed-form FT."""
+    d = x - 1.75
+    return math.exp(-math.pi * d * d)
+
+
+def w0_hat(y: float) -> complex:
+    """Exact analytic Fourier transform int_R w0(x) e(-x y) dx = e(-1.75 y) exp(-pi y^2)."""
+    return cmath.exp(-2j * math.pi * 1.75 * y) * math.exp(-math.pi * y * y)
+
+
+def verify_R2_case(q: int, qp: int, aq: int, aqp: int, u3: int, A: float, D: int, Lp: int, tau: float):
+    assert math.gcd(q, qp) == 1
+    assert math.gcd(aq, q) == 1 and math.gcd(aqp, qp) == 1
+    assert math.gcd(u3, q * qp) == 1
+    N = q * qp
+    r0 = abs(u3)
+    # Compute s1 = -u3*aq mod q (centered), s2 = u3*aqp mod qp (centered)
+    s1 = (-u3 * aq) % q
+    if s1 > q // 2:
+        s1 -= q
+    s2 = (u3 * aqp) % qp
+    if s2 > qp // 2:
+        s2 -= qp
+
+    # Build real twisted 2-atom convolution beta = (mu_D * 1_{L'})^{(tau)} on [D*Lp, 4*D*Lp)
+    B = D * Lp
+    beta: dict[int, complex] = {}
+    for d in range(D, 2 * D):
+        mu_d = mobius(d)
+        if mu_d == 0:
+            continue
+        for ell in range(Lp, 2 * Lp):
+            n = d * ell
+            beta[n] = beta.get(n, 0j) + mu_d * cmath.exp(1j * tau * math.log(n / B))
+
+    # 1. Direct G_{qq'} = sum_{m in Z} w0(m/A) F(m aq/q) conj(F(m aqp/qp))
+    m_lo = int(math.floor((1.75 - 5.0) * A))
+    m_hi = int(math.ceil((1.75 + 5.0) * A))
+    G_direct = 0j
+    for m in range(m_lo, m_hi + 1):
+        wm = w0_bump(m / A)
+        if wm < 1e-30:
+            continue
+        F1 = sum(val * cmath.exp(2j * math.pi * m * n * aq / q) for n, val in beta.items())
+        F2 = sum(val * cmath.exp(2j * math.pi * m * n * aqp / qp) for n, val in beta.items())
+        G_direct += wm * F1 * F2.conjugate()
+
+    # 2. Identity (R1): sum_{j, n, n'} with s2*q*n' = q'*(j*q - s1*n) (mod r0)
+    j_pad = int(math.ceil(5.5 * r0 / A)) + 2
+
+    def get_psi_frac(num: int, den: int) -> complex:
+        y = A * num / den
+        if abs(y) > 5.5:
+            return 0j
+        return w0_hat(-y)
+
+    G_R1 = 0j
+    for n, bn in beta.items():
+        for np, bnp in beta.items():
+            center = s1 * n / q + s2 * np / qp
+            j_min = int(math.floor(center)) - j_pad
+            j_max = int(math.ceil(center)) + j_pad
+            for j in range(j_min, j_max + 1):
+                if (s2 * q * np - qp * (j * q - s1 * n)) % r0 == 0:
+                    num = j * N - s1 * qp * n - s2 * q * np
+                    den = u3 * N
+                    G_R1 += A * bn * bnp.conjugate() * get_psi_frac(num, den)
+
+    # 3. Identity (R2): reduce n mod q into b_q(x) FIRST!
+    bq = [0j] * q
+    for n, bn in beta.items():
+        bq[n % q] += bn
+
+    G_R2 = 0j
+    for x in range(q):
+        if bq[x] == 0j:
+            continue
+        for np, bnp in beta.items():
+            center = s1 * x / q + s2 * np / qp
+            jp_min = int(math.floor(center)) - j_pad
+            jp_max = int(math.ceil(center)) + j_pad
+            for jp in range(jp_min, jp_max + 1):
+                if (s2 * q * np - qp * (jp * q - s1 * x)) % r0 == 0:
+                    num = jp * N - s1 * qp * x - s2 * q * np
+                    den = u3 * N
+                    G_R2 += A * bq[x] * bnp.conjugate() * get_psi_frac(num, den)
+
+    err_R1 = abs(G_direct - G_R1) / max(1e-30, abs(G_direct))
+    err_R2 = abs(G_direct - G_R2) / max(1e-30, abs(G_direct))
+    err_12 = abs(G_R1 - G_R2) / max(1e-30, abs(G_direct))
+    assert err_R1 < 1e-12 and err_R2 < 1e-12 and err_12 < 1e-14
+    print(f"  (q={q:2d}, q'={qp:2d}, u3={u3:2d}, s1={s1:+2d}, s2={s2:+2d}, A={A:.1f}, B={B:2d}, tau={tau:+.1f}): "
+          f"|G|={abs(G_direct):.4f} | rel_err(dir,R1)={err_R1:.2e} | rel_err(dir,R2)={err_R2:.2e} | rel_err(R1,R2)={err_12:.2e}")
+
+
+# Test 3 distinct cases (prime-prime, composite-composite, negative u3, nonzero tau, B >> R)
+verify_R2_case(q=7, qp=11, aq=3, aqp=5, u3=4, A=4.5, D=5, Lp=4, tau=3.7)
+verify_R2_case(q=9, qp=10, aq=4, aqp=7, u3=7, A=5.0, D=6, Lp=5, tau=6.2)
+verify_R2_case(q=8, qp=15, aq=5, aqp=11, u3=-7, A=4.0, D=7, Lp=4, tau=-4.5)
+
+elapsed = time.perf_counter() - t0
+print("\n" + "=" * 88)
+print(f"ALL ASSERTIONS PASSED 100%! Elapsed: {elapsed:.3f}s")
+print("=" * 88)

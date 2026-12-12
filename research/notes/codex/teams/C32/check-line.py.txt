@@ -1,0 +1,187 @@
+"""Finite equalities and budgets for the C32 line and grid arguments."""
+from fractions import Fraction as F
+from math import gcd, lcm, pi
+from cmath import exp
+from itertools import product
+from collections import defaultdict
+
+
+def e(x):
+    return exp(2j*pi*float(x % 1))
+
+
+def integral(a, b, k):
+    if k == 0:
+        return float(b-a)
+    return (e(k*b)-e(k*a))/(2j*pi*float(k))
+
+
+def norm(x):
+    x %= 1
+    return min(x, 1-x)
+
+
+def divisors(q):
+    return [t for t in range(1, q+1) if q % t == 0]
+
+
+def units(q):
+    return [a for a in range(q) if gcd(a, q) == 1]
+
+
+def mobius(n):
+    v = 1
+    for p in range(2, n+1):
+        if n % p:
+            continue
+        n //= p
+        if n % p == 0:
+            return 0
+        v = -v
+    return v
+
+
+def line():
+    delta = F(3, 29)
+    unions = [[(-delta, delta)], [(-delta, -delta/2), (delta/2, delta)]]
+    count = frac = 0
+    worst = omitted = 0
+    for c, j, d, h, intervals in product(range(1, 17), [1, 2, 5], [12, 15, 23],
+                                          [-61, -8, 0, 1, 12, 25, 46, 57], unions):
+        k = j*d - h
+        # Direct integration on the actual parts of the unit period.
+        zsum = 0
+        for z in range(c+1):
+            if gcd(z, c) != 1:
+                continue
+            for a, b in intervals:
+                lo, hi = max(F(0), (z+a)/c), min(F(1), (z+b)/c)
+                if lo < hi:
+                    zsum += integral(lo, hi, k)
+        ram = sum(r*mobius(c//r) for r in divisors(gcd(c, k)))
+        expected = (ram/c)*sum(integral(a, b, F(k, c)) for a, b in intervals)
+        missing_phase = sum(e(F(-h*z, c)) for z in units(c))/c
+        wrong = missing_phase*sum(integral(a, b, F(k, c)) for a, b in intervals)
+        worst = max(worst, abs(zsum-expected))
+        omitted = max(omitted, abs(zsum-wrong))
+        count += 1
+        frac += bool(j % c)
+    assert worst < 2e-13 and omitted > .001
+    print('line', count, 'fractional', frac, 'error', worst, 'omitted phase', omitted)
+
+
+def projection():
+    # Both small and large lifts occur.  All inequalities use arithmetic
+    # with common denominator 24*q*Q, including both physical endpoints.
+    count = hits = noncoprime = small = 0
+    worst = 0
+    for Q in [20, 32, 48, 64, 80]:
+        q0 = Q - 1
+        a0 = 5 if gcd(q0, 5) == 1 else 2
+        D, D1 = 1, 2
+        H = [h for h in range(1, Q*D+1)
+             if min(h*a0 % q0, -h*a0 % q0)*Q <= D*q0]
+        H1 = [h for h in range(1, Q*D1+1)
+              if min(h*a0 % q0, -h*a0 % q0)*Q <= D1*q0]
+        for q, drift in product(range(Q//2+1, Q+1), [-24, -5, 0, 17, 24]):
+            if q == q0:
+                continue
+            U = units(q)
+            den = 24*q*Q
+
+            def dist(a, h):
+                t = (24*Q*a+drift)*h
+                return min(t % den, -t % den)
+
+            small_arc = {a for a in U if any(dist(a,h) <= D*24*q for h in H)}
+            omitted = {a for a in U if any(dist(a,h) <= D1*24*q for h in H1)}
+            values = {a: e(F(a*a+3*drift, q+2)) * int(a not in omitted) for a in U}
+            means = {}
+            for b in divisors(q):
+                s = q//b
+                cells = defaultdict(list)
+                for a in U:
+                    cells[a % b].append(a)
+                means[b] = {}
+                for cell in cells.values():
+                    assert len(cell) * len(units(b)) == len(U)
+                    a = cell[0]
+                    avg = sum(values[t] for t in cell)/len(cell)
+                    for t in cell:
+                        means[b][t] = avg
+                    for h in H:
+                        p = s//gcd(s, h)
+                        matched = [t for t in cell if dist(t,h) <= D*24*q]
+                        count += 1
+                        noncoprime += int(gcd(s,h) > 1)
+                        assert len(matched) <= (s//p)*(1+2*D*p//Q)
+                        if not matched:
+                            continue
+                        hits += len(matched)
+                        for t in cell:
+                            assert dist(t,p*h) <= p*D*24*q
+                        if p*D <= D1:
+                            small += 1
+                            assert set(cell) <= omitted
+            test = {a: e(F(5*a+1,q+1))*int(a in small_arc) for a in U}
+            for r in divisors(q):
+                weights = {b: mobius(r//b) for b in divisors(r)}
+                # Compare exact projections on opposite slots, no conjugation.
+                lhs = sum(test[a]*sum(weights[b]*means[b][a] for b in weights) for a in U)
+                rhs = 0
+                for b in weights:
+                    accum = defaultdict(complex)
+                    for a in U:
+                        accum[a%b] += test[a]
+                    rhs += weights[b]*len(units(b))/len(U)*sum(
+                        values[a]*accum[a%b] for a in U)
+                worst = max(worst, abs(lhs-rhs))
+    assert min(count, hits, small, noncoprime) > 0 and worst < 1e-10
+    print('lift cells', count, 'noncoprime', noncoprime, 'hit lifts', hits,
+          'small periods', small, 'adjoint error', worst)
+
+
+def grids():
+    total = endpoints = multi = 0
+    for d, h, drift, target in product(range(15, 36), [1, 3, 4, 6, 7, 9, 15, 16, 20],
+                                       [F(-5,24), F(0), F(7,24)], [F(0), F(1,4), F(3,8)]):
+        # Exact intersections of two interval combs on the circle in (99).
+        delta = F(1, 10)
+        width = F(1, 24)
+        g = gcd(h, d)
+        centers = [(F(z,h) - (w+drift+target)/d) % 1
+                   for z in range(h) for w in range(d)]
+        assert sorted(centers) == sorted(((F(i, lcm(h,d))-(drift+target)/d) % 1)
+                                         for i in range(lcm(h,d)) for _ in range(g))
+        mass = F(0)
+        for t in centers:
+            r1, r2, a = delta/h, width/d, norm(t)
+            endpoints += int(a == r1+r2)
+            mass += max(F(0), min(2*r1, 2*r2, r1+r2-a))
+        assert mass <= 4*width*delta+2*min(g*delta/h, g*width/d)
+        total += 1
+        multi += int(d*delta/h > 1)
+    assert endpoints > 0 and multi > 0
+    print('grid trials', total, 'touching', endpoints, 'multi-period', multi)
+
+
+def powers():
+    r = F(39,64)
+    D, E, rho = F(33,1024), F(79,1024), F(1,2048)
+    assert D+E <= F(1,8)
+    j = max(3*D+E+rho-F(3,16), 2*D-E)
+    assert j == -F(13,1024)
+    excess = [2*r-1+max(-D,3*j), 4*r-2-F(9,32), 3*r-F(5,3)]
+    assert excess == [F(191,1024), F(5,32), F(31,192)]
+    assert F(3,16)-max(excess) == F(1,1024)
+    r = F(153,256)
+    assert 2*r-1-F(7,512) == F(93,512)
+    assert 4*r-2-F(27,128) == F(92,512)
+    print('excesses', *excess, 'slack', F(3,16)-max(excess))
+
+
+if __name__ == '__main__':
+    powers()
+    line()
+    projection()
+    grids()

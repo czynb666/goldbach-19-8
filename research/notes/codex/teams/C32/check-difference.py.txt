@@ -1,0 +1,83 @@
+"""Finite identities for continuous-test and double-difference."""
+from math import gcd, lcm, pi
+from functools import cache
+from fractions import Fraction as F
+from itertools import product
+from cmath import exp
+
+
+@cache
+def div(n):
+    return [k for k in range(1,n+1) if not n%k]
+
+
+@cache
+def mu(n):
+    return 1 if n==1 else -sum(mu(d) for d in div(n) if d<n)
+
+
+@cache
+def rho(q,w,f):
+    return F(sum(w%gcd(k*f,q)==0 for k in range(q)),q)
+
+
+def crt():
+    count=0
+    for q in [8,9,12,15,18,20,24,30,35,42,60]:
+        for w in div(q):
+            coeff={d:sum(mu(d//j)*rho(q,w,j) for j in div(d)) for d in div(q)}
+            assert all(abs(v)<=1 for v in coeff.values())
+            for f,z in product(range(1,55),range(-9,10)):
+                expected=(gcd(f,z)==1)*rho(q,w,f)
+                expanded=sum(weight*mu(c) for d,weight in coeff.items()
+                             for c in div(gcd(f,z)) if not f%lcm(c,d))
+                assert expanded==expected
+                count+=1
+    print("Möbius projector comparisons",count)
+
+
+def e(x):
+    return exp(2j*pi*float(x%1))
+
+
+def shifts():
+    a=F(11,65)
+    worst=0.
+    total=zero=0
+    for q in [63,72,75,84]:
+        for j in range(1,7):
+            weights={i:(7-abs(i))/49 for i in range(-6,7)}
+            for h in range(-15,16):
+                for x in [F(5,q)+F(1,97*q),F(7,q)-F(1,97*q)]:
+                    arg=h*(j*x-13*a)
+                    direct=sum(s*t*(e(arg)-e(arg-h*l*a)-e(arg+h*r*x)
+                                     +e(arg+h*r*x-h*l*a))
+                               for l,s in weights.items() for r,t in weights.items())
+                    factored=e(arg)*(1-sum(s*e(-h*l*a) for l,s in weights.items()))*(
+                                     1-sum(t*e(h*r*x) for r,t in weights.items()))
+                    worst=max(worst,abs(factored-direct))
+                    allmean=sum(t*e(arg+h*r*x) for r,t in weights.items())
+                    cutmean=sum(t*e(arg+h*r*x) for r,t in weights.items() if j+r!=0)
+                    worst=max(worst,abs(allmean-cutmean-weights[-j]*e(-13*h*a)))
+                    zero+=int(bool(weights.get(-j)))
+                    total+=1
+    print("differences and zero outputs",total,zero,"max error",worst)
+    assert worst<1e-12
+
+
+def powers():
+    for j in range(1025):
+        r=F(2,3)+F(j,1024*48)
+        n=3*r-2
+        s=F(1,1024)
+        assert 4*s+3*(3*r-1)-n<=F(97,256)+4*r
+        assert 1-r+F(1,16)+n<=F(7,16)
+        assert F(3,2)<=1+2*(1-r)
+        assert 2+4*r+2+F(23,16)<=F(131,16)
+    print("1025 budgets through",r)
+
+
+if __name__=="__main__":
+    crt()
+    shifts()
+    powers()

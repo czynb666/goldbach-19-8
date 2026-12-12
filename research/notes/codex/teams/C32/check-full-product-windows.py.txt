@@ -1,0 +1,56 @@
+"""Checks of (396)-(402): integer comparison and aliasing."""
+from math import log,gcd,pi,ceil,log2
+from cmath import exp
+from collections import Counter,defaultdict
+from random import Random
+R=Random(396402)
+C=Counter()
+err=0
+for B in (3,4,5,8,11):
+    Q=B*B
+    length=12*log(B)
+    depth=ceil(log2(max(B**6,64*length*B**4)))
+    offset=.39+R.random()*.02
+    def coord(u):return offset+log(u)/length
+    for U,W in [(u+.5,w+.5) for u,w in [(B**3,Q**2),(2*B**3,2*Q**2),(3*B**3,5*Q**2),(4*B**3,7*Q**2),(8*B**3,16*Q**2)]]:
+        for l in range(B,2*B):
+            for n in range(B,2*B):
+                short=n*U<=W
+                Z=U if short else W
+                v=l if short else l*n
+                t=coord(Z/v)
+                assert .001<t<.999
+                for d in range(Q,2*Q):
+                    x=coord(d)
+                    assert abs(x-t)>1.e-4/(B**4*length)
+                    L=int(x*(1<<depth))
+                    T=int(t*(1<<depth))
+                    assert L!=T
+                    m=depth-(L^T).bit_length()+1
+                    M=2**m
+                    a=int(x*M)
+                    b=int(t*M)
+                    assert a//2==b//2 and a!=b
+                    assert (a%2==0)==(d*l<U and d*l*n<W)
+                    C['flat' if short else 'product']+=1
+                    if d*l==int(U) or d*l*n==int(W):C['boundary']+=1
+    for M in [2,4,8,16,32]:
+        for product in (False,True):
+            # exact cyclic model of M translates, arbitrary complex coefficients
+            period=M*8
+            f=[0j]*period
+            for l in range(B,2*B):
+                for n in range(B,2*B):
+                    t=coord((B**(4 if product else 3)+.5)/(l*n if product else l))
+                    f[int(period*t)]+=exp(1j*(log(l)-2.37*log(n)))*complex(R.random(),R.random())
+            a=[sum(exp(-2j*pi*k*t/period) for t in range(8))/period for k in range(period)]
+            F=[sum(c*exp(2j*pi*k*t/period) for t,c in enumerate(f) if c) for k in range(period)]
+            inv=[sum(a[k]*F[k] for k in range(r,period,M)) for r in range(M)]
+            bins=[sum(f[t:t+8]) for t in range(0,period,8)]
+            err=max(err,abs(sum(abs(z)**2 for z in bins)-M*sum(abs(z)**2 for z in inv)))
+            for j,z in enumerate(bins):
+                err=max(err,abs(z-sum(val*exp(-2j*pi*j*r/M) for r,val in enumerate(inv))))
+                C['bins']+=1
+            C['alias']+=1
+assert C['boundary'] and C['product'] and C['flat'] and err<1.e-8
+print(dict(C),err)

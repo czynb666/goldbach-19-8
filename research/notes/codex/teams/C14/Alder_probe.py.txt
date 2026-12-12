@@ -1,0 +1,114 @@
+"""C14-Alder: exact labelled arithmetic; separate finite, complete-unit Gram diagnostic.
+Run python3 -B Alder_probe.py [positive-half Gauss nodes, default 10]. Stdlib only.
+"""
+from cmath import exp
+from fractions import Fraction as F
+from math import cos, exp as rexp, gcd, isqrt, log, pi, prod, sin
+import sys
+
+Q,q,L=1024,1009,8
+G=q-1; eta=F(1,G); delta=F(1,q*Q); ks=(10,14,9,15); ms=(31,29,23,19); sg=(1,-1,-1,1)
+e=lambda t: exp(2j*pi*t)
+
+def fac(n):
+    out=[]; p=2
+    while p*p<=n:
+        while n%p==0: out.append(p); n//=p
+        p+=1
+    return out+([n] if n>1 else [])
+def mu(n):
+    f=fac(n); return (-1)**len(f) if len(f)==len(set(f)) else 0
+def lam(n):
+    f=set(fac(n)); return log(next(iter(f))) if len(f)==1 else 0.
+
+def kern(ns):
+    if any(n%q==0 for n in ns): return F(0)
+    return sum(eta**(4-b.bit_count())*(1 if sum(s*n for i,(s,n) in enumerate(zip(sg,ns)) if b>>i&1)%q==0 else -eta) for b in range(16))
+Z=int(Q**(23/32)); A=range(1,q); H={a for a in A if any(Q*min(a*r%q,-a*r%q)<=2*q for r in range(1,Z+1))}; assert len(H)==2*Z
+roots=[e(i/q) for i in range(q)]
+def obs(a,ns):
+    return prod(0j if n%q==0 else roots[a*s*n%q]+float(eta) for n,s in zip(ns,sg))
+def ns_for(ds):
+    assert all(512<=d<1024 and 16384<=d*m<32768 and mu(d)*lam(m) for d,m in zip(ds,ms))
+    return tuple(k*d*m for k,d,m in zip(ks,ds,ms))
+def sinc(t): return sin(t)/t if t else 1.
+
+assert fac(q)==[q] and 10*689==13*530 and (mu(689),mu(530))==(1,-1) and 16384<=530*31<32768
+for ds in ((689,629,1018,886),(689,903,946,870),(1009,565,755,893)):
+    ns=ns_for(ds); N=sum(s*n for s,n in zip(sg,ns)); w=kern(ns)
+    assert abs(sum(obs(a,ns) for a in A)/G-complex(w))<2e-13 and N%q==0
+    if ds[0]==689: assert w==1-4*eta**2-6*eta**3-3*eta**4 and 10*689*31==13*530*31
+    print('tuple',ds,'mu',tuple(map(mu,ds)),'n',ns,'r_h,r_j',ns[0]-ns[1],ns[2]-ns[3], 'N/q',N//q,'centered average',str(w),'sinc',sinc(2*pi*float(delta*N)))
+    print('true dm representations', [[(d*m//m2,m2,mu(d*m//m2)) for m2 in range(16,32) if d*m%m2==0 and 512<=d*m//m2<1024 and mu(d*m//m2)*lam(m2)] for d,m in zip(ds,ms)])
+# Actual host removes a signed unit sum nonmonotonically. The only possible nonzero determinant is ±1, automatically reduced.
+for d4 in range(863,1024):
+    if mu(d4)!=1: continue
+    ns=ns_for((689,629,1018,d4)); N=sum(s*n for s,n in zip(sg,ns)); full=G*kern(ns)
+    if full>=0 or N%q==0: continue
+    cut=sum(obs(a,ns) for a in A if a not in H)
+    if cut.real>5:
+        assert abs(cut.imag)<1e-9
+        print('J countertest',d4,'N',N,'raw-normalization centered unit sums full,host-remaining',str(full),cut.real,'sinc',sinc(2*pi*float(delta*N))); break
+else: raise AssertionError('no J witness')
+
+# True grouped coefficients over ALL d,m in the fixed dyadic cell (prime powers included).
+cs={}; pairs=0
+for d in range(512,1024):
+    for m in range(16,32):
+        s=d*m; w=mu(d)*lam(m)
+        if 16384<=s<32768 and w: cs[s]=cs.get(s,0.)+w; pairs+=1
+cs={s:w for s,w in cs.items() if w!=0.}
+# Real smooth annulus f=exp(1-1/(1-(24y-7)^2)), 1/4<y=L||x||<1/3. Midpoint quadrature.
+steps=512; pk=[]
+for k in range(8,16):
+    pk.append(sum(rexp(1-1/(1-(24*y-7)**2))*sum(cos(2*pi*(k-b)*y/L) for b in range(8,16))
+                  for i in range(steps) for y in [.25+(i+.5)/(12*steps)])/(6*L*steps))
+assert min(pk)>0 and abs(pk[2]-pk[5])<1e-15
+ww=prod(pk[k-8]*lam(m) for k,m in zip(ks,ms)); print('positive twin weight magnitude',ww,'unweighted two-atom full-unit abs physical',4*float(delta)*G*float(kern(ns_for((689,629,1018,886))))*ww)
+# Bluestein: positive prime-length DFT using a radix-two convolution (no extension in beta).
+Fft=1<<(2*q-2).bit_length(); bits=Fft.bit_length()-1; rev=[int(f'{i:0{bits}b}'[::-1],2) for i in range(Fft)]
+stages=[[e(-j/(2*m)) for j in range(m)] for m in (1<<i for i in range(bits))]
+def fft(a,inverse=False):
+    t=[a[i] for i in rev]
+    for ws in stages:
+        m=len(ws); wvec=[w.conjugate() for w in ws] if inverse else ws
+        for j,w in enumerate(wvec):
+            for r in range(j,Fft,2*m):
+                u=t[r]; v=w*t[r+m]; t[r]=u+v; t[r+m]=u-v
+    return [v/Fft for v in t] if inverse else t
+chirp=[e((r*r%(2*q))/(2*q)) for r in range(q)]; b=[0j]*Fft;b[0]=1
+for i in range(1,q): b[i]=b[-i]=chirp[i].conjugate()
+conv=fft(b)
+def posdft(t):
+    u=fft([v*z for v,z in zip(t,chirp)]+[0j]*(Fft-q)); w=fft([z*y for z,y in zip(u,conv)],True)
+    return [w[r]*chirp[r] for r in range(q)]
+def gauss(n):
+    for j in range(1,n+1):
+        x=cos(pi*(j-.25)/(n+.5))
+        for _ in range(12):
+            a,b=1,x
+            for i in range(2,n+1): a,b=b,((2*i-1)*x*b-(i-1)*a)/i
+            dp=n*(x*b-a)/(x*x-1); dx=b/dp; x-=dx
+            if abs(dx)<1e-15: break
+        yield (x+1)/2,1/((1-x*x)*dp*dp)
+
+ng=int(sys.argv[1]) if len(sys.argv)>1 else 10; lags=14; inds=[(i,j) for i in range(lags) for j in range(i)]
+tr=[0.,0.]; ab=[0.,0.]; off=[[0.]*len(inds) for _ in tr]; fourth=[0.,0.]
+for z,wg in gauss(ng):
+    beta=z*float(delta); weight=2*wg*float(delta); rows=[]
+    for k in range(8,16):
+        buckets=[0j]*q
+        for s,c in cs.items(): buckets[k*s%q]+=c*e(beta*k*s)
+        avg=(q*buckets[0]-sum(buckets))/G; transformed=posdft(buckets)
+        assert abs(transformed[17]-sum(v*roots[17*r%q] for r,v in enumerate(buckets)))<1e-8
+        rows.append([(p-avg)*pk[k-8] for p in transformed])
+    for a in A:
+        v=[row[a] for row in rows]; t=[sum(v[i]*v[i+h].conjugate() for i in range(8-h)) for h in range(1,8)]; t += [x.conjugate() for x in t]; av=list(map(abs,t)); diag=sum(x*x for x in av); allp=abs(sum(t))**2
+        for mode in ([0] if a in H else [0,1]):
+            tr[mode]+=weight*diag; fourth[mode]+=weight*allp; ab[mode]+=weight*(sum(av)**2-diag)
+            vals=off[mode]
+            for u,(i,j) in enumerate(inds): vals[u]+=2*weight*(t[i].real*t[j].real+t[i].imag*t[j].imag)
+print('cell pairs, bins, q|s bins, kept units, Gauss nodes',pairs,len(cs),sum(s%q==0 for s in cs),G-len(H),ng)
+for i in (0,1):
+    weak=sum(off[i]); strong=sum(map(abs,off[i])); assert abs(tr[i]+weak-fourth[i])<1e-9*fourth[i] and strong<=ab[i]*(1+1e-12)
+    print(['J=1','actual J (C0=2)'][i], 'trace',tr[i], 'signed-off/trace',weak/tr[i], 'entry-abs-off/trace',strong/tr[i], 'integral-abs-off/trace',ab[i]/tr[i])

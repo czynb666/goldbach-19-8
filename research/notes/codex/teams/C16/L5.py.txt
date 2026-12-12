@@ -1,0 +1,72 @@
+"""Small complete physical row, not a test on HB or randomly signed coefficients."""
+import cmath
+import math
+
+Q, q, h = 1024, 1009, 1
+D, M, L = Q // 2, math.isqrt(Q) // 8, math.isqrt(Q) // 4
+assert all(q % i for i in range(2, math.isqrt(q) + 1))
+
+
+def factors(n):
+    result = []
+    p = 2
+    while p * p <= n:
+        while n % p == 0:
+            result.append(p)
+            n //= p
+        p += 1
+    if n > 1:
+        result.append(n)
+    return result
+
+
+def rho(t):
+    if t <= 1:
+        return 1.0
+    if t >= 17 / 16:
+        return 0.0
+    x = 16 * (t - 1)
+    left, right = math.exp(-1 / x), math.exp(-1 / (1 - x))
+    return right / (left + right)
+
+
+roots = [cmath.exp(2j * math.pi * r / q) for r in range(q)]
+f = [rho(L * min(r, q-r) / (2*q)) - rho(L * min(r, q-r) / q) for r in range(q)]
+profiles = {}
+for n in range(1, L+1):
+    g = [f[r] * sum(roots[(b*r) % q] for b in range(L, L+n)) for r in range(q)]
+    mean = sum(g[1:]) / (q-1)
+    profiles[n] = [0j] + [u-mean for u in g[1:]]  # not the raw value at zero
+
+S, same, same_abs = [0j]*q, [0j]*q, [0.0]*q
+for d in range(D, 2*D):
+    fd = factors(d)
+    if len(fd) != len(set(fd)):
+        continue
+    mu = (-1) ** len(fd)
+    n = min(2*L, (2*D*L-1)//d + 1) - L  # original DL <= db < 2DL
+    g = profiles[n]
+    for m in range(M, 2*M):
+        fm = factors(m)
+        if len(set(fm)) != 1 or d*m % q == 0:
+            continue
+        c, s = mu * math.log(fm[0]), d*m % q  # includes m=4
+        prev = 0j
+        for a in range(1, q):
+            z = c*g[(a*s) % q]
+            S[a] += z
+            prod = prev * z.conjugate()
+            same[a-1] += prod
+            same_abs[a-1] += abs(prod)
+            prev = z
+
+assert abs(sum(S)) < 1e-7
+assert max(abs(S[a]-S[-a].conjugate()) for a in range(1,q)) < 1e-7
+D0 = sum(abs(v)**2 for v in S)/q
+print(f'Q={Q} q={q} beta=0 h={h} D0={D0:.8f} mean_abs_same={sum(same_abs)/q:.8f}')
+for factor in (2,4,8):
+    H2 = factor*D0
+    E = [a for a in range(q) if min(abs(S[a])**2,abs(S[(a+h)%q])**2) >= H2]
+    small_cross = [a for a in E if abs(S[a]*S[(a+h)%q].conjugate()-same[a]) < H2/2]
+    assert all(same_abs[a] >= H2/2-1e-6 for a in small_cross)
+    print(f'H^2/D0={factor} N_h={len(E)} small_signed_cross={len(small_cross)}')

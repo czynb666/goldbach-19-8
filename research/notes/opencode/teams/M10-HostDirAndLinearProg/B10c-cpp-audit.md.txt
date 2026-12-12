@@ -1,0 +1,41 @@
+# B10c 汇报：`core-window-scan.cpp` 与 `mobius-peak-phase.cpp` 源码及实验只读审计
+
+**所属中层**：`M10-HostDirAndLinearProg` · **详尽逐行审读报告**：`audits/audit-core-window-cpp.md`
+
+---
+
+## 1. 核心审计结论摘要
+
+1. **`core-window-coefficients.hpp` (`:1-40`)【源码】**：`atom_weights` 与 `coefficients` 严格实现真实 (b) 块（$D=Q/2, M=\sqrt{Q}, B=DM$）的 $\mu_D*\Lambda_M$，包含全部素数幂 $p^k \in [M, 2M)$、重叠表示叠加与 $B \le dp < 2B$ 锐输出截口，无越界或 `int` 溢出（隐含前提 $M \le D$ 在全部调用尺度 $Q \ge 16$ 下满足）。
+2. **`core-window-scan.cpp` (`:1-119`)【源码】【实测】**：
+   - **不含 FFT**（直接在模 $q \in (Q/2, Q]$ 剩余类上做 $O(B)$ 折叠 `fold[u]`）；
+   - 单位中心化严格对 $U_q$（$\varphi(q)$ 个单位）求均值，共轭对称窗 `H <= |au|_q < 2H` 满足 $2H=2\sqrt{Q}<q/2$（$Q\ge 256$），无 `v=0` 越界或绕回碰撞，单位均值传递性自检（`:73-77`）严格成立；
+   - `far` 移位阈值 `(B+2q-1)/(2q)` 精确对应 $|s-s'|\ge B/2$；`magnitude[n] = |\beta_s|` 先合重叠 $dp=s$ 再取绝对值；`diag+signed_pairs` 为选定峰 `best` 上的**未中心化**展开，与中心化 `peak_mean` 差 `-9.06`（已在 `main-shell-core.md:30` 注明）；
+
+3. **`mobius-peak-phase.cpp` (`:1-107`)【源码】【实测】**：
+   - 代码实现无 bug：按 `gcd(q,k)` 轨道精确完成 `ℓ`-核的 $U_q$-中心化（含合数模与 `k=0`），`long long` 规避 `(D*increment)%q` 溢出，并与 `main-shell-max-scan --rows` 在 `1e-8` 内通过一致性校验；
+   - `null_fourth_sites = 2*diagonal^2 + |complex_second|^2 - 2*fourth_single`（`:65`）代数精确等于固定列 $z_d = R^0_{q,d}(a_q^*)(d/D)^{it}$ 下独立 Rademacher 符号的四阶矩 $\mathbb{E}_\epsilon[|\sum \epsilon_d z_d|^4]$【严】。
+4. **与 `README.md:31-34`、`main-shell-core.md`、`physical-shell-scan.md`、`critical-shift-window.md` 的口径差异（重要发现）**：
+   - **实验未入文档**：`mobius-peak-phase.cpp` 及其 4 项输出指标（`mean_peak_sq`, `mean_null_sq`, `mean_abs_sq`, `peak_fourth_over_independent_sites_null`）在 `other-notes/` 全库任意 `.md` 中**均未被引用或汇报**；
+   - **事后选择偏置（Post-Selection Bias）**：`mobius-peak-phase.cpp` 冻结了已对真实 $\mu(d)$ 取 $\max_{a\in U_q}$ 的峰分子 $a_q^*$ 再算独立符号零假设（而非 `balanced-multiplicative-input.md:5-15` 的先随机后取 `max_a`），导致 `peak_fourth/null_fourth` 机械性放大至 $\sim \frac{1}{2}(\log \varphi(q))^2$（`Q=256` 实测 `10.10/12.46`，`Q=1024` 实测 `18.84/23.08`），**不能用于主张 $\mu$ 具有超随机共谋**；但其 `mean_null_sq ≈ mean_unit_sq` 与 `mean_abs_sq ≫ mean_peak_sq` 有效证实 $a_q^*$ 无列 $\ell^2$ 暴涨且保留了大幅正负抵消；
+
+---
+
+| 程序 | `(Q, j)` | 实测核心值 | 对比文档值 / 诊断含义 |
+|---|---|---|---|
+| `core-window-scan` | `(256, 0)` | `peak=322.39, unit=186.95, diag=247.35, signed=79.40 (34.91%), far=28.72%` | 精确复现 `main-shell-core.md:21`【实测】 |
+| `core-window-scan` | `(1024, 0)` | `peak=1274.56, unit=715.69, diag=964.15, signed=309.50 (28.51%), far=25.15%` | 精确复现 `main-shell-core.md:23`【实测】 |
+| `core-window-scan` | `(4096, 0)` | `peak=6968.16, unit=4350.17, diag=5002.46, signed=1968.71 (15.58%), far=15.00%` | 精确复现 `main-shell-core.md:25`【实测】 |
+| `mobius-peak-phase` | `(256, 0)` | `peak_sq=49255.60, null_sq=11472.04, abs_sq=500041.18, 4th/null=10.102` | 文档未汇报；`null_sq ≈ unit_mean_sq (10998.36)`【实测】 |
+| `mobius-peak-phase` | `(256, 1)` | `peak_sq=58907.89, null_sq=12301.08, abs_sq=538706.40, 4th/null=12.462` | 文档未汇报；`j=1` 因无共轭折半，极值偏置更高【实测】 |
+| `mobius-peak-phase` | `(1024, 0)` | `peak_sq=1021994.36, null_sq=170945.97, abs_sq=19512856.69, 4th/null=18.837` | 文档未汇报；`null_sq ≈ unit_mean_sq (175822.05)`【实测】 |
+| `mobius-peak-phase` | `(1024, 1)` | `peak_sq=1160346.60, null_sq=174793.07, abs_sq=19819010.30, 4th/null=23.083` | 文档未汇报；印证选择偏置 $\propto (\log \varphi(q))^2$【实测】 |
+
+---
+
+## 3. 对 `M10-HostDirAndLinearProg` 汇总与 `B10d` 的建议
+
+1. 在 `ideas/host-directory-18-audit.md` 写入数值诊断章节时，**应明确区分**：
+   - `main-shell-max-scan.cpp` / `core-window-scan.cpp` 的 `unit_mean`（真实 $\mu$ 下对 $U_q$ 平均）与 `max-row-cover.py` 的固定宿主/随机对比基线；
+   - `mobius-peak-phase.cpp` 的“固定峰分子 $a_q^*$ 处列能量对角线”与“独立随机相位先抽样再极大化”（后者才是 `B10d` 诊断 `host_cover_probe.py` 应使用的随机对照基线，即对独立随机相位分别求 $a_q^{**}=\arg\max_a|D^0_q(a)|$ 后再测广义宿主覆盖成本 $\sum_r\min(H_r,n_r)$）。
+2. `README.md:31-34` 作为只读外部账本，我方不作修改；内部引用时应同步标明 `physical-shell-scan.md` 已推进至 `Q=4096` 且 `mobius-peak-phase.cpp` 尚未有对应 Markdown 报告。

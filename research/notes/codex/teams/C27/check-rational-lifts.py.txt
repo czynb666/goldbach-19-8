@@ -1,0 +1,80 @@
+"""Finite checks of the lifted-residue and two-origin identities, not estimates."""
+
+import cmath
+import math
+from collections import defaultdict
+from fractions import Fraction
+
+
+def e(x):
+    return cmath.exp(2j * math.pi * float(x % 1))
+
+
+Q, L, T = 36, 6, 256
+q0, a0 = 35, 6
+drift = Fraction(1, 5 * q0 * Q)
+prime_powers = {7: 7, 8: 2, 9: 3, 11: 11}
+units = [a for a in range(q0) if math.gcd(a, q0) == 1]
+short = range(L, 2 * L)
+
+
+def raw(d, a):
+    theta = Fraction(a, q0) + drift
+    return sum(math.log(p) * e(m * ell * d * theta)
+               for m, p in prime_powers.items() for ell in short)
+
+
+u = {}
+for d in range(Q, 2 * Q):
+    value = raw(d, a0) - sum(raw(d, a) for a in units) / len(units)
+    u[d] = value.conjugate() / Q ** 0.58 if abs(value) <= Q ** 0.58 else 0j
+assert 0 < sum(bool(x) for x in u.values()) < len(u)
+
+
+def coefficients(m):
+    out = defaultdict(complex)
+    for d, wd in u.items():
+        for ell in short:
+            if ell % prime_powers[m] and 1700 <= d * ell * m < 5100:
+                out[d * ell] += wd
+    return out
+
+
+def compare(lhs, rhs):
+    assert abs(lhs - rhs) < 1e-9 * (1 + abs(lhs) + abs(rhs)), (lhs, rhs)
+
+
+data = {m: coefficients(m) for m in prime_powers}
+lift_checks = origin_checks = nonunit_lifts = 0
+for m, b in [(7, 8), (8, 7), (9, 8), (11, 9)]:
+    for h in [-211, -101, -19, 1, 17, 65, 139]:
+        if math.gcd(h, m * b) != 1:
+            continue
+        k0 = (pow(m, -1, b) * h) % b
+        l0 = (m * k0 - h) // b
+        assert m * k0 - b * l0 == h
+        for t in [2, 3, 4, 5]:
+            j = (T + t // 2) // t + 1
+            delta = Fraction(j, T) - Fraction(1, t)
+            for label, step, origin in [(m, b, k0), (b, m, l0)]:
+                values = data[label]
+                direct = sum(x * e(Fraction(j, T) * ((k - origin) // step))
+                             for k, x in values.items() if (k - origin) % step == 0)
+                lifted = 0j
+                modulus = step * t
+                for w in range(t):
+                    c = (origin + step * w) % modulus
+                    z = sum(x * e(delta * Fraction(k, step))
+                            for k, x in values.items() if k % modulus == c)
+                    if math.gcd(c, modulus) > 1 and abs(z) > 1e-12:
+                        nonunit_lifts += 1
+                    lifted += e(Fraction(w, t)) * z
+                compare(direct, e(-delta * Fraction(origin, step)) * lifted)
+                lift_checks += 1
+            phase = e(Fraction(-j * k0, b * T) + Fraction(j * l0, m * T))
+            compare(phase, e(Fraction(-j * h, m * b * T)))
+            origin_checks += 1
+
+assert nonunit_lifts > 0
+print(f'{lift_checks} Fourier lifts, {nonunit_lifts} nonzero nonunit terms, '
+      f'{origin_checks} two-origin phases: passed')

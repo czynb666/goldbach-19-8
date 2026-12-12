@@ -1,0 +1,355 @@
+"""
+Exact Algebraic Identity & Fraction Exponent Verification for A1al:
+  Track 1: Zero-Phase Ratio-Congruence 4th Moment M_4^{cong} (Paths 1A, 1B, 1C)
+    - Universal prime & composite 1D-Poisson zero-phase identity P_q F(a/q) == L' B_q^circ(bar(a))
+    - Exact 3-determinant GCD identity sum_{u in U_q} |B_q(u)|^4 == sum_{q | gcd(Delta12,Delta13,Delta14)}
+    - Exact cofactor identity Delta12/q == k1*m2 - k2*m1 & exact ratio-diagonal decomposition (Cases 0-4)
+    - Exact centering suppression sum_{m != 0} w_hat(-m*L'/q) == -w_hat(0)
+    - Exact q-independent single-frequency adversary a_{theta0}(s) = cos(2*pi*s*theta0) resonance check
+  Track 2: Hostile A5 Audit of A1ai (Thms 1.1, 1.2 + Cor 1.2', 1.3, 2.1, 2.2)
+    - MF-ai1 (composite q coprimality defect), MF-ai3 (K-B small-N1 DI Thm 5 density),
+      MF-ai6 (H_adv spike location u = a_0 vs bar(a_0)), MF-ai7 (Core 2 theta=0 refutation)
+
+Runtime target: < 5s ().
+Mertens rule compliance: finite-modulus checks verify ONLY exact algebraic identities
+to machine precision (< 1e-12) and exact Fraction arithmetic for analytic exponents --
+ZERO asymptotic power-saving extrapolation from finite q!
+"""
+
+from fractions import Fraction
+import cmath
+import math
+import time
+
+t0 = time.time()
+F = Fraction
+
+TARGET_I4 = F(19, 4)
+GRH_I4 = F(5, 1)
+
+
+def e_q(x, q):
+    return cmath.exp(2j * math.pi * (x % q) / q)
+
+
+SIGMA_W = 0.22  # Gaussian bump centered at x=1.5: w(0) < 1e-63, w_hat(|xi|=20) < 1e-26
+
+
+def smooth_bump_w(x):
+    """Schwartz Gaussian bump centered at x=1.5 (effectively supported on [0.5, 2.5], <1e-28 outside)."""
+    d = (x - 1.5) / SIGMA_W
+    if abs(d) > 8.0:
+        return 0.0
+    return math.exp(-math.pi * d * d)
+
+
+def compute_w_hat(xi):
+    """Exact closed-form Fourier transform of smooth_bump_w(x)."""
+    return SIGMA_W * cmath.exp(-3j * math.pi * xi) * math.exp(-math.pi * (SIGMA_W * xi) ** 2)
+
+
+print("=" * 88)
+print("PART 1: EXACT ZERO-PHASE 1D POISSON, 3-DET GCD & COFACTOR IDENTITIES (PRIME & COMPOSITE q)")
+print("=" * 88)
+
+# Precompute w_hat(0)
+w_hat_0 = compute_w_hat(0.0).real
+
+# 1A. Universal prime & composite 1D Poisson zero-phase identity:
+#     For ANY q >= 1 (prime OR composite!) and ANY a in U_q (u = a^{-1} mod q):
+#       F(a/q) = sum_{s} a(s) sum_{l} w(l/L') e(a*s*l/q)
+#             == L' * sum_{m in Z} w_hat(-m*L'/q) * sum_{s: s == u*m (mod q)} a(s)
+#     and after unit centering P_q = I - E_{a in U_q}:
+#       P_q F(a/q) == L' * B_q^circ(u), where m = 0 is killed EXACTLY!
+for q in [17, 29, 41, 15, 21, 30, 35, 36]:
+    units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+    invs = {a: pow(a, -1, q) for a in units}
+    L_p = max(2.2, math.sqrt(q) * 0.7)  # ensures 2.5 * L_p < q so no l in supp(w) has q | l
+    assert 2.5 * L_p < q
+
+    # Construct a q-independent real sequence a_seq(s) on [1, 3*q] (with both coprime & non-coprime s!)
+    S_max = 2 * q
+    a_seq = {s: math.sin(0.73 * s) + 0.41 * math.cos(1.19 * s) for s in range(1, S_max + 1)}
+
+    # Exact w(l/L') values (cover full numerical support [0.1*L', 2.9*L'] < q)
+    l_min = 1
+    l_max = int(math.ceil(3.0 * L_p))
+    assert l_max < q
+    w_l = {l: smooth_bump_w(l / L_p) for l in range(l_min, l_max + 1)}
+
+    # Compute F(a/q) directly
+    F_dir = {}
+    for a in units:
+        val = 0.0j
+        for s, cs in a_seq.items():
+            inner = sum(wl * e_q(a * s * l, q) for l, wl in w_l.items())
+            val += cs * inner
+        F_dir[a] = val
+    mean_F = sum(F_dir.values()) / len(units)
+    PF_dir = {a: F_dir[a] - mean_F for a in units}
+
+    # Precompute w_hat(-m * L' / q) for |m| <= M_cut (Gaussian tail < 1e-26)
+    M_cut = int(math.ceil(20.0 * q / L_p))
+    psi_q = {m: compute_w_hat(-m * L_p / q) for m in range(-M_cut, M_cut + 1)}
+
+    # Check exact centering suppression: sum_{m != 0} w_hat(-m*L'/q) == -w_hat(0)
+    sum_m_nonzero = sum(psi_q[m] for m in range(-M_cut, M_cut + 1) if m != 0)
+    err_center_supp = abs(sum_m_nonzero + w_hat_0)
+
+    # Compute B_q(u) with m != 0 (including all (m, q) >= 1 layers for composite q!)
+    B_all = {}
+    for u in units:
+        val = 0.0j
+        for m in range(-M_cut, M_cut + 1):
+            if m == 0:
+                continue
+            target_r = (u * m) % q
+            s_sum = sum(cs for s, cs in a_seq.items() if s % q == target_r)
+            val += psi_q[m] * s_sum
+        B_all[u] = val
+    mean_B = sum(B_all.values()) / len(units)
+    B_circ = {u: B_all[u] - mean_B for u in units}
+
+    max_err_pois = max(abs(PF_dir[a] - L_p * B_circ[invs[a]]) for a in units)
+    rel_err_pois = max_err_pois / max(1.0, max(abs(v) for v in PF_dir.values()))
+
+    kind = "PRIME" if all(q % d != 0 for d in range(2, int(math.isqrt(q)) + 1)) else "COMP "
+    print(f"  q={q:2d} ({kind}, phi={len(units):2d}, L'={L_p:.2f}) | "
+          f"rel_err(P_q F == L' B_q^circ)={rel_err_pois:.2e} | "
+          f"err(sum w_hat == -w_hat(0))={err_center_supp:.2e}")
+    assert rel_err_pois < 1e-12
+    assert err_center_supp < 1e-12
+
+# 1B. Exact 3-determinant GCD identity & exact cofactor identity & exact Cases 0-4 partition!
+print("\n  [1B] Exact 3-det GCD identity, cofactor identity & Cases 0-4 split:")
+for q in [11, 13, 17, 15]:
+    units = [u for u in range(1, q) if math.gcd(u, q) == 1]
+    # Keep small coprime (s, m) sets so 4-fold sum is instantaneous
+    s_list = [s for s in range(q + 1, 2 * q) if math.gcd(s, q) == 1][:6]
+    m_list = [m for m in range(-4, 5) if m != 0 and math.gcd(m, q) == 1][:5]
+    a_val = {s: math.sin(0.9 * s) + 0.3 * math.cos(1.4 * s) for s in s_list}
+    psi_val = {m: math.cos(0.4 * m) + 0.25j * math.sin(0.7 * m) for m in m_list}
+
+    # Direct sum_{u in U_q} |B_q(u)|^4
+    B_u = {}
+    for u in units:
+        tot = 0.0j
+        for m in m_list:
+            for s in s_list:
+                if (s - u * m) % q == 0:
+                    tot += a_val[s] * psi_val[m]
+        B_u[u] = tot
+    M4_u = sum(abs(v) ** 4 for v in B_u.values())
+
+    # 3-determinant GCD sum & exact Cases 0-4 decomposition (for real-valued a, complex psi):
+    # |B_q(u)|^4 = B(u)*B(u)*conj(B(u))*conj(B(u))
+    pairs = [(s, m) for s in s_list for m in m_list]
+    M4_gcd = 0.0j
+    case_sums = {0: 0.0j, 1: 0.0j, 2: 0.0j, 3: 0.0j, 4: 0.0j}
+    cofactor_checks = 0
+    for s1, m1 in pairs:
+        w1 = a_val[s1] * psi_val[m1]
+        r1 = F(s1, m1)
+        for s2, m2 in pairs:
+            d12 = s1 * m2 - s2 * m1
+            if d12 % q != 0:
+                continue
+            # Check exact cofactor identity Delta12 / q == k1*m2 - k2*m1
+            u_match = (s1 * pow(m1, -1, q)) % q
+            k1 = (s1 - u_match * m1) // q
+            k2 = (s2 - u_match * m2) // q
+            assert d12 // q == k1 * m2 - k2 * m1
+            cofactor_checks += 1
+            w12 = w1 * a_val[s2] * psi_val[m2]
+            r2 = F(s2, m2)
+            for s3, m3 in pairs:
+                d13 = s1 * m3 - s3 * m1
+                if d13 % q != 0:
+                    continue
+                w123 = w12 * a_val[s3] * psi_val[m3].conjugate()
+                r3 = F(s3, m3)
+                for s4, m4 in pairs:
+                    d14 = s1 * m4 - s4 * m1
+                    if d14 % q != 0:
+                        continue
+                    term = w123 * a_val[s4] * psi_val[m4].conjugate()
+                    r4 = F(s4, m4)
+                    M4_gcd += term
+                    # Classify exact partition of {r1, r2, r3, r4}
+                    mults = sorted([
+                        sum(1 for x in (r1, r2, r3, r4) if x == v)
+                        for v in set((r1, r2, r3, r4))
+                    ])
+                    if mults == [4]:
+                        case_sums[0] += term
+                    elif mults == [2, 2]:
+                        case_sums[1] += term
+                    elif mults == [1, 3]:
+                        case_sums[2] += term
+                    elif mults == [1, 1, 2]:
+                        case_sums[3] += term
+                    else:
+                        assert mults == [1, 1, 1, 1]
+                        case_sums[4] += term
+
+    err_gcd = abs(M4_u - M4_gcd.real) / max(1.0, M4_u)
+    err_im = abs(M4_gcd.imag)
+    err_cases = abs(M4_gcd - sum(case_sums.values()))
+    print(f"  q={q:2d} | M4_u={M4_u:10.4f} | rel_err(3-det GCD)={err_gcd:.2e} | "
+          f"imag={err_im:.1e} | err(Cases 0-4)={err_cases:.1e} | cofactor_OK={cofactor_checks}")
+    assert err_gcd < 1e-12 and err_im < 1e-12 and err_cases < 1e-12
+
+
+print("\n" + "=" * 88)
+print("PART 2: EXACT VERIFICATION OF A1ai MF-ai6 (H_adv SPIKE LOCATION) & SINGLE-FREQ ADVERSARY")
+print("=" * 88)
+
+# 2A. Verify MF-ai6: for H_adv(chi) = Q * chi(a0), S_q(a) spikes at a = bar(a0),
+#     so B_q^circ(u) = V_1^{-1} S_q(bar(u)) spikes at u = a0 (NOT bar(a0) as written in A1ai:194!)
+for q in [17, 29, 41]:
+    phi = q - 1
+    units = list(range(1, q))
+    # Primitive root mod q
+    g = next(cand for cand in range(2, q) if len({pow(cand, k, q) for k in range(phi)}) == phi)
+    dlog = {pow(g, k, q): k for k in range(phi)}
+    a0 = 5
+    a0_inv = pow(a0, -1, q)
+    assert a0 != a0_inv  # Ensure a0 and bar(a0) are genuinely distinct!
+
+    # Compute S_q(a) = (1/phi) sum_{j=1}^{phi-1} chi_j(a0) chi_j(a) (setting V1*Q = 1)
+    S_q = {}
+    for a in units:
+        S_q[a] = sum(cmath.exp(2j * math.pi * j * (dlog[a0] + dlog[a]) / phi) for j in range(1, phi)) / phi
+    # B_q^circ(u) = S_q(bar(u))
+    B_u = {u: S_q[pow(u, -1, q)] for u in units}
+    spike_a = max(units, key=lambda a: abs(S_q[a]))
+    spike_u = max(units, key=lambda u: abs(B_u[u]))
+    assert spike_a == a0_inv and spike_u == a0
+    err_spike = abs(B_u[a0] - (1.0 - 1.0 / phi))
+    print(f"  [MF-ai6] q={q:2d}, a0={a0}, bar(a0)={a0_inv:2d} | S_q spikes at a={spike_a:2d} (==bar(a0)) | "
+          f"B_q^circ spikes at u={spike_u:2d} (==a0, NOT bar(a0)!) | err={err_spike:.1e}")
+    assert err_spike < 1e-13
+
+# 2B. Exact algebraic resonance check for q-independent adversary a_{theta0}(s) = e(-s*theta0)
+#     (Finite-scale structural verification ONLY -- asymptotic proof is in Track 1 Thm 1.2!)
+theta0 = (math.sqrt(5.0) - 1.0) / 2.0  # golden ratio conjugate (badly approximable)
+Q_demo = 64
+L_demo = int(round(math.sqrt(Q_demo)))  # 8
+S_demo = Q_demo * L_demo                # 512
+good_qs = [q for q in range(Q_demo, 2 * Q_demo)
+           if abs(q * theta0 - round(q * theta0)) <= 0.15 / math.sqrt(Q_demo)]
+assert len(good_qs) >= 2
+q_ex = good_qs[0]
+b0 = round(q_ex * theta0)
+# Pick l in [L_demo, 2*L_demo) coprime to q_ex, set a_l = b0 * bar(l) mod q_ex
+if math.gcd(b0, q_ex) == 1:
+    l_ex = next(l for l in range(L_demo, 2 * L_demo) if math.gcd(l, q_ex) == 1)
+    a_l = (b0 * pow(l_ex, -1, q_ex)) % q_ex
+    dist_res = abs(((a_l * l_ex) / q_ex - theta0 + 0.5) % 1.0 - 0.5)
+    # Single-term s-sum at resonance l = l_ex achieves full coherence ~ S_demo!
+    res_s_sum = abs(sum(cmath.exp(2j * math.pi * s * (a_l * l_ex / q_ex - theta0))
+                        for s in range(S_demo, 2 * S_demo)))
+    coh_ratio = res_s_sum / S_demo
+    print(f"  [Adversary a_theta0] Q={Q_demo}, good_q={q_ex}, b0={b0}, l={l_ex}, a_l={a_l} | "
+          f"||a_l*l/q - theta0||={dist_res:.2e} <= 0.15/S | coherence |sum_s|/S = {coh_ratio:.4f} (>> 0.7)")
+    assert coh_ratio > 0.7
+
+
+print("\n" + "=" * 88)
+print("PART 3: EXACT FRACTION AUDIT — TRACK 1 (PATHS 1A/1B/1C) & TRACK 2 (A1ai AUDIT)")
+print("=" * 88)
+
+# 3A. Path 1A exact exponents (M2: S=Q^{3/2}, H=Q^{1/2}, Q=Q^1)
+S_e, H_e, Q_e = F(3, 2), F(1, 2), F(1, 1)
+# Case 0 (4-equal): per q is S*H^3 = Q^3, summed over q~Q is Q^4
+case0_e = Q_e + S_e + 3 * H_e
+assert case0_e == F(4) and case0_e < TARGET_I4
+# Case 1 (2+2): S^2 * H^2 = Q^4 (divisor bound on q | D12 != 0)
+case1_e = 2 * S_e + 2 * H_e
+assert case1_e == F(4) and case1_e < TARGET_I4
+# Case 2 (3+1): Cauchy-Schwarz sum_{q,u} |T_q(u) B_q(u)| <= (Q * Q^{3/2} * Q^{5/2})^{1/2} * Q^{3/2} = Q^4
+# (Even without CS, divisor bound gives S^2 * H^3 = Q^{9/2} < Q^{19/4}!)
+case2_div_e = 2 * S_e + 3 * H_e
+case2_cs_e = (Q_e + F(3, 2) + F(5, 2)) / 2 + F(3, 2)
+assert case2_div_e == F(9, 2) and case2_cs_e == F(4) and case2_cs_e < TARGET_I4
+# Case 3 (2+1+1): sup D_q(u) * sum_{q,u} |B_q|^2 = Q^1 * Q^3 = Q^4
+sup_Dq_e = max(S_e + H_e - Q_e, 2 * H_e)  # max(SH/q, H^2) = Q^1
+case3_e = sup_Dq_e + F(3)
+assert sup_Dq_e == F(1) and case3_e == F(4) and case3_e < TARGET_I4
+# Small cofactors 1 <= |r| <= R0: R0 * Q * Q^3 = R0 * Q^4 < Q^{19/4} iff R0 < Q^{3/4}
+R0_thresh = TARGET_I4 - F(4)
+assert R0_thresh == F(3, 4)
+# Large cofactors |r| ~ Q with |a(s1)a(s2)| + L^2 on (s3,s4): Q^2 * Q^3 = Q^5
+large_r_abs_e = F(2) + F(3)
+assert large_r_abs_e == GRH_I4
+# A3ae Core 1 Cauchy-Schwarz in d1 ~ Q^{1/2}: Q^{3/2} * (Q * Q * Q^{1/2}) * Q^1 = Q^5
+core1_cs_d1_e = F(3, 2) + (F(1) + F(1) + F(1, 2)) + F(1)
+assert core1_cs_d1_e == GRH_I4
+print(f"  [3A] Path 1A exact exponents: Cases 0,1,2,3 = {case0_e},{case1_e},{case2_cs_e},{case3_e} (< 19/4); "
+      f"small cofactor r < Q^{R0_thresh} closes; large r abs = Q^{large_r_abs_e}; Core1 CS(d1) = Q^{core1_cs_d1_e}")
+
+# 3B. Path 1B exact exponents: level set S_theta = {(q, u): |B_q^circ(u)| >= Q^{1/2 + theta}}
+#     Required: |S_theta| * Q^{2 + 4*theta} < Q^{19/4} <=> |S_theta| < Q^{11/4 - 4*theta}
+#     L^2 bound: |S_theta| <= Q^3 / Q^{1 + 2*theta} = Q^{2 - 2*theta}
+#     Intersection: 2 - 2*theta == 11/4 - 4*theta <=> 2*theta == 3/4 <=> theta == 3/8!
+theta_L2_cutoff = (TARGET_I4 - F(2) - F(2)) / F(2)  # wait: (11/4 - 2) / 2 = 3/8
+assert theta_L2_cutoff == F(3, 8)
+# At top edge theta = 1/2 (V = Q): L^2 gives |S_{1/2}| <= Q^1, target needs < Q^{3/4}
+assert F(2) - 2 * F(1, 2) == F(1)
+assert F(11, 4) - 4 * F(1, 2) == F(3, 4)
+# Check bilinear window (5/8, 3/4) vs subset products of Core 1 {1/2,1/2,1/2,1/2} and Prime piece {1,1/2,1/2}
+for name, lens in [("Core1 {1/2,1/2,1/2,1/2}", [F(1,2)]*4), ("A1ad prime {1,1/2,1/2}", [F(1), F(1,2), F(1,2)])]:
+    subsums = set()
+    for mask in range(1, (1 << len(lens)) - 1):
+        subsums.add(sum(lens[i] for i in range(len(lens)) if (mask >> i) & 1))
+    assert all(not (F(5, 8) < s < F(3, 4)) for s in subsums)
+    # Check max(6 - 2*alpha, 4 + alpha) >= 5 for every subset product alpha!
+    best_bilin = min(max(F(6) - 2 * a, F(4) + a) for a in subsums)
+    assert best_bilin == F(5)
+    print(f"  [3B] {name}: subset sums={sorted(subsums)}, best bilinear disp = Q^{best_bilin} (locked at Q^5!)")
+
+# 3C. Path 1C exact exponents:
+#     (i) Smooth-q DI Thm 9 on T-II at FIXED a=1:
+#         R = 1/2 (p), M = 1 (m2*h), N = 1/2 (m1), Q = 1; prefactor B/q^2 = -1/2; ||beta||_2 = 1/2, ||gamma||_2 = 1/4
+theta_KS = F(7, 64)
+Q_e, R_e, M_e, N_e = F(1), F(1, 2), F(1), F(1, 2)
+C_e = Q_e + R_e / 2  # 5/4
+sqrtMN = (M_e + N_e) / 2  # 3/4
+X_e = sqrtMN - C_e  # -1/2
+di_t2 = max(F(0), -X_e) * 2 * theta_KS + (2 * Q_e + R_e - max(C_e, sqrtMN)) \
+        + max(R_e, M_e + N_e - 2 * Q_e, M_e) / 2 + max(R_e, M_e + N_e - 2 * Q_e, N_e) / 2
+avg_q_fixed_a1 = (-F(1, 2) + F(1, 2) + F(1, 4) + di_t2) - F(1)  # divide by Q for average over q~Q
+assert avg_q_fixed_a1 == F(87, 64) and avg_q_fixed_a1 < F(11, 8)
+#     (ii) A1ai R2 full-circle L^4 on Core 2 vs Core 1 / native M2:
+#          Core 2 at theta=0: |M_{Q^{1/2}}(0)| = Q^{1/4}, three smooth/Lambda = Q^{3/2} => |F_Core2(0)| = Q^{7/4}
+#          Integral over |beta| <= Q^{-2}: Q^{-2} * (Q^{7/4})^4 = Q^5 > Q^{19/4} (REFUTES R2 on Core 2!)
+core2_theta0_L4 = -F(2) + 4 * (F(1, 4) + 3 * F(1, 2))
+core1_theta0_L4 = -F(2) + 4 * (2 * F(1, 4) + 2 * F(1, 2))
+assert core2_theta0_L4 == F(5) and core2_theta0_L4 > TARGET_I4
+assert core1_theta0_L4 == F(4) and core1_theta0_L4 < TARGET_I4
+print(f"  [3C] Path 1C: Smooth-q T-II (fixed a=1) = Q^{avg_q_fixed_a1} (< Q^{F(11,8)}); "
+      f"Core2 theta=0 L^4 = Q^{core2_theta0_L4} (> 19/4, REFUTES R2 on Core2!); "
+      f"Core1 theta=0 L^4 = Q^{core1_theta0_L4} (< 19/4)")
+
+# 3D. Track 2 A1ai Audit MF-ai3: Channel K-B small-N1 dyadic slices nu in [0, 2]
+#     Naive Kim-Sarnak vs DI (1982) Thm 5 exceptional-eigenvalue density (R/N1)^{2*theta_j}
+for alpha in [F(1), F(17, 16), F(9, 8), F(39, 32), F(5, 4), F(3, 2), F(7, 4), F(2)]:
+    # Naive KS over nu in {0, 4-2*alpha, 2}: max((2-nu)*theta_KS + max(2-alpha, nu/2))
+    naive_max = max((F(2) - nu) * theta_KS + max(F(2) - alpha, nu / 2)
+                    for nu in [F(0), F(4) - 2 * alpha, F(2)])
+    # DI Thm 5 density absorbs (R/N1)^{2*theta_j} for N1 < R:
+    # Remaining exceptional factor is max(0, (2*alpha - 2)*theta_KS) for nu <= 4-2*alpha,
+    # and (2-nu)*theta_KS for nu >= 4-2*alpha!
+    di5_max = max(
+        max(F(0), (2 * alpha - 2) * theta_KS) + (F(2) - alpha),  # nu <= 4-2*alpha
+        max((F(2) - nu) * theta_KS + nu / 2 for nu in [F(4) - 2 * alpha, F(2)])
+    )
+    assert di5_max == F(1)  # DI Thm 5 density COMPLETELY restores zero KS loss for ALL alpha in [1, 2]!
+    if alpha < F(39, 32):
+        assert naive_max > F(1)  # Confirms naive KS WOULD lose up to 7/32 at alpha=1!
+    else:
+        assert naive_max == F(1)
+print(f"  [3D] A1ai MF-ai3 audit: Naive KS loses Q^{F(7,32)} at alpha=1, N1=1; "
+      f"DI(1982) Thm 5 density (R/N1)^(2*theta_j) restores EXACT 0 KS loss across ALL alpha in [1,2]!")
+
+print(f"\nALL A1al EXACT IDENTITIES, ADVERSARY CHECKS & FRACTION AUDITS PASSED in {time.time() - t0:.2f}s!")

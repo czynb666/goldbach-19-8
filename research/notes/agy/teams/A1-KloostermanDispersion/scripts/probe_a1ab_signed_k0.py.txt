@@ -1,0 +1,555 @@
+"""
+A1ab Track 3 Probe (100% Pure Python Stdlib):
+Signed Off-Diagonal Covariance K_{h,j}, Modulation Profile Phi(x),
+Host-Mask Transfer (J vs 1), and Jacobi-Twisted Character Convolution W_0(psi)
+on the real pre-HB V=1 balanced Vaughan parent block mu_D * Lambda_M * 1_L.
+
+MERTENS RULE: Small-scale (Q in {64, 128, 256, 512}) structural diagnostic ONLY.
+All outputs explicitly log Q and log(Q) and NEVER infer asymptotic power savings.
+"""
+import cmath
+import math
+import time
+
+
+def mobius_sieve(n):
+    mu = [0] * (n + 1)
+    mu[1] = 1
+    primes = []
+    is_comp = [False] * (n + 1)
+    for i in range(2, n + 1):
+        if not is_comp[i]:
+            primes.append(i)
+            mu[i] = -1
+        for p in primes:
+            ip = i * p
+            if ip > n:
+                break
+            is_comp[ip] = True
+            if i % p == 0:
+                mu[ip] = 0
+                break
+            else:
+                mu[ip] = -mu[i]
+    return mu
+
+
+def von_mangoldt_sieve(n):
+    lam = [0.0] * (n + 1)
+    is_comp = [False] * (n + 1)
+    for i in range(2, n + 1):
+        if not is_comp[i]:
+            lp = math.log(i)
+            pk = i
+            while pk <= n:
+                lam[pk] = lp
+                pk *= i
+            for j in range(i * i, n + 1, i):
+                is_comp[j] = True
+    return lam
+
+
+def is_prime(n):
+    if n < 2:
+        return False
+    if n < 4:
+        return True
+    if n % 2 == 0 or n % 3 == 0:
+        return False
+    i = 5
+    while i * i <= n:
+        if n % i == 0 or n % (i + 2) == 0:
+            return False
+        i += 6
+    return True
+
+
+def smooth_bump_rho(t):
+    at = abs(t)
+    if at <= 1.0:
+        return 1.0
+    if at >= 17.0 / 16.0:
+        return 0.0
+    u = (at - 1.0) * 16.0
+    f1 = math.exp(-1.0 / u)
+    f2 = math.exp(-1.0 / (1.0 - u))
+    return f2 / (f1 + f2)
+
+
+def fft_radix2(a, invert=False):
+    n = len(a)
+    a = list(a)
+    j = 0
+    for i in range(1, n):
+        bit = n >> 1
+        while j & bit:
+            j ^= bit
+            bit >>= 1
+        j ^= bit
+        if i < j:
+            a[i], a[j] = a[j], a[i]
+    length = 2
+    sign = 1.0 if invert else -1.0
+    while length <= n:
+        ang = sign * 2.0 * math.pi / length
+        wlen = cmath.rect(1.0, ang)
+        half = length >> 1
+        for i in range(0, n, length):
+            w = 1.0 + 0.0j
+            for k in range(half):
+                u = a[i + k]
+                v = a[i + k + half] * w
+                a[i + k] = u + v
+                a[i + k + half] = u - v
+                w *= wlen
+        length <<= 1
+    if invert:
+        inv_n = 1.0 / n
+        for i in range(n):
+            a[i] *= inv_n
+    return a
+
+
+def bluestein_dft(x, invert=False):
+    """Exact O(N log N) DFT for arbitrary N via Bluestein chirp-z."""
+    n = len(x)
+    if n <= 1:
+        return list(x)
+    if (n & (n - 1)) == 0:
+        return fft_radix2(x, invert=invert)
+    m = 1
+    while m < 2 * n - 1:
+        m <<= 1
+    sign = 1.0 if invert else -1.0
+    chirp = [cmath.rect(1.0, sign * math.pi * ((k * k) % (2 * n)) / n) for k in range(n)]
+    a = [0j] * m
+    b = [0j] * m
+    for k in range(n):
+        a[k] = x[k] * chirp[k]
+        b[k] = chirp[k].conjugate()
+    for k in range(1, n):
+        b[m - k] = b[k]
+    fa = fft_radix2(a, invert=False)
+    fb = fft_radix2(b, invert=False)
+    fc = [fa[i] * fb[i] for i in range(m)]
+    c = fft_radix2(fc, invert=True)
+    out = [c[k] * chirp[k] for k in range(n)]
+    if invert:
+        inv_n = 1.0 / n
+        out = [v * inv_n for v in out]
+    return out
+
+
+def build_p_k(L, K_max, n_quad=1024):
+    """
+    Exact Fourier coefficients p_k = int f_L(x) P(x) e(-k x) dx
+    via radix-2 FFT on n_quad points.
+    """
+    psi_vals = [0j] * n_quad
+    two_pi = 2.0 * math.pi
+    for j in range(n_quad):
+        # x in [0, 1) mapped to signed [-0.5, 0.5)
+        x = j / n_quad
+        xs = x - 1.0 if x >= 0.5 else x
+        fv = smooth_bump_rho(L * xs / 2.0) - smooth_bump_rho(L * xs)
+        if fv != 0.0:
+            # P(x) = sum_{b=L}^{2L-1} e(b x)
+            if abs(xs) < 1e-14:
+                pv = float(L) + 0j
+            else:
+                z = cmath.rect(1.0, two_pi * xs)
+                pv = (z ** L) * (1.0 - (z ** L)) / (1.0 - z)
+            psi_vals[j] = fv * pv
+    # hat(psi)(k) = (1/n_quad) sum_j psi(j/n_quad) e(-k j / n_quad)
+    spec = fft_radix2(psi_vals, invert=False)
+    ks = []
+    p_k = []
+    inv_n = 1.0 / n_quad
+    for k in range(-K_max, K_max + 1):
+        if k == 0:
+            continue
+        ks.append(k)
+        p_k.append(spec[k % n_quad] * inv_n)
+    return ks, p_k
+
+
+def build_c_s(D_lo, D_hi, M_lo, M_hi):
+    mu = mobius_sieve(D_hi)
+    lam = von_mangoldt_sieve(M_hi)
+    c_map = {}
+    for d in range(D_lo, D_hi):
+        md = mu[d]
+        if md == 0:
+            continue
+        for m in range(M_lo, M_hi):
+            lm = lam[m]
+            if lm != 0.0:
+                s = d * m
+                c_map[s] = c_map.get(s, 0.0) + md * lm
+    items = [(s, v) for s, v in sorted(c_map.items()) if abs(v) > 1e-15]
+    return items
+
+
+def host_mask_E(q, Q, C0=1.5):
+    S0_max = max(1, int(Q ** (23.0 / 32.0)))
+    units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+    J = [True] * len(units)
+    for idx, a in enumerate(units):
+        r = a / q
+        for s0 in range(1, S0_max + 1):
+            b0 = round(r * s0)
+            if abs(r - b0 / s0) <= C0 / (s0 * Q) and math.gcd(b0, s0) == 1:
+                J[idx] = False
+                break
+    return units, J
+
+
+def project_general(A_mat, q, units, Z, mu_table):
+    """Exact orthogonal projection P_{q, >Z} on U_q. A_mat: list of phi(q) rows of len n_k."""
+    phi = len(units)
+    n_k = len(A_mat[0])
+    divs = [d for d in range(1, q + 1) if q % d == 0]
+    lam_u = {}
+    for c in divs:
+        if c <= Z:
+            for u in divs:
+                if c % u == 0:
+                    lam_u[u] = lam_u.get(u, 0) + mu_table[c // u]
+    out = [list(row) for row in A_mat]
+    for u, coeff in lam_u.items():
+        if coeff == 0:
+            continue
+        if u == 1:
+            means = [sum(A_mat[i][j] for i in range(phi)) / phi for j in range(n_k)]
+            for i in range(phi):
+                row = out[i]
+                for j in range(n_k):
+                    row[j] -= coeff * means[j]
+        elif u == q:
+            for i in range(phi):
+                row = out[i]
+                arow = A_mat[i]
+                for j in range(n_k):
+                    row[j] -= coeff * arow[j]
+        else:
+            groups = {}
+            for i, a in enumerate(units):
+                groups.setdefault(a % u, []).append(i)
+            for idxs in groups.values():
+                cnt = len(idxs)
+                means = [sum(A_mat[i][j] for i in idxs) / cnt for j in range(n_k)]
+                for i in idxs:
+                    row = out[i]
+                    for j in range(n_k):
+                        row[j] -= coeff * means[j]
+    return out
+
+
+# 4-point Gauss-Legendre on [-1, 1] (exact up to degree 7, plenty for |beta*delta| <= 1/2)
+GL4_NODES = [-0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526]
+GL4_WEIGHTS = [0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538]
+
+
+def analyze_shell(Q, prime_only=True, n_x=128):
+    t0 = time.time()
+    D_lo, D_hi = Q // 2, Q
+    M_lo = max(2, int(round(math.sqrt(Q) / 2)))
+    M_hi = 2 * M_lo
+    L = M_lo
+    K_max = 3 * L
+    ks, p_k = build_p_k(L, K_max)
+    n_k = len(ks)
+    c_items = build_c_s(D_lo, D_hi, M_lo, M_hi)
+
+    if prime_only:
+        qs = [q for q in range(Q // 2 + 1, Q + 1) if is_prime(q)]
+    else:
+        qs = list(range(Q // 2 + 1, Q + 1))
+
+    mu_table = mobius_sieve(Q)
+    Z_cond = Q ** (23.0 / 64.0)
+
+    H_lag = 2 * L
+    n_lags = 2 * H_lag + 1
+    k_to_idx = {k: i for i, k in enumerate(ks)}
+    lag_pairs = []
+    for h in range(-H_lag, H_lag + 1):
+        pairs = []
+        for i1, k1 in enumerate(ks):
+            i2 = k_to_idx.get(k1 + h)
+            if i2 is not None:
+                pairs.append((i1, i2))
+        lag_pairs.append(pairs)
+
+    K_J = [[0j] * n_lags for _ in range(n_lags)]
+    Phi_J = [0.0] * n_x
+    Phi_full = [0.0] * n_x
+    Phi_E = [0.0] * n_x
+    Phi_unproj = [0.0] * n_x
+    int_JV2 = 0.0
+    int_JV = 0.0
+    two_pi = 2.0 * math.pi
+
+    # Use radix-2 FFT of size n_x to evaluate G(x) on x = m/n_x (m=0..n_x-1, x=0 is index 0!)
+    # G(m/n_x) = sum_k v_k exp(2j*pi*k*m/n_x) = n_x * ifft(v_padded)[m]!
+    assert n_x > 2 * K_max
+
+    for q in qs:
+        Delta_q = 1.0 / (q * Q)
+        units, J_mask = host_mask_E(q, Q)
+        phi = len(units)
+        # Group c_items by s mod q
+        by_res = [[] for _ in range(q)]
+        for s, cs in c_items:
+            by_res[s % q].append((s, cs))
+        active_res = [r for r in range(q) if by_res[r]]
+        k_mod_q = [k % q for k in ks]
+
+        for bn, bw in zip(GL4_NODES, GL4_WEIGHTS):
+            beta = Delta_q * bn
+            w = Delta_q * bw
+
+            # For each k, compute B_tk = sum_r (sum_{s==r(q)} c_s e(k s beta)) e(t r / q) via Bluestein IFFT*q
+            # Shape: B_by_k[ik][t]
+            B_by_k = []
+            for ik, k in enumerate(ks):
+                arr = [0j] * q
+                ang_base = two_pi * beta * k
+                for r in active_res:
+                    acc = 0j
+                    for s, cs in by_res[r]:
+                        acc += cs * cmath.rect(1.0, ang_base * s)
+                    arr[r] = acc
+                # sum_r arr[r] e(+t r / q) = q * bluestein_dft(arr, invert=True)
+                B_k = bluestein_dft(arr, invert=True)
+                scale = q * p_k[ik]
+                B_by_k.append([v * scale for v in B_k])
+
+            # Assemble A_mat[ia][ik] = B_by_k[ik][(a * k) % q]
+            A_mat = []
+            for a in units:
+                A_mat.append([B_by_k[ik][(a * k_mod_q[ik]) % q] for ik in range(n_k)])
+
+            # Unprojected G(x) at x = 0 (index 0) and full grid
+            for ia in range(phi):
+                arow = A_mat[ia]
+                buf = [0j] * n_x
+                for ik, k in enumerate(ks):
+                    buf[k % n_x] += arow[ik]
+                g_vals = fft_radix2(buf, invert=True)
+                s4 = (n_x ** 4)
+                for m in range(n_x):
+                    z = g_vals[m]
+                    Phi_unproj[m] += w * s4 * ((z.real * z.real + z.imag * z.imag) ** 2)
+
+            # Project
+            if prime_only:
+                means = [sum(A_mat[i][j] for i in range(phi)) / phi for j in range(n_k)]
+                V_mat = [[A_mat[i][j] - means[j] for j in range(n_k)] for i in range(phi)]
+            else:
+                V_mat = project_general(A_mat, q, units, Z_cond, mu_table)
+
+            s4 = n_x ** 4
+            for ia in range(phi):
+                vrow = V_mat[ia]
+                V_val = sum(z.real * z.real + z.imag * z.imag for z in vrow)
+                is_J = J_mask[ia]
+                if is_J:
+                    int_JV += w * V_val
+                    int_JV2 += w * (V_val * V_val)
+
+                buf = [0j] * n_x
+                for ik, k in enumerate(ks):
+                    buf[k % n_x] += vrow[ik]
+                g_vals = fft_radix2(buf, invert=True)
+                for m in range(n_x):
+                    z = g_vals[m]
+                    val4 = w * s4 * ((z.real * z.real + z.imag * z.imag) ** 2)
+                    Phi_full[m] += val4
+                    if is_J:
+                        Phi_J[m] += val4
+                    else:
+                        Phi_E[m] += val4
+
+                if is_J:
+                    # Compute T_h and accumulate K_J
+                    T_row = []
+                    for pairs in lag_pairs:
+                        acc = 0j
+                        for i1, i2 in pairs:
+                            acc += vrow[i1] * vrow[i2].conjugate()
+                        T_row.append(acc)
+                    for h1 in range(n_lags):
+                        t1 = w * T_row[h1]
+                        Krow = K_J[h1]
+                        for h2 in range(n_lags):
+                            Krow[h2] += t1 * T_row[h2].conjugate()
+
+    mean_Phi_J = sum(Phi_J) / n_x
+    phi0_J = Phi_J[0]
+    phi0_full = Phi_full[0]
+    phi0_E = Phi_E[0]
+    phi0_unproj = Phi_unproj[0]
+    tr_J = sum(K_J[i][i].real for i in range(n_lags))
+    O_signed = phi0_J - mean_Phi_J
+
+    max_Phi_J = max(Phi_J)
+    max_idx = Phi_J.index(max_Phi_J)
+    max_x = (max_idx / n_x) if max_idx < n_x // 2 else (max_idx / n_x - 1.0)
+
+    # Upper triangular Re(K_J) sign stats
+    n_pos = 0
+    n_neg = 0
+    n_tot = 0
+    sum_abs_off = 0.0
+    sum_signed_off = 0.0
+    for i in range(n_lags):
+        for j in range(i + 1, n_lags):
+            rv = K_J[i][j].real
+            n_tot += 1
+            if rv > 0:
+                n_pos += 1
+            elif rv < 0:
+                n_neg += 1
+            sum_abs_off += 2.0 * abs(rv)
+            sum_signed_off += 2.0 * rv
+    cancel_ratio = abs(sum_signed_off) / (sum_abs_off + 1e-30)
+
+    # Local spike |x| <= 1/L
+    loc_sum = 0.0
+    loc_cnt = 0
+    for m in range(n_x):
+        x = m / n_x
+        xs = x - 1.0 if x >= 0.5 else x
+        if abs(xs) <= 1.0 / L:
+            loc_sum += Phi_J[m]
+            loc_cnt += 1
+    loc_frac = loc_sum / sum(Phi_J)
+    base_frac = loc_cnt / n_x
+
+    # D(d) = hat{Phi_J}(d) = (1/n_x) sum_m Phi_J(m/n_x) e(-d m / n_x)
+    Phi_hat = fft_radix2([complex(v, 0.0) for v in Phi_J], invert=False)
+    D_d = [Phi_hat[d].real / n_x for d in range(min(9, n_x))]
+
+    elapsed = time.time() - t0
+    mode = "PRIME-SHELL" if prime_only else "FULL-COMP-SHELL"
+    print(f"=== Q={Q} (log Q={math.log(Q):.3f}) | {mode} ({len(qs)} moduli) | D=[{D_lo},{D_hi}) M=[{M_lo},{M_hi}) L={L} | {elapsed:.2f}s ===")
+    print(f"  Tr K (exact mean Phi_J) = {mean_Phi_J:.4e} | trunc Tr K = {tr_J:.4e} | int JV^2 = {int_JV2:.4e} | int JV = {int_JV:.4e}")
+    print(f"  Phi_J(0) = {phi0_J:.4e} | Phi_full(0) = {phi0_full:.4e} | Phi_E(0) = {phi0_E:.4e} (E/full = {phi0_E/(phi0_full+1e-30):.4f}) | Phi_unproj(0) = {phi0_unproj:.4e}")
+    print(f"  O_signed = Phi_J(0) - Tr K = {O_signed:+.4e} | Phi_J(0)/Tr K = {phi0_J/mean_Phi_J:.4f} | O_signed/Tr K = {O_signed/mean_Phi_J:+.4f}")
+    print(f"  max_x Phi_J(x) = {max_Phi_J:.4e} at x={max_x:+.4f} (max/mean = {max_Phi_J/mean_Phi_J:.4f}, Phi(0)/max = {phi0_J/max_Phi_J:.4f})")
+    print(f"  Re(K_hj) (h<j): pos={n_pos/n_tot:.3f}, neg={n_neg/n_tot:.3f} | 2*sum|Re K|={sum_abs_off:.4e} | |2*sum Re K|/(2*sum|Re K|)={cancel_ratio:.4f}")
+    print(f"  Local |x|<=1/L: energy={loc_frac:.4f} vs width={base_frac:.4f} (concentration={loc_frac/base_frac:.3f}x)")
+    print(f"  D(d)/Tr K (d=0..8): " + ", ".join(f"{v/mean_Phi_J:+.3f}" for v in D_d))
+    print(f"  Finite log_Q ratios (Mertens-aware ONLY): Phi_J(0)->{math.log(phi0_J)/math.log(Q):.4f}, Tr K->{math.log(mean_Phi_J)/math.log(Q):.4f}, int JV^2->{math.log(int_JV2)/math.log(Q):.4f}")
+
+
+def primitive_root(p):
+    phi = p - 1
+    facs = []
+    n = phi
+    d = 2
+    while d * d <= n:
+        if n % d == 0:
+            facs.append(d)
+            while n % d == 0:
+                n //= d
+        d += 1
+    if n > 1:
+        facs.append(n)
+    for g in range(2, p):
+        if all(pow(g, phi // f, p) != 1 for f in facs):
+            return g
+    raise RuntimeError("No primitive root")
+
+
+def analyze_jacobi_convolution(Q, q):
+    t0 = time.time()
+    D_lo, D_hi = Q // 2, Q
+    M_lo = max(2, int(round(math.sqrt(Q) / 2)))
+    M_hi = 2 * M_lo
+    L = M_lo
+    K_max = 3 * L
+    ks, p_k = build_p_k(L, K_max)
+    c_items = build_c_s(D_lo, D_hi, M_lo, M_hi)
+
+    g = primitive_root(q)
+    phi = q - 1
+    pow_g = [0] * phi
+    dlog = [-1] * q
+    cur = 1
+    for e in range(phi):
+        pow_g[e] = cur
+        dlog[cur] = e
+        cur = (cur * g) % q
+
+    c_e = [0j] * phi
+    for s, cs in c_items:
+        r = s % q
+        if r != 0:
+            c_e[dlog[r]] += cs
+    S_chi = [v * phi for v in bluestein_dft(c_e, invert=True)]
+
+    p_e = [0j] * phi
+    for k, pk in zip(ks, p_k):
+        r = k % q
+        if r != 0:
+            p_e[dlog[r]] += pk
+    M_chi = [v * phi for v in bluestein_dft(p_e, invert=True)]
+
+    e_add = [cmath.rect(1.0, 2.0 * math.pi * pow_g[e] / q) for e in range(phi)]
+    tau_bar = bluestein_dft(e_add, invert=False)
+
+    A_chi = [S_chi[c] * M_chi[c] for c in range(phi)]
+    A_chi[0] = 0j
+    B_chi = [tau_bar[c] * A_chi[c] for c in range(phi)]
+    B_chi[0] = 0j
+
+    F_e = bluestein_dft(B_chi, invert=True)
+    lhs_L4 = sum((z.real * z.real + z.imag * z.imag) ** 2 for z in F_e) / phi
+    lhs_L2 = sum(z.real * z.real + z.imag * z.imag for z in F_e) / phi
+
+    # Cyclic convolution B * B via Bluestein DFT
+    # conv(B, B)[psi] = sum_c B[c] B[(psi-c)%phi] = bluestein_dft([fft(B)[k]^2], invert=True) * phi?
+    # Wait: ifft(fft(B)^2)[psi] = (1/phi) sum_k (sum_{c1} B[c1] w^{-k c1}) (sum_{c2} B[c2] w^{-k c2}) w^{k psi} = sum_{c1+c2=psi} B[c1] B[c2]!
+    fB = bluestein_dft(B_chi, invert=False)
+    W_psi = bluestein_dft([v * v for v in fB], invert=True)
+    rhs_L4 = sum(z.real * z.real + z.imag * z.imag for z in W_psi) / (phi ** 4)
+    w0_contrib = (abs(W_psi[0]) ** 2) / (phi ** 4)
+
+    # Trivial bound sqrt(q) * (|A| * |A|)
+    absA = [complex(abs(v), 0.0) for v in A_chi]
+    fA = bluestein_dft(absA, invert=False)
+    triv_conv = [v.real * math.sqrt(q) for v in bluestein_dft([z * z for z in fA], invert=True)][1:]
+    W0_mag = [abs(W_psi[c]) / math.sqrt(q) for c in range(1, phi)]
+
+    rms_W0 = math.sqrt(sum(v * v for v in W0_mag) / len(W0_mag))
+    rms_triv = math.sqrt(sum(v * v for v in triv_conv) / len(triv_conv))
+    cancel_ratio = rms_W0 / rms_triv
+    kappa_eff = -math.log(cancel_ratio) / math.log(q)
+
+    # Control WITHOUT Jacobi phase: sqrt(q) * |A * A|
+    fA_s = bluestein_dft(A_chi, invert=False)
+    AA_conv = [abs(v) * math.sqrt(q) for v in bluestein_dft([z * z for z in fA_s], invert=True)][1:]
+    rms_AA = math.sqrt(sum(v * v for v in AA_conv) / len(AA_conv))
+    cancel_no_j = rms_AA / rms_triv
+    kappa_no_j = -math.log(cancel_no_j) / math.log(q)
+
+    elapsed = time.time() - t0
+    print(f"=== JACOBI-CHAR CONVOLUTION: Q={Q}, prime q={q} (log q={math.log(q):.3f}) | {elapsed:.2f}s ===")
+    print(f"  Identity check LHS={lhs_L4:.6e}, RHS={rhs_L4:.6e}, rel_err={abs(lhs_L4-rhs_L4)/lhs_L4:.2e}")
+    print(f"  psi=chi0 fraction of L4 = {w0_contrib/lhs_L4:.4f} | kurtosis L4/(L2^2) = {lhs_L4/(lhs_L2*lhs_L2):.4f}")
+    print(f"  RMS |W_0(psi)| = {rms_W0:.4e} vs Trivial = {rms_triv:.4e} => ratio={cancel_ratio:.4f} (eff kappa={kappa_eff:.3f}; target >0.125, sqrt=0.500)")
+    print(f"  Control NO-Jacobi sqrt(q)*|A*A|: ratio={cancel_no_j:.4f} (eff kappa={kappa_no_j:.3f})")
+
+
+if __name__ == "__main__":
+    print("A1ab Track 3 Numerical Probe (Mertens-aware finite-scale structural check ONLY)")
+    print("-" * 80)
+    for Q in [64, 128, 256]:
+        analyze_shell(Q, prime_only=True, n_x=128)
+    analyze_shell(64, prime_only=False, n_x=128)
+    analyze_shell(128, prime_only=False, n_x=128)
+    print("-" * 80)
+    for Q, q in [(64, 61), (128, 127), (256, 251), (512, 509), (1024, 1019)]:
+        analyze_jacobi_convolution(Q, q)

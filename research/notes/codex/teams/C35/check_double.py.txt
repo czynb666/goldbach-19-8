@@ -1,0 +1,114 @@
+"""Finite arithmetic for DOUBLE.md (1)–(16) on rational cells with both signs of drift."""
+from fractions import Fraction as F
+from itertools import permutations
+from collections import Counter
+from math import gcd, isqrt
+from functools import lru_cache
+
+
+def prime(n):
+    return n >= 2 and all(n % d for d in range(2, isqrt(n)+1))
+
+
+@lru_cache(None)
+def center(A, i):
+    B = A**3
+    y = F(2*i+1, 2*B)
+    q = min(range(1, 2*isqrt(B)+1),
+            key=lambda q: 2*q+abs((2*i+1)*q - 2*B*round(F((2*i+1)*q, 2*B))))
+    a = round(q*y)
+    assert gcd(q, a) == 1
+    return y, a, q
+
+
+def checks(A, c, out):
+    primes = [p for p in range(A, 2*A) if prime(p)]
+    used = set()
+    seen = set()
+    injective = set()
+    for v in range(A*A//2, A*A+1):
+        take = 0
+        for b in range(1, v):
+            if take > isqrt(A):
+                break
+            b = (b*31) % v
+            if gcd(v,b) != 1:
+                continue
+            take += 1
+            theta = F(b,v)+F((-1)**take, 4*v*A*A)
+            B = pow(b, -1, v)
+            labels = {}
+            for p in primes:
+                if v % p == 0:
+                    continue
+                step = c*p*theta
+                i = int((step % 1)*A**3)
+                if (p,i) in seen:
+                    continue
+                y, a, q = center(A,i)
+                if q < isqrt(A**3)//2:
+                    continue
+                seen.add((p,i))
+                r = int(step)
+                m = a+r*q
+                N = c*p*q
+                h = N*b-m*v
+                s = (N-h*B)//v
+                assert (N,m) == (s*v+h*B,s*b+h*((b*B-1)//v))
+                out["marked"] += 1
+                if m % p == 0:
+                    assert abs(c*q*theta-m//p) == abs(N*theta-m)/p
+                    out["reducible"] += 1
+                    continue
+                assert gcd(m,p*q) == 1 and c % gcd(m,N) == 0
+                labels[p] = y,r,q,m,N,h,s
+            for p,t in permutations(labels,2):
+                y,r,q,m,N,h,s = labels[p]
+                z,u,d,bm,bN,bh,bs = labels[t]
+                det = N*bm-bN*m
+                assert det == h*bs-bh*s and det % c == 0 and det % gcd(N,bN) == 0
+                if q == d:
+                    assert abs(t*m-p*bm) >= 1
+                    out['same_q_coarse'] += 1
+                if det == 0:
+                    assert N == bN
+                    out["same_product"] += 1
+                    continue
+                if d % p == 0 or q % t == 0 or y == z:
+                    continue
+                J = int(c*p*t*theta)
+                eta = int((c*p*t*theta % 1)*A*A)
+                n, nn = t*m-J*q, p*bm-J*d
+                assert gcd(q,n) == gcd(d,nn) == 1
+                assert q*nn - d*n == det//c
+                assert (J+n*pow(q,-1,t)) % t == 0
+                assert (J+nn*pow(d,-1,p)) % p == 0
+                Z, M = t*d, p*bm-r*t*d
+                V, W = p*q, t*m-u*p*q
+                assert gcd(Z,M) == gcd(V,W) == 1
+                assert (M+r*Z) % p == (W+u*V) % t == 0
+                assert M == nn+(J-r*t)*d and W == n+(J-u*p)*q
+                out['pairs'] += 1
+                out['composite'] += not prime(q) or not prime(d)
+                coords = (q,t,d,p)
+                keys = [(k,eta,coords[:k]+coords[k+1:]) for k in range(4)]
+                keys.extend([('XM',Z,M % Z),('XM',V,W % V),('theta',eta,theta),
+                             ('yZ',y,Z),('yZ',z,V)])
+                if any(x in used for x in keys):
+                    continue
+                used.update(keys)
+                for i in (0,1):
+                    for j in (2,3):
+                        for k in range(4):
+                            if k not in (i,j):
+                                entry = (eta,i,j,k,coords[i],coords[j],coords[k])
+                                assert entry not in injective
+                                injective.add(entry)
+                out['kept'] += 1
+
+
+out = Counter()
+for A in [11,16,19,23,29]:
+    for c in [1,2,3]:
+        checks(A,c,out)
+print(dict(out))

@@ -1,0 +1,74 @@
+# M11-LeanFormalize18 12 模块打包审计与集成清单（`bundle-audit`）
+
+更新： · 审计人：`M11-LeanFormalize18`（neon）
+依据：`lean/*.lean` 实测、`scripts/leancheck.py guard`、`build-check:71-215`、`phase3-bundle-design.md`、`B11b/B11c-phase2-log.md`、`teams/M6-CTMAssembly/lean-merge-plan.md`
+
+---
+
+## 1. 12 个已闭合模块字节预算与守卫实测（`【实测】`）
+
+| # | 模块 (`lean/`) | 字节数 | 128 KiB 占比 | 命名空间 | 非 Mathlib 导入 | `guard` 实测 | 闭合 job |
+|---|---|---:|---:|---|---|---|---|
+| 1 | `UnitCenteringParseval.lean` | `24,146 B` | 18.4% | `BCleafOneEighth` | 无 | `OK` | `hb-…-M5-Lean-6675` |
+| 2 | `TopUnitCentering.lean` | `18,244 B` | 13.9% | `BCleafTop` | `Conjectures.Goldbach.AlpogeWangRamanujanSumDivisorPhaseIdentity` | **见注①** | `hb-…-M5-Lean-00d3` |
+| 3 | `OneEighthInterface.lean` | `9,188 B` | 7.0% | `BCleafOneEighth` | 无（无 `.attach` `dite` 版） | `OK` | `hb-…-M5-Lean-3ba6` |
+| 4 | `OneEighthExponents.lean` | `26,564 B` | 20.3% | `BCleafOneEighth` | 无 | `OK` | `hb-…-B11c-Exp-b214` |
+| 5 | `GramFrobeniusIC.lean` | `48,534 B` | 37.0% | `BCleafOneEighth` | 无 | `OK` | `hb-…-B11b-Gram-bf28` |
+| 6 | `IntervalPermAndDyadic.lean` | `65,367 B` | 49.9% | `BCleafIntervalDyadic` | 无 | `OK` | `hb-…-B11a-Int-7af9` |
+| 7 | `CompositeGcdVariance.lean` | `10,573 B` | 8.1% | `BCleafG1Composite` | 无 | `OK` | `hb-…-B1a-G1-9e68` |
+| 8 | `CompositeUnitCentering.lean` | `9,449 B` | 7.2% | `BCleafG1Composite` | 无 | `OK` | `hb-…-B1a-G1-8188` |
+| 9 | `OneEighthBlueprint.lean` | `62,904 B` | 48.0% | `BCleafOneEighthBP` | 无 | `OK` | `hb-…-B6c-BP-213c` |
+| 10 | `OneEighthAdapters.lean` | `11,696 B` | 8.9% | `BCleafOneEighthAdapters` | `New.Main`（`.olean=YES`） | `OK` | `hb-…-M11-Adapters-eaad` |
+| 11 | `NonBoundaryPolytope18.lean` | `19,336 B` | 14.8% | `BCleafOneEighth` | 无 | `OK` | `hb-…-B11c-NB-4c8c` |
+| 12 | `PolytopeBoundary18.lean` | `13,168 B` | 10.0% | `BCleafOneEighth` | 无 | `OK` | `hb-…-B11b-Poly-e6b0` |
+| **合** | **12 已闭合模块** | **`319,169 B` (`311.7 KiB`)** | **单≤49.9%，总 2.44×** | **6 个命名空间** | **10 纯 Mathlib + 2 轻量** | **11/12 OK** | **全 `rc=0`, 0 `sorry`** |
+
+- **在研 4 模块余量预警**：`lean/SlopeIntervalMAXLS.lean`（WIP）已达 `102,137 B`（`77.9%` 128 KiB，`guard OK`，`BCleafSlopeMAXLS`），入包时须删除其 `:27-199` 镜像自 `IntervalPermAndDyadic` 的 ~18 KiB 重复段改为 `import OneEighthBundle.IntervalDyadic`。预计 12+4=16 模块总计 `~480–560 KiB`，仅占 `16 MiB` 打包上限的 `<3.5%`，文件数 `17 ≪ 128`。
+
+---
+
+## 2. 命名空间与定义重复度核查（`【实测】`）
+
+1. **同命名空间零冲突**：共用 `BCleafOneEighth` 的 6 文件（#1/#3/#4/#5/#11/#12）及共用 `BCleafG1Composite` 的 2 文件（#7/#8）经全量声明扫描 **0 个 `(namespace, ident)` 冲突**，可直接并列导入。
+2. **跨命名空间同名重复（10 处，仅同时 `open` 时冲突；入包统一迁至 `OneEighthBundle.Adapters`）**：
+   - `ePhase` 及 6 条引理（`ePhase_zero/add/sub/conj/int`, `norm_ePhase`）：`UnitCenteringParseval` vs `OneEighthAdapters`；
+   - `unitResidues` / `unitResidues_nonempty`（3 处：`UnitCenteringParseval`, `IntervalPermAndDyadic`, `OneEighthAdapters`）与 `unitResidues_card`（2 处）。
+3. **语义等价异名重复（7 族，入包去重/桥接）**：
+   - 加性特征：`ePhase`（#1/#10）、`circlePhase`（#3:22）、`eChar`（#2:24）定义逐字相同（`rfl`），`eCTM`（#10:34）由 `ePhase_eq_eCTM` 桥接；
+   - 既约剩余系：`unitResidues`（#1/#6/#10）、`unitSet`（#2:112）、#3:108 内联 `filter`（`unit_filter_nonempty`）定义相同；`redRes`（#10:91、`blueprint_CTM:740`）经 `unitResidues_eq_redRes_of_two_le` 在 `q ≥ 2` 严格相等（`q=1` 差 `{0}` vs `{0,1}`）；
+   - 分段 `E(x,k)`：`actualIntervalE`（#3:43）≡ `actualMaxlsE`（#4:346），由 `Adapters.actualIntervalE_eq_min` 统一为 `min` 凹式；
+   - `δ_M` 公式：`oneEighthDeltaM`（#3:26）、`ctmDeltaM`（#10:240）、`OneEighthParams.capDeltaM`（#9:60）；
+   - `WP-TI` 四支极大：`wpTIExponent`（#4:138）与 `wpTIMaxExp`（#9:290，含 `+4η₀`）；
+   - 物理 `I₄` / `l2Min`：`physicalTypeIExponent`（#4:352）、`c2Cond`/`l2Min`（#11:58,62）、`lhsP`（#12:94，`r=1-k`）；
+   - D3 空集：`wp_ti_d3_remainder_empty`（#3:38）、`d3_remainder_empty_at_eighth`（#4:83）、`wp_ti_d3_remainder_empty_at_one_eighth`（#9:334）。
+
+---
+
+## 3. `<128 KiB` 分片守卫兼容拓扑（`build-check:147-215`）
+
+- **单文件不可直拼**（`311.7 KiB > 128 KiB`），必须采用 `submit-gap` 结构化打包（单文件 `≤128 KiB`、总计 `≤16 MiB`、文件数 `2..128`、子目录深度 `≤3`、纯大驼峰 `lean/(?:[A-Z][A-Za-z0-9]*/)*[A-Z][A-Za-z0-9]*\.lean`、无环且全可达）：
+  - **L0**：`OneEighthBundle/Adapters.lean`（`import Mathlib` + `New.Main`）
+  - **L1（10 模块，深度 1，均 `≤65 KiB`）**：`Interface`, `Exponents`, `UnitCentering`, `TopCentering`, `GramFrobenius`, `IntervalDyadic`, `CompositeGcd`, `CompositeCentering`, `NonBoundaryPolytope18`, `PolytopeBoundary18`（加后续 4 新模块如精简版 `SlopeIntervalMAXLS`）
+  - **L2**：`OneEighthBundle/Blueprint.lean`（汇入 L0–L1）
+  - **L3（入口）**：`lean/OneEighthBundle.lean`（`import` 全部 L0–L2，保 `unreachable = ∅` 且含顶层 `theorem`）。
+
+---
+
+## 4. 对接 `OneEighthBlueprint.lean` 与 `SixStepErrorCurvatureGrhUpper` 精确集成清单
+
+### 4.1 接入 `lean/OneEighthBlueprint.lean`（`BCleafOneEighthBP`）
+1. **参数桥（`:40-195`）**：`OneEighthParams` ↔ `OneEighthInterface.OneEighthBudgetParams` 经 `Adapters.ctmDeltaM` / `oneEighth_params_deltaM_valid` 互转；`maxlsShellExp`（`:414`）由 `Adapters.shell_deltaS_le_uniform` 受统一 `1/4+8η₀` 控制。
+2. **多面体与差集剪枝（`:203-406`）**：
+   - `valid_typeII_sigma_gt_cutoff`（`:258`）↔ `NonBoundaryPolytope18.nonboundary_auto_D_gt_D0`（`:25`）+ `nonboundary_auto_k_lt_k0`（`:39`）；
+   - `NonBoundaryBlock`（`:243`）接入 `nonboundary_C4_C5_x_low`（`:188`）、`c2Cond_iff_ellThresh_lt`（`:293`）、`nonboundary_top_shell_xLow`（`:202`）；
+   - `BoundaryBlock`（`:247`）挂接 `PolytopeBoundary18.openBox_all_fail`（`:299`）与 `witness_r1_legal_and_all_fail`（`:333`）作为 5 判据开盒障碍证书；
+   - `valid_typeII_diff_empty_at_one_eighth`（`:341`）↔ `OneEighthExponents.d3_remainder_empty_at_eighth`（`:83`）、`d4_bc_chain_empty`（`:91`）、`wp_ti_covers_eighth_add_eta`（`:319`）。
+3. **混合装配与 3 支实证（`HybridAssemblySystem` / `OneEighthHybridLeaf`, `:643-999`）**：
+   - `hminkowski_band`（`:684`）直接由 `TopUnitCentering.fourth_moment_minkowski_reduction`（`:312`）实现；
+   - `MAXLS⁰` 支（`:708-709`）接 `OneEighthInterface.MAXLSZeroHyp`（`:172`，无 `.attach` `maxlsZeroShellEnergy_eq_sum_dite`）+ `IntervalPermAndDyadic` + `UnitCenteringParseval`；
+   - `(BC*)` 支（`:710-713`）接 `GramFrobeniusIC`（`centered_ic_frobenius_sup_bound`, `ic_frobenius_three_way_bound`, `l3_shell_exponent_bound`）+ `TopUnitCentering.top_Mq_eq_ramanujan_divisor_sum`（`:214`）+ `CompositeGcdVariance` / `CompositeUnitCentering.composite_unit_centering_l2_range_from_hs1`（`:168`）；
+   - 窗口与剩余系桥：`Adapters.sum_redRes_eq_sum_unitResidues`（`q ≥ 2`）与 `windowPoly_Ico_eq_range`。
+
+### 4.2 对齐 `SixStepErrorCurvatureGrhUpper.lean`（非可导入对照）
+2. **GRH 签名同构**：`SixStepErrorCurvatureGrhUpper.lean:24` 的 `GRH` 与 `Adapters.SixStepGRH` / `PgdcBhGRH` / `DirichletLZerosOnLine` 满足 `Iff.rfl`，由 `Adapters.platform_sixStep_grh`（经 `New.grh` + `New.zeros_on_line`）无条件提供，`platform_kcDeviation_grh` 自动限制至本原特征。
+3. **`H4 → D4 → MS` 归约对接**：`OneEighthBlueprint.SixStepCircleL4Bound`（`:1017`）镜像 `SixStepCurvatureBP.CircleL4Hyp`（`:1259-1263`, `Y² log⁸ Y`），经 `sixStep_circleL4_implies_one_eighth_D4`（`:1023`）推出 `D4BoundAt D4 (1/8)`，再经 `one_eighth_D4_implies_mean_square`（`:1053`，对应 `mean_square_of_H4` / `reduction_1_1`）推出 `MeanSquareBoundAt MS (1/8)`；权重口径差异（指数权 `mangoldtWeight` vs 光滑截断 `S_ψ`）隔离在抽象 `D4`/`MS` 层之外，不跨题耦合 `core_L4`。

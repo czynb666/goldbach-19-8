@@ -1,0 +1,100 @@
+"""Check integral identities and the periodic kernel of PROGRESSIONS."""
+from collections import Counter,defaultdict
+from fractions import Fraction as F
+from itertools import product,combinations
+from math import isqrt,gcd,tau
+from cmath import exp
+
+def prime(n):
+    return n>=2 and all(n%t for t in range(2,isqrt(n)+1))
+
+def nint(n,d):
+    return (2*n+d)//(2*d)
+
+def shortnormal(Z):
+    T=max(map(abs,Z))
+    L=isqrt(3*T)+2
+    seen={}
+    for w in product(range(L+1),repeat=3):
+        a=sum(x*y for x,y in zip(w,Z))
+        if a in seen:
+            return tuple(x-y for x,y in zip(w,seen[a]))
+        seen[a]=w
+    raise AssertionError
+
+def geometry(S,out):
+    ds=defaultdict(dict)
+    for v in range(S**4//2,S**4):
+        for b0 in range(1,5):
+            b=(31*b0)%v
+            if gcd(b,v)!=1: continue
+            B=pow(-b,-1,v)
+            for p in range(S**2,2*S**2):
+                if not prime(p) or v%p==0: continue
+                L=p*b%v
+                a,q=min(((nint(q*L,v),q) for q in range(1,2*S**3+1)),
+                          key=lambda z:z[1]*v+S**6*abs(v*z[0]-z[1]*L))
+                h=v*a-q*L
+                if abs(h)>=p or not h or q<S**3//3: continue
+                assert gcd(a,q)==1 and gcd(h,q)==gcd(v,q)
+                s=(p*q-B*h)//v
+                assert p*q==s*v+B*h
+                ds[a,q,h][v]=L
+                out["edges"]+=1
+                out["composite-both"]+=not prime(v) and not prime(q)
+                for M in (1,2,3,7,13,47,113):
+                    D0=(b*17+q*19+v)%M
+                    t=nint(D0*q,M)
+                    if abs(D0*q-M*t)*S>M: continue
+                    a1=nint(D0*v,M)
+                    a2=nint(D0*B,M)
+                    r=p*t-s*a1-h*a2
+                    Z=s,h,r
+                    D=B,-v,v*a2-B*a1
+                    assert all((v*x+h*y)%p==0 for x,y in zip(Z,D))
+                    i,j,k=shortnormal(Z)
+                    assert i*s+j*h+k*r==0
+                    Dn=sum(x*y for x,y in zip((i,j,k),D))
+                    assert Dn%p==0
+                    out["incidences"]+=1
+                    if Dn: continue
+                    out["exceptional"]+=1
+                    assert (i-k*a1)%v==0 and (j-k*a2)%B==0
+                    if k==0: assert max(abs(i),abs(j))>=v
+                    assert 2*v*abs(D0*k-M*nint(D0*k,M))<=M*(2*abs(i)+abs(k))
+    for (a,q,h),items in ds.items():
+        for (v,L),(w,P) in combinations(items.items(),2):
+            l=(w-v)//q
+            assert w==v+l*q and P==L+l*a and v*P-w*L==l*h
+            out["pairs"]+=1
+
+def kernel(N,T,out):
+    M=N//(8*T)
+    e=[exp(1j*tau*t/N) for t in range(N)]
+    K=[abs(sum(e[j*l%N] for j in range(M))/M)**2 for l in range(N)]
+    assert min(K[l%N] for l in range(-T,T+1))>0.9
+    W={j for j in range(N) if j*j%31<9}
+    Fk=[sum(e[-k*w%N] for w in W)/N for k in range(N)]
+    for q in range(1,15):
+        D=[N*max(M-min(k*q%N,(-k*q)%N),0)/(M*M) for k in range(N)]
+        for k in range(N):
+            diff=abs(D[k]-sum(K[l]*e[k*q*l%N] for l in range(N)))
+            assert diff<1e-9
+            out["kernel"]+=1
+        for v in (0,1,2,7,N-1):
+            lhs=sum(K[l] for l in range(N) if (v+l*q)%N in W)
+            rhs=sum(Fk[k]*D[k]*e[k*v%N] for k in range(N))
+            assert abs(lhs-rhs)<1e-9
+            out["convolutions"]+=1
+    for a in range(1,8):
+        for b in range(1,4):
+            actual=sum((a*x+b*y)*1%N==(a+b)*w%N for x,y,w in product(W,repeat=3))
+            val=N*N*sum(Fk[k*a%N]*Fk[k*b%N]*Fk[-k*(a+b)%N] for k in range(N))
+            assert abs(actual-val)<1e-7
+            out["triples"]+=1
+
+if __name__=='__main__':
+    out=Counter()
+    for S in (3,4,5): geometry(S,out)
+    for args in [(83,2),(108,3),(121,4),(127,5),(191,6)]: kernel(*args,out)
+    print(dict(out))

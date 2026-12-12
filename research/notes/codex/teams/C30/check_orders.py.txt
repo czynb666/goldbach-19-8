@@ -1,0 +1,115 @@
+"""Check the composite CRT projector, exact orders and the separate principal piece."""
+
+from cmath import exp
+from fractions import Fraction
+from functools import cache
+from itertools import product
+from math import gcd, lcm, log, pi, prod, sqrt
+
+
+@cache
+def units(q):
+    return tuple(a for a in range(1, q + 1) if gcd(a, q) == 1)
+
+
+structure = {
+    9: ((2, 6),), 10: ((3, 4),), 11: ((2, 10),), 12: ((5, 2), (7, 2)),
+    13: ((2, 12),), 14: ((3, 6),), 15: ((2, 4), (14, 2)),
+    16: ((5, 4), (15, 2)),
+}
+
+
+@cache
+def phases(q):
+    gens = structure[q]
+    indices = tuple(product(*(range(order) for _, order in gens)))
+    residues = [prod(pow(g, i, q) for (g, _), i in zip(gens, v)) % q for v in indices]
+    assert sorted(residues) == list(units(q))
+    return tuple({a: sum(Fraction(i * j, order) for i, j, (_, order) in zip(v, u, gens)) % 1
+                  for a, u in zip(residues, indices)} for v in indices)
+
+
+def char(phase):
+    return exp(2j * pi * float(phase))
+
+
+def mu(n):
+    v = 1
+    p = 2
+    while p * p <= n:
+        if n % p == 0:
+            n //= p
+            if n % p == 0:
+                return 0
+            v = -v
+        p += 1
+    return v if n == 1 else -v
+
+
+def inner(x, y):
+    return sum(a * b.conjugate() for a, b in zip(x, y))
+
+
+@cache
+def orders(q, p):
+    u = units(lcm(q, p))
+    return tuple(tuple(lcm(*((x[h % q] - y[h % p]).denominator for h in u))
+                       for y in phases(p)) for x in phases(q))
+
+
+def run():
+    qset = tuple(structure)
+    ds = (1, 2, 3, 4, 5, 6, 10, 12)
+    coeff = {n: sum(mu(d) for d in range(8, 16) if n % d == 0 and 4 <= n // d < 8)
+             for n in range(64, 128)}
+    # Nonconstant positive finite weight and sharp long output; this is an identity test.
+    ms = range(2, 10)
+    counts = [0, 0, 0]
+    errs = [0., 0.]
+    for node in (0, -2, 3):
+        t = 2 * pi * node / (log(4) + 2)
+        rows, modes, selectors = {}, {}, {}
+        for q in qset:
+            rows[q] = {a: tuple(sqrt(1 + (m % 3) / 5) * sum(
+                b * exp(1j * t * log(n / 64)) * char(Fraction((n * m * a) % q, q))
+                for n, b in coeff.items()) for m in ms) for a in units(q)}
+            modes[q] = tuple(tuple(sum(char(-x[a]) * rows[q][a][i] for a in units(q))
+                                   / len(units(q)) for i, _ in enumerate(ms)) for x in phases(q))
+            selectors[q] = units(q)[(q + 3 * node) % len(units(q))]
+        for q, p in product(qset, repeat=2):
+            L = lcm(q, p)
+            a, b = selectors[q], selectors[p]
+            vals = {}
+            for i, x in enumerate(phases(q)):
+                for j, y in enumerate(phases(p)):
+                    d = orders(q, p)[i][j]
+                    v = inner(modes[q][i], modes[p][j]) * char(x[a] - y[b])
+                    vals[d] = vals.get(d, 0j) + v
+            for d in ds:
+                powers = [pow(h, d, L) for h in units(L)]
+                torsion = powers.count(1)
+                assert len(set(powers)) * torsion == len(units(L))
+                assert len(units(q)) * len(units(p)) == len(units(gcd(q, p))) * len(units(L))
+                projected = sum(inner(rows[q][a * h % q], rows[p][b * h % p]) for h in powers) / len(powers)
+                expected = sum(v for e, v in vals.items() if d % e == 0)
+                errs[0] = max(errs[0], abs(projected - expected))
+                counts[0] += 1
+                g00 = inner(modes[q][0], modes[p][0])
+                independent = sum(abs(inner(v, w) - g00) ** 2 for v in rows[q].values()
+                                  for w in rows[p].values()) / (len(units(q)) * len(units(p)))
+                compatible = sum(abs(inner(rows[q][a*h % q], rows[p][b*h % p]) - g00) ** 2
+                                 for h in powers) / len(powers)
+                assert compatible <= len(units(gcd(q, p))) * torsion * independent + 1e-6
+                counts[1] += 1
+            exact = sum(vals.values())
+            errs[1] = max(errs[1], abs(exact - inner(rows[q][a], rows[p][b])))
+            counts[2] += 1
+    assert max(errs) < 1e-8
+    assert Fraction(223, 64) - Fraction(111, 32) == Fraction(1, 64)
+    assert Fraction(223, 64) - Fraction(52, 15) == Fraction(17, 960)
+    print(f"{counts[0]} power projectors, {counts[1]} compatible-mean bounds, "
+          f"{counts[2]} complete kernels; max errors {errs[0]:.3g}, {errs[1]:.3g}")
+
+
+if __name__ == '__main__':
+    run()

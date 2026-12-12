@@ -1,0 +1,601 @@
+"""
+Exact rational (fractions.Fraction) audit & dual-ledger verifier for R5-A3ad:
+  - Cold-Blooded Audit of A3aa (12 gates + Theorems 1-4 + SYNC-y S3 Purge List)
+  - Ledger A: Strict BC* / DC-BC* (delta_V < 1/12) exact legal rerouting boundary
+              (short-prime non-boundary S_bot & UV=2Y + S_top + G-slope)
+  - Ledger B: Pure MAXLS^0 (Route M delta_V = 7/60 + Shell-Adaptive SA-Route-M)
+              exact open interval (9/80, 1/8) & sharp worst-block Pareto conservation
+
+100% exact fractions.Fraction arithmetic (Motzkin DD vertex enumeration + exact rational checks).
+Runtime target: < 5s, exit code 0.
+"""
+
+from fractions import Fraction
+import time
+
+F = Fraction
+
+# ==============================================================================
+# Exact Motzkin Double Description (d=3, d=4)
+# ==============================================================================
+
+def hypercube_dd(bounds):
+    d = len(bounds)
+    verts = []
+    for bits in range(1 << d):
+        coord = []
+        mask = 0
+        for i in range(d):
+            if (bits >> i) & 1:
+                coord.append(bounds[i][1])
+                mask |= (1 << (2 * i + 1))
+            else:
+                coord.append(bounds[i][0])
+                mask |= (1 << (2 * i))
+        verts.append((tuple(coord), mask))
+    return verts, 2 * d
+
+
+def dd_clip(verts, next_h, coeffs, rhs, d):
+    if not verts:
+        return [], next_h
+    vals = [sum(coeffs[i] * v[0][i] for i in range(d)) - rhs for v in verts]
+    neg = [i for i, val in enumerate(vals) if val < 0]
+    zero = [i for i, val in enumerate(vals) if val == 0]
+    pos = [i for i, val in enumerate(vals) if val > 0]
+    if not pos:
+        if zero:
+            bit = 1 << next_h
+            return [(c, m | bit if vals[idx] == 0 else m) for idx, (c, m) in enumerate(verts)], next_h + 1
+        return verts, next_h
+    if not neg:
+        return [], next_h + 1
+
+    all_masks = [v[1] for v in verts]
+    bit = 1 << next_h
+    out = [verts[i] for i in neg] + [(verts[i][0], verts[i][1] | bit) for i in zero]
+    for i in neg:
+        mi = all_masks[i]
+        ci = verts[i][0]
+        vi = vals[i]
+        for j in pos:
+            inter = mi & all_masks[j]
+            if inter.bit_count() < d - 1:
+                continue
+            is_edge = True
+            for k_idx, mk in enumerate(all_masks):
+                if k_idx != i and k_idx != j and (mk & inter) == inter:
+                    is_edge = False
+                    break
+            if is_edge:
+                cj = verts[j][0]
+                vj = vals[j]
+                t = vi / (vi - vj)
+                p = tuple(ci[r] + t * (cj[r] - ci[r]) for r in range(d))
+                out.append((p, inter | bit))
+    return out, next_h + 1
+
+
+def polytope_vertices_dd(ineqs, bounds):
+    d = len(bounds)
+    verts, next_h = hypercube_dd(bounds)
+    for (coeffs, rhs) in ineqs:
+        verts, next_h = dd_clip(verts, next_h, coeffs, rhs, d)
+        if not verts:
+            return []
+    return [v[0] for v in verts]
+
+
+# ==============================================================================
+# Linear Chamber Builders in (k, x, sigma, ell)  [m = x - sigma - ell]
+# ==============================================================================
+
+BOX4 = [(F(0), F(1, 4)), (F(19, 10), F(2)), (F(0), F(2)), (F(0), F(1))]
+I_53A = [((F(1), F(0), F(-1), F(0)), F(-1))]   # sigma >= 1 + k
+I_53B = [((F(-1), F(0), F(1), F(0)), F(1))]    # sigma <= 1 + k
+
+
+def xlow_ineq_for_interval(klo, khi):
+    cuts = sorted(set([klo, khi] + [c for c in [F(1, 20), F(1, 16)] if klo < c < khi]))
+    out = []
+    for i in range(len(cuts) - 1):
+        a, b = cuts[i], cuts[i + 1]
+        mid = (a + b) / 2
+        if mid <= F(1, 20):
+            out.append((a, b, (F(0), F(-1), F(0), F(0)), F(-19, 10)))
+        elif mid <= F(1, 16):
+            out.append((a, b, (F(3), F(-1), F(0), F(0)), F(-7, 4)))
+        else:
+            out.append((a, b, (F(1, 3), F(-1), F(0), F(0)), F(-23, 12)))
+    return out
+
+
+def make_uv2y_chambers(k_specs):
+    chambers = []
+    for idx, (klo, khi, u0, uk_slope) in enumerate(k_specs):
+        for sub_idx, (a, b, xlow_a, xlow_b) in enumerate(xlow_ineq_for_interval(klo, khi)):
+            common = [
+                ((F(-1), F(0), F(0), F(0)), -a),
+                ((F(1), F(0), F(0), F(0)), b),
+                (xlow_a, xlow_b),
+                ((-uk_slope, F(0), F(1), F(0)), u0),         # sigma <= u_K
+                ((F(0), F(-1), F(1), F(1)), F(0)),           # m >= 0
+                ((uk_slope, F(1), F(-1), F(-1)), 2 - u0),    # m <= v_K = 2 - u_K
+            ]
+            chambers.append(("XA", common + [
+                ((F(-1), F(-1), F(0), F(0)), F(-2)),
+                ((F(1, 2), F(-3, 2), F(0), F(1)), F(-19, 8)),
+            ]))
+            chambers.append(("XB", common + [
+                ((F(1), F(1), F(0), F(0)), F(2)),
+                ((F(-2), F(-1), F(0), F(0)), F(-2)),
+                ((F(1), F(-1), F(0), F(1)), F(-11, 8)),
+            ]))
+            chambers.append(("XC", common + [
+                ((F(2), F(1), F(0), F(0)), F(2)),
+                ((F(0), F(-3, 2), F(0), F(1)), F(-19, 8)),
+            ]))
+    return chambers
+
+
+def make_v1_sbot_chambers(u_val, m_cap, klo=F(0), khi=F(1, 4), enforce_nonbdry=True):
+    """V=1 non-boundary S_bot chambers: sigma <= u_val, 0 <= m <= m_cap, sigma+ell >= u_val, ell <= ell_thresh."""
+    chambers = []
+    for (a, b, xlow_a, xlow_b) in xlow_ineq_for_interval(klo, khi):
+        common = [
+            ((F(-1), F(0), F(0), F(0)), -a),
+            ((F(1), F(0), F(0), F(0)), b),
+            (xlow_a, xlow_b),
+            ((F(0), F(0), F(1), F(0)), u_val),               # sigma <= u_val
+            ((F(0), F(-1), F(1), F(1)), F(0)),               # m >= 0
+            ((F(0), F(1), F(-1), F(-1)), m_cap),             # m <= m_cap
+            ((F(0), F(0), F(0), F(1)), F(5, 8)),             # ell <= 5/8 (Type I b2)
+        ]
+        if enforce_nonbdry:
+            common.append(((F(0), F(0), F(-1), F(-1)), -u_val))  # sigma + ell >= u_val
+        chambers.append(("XA", common + [
+            ((F(-1), F(-1), F(0), F(0)), F(-2)),
+            ((F(1, 2), F(-3, 2), F(0), F(1)), F(-19, 8)),
+        ]))
+        chambers.append(("XB", common + [
+            ((F(1), F(1), F(0), F(0)), F(2)),
+            ((F(-2), F(-1), F(0), F(0)), F(-2)),
+            ((F(1), F(-1), F(0), F(1)), F(-11, 8)),
+        ]))
+        chambers.append(("XC", common + [
+            ((F(2), F(1), F(0), F(0)), F(2)),
+            ((F(0), F(-3, 2), F(0), F(1)), F(-19, 8)),
+        ]))
+    return chambers
+
+
+def make_stop_polytope(delta_v, m_upper=F(5, 8)):
+    """
+    S_top sliver in (k, x, sigma, ell) for V=1 + A4j Part 1:
+      k in [0, 1/4], sigma >= u = 3/2 - 2*delta_v, m0 <= m <= m_upper,
+      ell >= 0, x <= 2, 3x - 2m >= 19/4 (i.e. not closed by RT-4 Branch 1).
+    """
+    u = F(3, 2) - 2 * delta_v
+    m0 = F(2, 5) + 2 * delta_v
+    box = [(F(0), F(1, 4)), (F(19, 12), F(2)), (F(0), F(2)), (F(0), F(1))]
+    ineqs = [
+        ((F(0), F(0), F(-1), F(0)), -u),                    # sigma >= u
+        ((F(0), F(-1), F(1), F(1)), -m0),                   # m >= m0
+        ((F(0), F(1), F(-1), F(-1)), m_upper),              # m <= m_upper
+        ((F(0), F(-1), F(-2), F(-2)), F(-19, 4)),           # 3x - 2(x-sig-ell) = x + 2sig + 2ell >= 19/4
+    ]
+    return polytope_vertices_dd(ineqs, box)
+
+
+def collect_verts(chambers, extra=None):
+    extra = [] if extra is None else extra
+    vs = set()
+    for (xtag, ineqs) in chambers:
+        for v in polytope_vertices_dd(ineqs + extra, BOX4):
+            vs.add(v)
+    return sorted(vs)
+
+
+def audit_12_gates_and_ch2(verts, delta_v_eff, label):
+    """
+    Evaluate ALL 12 CT-M / BC* / DC-BC0* gates + A6k Thm 1.2 + all 4 Choice 2 prerequisites
+    on a vertex list in (k, x, sigma, ell).
+    """
+    assert len(verts) > 0, f"Empty polytope for {label}"
+    min_N1 = min((1 - k) - (x - s - l) for (k, x, s, l) in verts)
+    min_N2 = min((1 - k) - l for (k, x, s, l) in verts)
+    max_E78_ex = max(1 + 2 * x - s + k for (k, x, s, l) in verts)
+    max_E78_co = max(2 + x + l for (k, x, s, l) in verts)
+    min_B12_1 = min(1 - (x - s - l) for (k, x, s, l) in verts)
+    min_B = min(s + l for (k, x, s, l) in verts)
+    min_sig = min(s for (k, x, s, l) in verts)
+    min_D_over_D0 = min(s - (1 - 4 * delta_v_eff) for (k, x, s, l) in verts)
+    max_logH0 = max(x - s - 1 + k for (k, x, s, l) in verts)
+    min_thr_H0 = min((F(1, 2) + k) - max(F(0), x - s - 1 + k) for (k, x, s, l) in verts)
+    min_thr_K2 = min(F(1, 2) - k for (k, x, s, l) in verts)
+    min_A6k_frob = min(F(3, 2) - (x - s) for (k, x, s, l) in verts)   # 3/2 - (m+ell) > 0
+    min_B12c57 = min(s - l for (k, x, s, l) in verts)
+    min_B_minus_Q = min(s + l - 1 for (k, x, s, l) in verts)
+    min_ell = min(l for (k, x, s, l) in verts)
+    # Choice 2 (VRAGY4 §6) 4 explicit prerequisites:
+    # (i) 2M < R: (1-k) - m > 0  [= min_N1]
+    # (ii) 4R(lambda+2) < B: (s + l) - max(1-k, x-1) > 0
+    min_ch2_b_gt_kap = min((s + l) - max(1 - k, x - 1) for (k, x, s, l) in verts)
+    # (iii) Conservative de-centering: m + ell - 2r + 3/2 * eta_req < 0
+    #       eta_req <= (1/4 - k) on x<=2 (exact: x + (1-k) + 2*max(1-k, x-1) - 19/4, clamped >= 0)
+    def eta_req_fn(k, x):
+        kap = max(1 - k, x - 1)
+        return max(F(0), x + (1 - k) + 2 * kap - F(19, 4))
+    max_ch2_decent = max((x - s) - 2 * (1 - k) + F(3, 2) * eta_req_fn(k, x) for (k, x, s, l) in verts)
+    # (iv) BM spike absorption: (x - kap) - ell > 0
+    min_ch2_bm = min((x - max(1 - k, x - 1)) - l for (k, x, s, l) in verts)
+
+    return {
+        "nverts": len(verts),
+        "N1": min_N1,
+        "N2": min_N2,
+        "E78_ex_margin": F(19, 4) - max_E78_ex,
+        "E78_co_margin": F(19, 4) - max_E78_co,
+        "B12_1": min_B12_1,
+        "min_B": min_B,
+        "min_sig": min_sig,
+        "D_over_D0": min_D_over_D0,
+        "max_logH0": max_logH0,
+        "thr_H0": min_thr_H0,
+        "thr_K2": min_thr_K2,
+        "A6k_frob": min_A6k_frob,
+        "B12c57": min_B12c57,
+        "B_minus_Q": min_B_minus_Q,
+        "min_ell": min_ell,
+        "ch2_b_gt_kap": min_ch2_b_gt_kap,
+        "ch2_decent_max": max_ch2_decent,
+        "ch2_bm": min_ch2_bm,
+    }
+
+
+def main():
+    t0 = time.time()
+    print("=" * 92)
+    print("R5-A3ad EXACT RATIONAL VERIFIER: A3aa AUDIT + SYNC-y S3 FIREWALL + DUAL-LEDGER BOUNDARIES")
+    print("=" * 92)
+
+    # ==========================================================================
+    # PART 1: SYNC-y S3 FIREWALL DISJOINTNESS & A3aa AUDIT / PURGE CHECKS
+    # ==========================================================================
+    print("\n[PART 1] SYNC-y S3 Firewall Disjointness & A3aa Audit / Purge Certificates")
+
+    dv_bc_max = F(1, 12)
+    dv_rm_min = F(9, 80)
+    dv_rm_max = F(1, 8)
+    dv_rm_opt = F(7, 60)
+    disjoint_gap = dv_rm_min - dv_bc_max
+    assert disjoint_gap == F(7, 240) > 0
+    assert dv_rm_opt - dv_bc_max == F(1, 30) > 0
+    # CTM part5:44 check: 2*dv < 1/4 - dv fails at dv = 7/60
+    part544_excess = 2 * dv_rm_opt - (F(1, 4) - dv_rm_opt)
+    assert part544_excess == F(1, 10) > 0
+    print(f"  SYNC-y S3 disjointness: BC* (0, 1/12) cap Route M (9/80, 1/8) = EMPTY, gap = {disjoint_gap} = {float(disjoint_gap):.6f}")
+    print(f"  At Route M dv*=7/60: dv* - 1/12 = +{dv_rm_opt - dv_bc_max}, CTM part5:44 (2dv - (1/4-dv)) = +{part544_excess} > 0 (FAILS BC*!)")
+
+    # Verify A3aa's omitted Route M 5.3(b) BC*/A6k failures!
+    rm_sbot_ch = make_v1_sbot_chambers(F(19, 15), F(19, 30), F(0), F(1, 4), enforce_nonbdry=True)
+    rm_53a_verts = collect_verts(rm_sbot_ch, I_53A)
+    rm_53b_verts = collect_verts(rm_sbot_ch, I_53B)
+    rm_all_verts = collect_verts(rm_sbot_ch, [])
+
+    # Explicit Route M 5.3(b) witness points (post-B2/WPTI) breaking A6k / A6e / B12c assumptions:
+    w_rm_b1 = (F(0), F(2), F(89, 120), F(5, 8))      # m = 19/30, sig = 89/120 < 3/4
+    w_rm_b2 = (F(1, 4), F(2), F(13, 15), F(1, 2))    # m = 19/30, sig = 13/15 < 5/4
+    assert w_rm_b1 in rm_53b_verts
+    assert w_rm_b2 in rm_53b_verts
+
+    # Check A6k:60 (log_Q H_0 <= 1/4) and A6k:116 (m + ell <= 5/4) on Route M 5.3(b) (post-B2):
+    rm_53b_max_H0, w_H0 = max((x - s - 1 + k, (k, x, s, l)) for (k, x, s, l) in rm_53b_verts)
+    rm_53b_max_m_plus_l, w_ml = max((x - s, (k, x, s, l)) for (k, x, s, l) in rm_53b_verts)
+    rm_53b_min_sig_minus_l, w_sl = min((s - l, (k, x, s, l)) for (k, x, s, l) in rm_53b_verts)
+    rm_53b_min_sig, w_smin = min((s, (k, x, s, l)) for (k, x, s, l) in rm_53b_verts)
+    assert rm_53b_max_H0 == F(23, 60) > F(1, 4)
+    assert rm_53b_max_m_plus_l == F(151, 120) > F(5, 4)
+    assert rm_53b_min_sig < F(3, 4)
+    # Note: BEFORE B2/WP-TI (raw non-boundary S_bot: sig+ell >= 19/15, ell <= 5/8), sig_min = 77/120, sig-ell = 1/60!
+    assert F(19, 15) - F(5, 8) == F(77, 120)
+    assert F(77, 120) - F(5, 8) == F(1, 60)
+    print(f"  Omitted Route M 5.3(b) BC*/A6k violations (missed by A3aa):")
+    print(f"    max log_Q H_0      = {rm_53b_max_H0} ({float(rm_53b_max_H0):.5f}) > 1/4 at {w_H0} (breaks A6k:60 by +{rm_53b_max_H0 - F(1,4)}!)")
+    print(f"    max (m + ell)      = {rm_53b_max_m_plus_l} ({float(rm_53b_max_m_plus_l):.5f}) > 5/4 at {w_ml} (breaks A6k:116 by +{rm_53b_max_m_plus_l - F(5,4)}!)")
+    print(f"    min sigma (post-B2)= {rm_53b_min_sig} ({float(rm_53b_min_sig):.5f}) < 3/4 at {w_smin}; min(sig-ell) = {rm_53b_min_sig_minus_l} at {w_sl}!")
+    print(f"    raw S_bot (pre-B2) : min sigma = 77/120 = 0.64167, min(sig-ell) = 1/60!")
+
+    # Verify A6k Thm 2.2 failure on Route M P0-M2 (relabeled 5.3(a)):
+    # At k=1/8, x=2, sig=19/15, m=19/30, ell=1/10: ell = 1/10 < k = 1/8 (breaks A6k:163 K <= L'!)
+    # At k=0, x=2, sig=19/15, m=19/30, ell=1/10: D_m excess = min(sig-ell-1/2, 2sig+m-2ell-3/2)
+    rm_p0m2_ch = make_v1_sbot_chambers(F(19, 15), F(19, 30), F(0), F(1, 8), enforce_nonbdry=True)
+    rm_p0m2_verts = collect_verts(rm_p0m2_ch, I_53A)
+    w_rm_a_k18 = (F(1, 8), F(2), F(19, 15), F(1, 10))
+    w_rm_a_k0 = (F(0), F(2), F(19, 15), F(1, 10))
+    assert w_rm_a_k18 in rm_p0m2_verts and w_rm_a_k0 in rm_p0m2_verts
+    assert F(1, 10) < F(1, 8)  # ell < k breaks A6k:163!
+    dm_ex1 = F(19, 15) - F(1, 10) - F(1, 2)
+    dm_ex2 = 2 * F(19, 15) + F(19, 30) - 2 * F(1, 10) - F(3, 2)
+    assert dm_ex1 == F(2, 3) > 0 and dm_ex2 == F(44, 30) > 0
+    print(f"  A6k Thm 2.2 failures on Route M P0-M2:")
+    print(f"    At k=1/8, x=2, sig=19/15: ell=1/10 < k=1/8 (breaks A6k:163 K<=L'!)")
+    print(f"    At k=0,   x=2, sig=19/15: D_m excess = min({dm_ex1}, {dm_ex2}) = +{min(dm_ex1, dm_ex2)} > 0 (FAILS D_m closure!)")
+
+    # Verify u + m0 = 19/10 is delta_V-INVARIANT (refuting A3aa:161 'Route M exclusive bonus'):
+    for dv_test in [F(1, 16), F(3, 40), F(1, 12) - F(1, 1000), F(7, 60)]:
+        u_t = F(3, 2) - 2 * dv_test
+        m0_t = F(2, 5) + 2 * dv_test
+        assert u_t + m0_t == F(19, 10)
+        assert F(2) - u_t - m0_t == F(1, 10)
+    print(f"  Refuting A3aa:161 'Route M exclusive bonus': u + m0 == 19/10 identically for ALL dv => ell >= 1/10 on x=2 holds in Ledger A S_bot too!")
+
+    # Verify ALL 7 UV=2Y curves in A3aa (A3aa only checked 'adaptive'!):
+    UV2Y_CURVES = {
+        "static":       [(F(0), F(1, 4), F(11, 8), F(0))],
+        "adaptive":     [(F(0), F(1, 4), F(11, 8), F(1, 2))],
+        "a4f_matched":  [(F(0), F(1, 6), F(11, 8), F(1, 2)), (F(1, 6), F(1, 4), F(9, 8), F(3, 2))],
+        "a4f_ext_18":   [(F(0), F(1, 8), F(11, 8), F(1, 2)), (F(1, 8), F(1, 4), F(9, 8), F(3, 2))],
+        "hc_opt_mid":   [(F(0), F(1, 8), F(11, 8), F(0)),    (F(1, 8), F(1, 4), F(5, 4), F(1))],
+        "hc_opt_glob":  [(F(0), F(1, 6), F(11, 8), F(1, 4)), (F(1, 6), F(1, 4), F(5, 4), F(1))],
+        "prime_ext":    [(F(0), F(3, 28), F(11, 8), F(1, 2)), (F(3, 28), F(1, 4), F(5, 4), F(1))],
+    }
+    print("\n  [Audit of ALL 7 UV=2Y curves on 5.3(a) -> 5.3(b-fixed) (A3aa only checked 'adaptive')]")
+    for cname, spec in UV2Y_CURVES.items():
+        vs = collect_verts(make_uv2y_chambers(spec), I_53A)
+        res = audit_12_gates_and_ch2(vs, F(1, 16), f"UV2Y-{cname}")
+        assert res["N1"] > 0 and res["N2"] > 0 and res["E78_ex_margin"] > 0 and res["E78_co_margin"] > 0
+        assert res["thr_H0"] > 0 and res["thr_K2"] > 0 and res["A6k_frob"] > 0 and res["B12c57"] > 0
+        assert res["ch2_b_gt_kap"] > 0 and res["ch2_decent_max"] < 0 and res["ch2_bm"] > 0
+        print(f"    {cname:12s} ({res['nverts']:2d} verts): N1>={str(res['N1']):>5s}, N2>={str(res['N2']):>4s}, "
+              f"7.8ex_m={res['E78_ex_margin']}, thr/H0>={res['thr_H0']}, Ch2_dec<={str(res['ch2_decent_max']):>6s}  ALL PASS!")
+
+    # ==========================================================================
+    # PART 2: LEDGER A — STRICT BC* (delta_V < 1/12) EXACT LEGAL BOUNDARY
+    # ==========================================================================
+    print("\n[PART 2] Ledger A: Strict BC* (delta_V < 1/12) Legal Rerouting Boundary & G-slope")
+
+    # 2A. V=1 Config I (delta_V = 3/40 = 0.075 < 1/12) AND near-endpoint delta_V = 1/12 - 1/1200
+    for dv_label, dv in [("V=1 Config I (dv=3/40=0.075)", F(3, 40)),
+                         ("V=1 near-edge (dv=99/1200)", F(99, 1200)),
+                         ("V=1 min (dv=1/16=0.0625)", F(1, 16))]:
+        assert dv < F(1, 12)
+        u_v = F(3, 2) - 2 * dv
+        m0_v = F(2, 5) + 2 * dv
+        # (i) S_bot 5.3(a) (m <= m0)
+        vs_sbot = collect_verts(make_v1_sbot_chambers(u_v, m0_v, enforce_nonbdry=True), I_53A)
+        r_sbot = audit_12_gates_and_ch2(vs_sbot, dv, dv_label + " S_bot")
+        # (ii) General unmodified V=1 short-prime non-boundary 5.3(a) (m <= 5/8)
+        vs_m58 = collect_verts(make_v1_sbot_chambers(u_v, F(5, 8), enforce_nonbdry=True), I_53A)
+        r_m58 = audit_12_gates_and_ch2(vs_m58, dv, dv_label + " m<=5/8")
+        # (iii) S_top sliver {m0 <= m <= 5/8, 3x-2m >= 19/4}
+        vs_stop = make_stop_polytope(dv, F(5, 8))
+        r_stop = audit_12_gates_and_ch2(vs_stop, dv, dv_label + " S_top")
+
+        for r in [r_sbot, r_m58, r_stop]:
+            assert r["N1"] > 0 and r["N2"] > 0
+            assert r["E78_ex_margin"] > 0 and r["E78_co_margin"] > 0
+            assert r["D_over_D0"] > 0 and r["thr_H0"] > 0 and r["thr_K2"] > 0
+            assert r["A6k_frob"] > 0 and r["B12c57"] > 0 and r["B_minus_Q"] >= 0
+            assert r["ch2_b_gt_kap"] > 0 and r["ch2_decent_max"] < 0 and r["ch2_bm"] > 0
+
+        # Also check S_top exact ell_max == 1/10, A6h 3l-s < 0, A6k D_m fails everywhere on S_top:
+        max_ell_stop = max(l for (k, x, s, l) in vs_stop)
+        max_a6h_stop = max(3 * l - s for (k, x, s, l) in vs_stop)
+        min_dm1_stop = min(s - l - F(1, 2) for (k, x, s, l) in vs_stop)
+        min_dm2_stop = min(2 * s + (x - s - l) - 2 * l - F(3, 2) for (k, x, s, l) in vs_stop)
+        assert max_ell_stop == F(1, 10)
+        assert max_a6h_stop < 0
+        assert min_dm1_stop > 0 and min_dm2_stop > 0
+
+        print(f"\n  [{dv_label}: u={u_v}, m0={m0_v}]")
+        print(f"    S_bot 5.3(a) ({r_sbot['nverts']:2d}v): 100% PASS! N1>={r_sbot['N1']}, N2>={r_sbot['N2']}, "
+              f"7.8ex_m={r_sbot['E78_ex_margin']}, thr/H0>={r_sbot['thr_H0']}, B12c>={r_sbot['B12c57']}, Ch2_dec<={r_sbot['ch2_decent_max']}")
+        print(f"    m<=5/8 5.3a  ({r_m58['nverts']:2d}v): 100% PASS! N1>={r_m58['N1']}, N2>={r_m58['N2']}, "
+              f"7.8ex_m={r_m58['E78_ex_margin']}, thr/H0>={r_m58['thr_H0']}, B12c>={r_m58['B12c57']}, Ch2_dec<={r_m58['ch2_decent_max']}")
+        print(f"    S_top sliver ({r_stop['nverts']:2d}v): 100% PASS! N1>={r_stop['N1']}, N2>={r_stop['N2']}, "
+              f"7.8ex_m={r_stop['E78_ex_margin']}, ell_max={max_ell_stop}, max(3l-s)={max_a6h_stop}<0, min(D_m_ex)={min(min_dm1_stop, min_dm2_stop)}>0")
+
+    # 2B. Exact G-slope check STRICTLY UNDER Ledger A (delta_V < 1/12)!
+    # G-slope: (k=0, x=2, sig=1, m=1/2, ell=1/2), plus x-lift (0, x, 1, x-3/2, 1/2) for x in [19/10, 2]
+    print("\n  [G-slope (k=0, x=2, sig=1, m=1/2, ell=1/2) Strictly Under Ledger A (dv < 1/12)]")
+    g_k, g_x, g_s, g_m, g_l = F(0), F(2), F(1), F(1, 2), F(1, 2)
+    assert g_s + g_m + g_l == g_x
+    # Membership in BOTH Ledger A1 (ALL dv in [1/16, 1/12)) AND Ledger A2 (UV=2Y adaptive):
+    for dv in [F(1, 16), F(3, 40), F(99, 1200)]:
+        u_v = F(3, 2) - 2 * dv
+        m0_v = F(2, 5) + 2 * dv
+        assert F(1) <= g_s <= u_v
+        assert g_m < m0_v          # strict margin >= 1/40!
+        assert g_l < F(5, 8)
+        assert g_s + g_l > u_v     # strictly non-boundary!
+    # Check x-lift x in [19/10, 2]: (0, x, 1, x-3/2, 1/2) -> m in [2/5, 1/2] < m0_v
+    for x_lift in [F(19, 10), F(39, 20), F(2)]:
+        m_lift = x_lift - F(3, 2)
+        assert F(2, 5) <= m_lift <= F(1, 2)
+        assert 3 * g_l - g_s == F(1, 2) > 0
+    # Check A6h Thm 2.2 & A6k Thm 2.2 at G-slope:
+    a6h_hsf_gain = (3 * g_l - g_s) / 2       # Q^{1/4} over HS-F
+    a6h_trace_delta = (2 * g_l + 1 - g_x) / 2  # = 0!
+    a6h_gp4_exp = 2 * (g_x - 2 * g_l)          # = 2 > 3/2 (fails global-pairs (4) by 1/2!)
+    a6k_dm_b1 = g_s - g_l - F(1, 2)            # = 0 (exact hit!)
+    a6k_dm_b2 = 2 * g_s + g_m - 2 * g_l - F(3, 2)  # = 0 (exact hit!)
+    assert a6h_hsf_gain == F(1, 4)
+    assert a6h_trace_delta == F(0)
+    assert a6h_gp4_exp == F(2) > F(3, 2)
+    assert a6k_dm_b1 == F(0) and a6k_dm_b2 == F(0)
+    print(f"    Membership: INSIDE Ledger A1 (ALL dv in [1/16, 1/12), m0-m >= 1/40) AND Ledger A2 (UV=2Y) — ZERO Route M needed!")
+    print(f"    All 12 BC* gates PASS: N1=1/2, N2=1/2, 7.8_ex=4 (m=3/4), 7.8_co=9/2 (m=1/4), A6e thr/H0+=1/2, A6k_frob_m=1/2, B12c=1/2")
+    print(f"    A6h Thm 2.2 (k=0 LEGAL!): 3l-s = +1/2 (beats HS-F by Q^{a6h_hsf_gain}), BUT trace Delta = {a6h_trace_delta} (ZERO!), GP(4) exp = {a6h_gp4_exp} > 3/2!")
+    print(f"    A6k Thm 2.2 (k=0 LEGAL!): D_m branch1={a6k_dm_b1}, branch2={a6k_dm_b2} (EXACT CLOSURE of D_m; O_m still open by Q^{1/2}!)")
+
+    # ==========================================================================
+    # PART 3: LEDGER B — PURE MAXLS^0 (ROUTE M delta_V = 7/60 + SA-ROUTE-M)
+    # ==========================================================================
+    print("\n[PART 3] Ledger B: Pure MAXLS^0 (Route M dv=7/60 & SA-Route-M, ZERO BC*/A6h/A6k!)")
+
+    # 3A. Exact open interval delta_V in (9/80, 1/8) for S_top = empty & Paid-T2 & 5.1chi & (G')
+    # Branch 1 (m0 > 5/8): 2/5 + 2*dv > 5/8 <=> dv > 9/80
+    # Branch 2 (u > 5/4):  3/2 - 2*dv > 5/4 <=> dv < 1/8
+    # Paid-T2:             2*dv >= 1/8      <=> dv >= 1/16
+    # (G') main-pole:      7/8 - 2*dv > 1/4 + dv <=> dv < 5/24
+    # k0 > 1/4 (D1-D4=0):  1/2 - 2*dv > 1/4 <=> dv < 1/8
+    # Minimax optimum:     2*m0 = u <=> 4/5 + 4*dv = 3/2 - 2*dv <=> dv* = 7/60
+    assert F(2, 5) + 2 * F(9, 80) == F(5, 8)
+    assert F(3, 2) - 2 * F(1, 8) == F(5, 4)
+    assert F(7, 8) - 2 * F(5, 24) == F(1, 4) + F(5, 24)
+    u_rm = F(3, 2) - 2 * dv_rm_opt
+    m0_rm = F(2, 5) + 2 * dv_rm_opt
+    k0_rm = F(1, 2) - 2 * dv_rm_opt
+    stop_exp_rm = max(6 - 2 * m0_rm, 6 - u_rm)
+    stop_margin_rm = F(19, 4) - stop_exp_rm
+    gp_pole_margin = (F(7, 8) - 2 * dv_rm_opt) - (F(1, 4) + dv_rm_opt)
+    t2_margin = 2 * dv_rm_opt - F(1, 8)
+    assert u_rm == F(19, 15) and m0_rm == F(19, 30) and k0_rm == F(4, 15)
+    assert stop_exp_rm == F(71, 15) and stop_margin_rm == F(1, 60)
+    assert gp_pole_margin == F(11, 40) and t2_margin == F(13, 120)
+    print(f"  Exact open interval under pure MAXLS^0: dv in (9/80, 1/8) = (0.1125, 0.1250), width = {F(1,8)-F(9,80)}")
+    print(f"  Minimax sweet spot: dv* = {dv_rm_opt}, u = {u_rm}, m0 = {m0_rm} - eps1, k0 = {k0_rm} > 1/4 (D1-D4=EMPTY)")
+    print(f"    S_top RT-4+E2 max exp = {stop_exp_rm} (margin +{stop_margin_rm}), Paid-T2 margin = +{t2_margin}, (G') pole margin = +{gp_pole_margin}")
+
+    # Verify MAXLS^0-legal Choice 2 (VRAGY4 §6) prerequisites on ALL vertices of Route M S_bot (5.3a + 5.3b):
+    rm_ch2_N1 = min((1 - k) - (x - s - l) for (k, x, s, l) in rm_all_verts)
+    rm_ch2_b_kap = min((s + l) - max(1 - k, x - 1) for (k, x, s, l) in rm_all_verts)
+    rm_ch2_decent = max((x - s) - 2 * (1 - k) + F(3, 2) * max(F(0), x + (1 - k) + 2 * max(1 - k, x - 1) - F(19, 4))
+                        for (k, x, s, l) in rm_all_verts)
+    rm_ch2_bm = min((x - max(1 - k, x - 1)) - l for (k, x, s, l) in rm_all_verts)
+    rm_B12_1 = min(1 - (x - s - l) for (k, x, s, l) in rm_all_verts)
+    assert rm_ch2_N1 == F(7, 60) > 0
+    assert rm_ch2_b_kap == F(4, 15) > 0
+    assert rm_ch2_decent < 0
+    assert rm_ch2_bm == F(3, 8) > 0
+    assert rm_B12_1 == F(11, 30) > 0
+    print(f"  Pure MAXLS^0 gates on ALL Route M S_bot ({len(rm_all_verts)} verts, 5.3a U 5.3b):")
+    print(f"    B12-1' min(1-m)={rm_B12_1}, Ch2 2M<R min={rm_ch2_N1}, b>kap min={rm_ch2_b_kap}, decent max={rm_ch2_decent}<0, BM min={rm_ch2_bm} PASS!")
+
+    # 3B. Shell-Adaptive SA-Route-M (u_K(k), m_{0,K}(k)) strictly under MAXLS^0!
+    # Check S_top closure under pure MAXLS^0 (RT-4 + A7g §1.4(a)) for u_K(k) = max(1+k, 5/4 - k) + eps2:
+    # We test concrete rational eps2 = 1/1000 across k in (0, 1/8] and k in [1/8, 1/4]!
+    print("\n  [Shell-Adaptive SA-Route-M: Exact S_top=EMPTY Lower Bound & Worst-Block Pareto Conservation]")
+
+    def check_stop_closed_maxls0_at_shell(k_val, u_val):
+        """
+        Verify whether ALL of S_top at fixed shell k_val and cutoff u_val (m0 = 19/10 - u_val)
+        is closed by pure MAXLS^0 tools: RT-4 (3x-2m < 19/4 AND 3x-sig < 19/4) U A7g §1.4(a).
+        Returns (rt4_only_gap, maxls0_union_gap, worst_witness).
+        """
+        m0_val = F(19, 10) - u_val
+        r_val = 1 - k_val
+        # Build 3D S_top polytope in (x, sig, ell): sig >= u_val, m >= m0_val, ell >= 0, x <= 2
+        box3 = [(F(19, 10), F(2)), (F(0), F(2)), (F(0), F(1))]
+        ineqs3 = [
+            ((F(0), F(-1), F(0)), -u_val),             # sig >= u_val
+            ((F(-1), F(1), F(1)), -m0_val),            # m = x - sig - ell >= m0_val
+        ]
+        # Sub-region NOT closed by RT-4: either 3x-2m >= 19/4 OR 3x-sig >= 19/4
+        # First check RT-4 Branch 1 (3x - 2m = x + 2sig + 2ell):
+        vs_all = polytope_vertices_dd(ineqs3, box3)
+        max_rt4_b1 = max(3 * x - 2 * (x - s - l) - F(19, 4) for (x, s, l) in vs_all)
+        max_rt4_b2 = max(3 * x - s - F(19, 4) for (x, s, l) in vs_all)
+        rt4_gap = max(F(0), max_rt4_b1, max_rt4_b2)
+
+        # Now compute remaining gap after RT-4 U A7g §1.4(a) across all vertices of the RT-4-open S_top region
+        # RT-4 Branch 1 open: 3x-2m >= 19/4; RT-4 Branch 2 open: 3x-sig >= 19/4
+        # On 5.3(a) (b=sig, mu'=x-sig, nu=0), PURE MAXLS^0 A7g §1.4(a) (A2b Lemma 1.1 + Case 2(ii) + Case 3;
+        # ZERO BC* / ZERO P31X / ZERO A6q!).
+        # Exact general-x gap of A7g §1.4(a) (A7g:205-212, A5aa:88,168, A6y:69-72):
+        #   Requires 2M' < R (mu' < r; or <= r with A5ab P1-Q3 8-interval split) and kap < sig.
+        #   Case 1(ii) + A2b Lemma 1.1 gives saving eta_c3 = (kap + mu' - sig)/2;
+        #   Case 3 (M'^2/D) gives saving eta_c2 = kap - mu';
+        #   Case 2(ii) gives V^4 N / X << Q^{10 + k - 4*theta} (always <= 9/2 - k < 19/4 on S_top);
+        #   De-centering gives (2/3)*(2r - mu') and (C1) gives (r + kap - sig)/2.
+        def a7g_14a_pure_maxls0_gap(x, s, allow_eq_r=True):
+            kap = max(r_val, x - 1)
+            mu_p = x - s
+            eta_req = max(F(0), x + r_val + 2 * kap - F(19, 4))
+            if eta_req == 0:
+                return F(0)
+            if (mu_p > r_val if allow_eq_r else mu_p >= r_val) or kap >= s:
+                return eta_req
+            eta_dec = F(2, 3) * (2 * r_val - mu_p)
+            eta_c0 = kap + mu_p - s
+            eta_c1 = (r_val + kap - s) / 2
+            eta_c2 = kap - mu_p               # Case 3 (M'^2 / D)
+            eta_c3 = (kap + mu_p - s) / 2     # Case 1(ii) + A2b Lemma 1.1
+            eta_av = min(eta_dec, eta_c0, eta_c1, eta_c2, eta_c3)
+            return max(F(0), eta_req - max(F(0), eta_av))
+
+        # Check all vertices of {3x-sig >= 19/4} and {3x-2m >= 19/4} clipped against XA/XB/XC
+        union_gap = F(0)
+        worst_pt = None
+        for extra_rt4 in [
+            [((F(-3), F(1), F(0)), F(-19, 4))],                # 3x - sig >= 19/4
+            [((F(-1), F(-2), F(-2)), F(-19, 4))],              # 3x - 2m >= 19/4
+        ]:
+            for x_chamber in [
+                [((F(-1), F(0), F(0)), -(2 - k_val))],
+                [((F(1), F(0), F(0)), 2 - k_val), ((F(-1), F(0), F(0)), -(2 - 2 * k_val))],
+                [((F(1), F(0), F(0)), 2 - 2 * k_val)],
+            ]:
+                vs_open = polytope_vertices_dd(ineqs3 + extra_rt4 + x_chamber, box3)
+                for (x, s, l) in vs_open:
+                    m = x - s - l
+                    g_rt4 = max(F(0), 3 * x - 2 * m - F(19, 4), 3 * x - s - F(19, 4))
+                    g_a7g = a7g_14a_pure_maxls0_gap(x, s, allow_eq_r=True)
+                    g = min(g_rt4, g_a7g)
+                    if g > union_gap:
+                        union_gap = g
+                        worst_pt = (k_val, x, s, m, l)
+        return rt4_gap, union_gap, worst_pt
+
+    # Test SA-Route-M optimal curve u_SA(k) = max(1+k, 5/4 - k) + 1/1000 across shells!
+    eps2 = F(1, 1000)
+    for kv in [F(0), F(1, 32), F(1, 16), F(3, 32), F(1, 8), F(3, 16), F(1, 4)]:
+        u_sa = max(1 + kv, F(5, 4) - kv) + eps2
+        if kv == F(1, 4):
+            u_sa = F(5, 4) + eps2  # at k=1/4, 1+k = 5/4
+        m0_sa = F(19, 10) - u_sa
+        # Check (G') main-pole margin: (u_sa - 5/8) - max(1 - u_sa/2, 19/20 - (1-kv))
+        gp_m = (u_sa - F(5, 8)) - max(1 - u_sa / 2, F(19, 20) - (1 - kv))
+        r_minus_m0 = (1 - kv) - m0_sa
+        rt4_g, un_g, wpt = check_stop_closed_maxls0_at_shell(kv, u_sa)
+        assert un_g == F(0), f"SA-Route-M S_top NOT closed at k={kv}: gap={un_g} at {wpt}"
+        assert gp_m > 0 and r_minus_m0 > 0
+        print(f"    k={str(kv):>4s}: u_SA={float(u_sa):.4f}, m0_SA={float(m0_sa):.4f}, r-m0={float(r_minus_m0):.4f}>0, "
+              f"(G')_pole={float(gp_m):.4f}>0 | RT4_gap={float(rt4_g):.4f}, MAXLS0_S_top_gap={un_g} (CLOSED!)")
+
+    # Verify exact Pareto conservation table at k = 0 and k = 1/16 as u varies from 51/40 down to 1+k!
+    print("\n  [Exact Worst-Block Pareto Tradeoff Table (Pure MAXLS^0): k=0 and k=1/16]")
+    print("    k    |    u_K  |   m_0   | S_top_gap | P0M2_hi_gap | P0M2_lo_gap | S_bot_53b_gap | GLOBAL_MAX_GAP")
+    for kv, u_list in [
+        (F(0),     [F(51, 40), F(19, 15), F(5, 4) + F(1, 1000), F(5, 4), F(9, 8), F(1)]),
+        (F(1, 16), [F(19, 15), F(5, 4), F(19, 16) + F(1, 1000), F(19, 16), F(9, 8), F(17, 16)]),
+    ]:
+        for uv in u_list:
+            m0v = F(19, 10) - uv
+            _, s_top_g, _ = check_stop_closed_maxls0_at_shell(kv, uv)
+            # P0-M2 upper wedge gap at x=2 (sigma in (5/4+k, u]): max(0, u - (5/4+k))
+            p0m2_hi_g = max(F(0), uv - (F(5, 4) + kv))
+            # P0-M2 lower wedge gap at x=2 (sigma in [1+k, min(u, 5/4-k)]):
+            # If u > 1+k and k < 1/8, sigma = 1+k is in P0-M2 with gap 1/4 - k!
+            # At u == 1+k, P0-M2 has 0 width (sigma in [1+k, 1+k]), gap = 0 (moved into S_top!).
+            p0m2_lo_g = (F(1, 4) - kv) if (uv > 1 + kv and kv < F(1, 8)) else F(0)
+            # S_bot 5.3(b) worst gap at (k, x=2, sig=1+k-eps, m=1/2, ell=1/2-k): always 1/4 - k!
+            sbot_53b_g = F(1, 4) - kv
+            glob_g = max(s_top_g, p0m2_hi_g, p0m2_lo_g, sbot_53b_g)
+            # Check exact S_top gap formula for u <= 5/4 - k:
+            if uv <= F(5, 4) - kv:
+                assert s_top_g == (F(5, 4) - kv) - uv, f"Expected {(F(5,4)-kv)-uv}, got {s_top_g}"
+            # Check exact Pareto conservation!
+            assert glob_g == F(1, 4) - kv
+            print(f"    {str(kv):>4s} | {float(uv):7.4f} | {float(m0v):7.4f} | {float(s_top_g):9.4f} | "
+                  f"{float(p0m2_hi_g):11.4f} | {float(p0m2_lo_g):11.4f} | {float(sbot_53b_g):13.4f} | {float(glob_g):14.4f}")
+
+    dt = time.time() - t0
+    print("\n" + "=" * 92)
+    print(f"ALL R5-A3ad EXACT RATIONAL ASSERTIONS PASSED in {dt:.3f}s! (rc=0)")
+    print("=" * 92)
+
+
+if __name__ == "__main__":
+    main()

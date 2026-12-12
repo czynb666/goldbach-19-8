@@ -1,0 +1,313 @@
+"""Exact composite-shell checks for O3-L5, including both signs of every normal."""
+
+import argparse
+from collections import Counter, defaultdict
+from itertools import combinations, product
+from math import gcd, isqrt, lcm
+
+
+def lifts(residue, modulus, lo, hi):
+    return range(lo + (residue - lo) % modulus, hi + 1, modulus)
+
+
+def gram_norm2(q, p, normal):
+    x, y, t = normal
+    return (p * x) ** 2 + (q * y) ** 2 + t * t
+
+
+def by_dual_basis(q, p, a, b, D):
+    # Pair the scaled normal with (1,0,ap), (0,1,-bq), (0,0,N).
+    N = q * p
+    ans = set()
+    for t in range(-D, D + 1):
+        bound = isqrt(D * D - t * t)
+        for X in lifts(-t * a * p, N, -bound, bound):
+            rest = isqrt(D * D - t * t - X * X)
+            for Y in lifts(t * b * q, N, -rest, rest):
+                if X or Y or t:
+                    assert X % p == Y % q == 0
+                    ans.add((X // p, Y // q, t))
+    return ans
+
+
+def by_crt(q, p, a, b, D):
+    # Independently enumerate the first two coordinates, then solve for t by CRT.
+    h = gcd(q, p)
+    w = p // h
+    inv = pow(q // h, -1, w)
+    ia, ib = pow(a, -1, q), pow(b, -1, p)
+    period = lcm(q, p)
+    ans = set()
+    for x in range(-(D // p), D // p + 1):
+        limit = isqrt(D * D - (p * x) ** 2) // q
+        for y in range(-limit, limit + 1):
+            i, j = -x * ia % q, y * ib % p
+            if (j - i) % h:
+                continue
+            t0 = i + q * (((j - i) // h * inv) % w)
+            lim = isqrt(D * D - (p * x) ** 2 - (q * y) ** 2)
+            ans.update((x, y, t) for t in lifts(t0, period, -lim, lim) if x or y or t)
+    return ans
+
+
+def is_composite(n):
+    return n >= 4 and any(n % k == 0 for k in range(2, isqrt(n) + 1))
+
+
+def coords(q, p, a, b, v):
+    x, y, t = v
+    assert (x + t * a) % q == (y - t * b) % p == 0
+    return (x + t * a) // q, (y - t * b) // p, t
+
+
+def kind(q, p, v):
+    x, y, t = v
+    if x == y == 0:
+        return 'double_zero'
+    if not (x and y):
+        return 'one_zero'
+    return 'regular' if gcd(t, q * p) == 1 else 'partial'
+
+
+def census(R, D, examples):
+    units = {q: [a for a in range(1, q) if gcd(a, q) == 1]
+             for q in range(R // 2 + 1, R + 1) if is_composite(q)}
+    count = Counter()
+    for q, p in product(units, repeat=2):
+        if q == p:
+            continue
+        assert D < q * p  # no nonzero normal has t=0 in this run
+        for a, b in product(units[q], units[p]):
+            count['labels'] += 1
+            vset = by_crt(q, p, a, b, D)
+            assert vset == by_dual_basis(q, p, a, b, D)
+            if not vset:
+                continue
+            count['planar'] += 1
+            count['signed_normals'] += len(vset)
+            types = {kind(q, p, v) for v in vset}
+            count['nonunit_only'] += 'regular' not in types
+            count['partial_only'] += types == {'partial'}
+            for v in vset:
+                count[kind(q, p, v)] += 1
+                assert tuple(-k for k in v) in vset
+                c, e, t = coords(q, p, a, b, v)
+                k = gcd(c, e, t)
+                assert all(z % k == 0 for z in v)
+                if k > 1:
+                    assert tuple(z // k for z in v) in vset
+            if q > p:
+                continue
+            B = min(gram_norm2(q, p, v) for v in vset)
+            vs = tuple(sorted(v for v in vset if v[2] > 0 and gram_norm2(q, p, v) == B))
+            kinds = {kind(q, p, v) for v in vs}
+            key = (p, q, B, a, b, vs)
+            labels = []
+            if kinds == {'double_zero'}:
+                labels.append('double-zero only at shortest radius')
+            if kinds == {'partial'}:
+                labels.append('partial only at shortest radius')
+                if gcd(p, q) == 1:
+                    labels.append('partial only, coprime composite denominators')
+                if all(gcd(*v) > 1 for v in vs):
+                    labels.append('partial only, no coordinate-primitive triple')
+            for label in labels:
+                if label not in examples or key < examples[label]:
+                    examples[label] = key
+    assert sum(count[k] for k in ('double_zero', 'one_zero', 'partial', 'regular')) == count['signed_normals']
+    return count
+
+
+def test_slices(R, q, p, a, b, v):
+    x, y, t = v
+    c, e, r0 = coords(q, p, a, b, v)
+    r, N = abs(r0), q * p
+    g = gcd(e, r)
+    seen = set()
+    for n, n2 in product(range(R, 2 * R), repeat=2):
+        h0 = a * p * n - b * q * n2
+        d = gcd(n2, r // g)
+        m = r // (g * d)
+        E = e // g
+        assert gcd(E, m) == gcd(n2 // d, m) == 1
+        assert (p * E - y // g) % m == 0
+        seen.add((g, d, m))
+        for j in range(r):
+            hnum = j * N - x * p * n - y * q * n2
+            original = hnum % t == 0 and (hnum // t - h0) % N == 0
+            affine = (j - c * n - e * n2) % r == 0
+            a0 = j - c * n
+            L = a0 // (g * d)
+            reduced = a0 % (g * d) == 0 and gcd(L, m) == 1 and (E * (n2 // d) - L) % m == 0
+            assert original == affine == reduced
+    return R * R * r, sorted(seen)
+
+
+def test_witnesses():
+    for q, p, a, b, B, v in [(14, 21, 1, 4, 1764, (0, 0, 42)),
+                             (15, 16, 7, 7, 1160, (1, -2, 2)),
+                             (21, 22, 8, 7, 3956, (-2, 2, 16))]:
+        D = isqrt(B) + 1
+        for algorithm in (by_crt, by_dual_basis):
+            ns = {w for w in algorithm(q, p, a, b, D) if gram_norm2(q, p, w) <= B}
+            assert ns == {v, tuple(-z for z in v)}
+        assert gcd(*coords(q, p, a, b, v)) == 1
+    q, p, a, b, x, y, t, n, n2, h = 15, 16, 7, 7, 1, -2, 2, 17, 17, -1
+    assert (p * x * n + q * y * n2 + t * h) == -q * p
+    assert (h - a * p * n + b * q * n2) % (q * p) == 120
+    for p in (14, 20):
+        coords(12, p, 1, 1, (-4, 0, 2 * p))
+        assert gram_norm2(12, p, (-4, 0, 2 * p)) <= 90**2
+
+
+def mobius(n):
+    value = 1
+    for k in range(2, isqrt(n) + 1):
+        if n % k == 0:
+            n //= k
+            if n % k == 0:
+                return 0
+            value = -value
+    return value if n == 1 else -value
+
+
+def test_kernel(R, q, p, a, b, v):
+    # Compare signed integer coefficients of each individual Fourier weight,
+    # not a floating point quadrature of the Gram entry.
+    x, y, t = v
+    c, e, _ = coords(q, p, a, b, v)
+    r, N, H, g = abs(t), q * p, R, gcd(e, t)
+    direct, sliced = Counter(), Counter()
+    beta = {n: mobius(n) for n in range(R, 2 * R)}
+    for n, n2 in product(beta, repeat=2):
+        weight = beta[n] * beta[n2]
+        for h in lifts(a * p * n - b * q * n2, N, -H, H):
+            direct[h] += weight
+        d = gcd(n2, r // g)
+        m = r // (g * d)
+        offset = p * x * n + q * y * n2
+        lo, hi = -((r * H - offset) // N), (offset + r * H) // N
+        for j in range(lo, hi + 1):
+            val = j - c * n
+            if val % (g * d) or (e // g * (n2 // d) - val // (g * d)) % m:
+                continue
+            assert (j * N - offset) % t == 0
+            h = (j * N - offset) // t
+            assert -H <= h <= H
+            sliced[h] += weight
+    assert direct == sliced
+    return len([k for k in direct.values() if k])
+
+
+def test_joint_packets(R, q, p, a, b, v):
+    x, y, t = v
+    c, e, _ = coords(q, p, a, b, v)
+    r, g = abs(t), gcd(e, t)
+    J = 8 * (abs(x) + abs(y)) + (r + R - 1) // R + 1
+    checks = max_mult = 0
+    for d in {gcd(n, r // g) for n in range(R, 2 * R)}:
+        gd = g * d
+        m = r // gd
+        counts = defaultdict(Counter)
+        for n, j in product(range(R, 2 * R), range(-J, J + 1)):
+            val = j - c * n
+            if val % gd or gcd(val // gd, m) != 1:
+                continue
+            slot = (val // gd) % m
+            k = (val - gd * slot) // t
+            u = a * n + q * k
+            freq = q * j - x * n
+            assert freq == q * gd * slot + t * u
+            counts[slot][freq] += 1
+            checks += 1
+        for freqs in counts.values():
+            xs = sorted(freqs)
+            assert all((h - k) % r == 0 for k, h in zip(xs, xs[1:]))
+            max_mult = max(max_mult, max(freqs.values()))
+    assert max_mult <= (R + q - 1) // q
+    return checks, max_mult
+
+
+def divisors(n):
+    return [d for d in range(1, n + 1) if n % d == 0]
+
+
+def test_ratio_groups(R, radius):
+    units = {p: [b for b in range(1, p) if gcd(b, p) == 1]
+             for p in range(R // 2 + 1, R + 1) if is_composite(p)}
+    distinct = repeats = max_mult = 0
+    for t in range(1, 2 * R + 1):
+        groups = defaultdict(set)
+        for p in units:
+            for b in units[p]:
+                for y in lifts(t * b, p, -radius, radius):
+                    if not y:
+                        continue
+                    e = (y - t * b) // p
+                    g = gcd(e, t)
+                    s, Y = abs(y) // g, 1 << (abs(y).bit_length() - 1)
+                    assert t % gcd(p, s) == 0
+                    for m in divisors(t // g):
+                        groups[y > 0, Y, g, m, (e // g) % m].add((p, s))
+        for (_, Y, g, m, _), labels in groups.items():
+            reduced = Counter((p // gcd(p, s), s // gcd(p, s)) for p, s in labels)
+            max_mult = max(max_mult, max(reduced.values()))
+            assert max(reduced.values()) <= len(divisors(t))
+            for (p, s), (p2, s2) in combinations(labels, 2):
+                det = p * s2 - p2 * s
+                assert det % m == 0 and g * max(p * s2, p2 * s) <= 2 * R * Y
+                if det:
+                    distinct += 1
+                else:
+                    assert gcd(p, s) != gcd(p2, s2)
+                    repeats += 1
+    assert distinct and repeats and max_mult > 1
+    return distinct, repeats, max_mult
+
+
+def dense_demo(R):
+    qs = range(((R // 2) // 4 + 1) * 4, R + 1, 4)
+    count = Counter()
+    for q, p in product(qs, repeat=2):
+        if q == p:
+            continue
+        a, b = q // 2 + 1, p // 2 + 1
+        ns = by_crt(q, p, a, b, 3 * R)
+        assert (-2, 2, 2) in ns and gcd(a, q) == gcd(b, p) == 1
+        types = {kind(q, p, v) for v in ns}
+        count['ordered'] += 1
+        count['nonunit_only'] += 'regular' not in types
+        count['partial_only'] += types == {'partial'}
+    return count
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--shell', nargs=2, type=int, action='append', metavar=('R', 'D'))
+    args = parser.parse_args()
+    shells = args.shell or [(6, 12), (12, 18), (18, 30), (24, 42), (32, 50), (40, 72)]
+    examples = {}
+    for R, D in shells:
+        counts = census(R, D, examples)
+        print(f'R={R} D={D}:', dict(sorted(counts.items())))
+    for name, (p, q, B, a, b, vs) in sorted(examples.items()):
+        print(f'{name}: q,p={q},{p} a,b={a},{b} radius^2={B} shortest(t>0)={vs}')
+    test_witnesses()
+    fixtures = [(6, 4, 6, 1, 1, (0, 0, 12)), (12, 8, 12, 5, 7, (-2, 2, 2)),
+                (18, 12, 18, 5, 5, (0, 6, 12)), (18, 12, 18, 5, 5, (6, 0, 18)),
+                (18, 14, 15, 3, 2, (-4, -3, 6)), (18, 14, 15, 3, 2, (4, 3, -6)),
+                (16, 15, 16, 7, 7, (1, -2, 2)), (22, 21, 22, 8, 7, (-2, 2, 16))]
+    for R, q, p, a, b, v in fixtures:
+        checks, layers = test_slices(R, q, p, a, b, v)
+        bins = test_kernel(R, q, p, a, b, v)
+        packets, mult = test_joint_packets(R, q, p, a, b, v)
+        print(f'slice q,p={q},{p} v={v}: {checks} comparisons; {bins} nonzero signed bins; '
+              f'{packets} joint packets, max multiplicity {mult}; (g,d,m)={layers}')
+    print('ratio groups R=64 |y|<=16: distinct-frequency checks, repetitions, max multiplicity =',
+          test_ratio_groups(64, 16))
+    for R in (128, 256, 512):
+        print(f'dense R={R} D={3*R}:', dict(sorted(dense_demo(R).items())))
+
+
+if __name__ == '__main__':
+    main()

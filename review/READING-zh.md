@@ -69,7 +69,9 @@ $$
 
 [另一方向的倍数计数](../lean/STATUS.md#counting-multipliers)固定原观测点，改变乘数。可先核对同一行列式的两个乘数之差，再由折叠集合包含原观测点验证高度下界。这[九项声明](../verification/lean/multipliers.log)均已纳入重放。
 
-[单个因子的长度限制](../lean/Goldbach19/FlatLength.lean#L109)适用于每个权为 $1$ 或 $\log$ 的因子。若其区间左端点为 $W$，则任取 $\eta>0$，在充分大的尺度上统一有 $WV\le L X^\eta$。取 $\eta=\delta/16$ 可得 $W\le X^{5/16-\delta/4}$，从而排除 $j=1,2$。[剩余计数](../verification/lean/scope.log#L863-L898)只涉及 $3\le j\le40$。它与乘积版本等价。请从[新定理的精确前提](../verification/lean/scope.log#L899-L911)开始，继续核查第 3 节的双线性估计和分组步骤。
+[单个因子的长度限制](../lean/Goldbach19/FlatLength.lean#L109)适用于每个权为 $1$ 或 $\log$ 的因子。若其区间左端点为 $W$，则任取 $\eta>0$，在充分大的尺度上统一有 $WV\le L X^\eta$。取 $\eta=\delta/16$ 可得 $W\le X^{5/16-\delta/4}$，从而排除 $j=1,2$。[第一步计数](../verification/lean/scope.log#L863-L898)只涉及 $3\le j\le40$。它与乘积版本等价。
+
+再用[带单调截断的双线性估计](../research/guides/08.md)，可处理至少一个常数权或对数权因子宽度达到 $X^{1/4}$ 的区块。现在必须核对的是 $4\le j\le40$ 的窄因子情形。[最后两条定理的前提](../verification/lean/narrow.log#L47-L73)仍包含这一计数假设。[移去计数假设的试验](../verification/lean/missing-count.log)精确显示了缺口。
 
 可先看[具体截断函数核查](../verification/lean/concrete.log)。此处取 $\psi(x)=\operatorname{smoothTransition}(2-2x)$，把主项和素数和写成有限多项式，并把例外集直接写成不存在两个素数表示的偶数集。第 54 行证明该固定权下两种计数前提等价。第 55–66 行展示实际推论。临时删去计数前提后，[Lean 恰好留下一个计数目标](../verification/lean/without-count.log)。这一步可以用来区分条件推论和主定理的完整证明。
 

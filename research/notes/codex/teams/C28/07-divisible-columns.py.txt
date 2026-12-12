@@ -1,0 +1,233 @@
+"""Exact physical-column audits. Run with python3 -B; no nonstandard modules."""
+
+from collections import Counter
+from itertools import combinations_with_replacement
+from math import gcd, isqrt, lcm
+
+
+def primes(a, b):
+    return [n for n in range(max(2, a), b)
+            if all(n % d for d in range(2, isqrt(n) + 1))]
+
+
+def mobius(n):
+    sign, d = 1, 2
+    while d * d <= n:
+        if n % d == 0:
+            n //= d
+            if n % d == 0:
+                return 0
+            sign = -sign
+        d += 1
+    return -sign if n > 1 else sign
+
+
+def clean(poly):
+    return Counter({k: v for k, v in poly.items() if v})
+
+
+def sum_poly(polys):
+    total = Counter()
+    for poly in polys:
+        total.update(poly)
+    return clean(total)
+
+
+def formal_fourth():
+    # A fixed smooth weight can equal 1 on [1,2] and 0 off
+    # (1-1/64,2+1/64); at this scale its nonzero samples are exactly these m.
+    r, t = 8, 23
+    qs = list(range(r // 2 + 1, r + 1))
+    ms = list(range(r, 2 * r + 1))
+    ns = [n for n in range(r, 2 * r) if mobius(n)]
+    label = {q: pow(t, -1, q) for q in qs}
+    mod = lcm(*qs)
+    ps = primes(2, 2 * r)
+    base = 32
+    assert 4 * (2 * r).bit_length() < base
+
+    def monomial(n):
+        code = 0
+        for i, p in enumerate(ps):
+            while n % p == 0:
+                code += base ** i
+                n //= p
+        assert n == 1
+        return code
+
+    # Keys encode zeta_mod^phase times prod_p p^(i tau v_p).
+    # Signed base digits are unique on all quartic products here. A global
+    # B^(-i tau) cancels in each Gram. Equality is for every physical twist.
+    tags = {n: monomial(n) for n in ns}
+
+    def entry(q, a, m):
+        result = Counter()
+        for n in ns:
+            result[(a * m * n * (mod // q) % mod, tags[n])] += mobius(n)
+        return clean(result)
+
+    def product_conj(left, right):
+        result = Counter()
+        for (h, v), a in left.items():
+            for (j, u), b in right.items():
+                result[((h - j) % mod, v - u)] += a * b
+        return clean(result)
+
+    def ramanujan(h):
+        d = gcd(h, mod)
+        return sum(e * mobius(mod // e) for e in range(1, d + 1) if d % e == 0)
+
+    ram = [ramanujan(h) for h in range(mod)]
+
+    def trace_at_zero(poly):
+        return sum(a * ram[h] for (h, _), a in poly.items())
+
+    samples = {(q, m): entry(q, label[q], m) for q in qs for m in ms}
+    band = primes(2, 4)
+    blocks = {c: [m for m in ms if next((p for p in band if m % p == 0), 0) == c]
+              for c in [*band, 0]}
+    assert sorted(m for block in blocks.values() for m in block) == ms
+    good = bad = false_fallbacks = 0
+    for c in band:
+        for m in ms:
+            if m % c:
+                continue
+            for q in qs:
+                ell = m // c
+                if q % c:
+                    reindexed = entry(q, c * label[q] % q, ell)
+                    good += 1
+                else:
+                    u = q // c
+                    reindexed = entry(u, pow(t, -1, u), ell)
+                    false_fallbacks += reindexed != entry(q, 1, ell)
+                    bad += 1
+                assert reindexed == samples[q, m]
+    assert false_fallbacks > 0
+
+    def row_gram(cols):
+        return {(q, p): sum_poly(product_conj(samples[q, m], samples[p, m])
+                                 for m in cols) for q in qs for p in qs}
+
+    grams = {c: row_gram(ms_c) for c, ms_c in blocks.items()}
+    col = {(m, k): sum_poly(product_conj(samples[q, m], samples[q, k]) for q in qs)
+           for m in ms for k in ms}
+    full = sum_poly(product_conj(g, g) for g in row_gram(ms).values())
+    block_sum = Counter()
+    mixed = Counter()
+    for c, d in combinations_with_replacement(blocks, 2):
+        from_rows = sum_poly(product_conj(grams[c][pair], grams[d][pair])
+                             for pair in grams[c])
+        from_cols = sum_poly(product_conj(col[m, k], col[m, k])
+                             for m in blocks[c] for k in blocks[d])
+        assert from_rows == from_cols
+        tr = trace_at_zero(from_cols)
+        assert tr > 0
+        block_sum.update(from_cols)
+        if c != d:
+            from_reverse = sum_poly(product_conj(grams[d][pair], grams[c][pair])
+                                    for pair in grams[c])
+            assert from_reverse == from_cols
+            block_sum.update(from_reverse)
+            mixed[c, d] = tr
+    assert clean(block_sum) == full
+    print(f'original: q={qs}, I=[{r},{2*r}), blocks={blocks}, L={mod}')
+    print(f'column substitutions: good={good}, reduced={bad}, '
+          f'wrong unit fallbacks={false_fallbacks}')
+    print(f'formal fourth: {len(full)} nonzero phase/twist monomials, '
+          f'trace at tau=0: {trace_at_zero(full)}, mixed traces: {dict(mixed)}')
+
+
+def slope_injectivity():
+    r, c_min = 128, 2
+    z = isqrt(r ** 3)
+    qs = range(r // 2 + 1, r + 1)
+    cs, ts = primes(c_min, 2 * c_min), primes(z, 2 * z)
+    inv = {(t, q): pow(t, -1, q) for t in ts for q in qs}
+    pairs = trials = 0
+    for q in qs:
+        for p in qs:
+            if lcm(q, p) <= 4 * c_min * z:
+                continue
+            pairs += 1
+            inverse_labels = {(inv[t, q], inv[t, p]) for t in ts}
+            seen = set()
+            for c in cs:
+                if q % c == 0 or p % c == 0:
+                    continue
+                for t in ts:
+                    out = (c * inv[t, q] % q, c * inv[t, p] % p)
+                    assert out not in seen and out not in inverse_labels
+                    seen.add(out)
+                    trials += 1
+    assert trials and pairs
+    print(f'CRT: {pairs} ordered large-lcm endpoint pairs, '
+          f'{trials} good prime-pair labels, no collisions or inverse hits')
+
+
+def rank_certificate():
+    r, t, c_min = 256, 4099, 67
+    assert t in primes(t, t + 1)
+    nstar = next(n for n in reversed(range(r, 2 * r)) if mobius(n))
+    qs = [q for q in range(r // 2 + 1, r + 1) if gcd(nstar, q) == 1]
+    roots = [(nstar * pow(t, -1, q) % q, q) for q in qs]
+    assert all(gcd(a, q) == 1 for a, q in roots) and len(set(roots)) == len(qs)
+    # The upper bound includes the entire allowed support, regardless of w0.
+    band = primes(c_min, 2 * c_min)
+    union = sum(any(m % c == 0 for c in band) for m in range(r // 2, 3 * r + 1))
+    assert union < min(len(qs), r)
+    print(f'full-cut rank certificate: R={r}, t={t}, n*={nstar}, '
+          f'nonzero Vandermonde order={len(qs)}, band-column cap={union}')
+
+
+def divisor_lattice():
+    r, t = 32, 181
+    qs = list(range(r // 2 + 1, r + 1))
+    ds = [*range(1, 18), t, 2 * t]
+    actual = Counter()
+    for q in qs:
+        inv_q = pow(q, -1, t)
+        a_q = pow(t, -1, q)
+        k_q, rem = divmod(t * a_q - 1, q)
+        assert rem == 0 and k_q % t == -inv_q % t
+        for m in range(r, 2 * r):
+            x = m * inv_q % t
+            assert (m * k_q + x) % t == 0
+            for d in ds:
+                if m % d == 0:
+                    actual[x, d] += 1
+
+    relations = 0
+    for x in range(1, t):
+        # A horizontal shortest vector would have length t. Otherwise test
+        # b>0, choosing the smallest |a| in its required residue class.
+        def shortest_candidate(b):
+            a = (b * x + t // 2) % t - t // 2
+            return a * a + b * b, a, b
+
+        length2, a, b = min(shortest_candidate(b) for b in range(1, t + 1))
+        assert length2 < 4 * t
+        k, rem = divmod(b * x - a, t)
+        assert rem == 0 and k % b == -a * pow(t, -1, b) % b
+        relations += 1
+        for d in ds:
+            # Independent lattice count: write m=d*l and count one class of l
+            # per q. When t|d there is no point with these nonzero x,q.
+            count = 0
+            if d % t:
+                lo, hi = (r + d - 1) // d, (2 * r - 1) // d
+                for q in qs:
+                    residue = x * q * pow(d, -1, t) % t
+                    count += (hi - residue) // t - (lo - 1 - residue) // t
+            assert actual[x, d] == count
+    assert sum(actual[x, 1] for x in range(1, t)) == len(qs) * r
+    print(f'divisor lattice: {len(qs) * r} physical pairs, '
+          f'{(t-1)*len(ds)} exact residue/divisor counts, '
+          f'{relations} shortest-vector drift identities')
+
+
+if __name__ == '__main__':
+    formal_fourth()
+    slope_injectivity()
+    rank_certificate()
+    divisor_lattice()

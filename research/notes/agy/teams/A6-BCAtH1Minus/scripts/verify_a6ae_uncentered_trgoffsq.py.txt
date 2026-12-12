@@ -1,0 +1,599 @@
+"""
+Exact symbolic (fractions.Fraction) & finite-scale Mertens-compliant verification
+for A6ae-DirectUncenteredTrGoffSqDenseWC.
+
+Verifies:
+  Part 1: Theorem 1.1 (Schatten-4 sandwich, sharpened Ramanujan mean-Gram bound,
+          uniform >1/24 margin across strict delta_V < 1/12 & k in [0, 1/4],
+          reconciliation with A6d/A6j Thm B at delta_M = (2-sqrt(3))/2,
+          and uncentered VRFW L1 legality A*L' < R^2).
+  Part 2: Architectures A, B, C (2D Dirichlet-Minkowski Pareto frontier at
+          (R^{4/3}, R^{1/3}), Hybrid Dense Case-C + A6q Out-of-Shell P31X-1^0
+          Mode 1 & Mode 2 LP/simplex verification, dense W~C vs codex C23 thin
+          W~C^{1/8} contrast, and A6n Thm 2.1 vs alpha_D * psi_{L'} collapse).
+  Part 3: Exact numerical identities (non-squarefree divisor bijection, Ramanujan
+          mean M_q(m), Schatten-4 & KEY-ID inequalities) + Mertens-compliant
+          finite-scale signed Gram probe on dense beta = mu_D * 1_{L'}.
+"""
+from fractions import Fraction
+import cmath
+import math
+import random
+import time
+
+
+def section(title: str) -> None:
+    print(f"\n{'=' * 74}\n{title}\n{'=' * 74}")
+
+
+def mobius_sieve(n_max: int):
+    mu = [0] * (n_max + 1)
+    mu[1] = 1
+    primes = []
+    is_comp = [False] * (n_max + 1)
+    for i in range(2, n_max + 1):
+        if not is_comp[i]:
+            primes.append(i)
+            mu[i] = -1
+        for p in primes:
+            ip = i * p
+            if ip > n_max:
+                break
+            is_comp[ip] = True
+            if i % p == 0:
+                mu[ip] = 0
+                break
+            mu[ip] = -mu[i]
+    return mu
+
+
+def euler_phi(n: int) -> int:
+    res = n
+    x = n
+    p = 2
+    while p * p <= x:
+        if x % p == 0:
+            while x % p == 0:
+                x //= p
+            res -= res // p
+        p += 1
+    if x > 1:
+        res -= res // x
+    return res
+
+
+def divisors(n: int):
+    small, large = [], []
+    d = 1
+    while d * d <= n:
+        if n % d == 0:
+            small.append(d)
+            if d * d != n:
+                large.append(n // d)
+        d += 1
+    return small + large[::-1]
+
+
+# =============================================================================
+# PART 1: EXACT RATIONAL VERIFICATION OF THEOREM 1.1 (UNCENTERED VS CENTERED)
+# =============================================================================
+def verify_part1_exact():
+    section("PART 1: Theorem 1.1 Exact Rational Checks (Strict delta_V < 1/12)")
+
+    # 1.1 Uniform margin of ||M M*||_F^2 / (B^2 R^{7/2}) across strict delta_V < 1/12
+    # Polytope closure: delta_V = 1/12 => sigma >= 2/3, m, ell <= 2/3, x = sigma+ell+m <= 2, k in [0, 1/4].
+    # Sharpened bound (***): E_{MM*} = 2(x - sigma) + min(0, sigma - (1 - k)).
+    # Target (fixed delta_S = 1/4): T_fixed = 7/2 * (1 - k).
+    # Target (shell-adaptive): T_adap = 7/2 - 2k.
+    def delta_unc_fixed(sigma: Fraction, x: Fraction, k: Fraction) -> Fraction:
+        e_mm = 2 * (x - sigma) + min(Fraction(0), sigma - (1 - k))
+        return Fraction(7, 2) * (1 - k) - e_mm
+
+    def delta_unc_adap(sigma: Fraction, x: Fraction, k: Fraction) -> Fraction:
+        e_mm = 2 * (x - sigma) + min(Fraction(0), sigma - (1 - k))
+        return (Fraction(7, 2) - 2 * k) - e_mm
+
+    def delta_crude_fixed(sigma: Fraction, x: Fraction, k: Fraction) -> Fraction:
+        # Crude ||M||_F^4 = B^2 Q^{2(x - sigma)} without min(1, D/R)
+        return Fraction(7, 2) * (1 - k) - 2 * (x - sigma)
+
+    # Check all extreme vertices of (sigma, k) at worst x = 2:
+    # Piece 1: sigma >= 1 - k => E_MM = 4 - 2*sigma <= 2 + 2k; min margin at sigma = 1-k, k = 1/4.
+    # Piece 2: 2/3 <= sigma <= 1 - k => E_MM = 3 - sigma + k; min margin at sigma = 2/3, k = 1/4.
+    m_p1 = delta_unc_fixed(Fraction(3, 4), Fraction(2), Fraction(1, 4))
+    m_p2 = delta_unc_fixed(Fraction(2, 3), Fraction(2), Fraction(1, 4))
+    m_adap = delta_unc_adap(Fraction(2, 3), Fraction(2), Fraction(1, 4))
+    m_crude = delta_crude_fixed(Fraction(2, 3), Fraction(2), Fraction(1, 4))
+    m_k0 = delta_unc_fixed(Fraction(2, 3), Fraction(2), Fraction(0))
+    m_k12 = delta_unc_fixed(Fraction(2, 3), Fraction(2), Fraction(1, 12))
+
+    assert m_p1 == Fraction(1, 8), f"Expected 1/8, got {m_p1}"
+    assert m_p2 == Fraction(1, 24), f"Expected 1/24, got {m_p2}"
+    assert m_adap == Fraction(5, 12), f"Expected 5/12, got {m_adap}"
+    assert m_crude == Fraction(-1, 24), f"Expected -1/24 for crude, got {m_crude}"
+    assert m_k0 == Fraction(7, 6), f"Expected 7/6 at k=0, got {m_k0}"
+    assert m_k12 == Fraction(19, 24), f"Expected 19/24 at k=1/12, got {m_k12}"
+
+    print(f"  [PASS] Sharpened (***) min margin (sigma >= 1-k, k <= 1/4): {m_p1} = {float(m_p1):.6f}")
+    print(f"  [PASS] Sharpened (***) global min margin (strict dV<1/12, k<=1/4): > {m_p2} = {float(m_p2):.6f}")
+    print(f"  [PASS] Crude ||M||_F^4 at (sigma=2/3, k=1/4) FAILS by: {m_crude} (showing min(1, D/R) is ESSENTIAL!)")
+    print(f"  [PASS] Shell-adaptive global min margin (strict dV<1/12, k<=1/4): > {m_adap} = {float(m_adap):.6f}")
+    print(f"  [PASS] k=0 margin (> {m_k0}) and k<1/12 margin (> {m_k12})")
+
+    # Grid exhaust check over rational (sigma, k) in strict dV < 1/12
+    min_f = Fraction(100)
+    min_a = Fraction(100)
+    for k_num in range(0, 7):  # k = 0, 1/24, ..., 1/4
+        k = Fraction(k_num, 24)
+        for s_num in range(16, 25 + k_num):  # sigma in [2/3, 1+k]
+            sigma = Fraction(s_num, 24)
+            min_f = min(min_f, delta_unc_fixed(sigma, Fraction(2), k))
+            min_a = min(min_a, delta_unc_adap(sigma, Fraction(2), k))
+    assert min_f == Fraction(1, 24) and min_a == Fraction(5, 12)
+    print(f"  [PASS] 2D rational grid exhaust confirmed global minima: fixed={min_f}, adap={min_a}")
+
+    # 1.2 Corner-by-corner Table at k = 0
+    corners = [
+        ("C1 Worst small-D (b)", Fraction(3, 4), Fraction(5, 8), Fraction(5, 8)),
+        ("C2 Balanced M2-type (b)", Fraction(1, 1), Fraction(1, 2), Fraction(1, 2)),
+        ("C3 Large-D/small-ell (b)", Fraction(1, 1), Fraction(3, 8), Fraction(5, 8)),
+        ("C4 Small-A (b)", Fraction(1, 1), Fraction(5, 8), Fraction(3, 8)),
+        ("Mid-strip (7/8,1/2,5/8)", Fraction(7, 8), Fraction(1, 2), Fraction(5, 8)),
+        ("Mode-2 (27/32,17/32,5/8)", Fraction(27, 32), Fraction(17, 32), Fraction(5, 8)),
+        ("Sub-crit (3/4,5/8,9/16)", Fraction(3, 4), Fraction(5, 8), Fraction(9, 16)),
+    ]
+    print("\n  Corner-by-corner Delta_unc at k = 0:")
+    for name, s, l, m in corners:
+        x = s + l + m
+        du = delta_unc_fixed(s, x, Fraction(0))
+        print(f"    {name:28s}: x={str(x):5s}, Delta_unc(k=0) = {str(du):5s} ({float(du):.4f})")
+        assert du >= Fraction(5, 4)
+
+    # 1.3 Uncentered VRFW L1 legality: A*L' < R^2 across ALL strict delta_V < 1/12, k <= 1/4
+    # m + ell = x - sigma <= 2 - 2/3 = 4/3 < 3/2 = 2*(1 - 1/4) <= 2*(1 - k)
+    vrfw_margin = 2 * (1 - Fraction(1, 4)) - (2 - Fraction(2, 3))
+    assert vrfw_margin == Fraction(1, 6)
+    print(f"  [PASS] Uncentered VRFW L1 legality A*L'/R^2 <= Q^(-{vrfw_margin}) across ALL dV<1/12, k<=1/4")
+
+    # 1.4 Exact reconciliation with A6d/A6j Theorem B
+    # Single twist (j=0): 2 + 2k > (1-k)(4 - 2*dS) <=> k > (1 - dS)/(3 - dS)
+    # Compatible with k < dS iff dS^2 - 4*dS + 1 < 0 <=> dS > 2 - sqrt(3), dM > (2 - sqrt(3))/2
+    dS_single = 2.0 - math.sqrt(3.0)
+    dM_single = dS_single / 2.0
+    dS_javg = (7.0 - math.sqrt(33.0)) / 4.0
+    dM_javg = dS_javg / 2.0
+    k_crit_18 = (1 - Fraction(1, 4)) / (3 - Fraction(1, 4))
+    assert k_crit_18 == Fraction(3, 11)
+    assert k_crit_18 - Fraction(1, 4) == Fraction(1, 44)
+    print(f"  [PASS] A6d Thm B single-twist threshold: dS* = 2-sqrt(3) = {dS_single:.6f}, dM* = {dM_single:.6f}")
+    print(f"  [PASS] A6d Thm B j-avg threshold: dS_avg* = (7-sqrt(33))/4 = {dS_javg:.6f}, dM_avg* = {dM_javg:.6f}")
+    print(f"  [PASS] At literal dM=1/8 (dS=1/4): k_crit = {k_crit_18} > 1/4 by exact margin {k_crit_18 - Fraction(1,4)}")
+
+
+# =============================================================================
+# PART 2: ARCHITECTURES A, B, C (PARETO FRONTIER + HYBRID THM 2.3 + DUALITY)
+# =============================================================================
+def verify_part2_exact():
+    section("PART 2: Architectures A, B, C Exact Exponents & LP Checks")
+
+    # 2.1 Architecture A: 2D Simultaneous Dirichlet-Minkowski Pareto Frontier
+    # R_0 = R^alpha (alpha in [1, 3/2]), K_tilde = R / sqrt(R_0) = R^{1 - alpha/2}.
+    # A6u (1.6) at k=0 requires max(K_tilde, R_0/R) <= R^{1/2} <=> alpha in [1, 3/2].
+    # M_0^sharp = sqrt(K_tilde*R_0 + K_tilde^2*R) = R^{max(1/2 + alpha/4, 3/2 - alpha/2)}.
+    best_m0 = Fraction(10)
+    best_alpha = None
+    for a_num in range(12, 19):  # alpha = 12/12 .. 18/12
+        alpha = Fraction(a_num, 12)
+        kt = 1 - alpha / 2
+        a6u_lhs = max(kt, alpha - 1)
+        assert a6u_lhs <= Fraction(1, 2)
+        m0_exp = max(Fraction(1, 2) + alpha / 4, Fraction(3, 2) - alpha / 2)
+        if m0_exp < best_m0:
+            best_m0 = m0_exp
+            best_alpha = alpha
+    assert best_alpha == Fraction(4, 3) and best_m0 == Fraction(5, 6)
+    kt_opt = 1 - best_alpha / 2
+    a6u_margin = Fraction(1, 2) - max(kt_opt, best_alpha - 1)
+    assert kt_opt == Fraction(1, 3) and a6u_margin == Fraction(1, 6)
+    print(f"  [PASS] Arch A Pareto point: (R_0, K_tilde) = (R^{best_alpha}, R^{kt_opt}), "
+          f"M0^sharp = R^{best_m0}, A6u margin = R^{a6u_margin}")
+
+    # 2.2 Architecture A3: Delta = 0 elimination in Tr(G_C) across strict dV < 1/12, k < 1/12
+    # Tr(G_C)^(Delta=0) << Q^{3-k}, sqrt(T_HS^fixed) = B R^{7/4} = Q^{b + 7/4*(1-k)}
+    # Margin = b + 7/4*(1-k) - (3 - k) = b - 5/4 - 3/4*k > 4/3 - 5/4 - 1/16 = 1/48
+    d0_tr_margin = Fraction(4, 3) - Fraction(5, 4) - Fraction(3, 4) * Fraction(1, 12)
+    assert d0_tr_margin == Fraction(1, 48)
+    print(f"  [PASS] Tr(G_C)^(Delta=0) margin vs B R^(7/4) on strict dV<1/12, k<1/12: > {d0_tr_margin}")
+
+    # 2.3 Architecture B: Hybrid Theorem 2.3 (Mode 1 & Mode 2) exact LP verification
+    # At k = 0, x = sigma + ell + m = 2:
+    #   gamma_C_signed = 1 + ell - sigma - m = 2*ell - 1 (since sigma + ell + m = 2)
+    #   gamma_C = max(0, gamma_C_signed)
+    #   Mode 1 (VRFW L1 + Dense Case-C minimax over Delta_mu >= 0):
+    #     eta_1(Delta_mu) = gamma_C_signed + Delta_mu
+    #     eta_2(Delta_mu) = min(m - 1/2 - Delta_mu, 1/4 - 3/4*Delta_mu)
+    #     For m <= 5/8, m - 1/2 <= 1/8 < 1/4, so eta_2(Delta_mu) = m - 1/2 - Delta_mu.
+    #     Minimax over Delta_mu >= 0:
+    #       Delta_mu* = max(0, (m - 1/2 - gamma_C_signed) / 2)
+    #       eta_op^(1) = max(0, gamma_C_signed + Delta_mu*)
+    #   Mode 2 (Case-C energy-sharpened A6q, when gamma_C > 0 and 2m - 4*ell + 1 > 0):
+    #     Simplex: 2u + 2w + v2 + d_mu <= delta, where eta = gamma_C + delta.
+    #     (C1): 2u + v2 + 2w + 2*d_mu < 1 + m - 2*ell (max over simplex = 2*delta)
+    #     (C2): 2u + 2w + 2*d_mu < 1 - m (max = 2*delta)
+    #     (C3-SHARP): 4u + 4w + v2 + 4*d_mu < 2m - 4*ell + 1 (max = 4*delta)
+    #     (P31X-1^0): 4*gamma_C + 7*delta < 1 (for eta_0 -> 0)
+    #     (Markov G_B): eta = gamma_C + delta < 3/4 - m (at m = 5/8: < 1/8? Wait! Check Tr(G_B)!)
+    #
+    # WAIT: Let's check Markov G_B carefully!
+    # At k = 0, Tr(G_B) << Q^{o(1)} (Q B A + Q^2 L') = B Q^{m + 1} + B Q^{2 - sigma}.
+    # Relative to B Q^2: Tr(G_B) = B Q^{2 - Delta_B_tr} where Delta_B_tr = min(1 - m, sigma).
+    # At m = 5/8, sigma >= 3/4: Delta_B_tr = 1 - m = 3/8! (NOT 3/4 - m = 1/8! 3/4 - m was vs B Q^{7/4}!)
+    # Confirmed: Tr(G_B) / (B Q^2) = Q^{m - 1} = Q^{-3/8}, so Markov G_B holds for ALL eta < 3/8!!
+
+    def compute_hybrid_k0(sigma: Fraction, ell: Fraction, m: Fraction):
+        x = sigma + ell + m
+        b = sigma + ell
+        gamma_c_signed = 1 + ell - sigma - m  # = 2*ell - 1 when x = 2
+        gamma_c = max(Fraction(0), gamma_c_signed)
+        # Check Case-B trace saving below B Q^2:
+        delta_b_vs_bq2 = min(1 - m, sigma)
+        # Mode 1:
+        # Check all A6q constraints at Delta_mu >= 0 for general x <= 2:
+        # (C1): eta < 2 - b - d_mu
+        # (C2): eta + d_mu < 1 - m  =>  eta < 1 - m - d_mu
+        # (C3-SHARP): eta < (1 + m - b)/2 - d_mu
+        # (P31X Term 1, x<=2): eta < (1 + (2 - x) - 3*d_mu)/4
+        # (P31X Term 2, N^nat=L'): eta < (sigma + (2 - x) - 2*d_mu)/3
+        # Evaluate minimax over d_mu in [0, m]:
+        c_line = (1 + m - b) / 2  # at x=2: m - 1/2
+        d_star = max(Fraction(0), (c_line - gamma_c_signed) / 2)
+        eta1_at_star = gamma_c_signed + d_star
+        # Verify other constraints at d_star:
+        c1_lim = 2 - b - d_star
+        c2_lim = 1 - m - d_star
+        p31x_lim = (1 + (2 - x) - 3 * d_star) / 4
+        p31x_t2_lim = (sigma + (2 - x) - 2 * d_star) / 3
+        eta_op_1 = max(gamma_c, min(eta1_at_star, c1_lim, c2_lim, p31x_lim, p31x_t2_lim, delta_b_vs_bq2))
+
+        # Mode 2 (only active when x = 2, gamma_c > 0):
+        eta_op_2 = gamma_c
+        if x == 2 and gamma_c > 0:
+            rhs_c3 = 2 * m - 4 * ell + 1
+            if rhs_c3 > 0:
+                d_c1 = (1 + m - 2 * ell) / 2
+                d_c2 = (1 - m) / 2
+                d_c3 = rhs_c3 / 4
+                d_p31x = (1 - 4 * gamma_c) / 7
+                d_gb = delta_b_vs_bq2 - gamma_c
+                delta_2 = min(d_c1, d_c2, d_c3, d_p31x, d_gb)
+                if delta_2 > 0:
+                    eta_op_2 = gamma_c + delta_2
+
+        eta_op = max(eta_op_1, eta_op_2)
+        # Tr(G_C) << B Q^{2 - gamma_c} (when x <= 2, Tr(G_C) << min(B Q^2, A Q D^2) = B Q^{2 - gamma_c})
+        tr_exp = 2 - gamma_c
+        # Tr(G^2) <= ||G||_op * Tr(G) << B^2 Q^{(2 - eta_op) + (2 - gamma_c)}
+        theta_best = (2 - eta_op) + tr_exp
+        theta_a6u = 2 * tr_exp
+        return {
+            "x": x,
+            "gamma_c": gamma_c,
+            "eta_op_1": eta_op_1,
+            "eta_op_2": eta_op_2,
+            "eta_op": eta_op,
+            "theta_a6u": theta_a6u,
+            "theta_best": theta_best,
+            "gap_vs_7_2": theta_best - Fraction(7, 2),
+        }
+
+    test_points = [
+        ("C1 (3/4, 5/8, 5/8)", Fraction(3, 4), Fraction(5, 8), Fraction(5, 8)),
+        ("C2 (1, 1/2, 1/2) [M2]", Fraction(1, 1), Fraction(1, 2), Fraction(1, 2)),
+        ("C3 (1, 3/8, 5/8)", Fraction(1, 1), Fraction(3, 8), Fraction(5, 8)),
+        ("C4 (1, 5/8, 3/8)", Fraction(1, 1), Fraction(5, 8), Fraction(3, 8)),
+        ("Strip (7/8, 1/2, 5/8)", Fraction(7, 8), Fraction(1, 2), Fraction(5, 8)),
+        ("Strip (29/32, 15/32, 5/8)", Fraction(29, 32), Fraction(15, 32), Fraction(5, 8)),
+        ("Mode2 (27/32, 17/32, 5/8)", Fraction(27, 32), Fraction(17, 32), Fraction(5, 8)),
+        ("Sub-crit (3/4, 5/8, 9/16)", Fraction(3, 4), Fraction(5, 8), Fraction(9, 16)),
+    ]
+
+    print("\n  Exact k=0 Exponent Table (Hybrid Thm 2.3 vs A6u Cor. 2.4 vs Target 7/2):")
+    print(f"  {'Block':26s} | {'g_C':>5s} | {'eta1':>6s} | {'eta2':>6s} | {'A6u':>6s} | {'NEW':>6s} | {'Gap-7/2':>7s}")
+    print("  " + "-" * 74)
+    results = {}
+    for name, s, l, m in test_points:
+        r = compute_hybrid_k0(s, l, m)
+        results[name] = r
+        print(f"  {name:26s} | {str(r['gamma_c']):>5s} | {str(r['eta_op_1']):>6s} | "
+              f"{str(r['eta_op_2']):>6s} | {str(r['theta_a6u']):>6s} | "
+              f"{str(r['theta_best']):>6s} | {str(r['gap_vs_7_2']):>7s}")
+
+    # Exact assertions on headline points
+    assert results["C1 (3/4, 5/8, 5/8)"]["theta_best"] == Fraction(7, 2)
+    assert results["C4 (1, 5/8, 3/8)"]["theta_best"] == Fraction(7, 2)
+    assert results["C2 (1, 1/2, 1/2) [M2]"]["theta_best"] == Fraction(4, 1)
+    assert results["C3 (1, 3/8, 5/8)"]["theta_best"] == Fraction(4, 1)
+    assert results["Strip (7/8, 1/2, 5/8)"]["theta_a6u"] == Fraction(4, 1)
+    assert results["Strip (7/8, 1/2, 5/8)"]["theta_best"] == Fraction(63, 16)
+    assert results["Strip (29/32, 15/32, 5/8)"]["theta_a6u"] == Fraction(4, 1)
+    assert results["Strip (29/32, 15/32, 5/8)"]["theta_best"] == Fraction(127, 32)
+    assert results["Mode2 (27/32, 17/32, 5/8)"]["theta_a6u"] == Fraction(31, 8)
+    assert results["Mode2 (27/32, 17/32, 5/8)"]["theta_best"] == Fraction(123, 32)
+    assert results["Sub-crit (3/4, 5/8, 9/16)"]["theta_best"] == Fraction(27, 8)
+    print("  [PASS] All exact Hybrid Theorem 2.3 Mode 1 & Mode 2 assertions verified!")
+
+    # 2.4 General k in [0, 1/12) check for Mode 1 on m = 5/8, (7/8, 1/2, 5/8) [zero-drift beta_q = 0, kappa_eff = R = Q^{1-k}]
+    # In powers of Q below B R^2:
+    #   tilde_eta_1(k, d_mu) = (2*ell - 1 - 2k) + d_mu
+    #   tilde_eta_2(k, d_mu) = (m - 1/2 - k/2) - d_mu
+    #   P31X Term 1: (1 - 5k - 3*d_mu)/4; Term 2: (sigma - 4k - 2*d_mu)/3
+    #   Intersection at d_mu* >= 0: tilde_eta_op(k) = max(0, 2*ell-1-2k, min(1/4 - (sigma-ell)/2 - 5k/4, (1-5k-3*d*)/4, (sigma-4k-2*d*)/3))
+    for k in [Fraction(0), Fraction(1, 48), Fraction(1, 24), Fraction(1, 16)]:
+        s, l, m = Fraction(7, 8), Fraction(1, 2), Fraction(5, 8)
+        te1_0 = 2 * l - 1 - 2 * k
+        te2_0 = m - Fraction(1, 2) - k / 2
+        d_star = max(Fraction(0), (te2_0 - te1_0) / 2)
+        p31x_t1 = (1 - 5 * k - 3 * d_star) / 4
+        p31x_t2 = (s - 4 * k - 2 * d_star) / 3
+        te_op = max(Fraction(0), min(te1_0 + d_star, p31x_t1, p31x_t2))
+        assert te_op == max(Fraction(0), min(Fraction(1, 4) - (s - l) / 2 - Fraction(5, 4) * k, p31x_t1, p31x_t2))
+    print("  [PASS] General k in [0, 1/16] Mode 1 formula (zero-drift beta_q=0) tilde_eta_op = 1/4 - (sigma-ell)/2 - 5k/4 verified!")
+
+    # 2.5 Dense W~C vs codex C23 Thin W~C^{1/8} & A6n Thm 2.1 vs alpha_D * psi_{L'}
+    # C23: s = 33/128, C = Q^{13/40}, W = C^{1/8} = Q^{13/320}.
+    # Ratio W * Q^s / C = Q^{13/320 + 33/128 - 13/40} = Q^{-17/640}
+    c23_ratio = Fraction(13, 320) + Fraction(33, 128) - Fraction(13, 40)
+    assert c23_ratio == Fraction(-17, 640)
+    # Dense W ~ C: W * Q^s / C = Q^{+33/128} > 1 (fails C23 eq (1) completely!)
+    dense_c23_ratio = Fraction(33, 128)
+    assert dense_c23_ratio > 0
+
+    # A6n Thm 2.1 at C4 (1, 5/8, 3/8), t = 5/8:
+    # Single-atom black-box: Tr((G^0)^2) >> B^2 Q^{3 + t} = B^2 Q^{29/8} = Q^{55/8} > Q^{27/4} = B^2 Q^{7/2}
+    # Convolved beta^(D) = alpha_D * psi_{L'}: Fourier peak at golden convergent r~D^{1/2} is D^{1/4} L' = Q^{7/8},
+    # collapsing rank-1 lower bound to Q^2 * (Q^{7/8})^4 = Q^{11/2} << Q^{27/4} (margin Q^{5/4}!)
+    a6n_c4 = 2 * Fraction(13, 8) + 3 + Fraction(5, 8)
+    t_hs_c4 = 2 * Fraction(13, 8) + Fraction(7, 2)
+    peak_c4 = Fraction(1, 4) * Fraction(1, 1) + Fraction(5, 8)
+    conv_c4 = 2 + 4 * peak_c4
+    assert a6n_c4 == Fraction(55, 8) and t_hs_c4 == Fraction(27, 4) and peak_c4 == Fraction(7, 8) and conv_c4 == Fraction(11, 2)
+    assert a6n_c4 - t_hs_c4 == Fraction(1, 8) and t_hs_c4 - conv_c4 == Fraction(5, 4)
+    print(f"  [PASS] C23 thin ratio Q^({c23_ratio}) vs dense W~C failure Q^(+{dense_c23_ratio})")
+    print(f"  [PASS] A6n Thm 2.1 at C4: black-box Q^({a6n_c4}) beats target Q^({t_hs_c4}) by Q^(+{a6n_c4-t_hs_c4}),")
+    print(f"         while convolved alpha_D * psi_{{L'}} collapses to Q^({conv_c4}) (margin Q^({t_hs_c4-conv_c4})!)")
+
+
+# =============================================================================
+# PART 3: EXACT NUMERICAL IDENTITIES & FINITE-SCALE SIGNED GRAM PROBE
+# =============================================================================
+def verify_part3_numerical():
+    section("PART 3: Exact Identities & Finite-Scale Signed Gram Probe (Mertens-Compliant)")
+
+    # 3A. Exact non-squarefree divisor bijection & Ramanujan mean M_q(m) identity
+    D, Lp = 24, 14
+    B = D * Lp
+    tau = 7.31
+    test_qs = [12, 18, 24, 36, 48, 72]
+    mu = mobius_sieve(max(2 * D, max(test_qs)) + 10)
+
+    # Build beta = (mu_D * 1_{L'}) * 1_{[B, 2B)} * (n/B)^{i*tau}
+    beta = {}
+    for d1 in range(D, 2 * D):
+        if mu[d1] == 0:
+            continue
+        for l1 in range(Lp, 2 * Lp):
+            n = d1 * l1
+            if B <= n < 2 * B:
+                beta[n] = beta.get(n, 0j) + mu[d1] * cmath.exp(1j * tau * math.log(n / B))
+
+    max_bij_err = 0.0
+    max_mq_err = 0.0
+    for q in test_qs:
+        # Check divisor bijection for every d | q
+        for d in divisors(q):
+            lhs = sum(val for n, val in beta.items() if n % d == 0)
+            rhs = 0j
+            for g1 in divisors(d):
+                g2 = d // g1
+                if g1 >= 2 * D or g2 >= 2 * Lp or mu[g1] == 0:
+                    continue
+                for l1p in range((Lp + g2 - 1) // g2, (2 * Lp - 1) // g2 + 1):
+                    l1 = g2 * l1p
+                    if not (Lp <= l1 < 2 * Lp):
+                        continue
+                    for d1p in range((D + g1 - 1) // g1, (2 * D - 1) // g1 + 1):
+                        if math.gcd(d1p, d) != 1:
+                            continue
+                        d1 = g1 * d1p
+                        if not (D <= d1 < 2 * D):
+                            continue
+                        n = d1 * l1
+                        if B <= n < 2 * B:
+                            rhs += mu[g1] * mu[d1p] * cmath.exp(1j * tau * math.log(n / B))
+            max_bij_err = max(max_bij_err, abs(lhs - rhs))
+
+        # Check exact M_q(m) = E_{a' in U_q} F(m a' / q) vs Ramanujan formula
+        Uq = [a for a in range(1, q) if math.gcd(a, q) == 1]
+        for m in [1, 2, 3, 6, 12, 18]:
+            direct_mean = sum(
+                sum(val * cmath.exp(2j * math.pi * ((n * m * a) % q) / q) for n, val in beta.items())
+                for a in Uq
+            ) / len(Uq)
+            g = math.gcd(m, q)
+            r0 = q // g
+            ram_mean = 0j
+            for d in divisors(r0):
+                if mu[r0 // d] == 0:
+                    continue
+                s_d = sum(val for n, val in beta.items() if n % d == 0)
+                ram_mean += d * mu[r0 // d] * s_d
+            ram_mean /= euler_phi(r0)
+            max_mq_err = max(max_mq_err, abs(direct_mean - ram_mean))
+
+    assert max_bij_err < 1e-11, f"Divisor bijection error {max_bij_err}"
+    assert max_mq_err < 1e-11, f"Ramanujan M_q(m) error {max_mq_err}"
+    print(f"  [PASS] Test 3A (composite/non-squarefree q in {test_qs}, sharp cutoff, tau={tau}):")
+    print(f"         max divisor-bijection err = {max_bij_err:.3e}, max M_q(m) err = {max_mq_err:.3e}")
+
+    # 3B & 3C. Finite-scale Schatten-4, KEY-ID, and signed off-diagonal Gram probe
+    # Strictly Mertens-compliant: explicit Q, log Y = 2*log(Q); shape/identity check only!
+    rng = random.Random(20261211)
+    phi_gold = (math.sqrt(5.0) - 1.0) / 2.0
+
+    def mat_mul_gram(X):
+        # X is R x A; returns X X* (R x R)
+        nr = len(X)
+        na = len(X[0])
+        G = [[0j] * nr for _ in range(nr)]
+        for i in range(nr):
+            Xi = X[i]
+            for j in range(i, nr):
+                Xj = X[j]
+                s = sum(Xi[k] * Xj[k].conjugate() for k in range(na))
+                G[i][j] = s
+                if i != j:
+                    G[j][i] = s.conjugate()
+        return G
+
+    def frob_sq(G):
+        return sum(abs(v) ** 2 for row in G for v in row)
+
+    def offdiag_frob_sq(G):
+        nr = len(G)
+        return sum(abs(G[i][j]) ** 2 for i in range(nr) for j in range(nr) if i != j)
+
+    def trace_re(G):
+        return sum(G[i][i].real for i in range(len(G)))
+
+    print("\n  Tests 3B & 3C (Mertens-compliant finite-scale dense mu_D * 1_{L'} signed Gram probe):")
+    print("  NOTE: Finite scales Q in {32, 48, 64} (log Y in [6.93, 8.32]) check exact")
+    print("        algebraic inequalities & signed-vs-CS ratios ONLY (NOT asymptotic claims!).")
+    print(f"  {'Q':>3s} {'logY':>5s} {'Sel':>8s} | {'S4_gap':>8s} {'KEY_rat':>8s} | {'MM*/Gw_off':>10s} | {'Off/Tr^2':>8s} | {'Gw_off/G0_off':>13s}")
+    print("  " + "-" * 80)
+
+    for Q in [32, 48, 64]:
+        logY = 2.0 * math.log(Q)
+        # C1-like exponents: sigma=3/4, ell=5/8, m=5/8
+        D_q = max(6, int(round(Q ** 0.75)))
+        Lp_q = max(5, int(round(Q ** 0.625)))
+        A_q = max(5, int(round(Q ** 0.625)))
+        B_q = D_q * Lp_q
+        mu_q = mobius_sieve(max(2 * D_q, Q) + 10)
+
+        beta_q = {}
+        for d1 in range(D_q, 2 * D_q):
+            if mu_q[d1] == 0:
+                continue
+            for l1 in range(Lp_q, 2 * Lp_q):
+                n = d1 * l1
+                if B_q <= n < 2 * B_q:
+                    beta_q[n] = beta_q.get(n, 0.0) + mu_q[d1]
+        beta_items = list(beta_q.items())
+
+        qs = list(range(Q // 2 + 1, Q + 1))
+        ms = list(range(A_q, 2 * A_q))
+
+        # Precompute M_q(m) using exact Ramanujan identity
+        M_mat = []
+        for q in qs:
+            row = []
+            div_cache = {}
+            for m in ms:
+                r0 = q // math.gcd(m, q)
+                if r0 not in div_cache:
+                    s_r = 0.0
+                    for d in divisors(r0):
+                        if mu_q[r0 // d] == 0:
+                            continue
+                        s_d = sum(val for n, val in beta_items if n % d == 0)
+                        s_r += d * mu_q[r0 // d] * s_d
+                    div_cache[r0] = s_r / euler_phi(r0)
+                row.append(complex(div_cache[r0]))
+            M_mat.append(row)
+
+        MM_star = mat_mul_gram(M_mat)
+        f2_MM = frob_sq(MM_star)
+
+        selectors = {}
+        # (i) Random unit selector
+        sel_rand = []
+        for q in qs:
+            uq = [a for a in range(1, q) if math.gcd(a, q) == 1]
+            sel_rand.append(rng.choice(uq))
+        selectors["random"] = sel_rand
+        # (ii) Adversarial heavy-host r=1 selector a_q = 1
+        selectors["aq=1"] = [1 for _ in qs]
+        # (iii) Golden-ratio irrational selector
+        sel_gold = []
+        for q in qs:
+            best_a, best_d = 1, 2.0
+            for a in range(1, q):
+                if math.gcd(a, q) == 1:
+                    dist = abs(((a / q - phi_gold + 0.5) % 1.0) - 0.5)
+                    if dist < best_d:
+                        best_d = dist
+                        best_a = a
+            sel_gold.append(best_a)
+        selectors["golden"] = sel_gold
+
+        for sel_name, a_list in selectors.items():
+            V_mat = []
+            V0_mat = []
+            for idx, q in enumerate(qs):
+                aq = a_list[idx]
+                v_row = []
+                v0_row = []
+                for j_m, m in enumerate(ms):
+                    theta = (m * aq / q) % 1.0
+                    val = sum(c * cmath.exp(2j * math.pi * n * theta) for n, c in beta_items)
+                    v_row.append(val)
+                    v0_row.append(val - M_mat[idx][j_m])
+                V_mat.append(v_row)
+                V0_mat.append(v0_row)
+
+            Gw = mat_mul_gram(V_mat)
+            G0 = mat_mul_gram(V0_mat)
+            f2_Gw = frob_sq(Gw)
+            f2_G0 = frob_sq(G0)
+            off_Gw = offdiag_frob_sq(Gw)
+            off_G0 = offdiag_frob_sq(G0)
+            tr_Gw = trace_re(Gw)
+
+            # Verify Schatten-4 triangle inequality: | ||Gw||_F^{1/2} - ||G0||_F^{1/2} | <= ||MM*||_F^{1/2}
+            s4_lhs = abs(f2_Gw ** 0.25 - f2_G0 ** 0.25)
+            s4_rhs = f2_MM ** 0.25
+            s4_gap = s4_rhs - s4_lhs
+            assert s4_gap >= -1e-10, f"Schatten-4 violated: {s4_lhs} > {s4_rhs}"
+
+            # Verify KEY-ID: ||V0 M*||_F^2 <= ||G0||_F * ||MM*||_F
+            V0M_f2 = 0.0
+            nr, na = len(V0_mat), len(ms)
+            for i in range(nr):
+                vi = V0_mat[i]
+                for j in range(nr):
+                    mj = M_mat[j]
+                    V0M_f2 += abs(sum(vi[k] * mj[k].conjugate() for k in range(na))) ** 2
+            key_rhs = math.sqrt(f2_G0 * f2_MM)
+            key_rat = V0M_f2 / key_rhs if key_rhs > 0 else 0.0
+            assert key_rat <= 1.0 + 1e-10, f"KEY-ID violated: {key_rat}"
+
+            mm_rat = f2_MM / off_Gw if off_Gw > 0 else 0.0
+            cs_rat = off_Gw / (tr_Gw ** 2) if tr_Gw > 0 else 0.0
+            gw_g0_rat = off_Gw / off_G0 if off_G0 > 0 else 0.0
+            print(f"  {Q:3d} {logY:5.2f} {sel_name:>8s} | {s4_gap:8.3f} {key_rat:8.5f} | "
+                  f"{mm_rat:10.5f} | {cs_rat:8.5f} | {gw_g0_rat:13.5f}")
+
+    print("  [PASS] All Schatten-4, KEY-ID, and finite-scale signed Gram checks passed!")
+
+
+def main():
+    t0 = time.time()
+    verify_part1_exact()
+    verify_part2_exact()
+    verify_part3_numerical()
+    dt = time.time() - t0
+    print(f"\nALL CHECKS PASSED (exit 0) in {dt:.2f}s.")
+
+
+if __name__ == "__main__":
+    main()

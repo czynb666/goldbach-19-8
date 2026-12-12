@@ -1,0 +1,100 @@
+"""Exact arithmetic for the inequalities and small combinatorial identities in the M2 note."""
+from fractions import Fraction as F
+from math import gcd, pi
+from cmath import exp
+from itertools import combinations
+from collections import defaultdict
+
+
+def check_powers():
+    # All exponents in units of 1/(2*D). b,v,k and log_Q J have denominator D.
+    D = 384
+    tested = 0
+    for v in range(D // 8 + 1):
+        for b in range(v + 1):
+            for k in range(2*v + 1):
+                # (10), (13) and (14). j = log_Q J <= v-b.
+                zero = D + 12*v + 2*max(0, k-v+b)
+                other = 3*D//2 + 7*v - b + max(0, k-v+b)
+                energy = 2*D - 4*k + 4*v
+                goal = 3*D//2 + 8*v
+                price = min(energy, max(zero, other))
+                assert price <= goal
+                if price == goal:
+                    assert (k == 2*v and 24*v <= D) or (k == 0 and 8*v == D)
+                if k == 0:
+                    assert other <= 3*D//2 + 7*v and zero == D + 12*v
+                for j in range(v-b+1):
+                    assert D+12*b+6*j+6*(v-b)+2*max(0,k-j) <= zero
+                    assert 3*D//2+2*v+4*b+2*j+3*(v-b)+max(0,k-j) <= other
+                    tested += 1
+    return tested
+
+
+def check_center():
+    # A complex vector on Z/q and arbitrary gcd slices. Project in residues first.
+    total = 0
+    for q in range(1, 81):
+        vals = [exp(2j*pi*(n*n+3*n)/(3*q+1))*(1+n%6) for n in range(q)]
+        gs = defaultdict(list)
+        for n in range(q):
+            gs[gcd(n,q)].append(n)
+        shifts = {g:sum(vals[n] for n in ids)/len(ids) for g,ids in gs.items()}
+        res = [z-shifts[gcd(n,q)] for n,z in enumerate(vals)]
+        def transform(vec,a):
+            return sum(z*exp(2j*pi*((a*n)%q)/q) for n,z in enumerate(vec))
+        units = [a for a in range(q) if gcd(a,q)==1]
+        mean = sum(transform(vals,a) for a in units)/len(units)
+        for a in units:
+            assert abs(transform(res,a) - (transform(vals,a)-mean)) < 1e-9
+            total += 1
+        assert sum(abs(transform(res,a))**2 for a in units) <= q*sum(abs(z)**2 for z in res)+1e-8
+    return total
+
+
+def check_boxes():
+    # Exact sample lattice points. Include drifts, non-prime q, and varying labels per q.
+    pairs = dets = triples = 0
+    for A in [6, 8, 10, 12]:
+        Q, B, X = A*A, A**3, A**4
+        points = set()
+        for q in range(Q//2,Q+1):
+            for a in range(1,q):
+                if gcd(a,q)==1:
+                    points.add((round(F(a*X,q))+(a+q)%3-1)%X)
+        for m,n,t in combinations(range(A, 2*A+1),3):
+            d = gcd(n-m,t-m)
+            if gcd(m,n)!=1:
+                continue
+            i,j = (n-m)//d,(t-m)//d
+            assert gcd(m,d)==1 and i*t==(i-j)*m+j*n
+            triples += 1
+        boxes = defaultdict(list)
+        for i,j in [(1,2),(2,3),(3,5),(5,7)]:
+            if j>=A:
+                continue
+            for m in range(A,2*A):
+                for d in range(1,(2*A-m)//j+1):
+                    n,t = m+i*d,m+j*d
+                    if gcd(m,n)!=1:
+                        continue
+                    for x in points:
+                        key=(i,j,*(((r*x)%X)//A for r in [m,n,t]))
+                        boxes[key].append((x,m,d))
+        def norm(a):
+            return min(a%X,(-a)%X)
+        for (i,j,*rest),ids in boxes.items():
+            for (x,m,d),(y,n,e) in combinations(ids,2):
+                assert j*norm(d*x-e*y) <= 2*A
+                delta=m*e-d*n
+                assert j*abs(delta) <= 4*Q
+                assert j*norm(delta*x) <= 6*Q
+                dets += delta!=0
+                pairs += 1
+    return triples,pairs,dets
+
+
+if __name__ == '__main__':
+    print('Power comparisons', check_powers())
+    print('Unit-frequency projections', check_center())
+    print('Primitive triples, same-box pairs and nonzero determinants', check_boxes())

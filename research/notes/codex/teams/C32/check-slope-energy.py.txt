@@ -1,0 +1,102 @@
+"""Verify (315), planar finite projection identities and shifted masks."""
+from math import gcd, isqrt, log
+from collections import defaultdict, Counter
+from fractions import Fraction as F
+from random import Random
+rng=Random(32319)
+ct=Counter()
+def primes(B):
+    return [p for p in range(B,2*B) if not any(p%i==0 for i in range(2,isqrt(p)+1))]
+
+def slopes(B,Y):
+    Z={}
+    for n in primes(B):
+        for h in range(n,2*n):
+            x=F(h+Y,n)
+            if 1<=x<2 and rng.random()<.35:
+                Z[(n,h)]=F(n+1,n)
+    for a in range(1,6):
+        for b in range(-5,6):
+            if gcd(a,b)>1:continue
+            X=Counter()
+            R=Counter()
+            for (n,h),w in Z.items():
+                l=a*h-b*n
+                X[l]+=w
+                t=Y+F(l,a)
+                if t<0:ct["negative_mellin"]+=1
+                j=(-l*pow(b,-1,a))%a if a>1 else 0
+                assert n%a==j and F(h+Y,n)==F(b,a)+t/n
+                R[(j,t)]+=w
+            assert sum(w*w for w in X.values())==sum(w*w for w in R.values())
+            ct["real_lines"]+=len(X)
+            ct["grouped"]+=len(Z)-len(X)
+            T=max(X.keys(),key=X.get) if X else 0
+            paired=sum(v*X[T-u] for u,v in X.items())
+            assert paired<=sum(v*v for v in X.values())
+            ct["graphs"]+=1
+
+def forms(z,p):
+    L=[]
+    for r in range(p+1):
+        a=[0j]*p
+        for (x,y),v in z.items():
+            i=x if r==p else (y-r*x)%p
+            a[i]+=v
+        L.append(a)
+    return L
+
+def planar():
+    worst=0.
+    for B in [7,11,17,23]:
+        for p in primes(B):
+            for trial in range(40):
+                z=Counter()
+                integer=Counter()
+                for i in range(4*B):
+                    n=rng.choice(primes(B))
+                    h=rng.randint(n,2*n-1)
+                    v=complex(rng.uniform(-1,1),rng.uniform(-1,1))
+                    z[(n%p,h%p)]+=v
+                    integer[(n,h)]+=v
+                ct["coincidence"]+=len(integer)-len(z)
+                A=sum(z.values())
+                points=list(z)
+                dst=rng.sample([(u,v) for u in range(p) for v in range(p)],len(z))
+                L=forms(z,p);R=forms({k:z[v] for v,k in zip(points,dst)},p)
+                rng.shuffle(R)
+                lhs=sum(abs(v)**2 for l in L for v in l)
+                rhs=abs(A)**2+p*sum(abs(v)**2 for v in z.values())
+                worst=max(worst,abs(lhs-rhs)/max(1,lhs))
+                a1=a2=err=0.
+                for f,g in zip(L,R):
+                    rng.shuffle(g)
+                    a1+=p*sum(abs(x-A/p)**2 for x in f)
+                    a2+=p*sum(abs(x-A/p)**2 for x in g)
+                    err+=abs(p*sum(x*y.conjugate() for x,y in zip(f,g))-abs(A)**2)
+                    ct["coupled"]+=1
+                assert err<=.5*(a1+a2)+1e-8
+                ct["identities"]+=1
+    print("plane error",worst)
+    assert worst<1e-12
+
+def scales():
+    peak=[F(-100)]*4
+    for j in range(1025):
+        g=F(173,256)+F(25*j,768*1024)
+        V=3*g-1;E=5*g-F(865,256)
+        for d in [-E/4,0,E/4]:
+            eps=2*d-E/2
+            nu=4*d-V
+            D=F(3,16)+F(4,1024)+V/2-2*d
+            L=E/5-D
+            H=(1+eps)/2
+            peak=list(map(max,peak,[1+nu-H,L-eps,1-2+F(5,1024)+L-nu,-eps-H]))
+            ct["powers"]+=1
+    assert max(peak)<0
+    print("upper exponents",*peak)
+for B in [7,11,17]:
+    for j in range(11):slopes(B,F(j,11))
+planar()
+scales()
+print(dict(ct))

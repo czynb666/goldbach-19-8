@@ -1,0 +1,59 @@
+"""Enumerate the covariance of four independently sampled modular progressions."""
+from check_director import Fr, gcd, e, mu, log, exp, pi, product
+from check_arithmetic import large
+from collections import Counter, defaultdict
+from math import fsum
+
+def test(j):
+    R=16
+    t=2*pi*j/(log(4)+2)
+    I=[n for n in range(17,23) if mu(n)]
+    b={n:mu(n)*exp(1j*t*log(n/R)) for n in I}
+    p0=37
+    L=11
+    rho=L/p0
+    probs=Counter(tuple(n for n in I if (a*n+b0)%p0<L)
+                   for a,b0 in product(range(p0),repeat=2))
+    for n,l in product(I,repeat=2):
+        num=sum(w for S,w in probs.items() if n in S and l in S)
+        assert num==(L*p0 if n==l else L*L)
+    rows={q:Fr(next(a for a in range(q//2,q) if gcd(a,q)==1),q)
+          for q in range(R//2+1,R+1)}
+    cols=[(m,k) for m,k in product(range(3,10),repeat=2) if abs(m-k)>1]
+    H=4
+    def entry(m,k,n,l):
+        if large(m,n,k,l,H) or max(gcd(m,n),gcd(k,l))>=H:
+            return 0j
+        return b[n]*b[l].conjugate()*sum(e((m*n-k*l)*x)
+                        for q,x in rows.items() if abs(n-l-q%3+1)>1)
+    Z={(n,l):[entry(m,k,n,l) for m,k in cols] for n,l in product(I,repeat=2)}
+    # Contract on the four long inputs, keeping all equalities between positions.
+    h={(n,l,u,v):sum(a*d.conjugate() for a,d in zip(Z[n,l],Z[u,v]))
+       for n,l,u,v in product(I,repeat=4)}
+    T=sum(h.values())
+    assert T.real>0 and abs(T.imag)<1e-8
+    price=0
+    for mask in range(1,16):
+        coeff=defaultdict(complex)
+        for indices,value in h.items():
+            keep=tuple(a for r,a in enumerate(indices) if mask>>r&1)
+            coeff[keep]+=value
+        price+=sum(abs(v)**2 for v in coeff.values())*(1/rho-1)**mask.bit_count()
+    allpairs=[]
+    for S,J in product(probs,repeat=2):
+        vec=[sum(Z[n,l][m] for n,l in product(S,J))/rho**2 for m in range(len(cols))]
+        allpairs.append((probs[S]*probs[J]/p0**4,vec))
+    values=[]
+    for (weight,X),(weight2,Y) in product(allpairs,repeat=2):
+        stat=sum(a*d.conjugate() for a,d in zip(X,Y))
+        values.append((weight*weight2,stat))
+    avg=complex(fsum(w*x.real for w,x in values),fsum(w*x.imag for w,x in values))
+    second=fsum(w*abs(x-T)**2 for w,x in values)
+    err1=abs(avg-T)/abs(T)
+    err2=abs(second-price)/price
+    print("grid",j,"distinct quadruple patterns",len(values),"mean error",err1,"variance error",err2)
+    assert max(err1,err2)<1e-10
+
+if __name__=="__main__":
+    for j in [-2,0,1]:
+        test(j)

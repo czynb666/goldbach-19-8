@@ -1,0 +1,102 @@
+from collections import defaultdict,Counter
+from random import Random
+from itertools import permutations
+from math import gcd
+rng=Random(1226033)
+def put(E,x,y,v=1):
+    if v:
+        E[x][y]+=v
+def tr3(E):
+    return sum(d[x]*E[x][b]*d[b] for a,d in E.items()
+               for x in d for b in d.keys() & E[x].keys())
+def qform(E,v):
+    return sum(v[x]*v[y]*c for x,d in E.items() for y,c in d.items())
+def square(E):
+    f=defaultdict(Counter)
+    for x,d in E.items():
+        for i,c in d.items():
+            for y,e in E[i].items():
+                put(f,x,y,c*e)
+    return f
+
+nc=nr=ne=nt=nlocal=0
+for A,P in [(5,[5,7,11]),(7,[7,11,13]),(11,[11,13,17,19]),(13,[13,17,19,23])]:
+    for trial in range(20):
+        # theta=n/A^4. Give different prime labels a common partition.
+        # Use the exact multiple when deciding the interval of p*s*theta.
+        M=A**4
+        labels=defaultdict(dict)
+        inverses=defaultdict(dict)
+        for n in rng.sample(range(M),min(10*A**2,M)):
+            for p in P:
+                y=(p*n%M)//A
+                if y in inverses[p] or y in labels[n].values():
+                    continue
+                inverses[p][y]=n
+                labels[n][p]=y
+        C=defaultdict(Counter)
+        G=defaultdict(Counter)
+        local=defaultdict(lambda:defaultdict(Counter))
+        for n,lab in labels.items():
+            for p,y in lab.items():
+                for s,w in lab.items():
+                    put(G,(p,y),(s,w))
+                    put(C,(s,y),(p,w))
+                    if s!=p:
+                        z=(s*p*n%M)//(A*A)
+                        put(local[z],(s,y),(p,w))
+        for x,d in C.items():
+            s,y=x
+            for (p,w),v in d.items():
+                assert G[(p,y)][(s,w)]==v==1
+                assert C[(p,w)][x]==1
+                ne+=1
+        for _ in range(4):
+            ax={p:rng.randrange(-4,5) for p in P}
+            by={y:rng.randrange(-4,5) for y in range(A**3)}
+            v={(s,y):ax[s]*by[y] for s,y in set(G.keys())|set(C.keys())}
+            rhs=sum(sum(ax[s]*by[y] for s,y in lab.items())**2
+                    for lab in labels.values())
+            assert qform(C,v)==qform(G,v)==rhs
+            nr+=1
+        Cs=square(C)
+        for x,d in Cs.items():
+            s,y=x
+            for (t,w),v in d.items():
+                if s==t:
+                    assert y==w
+                    continue
+                count=0
+                for p in P:
+                    n=inverses[p].get(y)
+                    m=inverses[p].get(w)
+                    if (n is not None and m is not None and s in labels[n] and
+                        t in labels[m] and labels[n][s]==labels[m][t]):
+                        count+=1
+                assert count==v
+                nc+=1
+        for z,E in local.items():
+            for (p,y),d in E.items():
+                assert len({q for q,w in d})==len(d)
+                nlocal+=len(d)
+                for (s,w) in d:
+                    for (t,h) in d.keys() & E[s,w].keys():
+                        # The three contacts, ordered as in the paper.
+                        a,b,c=inverses[s][y],inverses[t][w],inverses[p][h]
+                        assert len({p,s,t})==3
+                        assert (p*s*a%M)//(A*A)==z
+                        assert (t*s*b%M)//(A*A)==z
+                        assert (p*t*c%M)//(A*A)==z
+                        det=(p*a-t*b+M//2)//M
+                        k=(-det*pow(p,-1,t))%t
+                        # gamma=(a+k*M)/(M*t)
+                        residual=(s*(a+k*M)-t*c)%(M*t)
+                        assert min(residual,M*t-residual)<=12*t
+                        nt+=1
+print("80 exact integer instances")
+print("ordered global entries",ne)
+print("product quadratic forms",nr)
+print("square off-diagonal entries",nc)
+print("local matching entries",nlocal)
+print("ordered triangles checked",nt)
+assert nt>0

@@ -1,0 +1,91 @@
+"""Finite checks for the physical S4 grid; no asymptotic inference."""
+
+from cmath import exp
+from fractions import Fraction
+from math import gcd, isqrt, log, tau
+
+
+def prime(n):
+    return n >= 2 and all(n % j for j in range(2, isqrt(n) + 1))
+
+
+def mobius_table(limit):
+    mu = [1] * (limit + 1)
+    for p in range(2, limit + 1):
+        if not prime(p):
+            continue
+        for n in range(p, limit + 1, p):
+            mu[n] *= -1
+        for n in range(p * p, limit + 1, p * p):
+            mu[n] = 0
+    return mu
+
+
+def grid_geometry():
+    Q, N, R = 2**32, 2**24, 2**20
+    start = 30 * 2**26
+    grids = [t for t in range(start + 1, start + 500, 2) if prime(t)][:13]
+    assert len(grids) == 13 and max(grids) < Q
+    labels = [(t, j) for t in grids
+              for j in range((t + 4*N - 1)//(4*N), t//(3*N) + 1)]
+    checks = collisions = 0
+    low, high = len(labels), 0
+    for q in range(R//2 + 1, R, 499):
+        seen = {}
+        for t, j in labels:
+            if gcd(j, q) != 1:
+                continue
+            a = (j * pow(t, -1, q)) % q
+            b, rem = divmod(t*a - j, q)
+            assert rem == 0 and gcd(a, q) == gcd(b, t) == 1
+            assert Fraction(a, q) - Fraction(j, q*t) == Fraction(b, t)
+            assert j * (q + N) < t and t <= 4*N*j and 3*N*j <= t
+            for u, k in seen.get(a, []):
+                determinant = j*u - k*t
+                assert determinant != 0 and determinant % q == 0
+                collisions += 1
+            seen.setdefault(a, []).append((t, j))
+            checks += 1
+        assert seen
+        low, high = min(low, len(seen)), max(high, len(seen))
+    print(f"determinant/Farey hits={checks}, collisions={collisions}, "
+          f"distinct units per tested row={low}..{high}")
+
+
+def physical_check():
+    Q, L, N = 256, 16, 64
+    mu = mobius_table(2*Q)
+    coeff = {}
+    for d in range(Q, 2*Q):
+        if mu[d]:
+            for l in range(L, 2*L):
+                c = mu[d] * exp(1j * ((2/9)*log(d) - (1/7)*log(l)))
+                coeff[d*l] = coeff.get(d*l, 0j) + c
+    checks, maxerr = 0, 0
+    for q in range(17, 33):
+        units = [a for a in range(q) if gcd(a, q) == 1]
+        ram = [sum(mu[h] * (q//h) for h in range(1, q+1)
+                   if q % h == 0 and r % (q//h) == 0) for r in range(q)]
+        for t in (211, 223, 227, 229):
+            a = pow(t, -1, q)
+            b = (t*a - 1)//q
+            assert Fraction(a, q) - Fraction(1, q*t) == Fraction(b, t)
+            assert q + N < t
+            folded = [0j]*q
+            for n, c in coeff.items():
+                folded[n % q] += c * exp(-1j*tau*((n % (q*t))/(q*t)))
+            samples = [sum(c*exp(1j*tau*((r*k % q)/q))
+                           for r, c in enumerate(folded)) for k in units]
+            mean = sum(samples)/len(units)
+            mean_ram = sum(c*ram[r] for r, c in enumerate(folded))/len(units)
+            raw_grid = sum(c*exp(1j*tau*((n*b % t)/t)) for n, c in coeff.items())
+            err = max(abs(mean-mean_ram), abs(raw_grid-samples[units.index(a)]))
+            assert err < 1e-8
+            checks += 1
+            maxerr = max(maxerr, err)
+    print(f"true sharp fields and same-drift means={checks}, max error={maxerr:.3g}")
+
+
+if __name__ == "__main__":
+    grid_geometry()
+    physical_check()

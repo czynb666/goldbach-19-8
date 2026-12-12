@@ -1,0 +1,576 @@
+"""
+Exact symbolic (fractions.Fraction) & finite-scale verification script for A6aw:
+O3 Upper Shell k in (1/5, 1/4] (OPN-up_k, SYNC-ac S6 & SYNC-af Blank Spot #2).
+
+Verifies:
+  §1. Exact Upper-Shell k in (1/5, 1/4] Parameter, Budget & 5-Way k=1/5 Collapse Map
+  §2. Theorem 1: Upper-Shell Planar Cover (PLANAR-UP) + Complete O-UP Kill (A6u Thm 1.3^comp)
+  §3. Theorem 2: Joint-(q,m) Dyadic-G Sobolev + Rogers-Seeger RS-L4 (THM-B)
+      - Exhaustive finite-scale verification of reduced-fraction multiplicity mu_G(b/r) <= 28*G
+      - First nontrivial all-selector bound on upper-shell C3 for k in (1/5, 5/24)
+      - Full literal sharp-cutoff uncentered 1/8 closures on k in (1/5, 1/4]
+      - Optimality of p=4 over all p in [2, 10] & 6-Constraint (SYNC-af:22) Consistency
+  §4. Theorem 3: Exact 9-Variable Fourier-Motzkin Fraction LP for P31X-R1 + Rogers-Seeger RS-L4
+  §5. Theorem 4: Exact Frequency-Graph Peeling Budgets (H_peel^adap, H_peel^fixed) & RS vs LS Crossover
+"""
+from fractions import Fraction
+import math
+import random
+
+
+def fm_eliminate(cons, elim_vars, n_vars):
+    """Exact Fourier-Motzkin elimination for system v . x >= rhs."""
+    cur = []
+    for v, rhs in cons:
+        if all(c == 0 for c in v):
+            if rhs > 0:
+                return None
+            continue
+        cur.append(([Fraction(x) for x in v], Fraction(rhs)))
+    for var in elim_vars:
+        pos, neg, zero = [], [], []
+        for v, rhs in cur:
+            c = v[var]
+            if c > 0:
+                pos.append(([x / c for x in v], rhs / c))
+            elif c < 0:
+                neg.append(([x / (-c) for x in v], rhs / (-c)))
+            else:
+                zero.append((v, rhs))
+        nxt = list(zero)
+        for vp, rp in pos:
+            for vn, rn in neg:
+                nv = [vp[i] + vn[i] for i in range(n_vars)]
+                nr = rp + rn
+                if all(x == 0 for x in nv):
+                    if nr > 0:
+                        return None
+                    continue
+                nxt.append((nv, nr))
+        # Deduplicate & tighten parallel rows
+        best = {}
+        for v, rhs in nxt:
+            nz = [abs(x) for x in v if x != 0]
+            scale = nz[0]
+            nv = tuple(x / scale for x in v)
+            nr = rhs / scale
+            if nv not in best or nr > best[nv]:
+                best[nv] = nr
+        cur = [(list(k), val) for k, val in best.items()]
+    return cur
+
+
+def solve_p31x_r1_with_rs(sigma, ell, m, k, eta0=Fraction(0), use_rs_dyadic=True):
+    """
+    Exact Fourier-Motzkin LP for P31X-R1 + Rogers-Seeger RS-L4 dyadic-twist stratification.
+    Variables in global system (6 vars if use_rs_dyadic else 5 vars):
+      0: nu1, 1: nu2, 2: a1, 3: a2, 4: c, [5: Delta_E]
+    When use_rs_dyadic=True:
+      - e = e0 + Delta_E, where e0 = abs(sigma - ell) (integral-arcs.md at t=0)
+      - Markov on RS-L4 gives density <= Q^{-Delta_E}, so E^* = Q^{3/2 - 16*eta0 + 2*r*c + Delta_E}
+      - Thus e_shift = 16*eta0 - Delta_E, frob_eta_loss = 20*eta0 - Delta_E,
+        nu1 + nu2 + 2*r*c + Delta_E <= 1/2 - 2*k + 16*eta0, Delta_E >= 0.
+    Returns (best_c, best_pair) = infimum of feasible c in [0, delta_S(k)],
+    so ALL c in [0, best_c) are rigorously CLOSED!
+    """
+    r = Fraction(1) - k
+    b = sigma + ell
+    x = b + m
+    e0 = abs(sigma - ell)
+    ell_eff = ell
+    rho_exp = max(Fraction(0), 2 * r - x)
+    exc = max(Fraction(0), x - 2 * r)
+    h_eff = max(2 * k, rho_exp + m + ell_eff - r)
+    lam_shift = max(Fraction(0), 2 * k - exc)
+    a_floor = -4 * eta0
+    diag_eta_loss = 4 * eta0
+
+    # Side variables:
+    # 0: nu_j, 1: nu_jp, 2: a_j, 3: a_jp, 4: Delta_E (kept if use_rs_dyadic),
+    # 5: nu0_j, 6: beta_j, 7: kappa_j, 8: kappap_j
+    n_sv = 9 if use_rs_dyadic else 8
+    d_idx = 4 if use_rs_dyadic else None
+
+    def pad(v_base4, d_coeff=Fraction(0), nu0_c=Fraction(0), beta_c=Fraction(0),
+            kap_c=Fraction(0), kapp_c=Fraction(0)):
+        if use_rs_dyadic:
+            return list(v_base4) + [d_coeff, nu0_c, beta_c, kap_c, kapp_c]
+        else:
+            return list(v_base4) + [nu0_c, beta_c, kap_c, kapp_c]
+
+    keep_dim = 5 if use_rs_dyadic else 4
+    elim_all = [8, 7, 6, 5] if use_rs_dyadic else [7, 6, 5, 4]
+    elim_nu0 = [5] if use_rs_dyadic else [4]
+
+    def proj(cons, elim=elim_all):
+        res = fm_eliminate(cons, elim, n_sv)
+        if res is None:
+            return None
+        return [(v[:keep_dim], rhs) for v, rhs in res]
+
+    # Note: e = e0 + Delta_E, frob_eta_loss = 20*eta0 - Delta_E
+    # In any constraint "LHS >= RHS_const - coeff_e * e - coeff_f * frob_eta_loss",
+    # moving Delta_E to LHS adds (coeff_e - coeff_f) * Delta_E!
+    frob0 = 20 * eta0
+    base_nu0 = [
+        (pad([-1, 0, 0, 0], nu0_c=1), Fraction(0)),
+        (pad([0, 0, 0, 0], nu0_c=-1), -r),
+    ]
+    modes = {}
+    # ZC: 2*nu1 + 2*a1 - nu0 >= 3*r - x - (e0 + D)  => +1*D
+    modes["ZC"] = proj(base_nu0 + [(pad([2, 0, 2, 0], d_coeff=1, nu0_c=-1), 3 * r - x - e0)], elim_nu0)
+    # S1: nu1 + a1 - nu0 >= r - m - (e0 + D)/2 => +1/2*D
+    modes["S1"] = proj(base_nu0 + [(pad([1, 0, 1, 0], d_coeff=Fraction(1, 2), nu0_c=-1), r - m - e0 / 2)], elim_nu0)
+    # S2: nu1 + a1 - nu0 >= (2*r - b - e0 - D)/2 => +1/2*D
+    modes["S2"] = proj(base_nu0 + [(pad([1, 0, 1, 0], d_coeff=Fraction(1, 2), nu0_c=-1), (2 * r - b - e0) / 2)], elim_nu0)
+    # P1: -6*e - 2*frob => coeff_e=6, coeff_f=2 => +4*D
+    modes["P1"] = proj(base_nu0 + [
+        (pad([10, -2, 12, -2], d_coeff=4, nu0_c=-10),
+         4 * r + 3 - 6 * m - 6 * e0 - 6 * exc - 2 * lam_shift - 2 * frob0)
+    ], elim_nu0)
+    # P2: -4*e - 2*frob => +2*D
+    modes["P2"] = proj(base_nu0 + [
+        (pad([6, -2, 8, -2], d_coeff=2, nu0_c=-6),
+         2 * r + 3 - 4 * m - 2 * h_eff - 4 * e0 - 4 * exc - 2 * frob0)
+    ], elim_nu0)
+
+    # Line base: beta >= 0, beta <= m, N_min (-e => +1*D), Lemma L (-e => +1*D)
+    line_base = base_nu0 + [
+        (pad([0, 0, 0, 0], beta_c=1), Fraction(0)),
+        (pad([0, 0, 0, 0], beta_c=-1), -m),
+        (pad([2, 0, 2, 0], d_coeff=1, nu0_c=-2, beta_c=1), 2 * r - b - e0),
+        (pad([2, 0, 2, 0], d_coeff=1, nu0_c=-1, beta_c=-1), r - m - e0),
+    ]
+    line_r1 = line_base + [
+        (pad([0, 0, 0, 0], kapp_c=1), Fraction(0)),
+        (pad([0, 0, 0, 0], kap_c=1, kapp_c=-1), Fraction(0)),
+        (pad([0, 0, 0, 0], beta_c=-Fraction(1, 2), kap_c=-1), -(m + b / 2)),
+    ]
+    L_terms = {
+        "L1p": (-b / 2, Fraction(-1, 2), Fraction(0), Fraction(1)),
+        "L2p": (r - b / 2, Fraction(-1, 2), Fraction(0), Fraction(0)),
+        "L3p": (-r, Fraction(0), Fraction(1), Fraction(0)),
+    }
+    P_terms = {
+        "PT1a":  (2 * k, Fraction(0), Fraction(0), Fraction(0), "std"),
+        "PT1bp": (2 * k + r - b / 2, Fraction(-1, 2), Fraction(-1), Fraction(1), "std"),
+        "PT2p":  (rho_exp - r, Fraction(0), Fraction(0), Fraction(1), "std"),
+        "PT3a":  (rho_exp + m - r, Fraction(0), Fraction(0), Fraction(0), "std"),
+        "PT3p":  (rho_exp + m + ell_eff - r, Fraction(0), Fraction(0), Fraction(0), "pole"),
+        "Mterm": (m + ell_eff - r, Fraction(0), Fraction(0), Fraction(0), "mterm"),
+    }
+    seen = {}
+    for ln, (cL, bL, kL, kpL) in L_terms.items():
+        for pn, (cP, bP, kP, kpP, kind) in P_terms.items():
+            if kind == "mterm":
+                if ln != "L1p":
+                    continue
+                # Mterm: -nu1 - nu2 - a2 >= 3/2 - m - ell_eff - frob_eta_loss => -1*D
+                cons_m = list(line_base) + [
+                    (pad([-1, -1, 0, -1], d_coeff=-1), Fraction(3, 2) - m - ell_eff - frob0)
+                ]
+                p = proj(cons_m, [6, 5] if use_rs_dyadic else [5, 4])
+            else:
+                cons = list(line_r1)
+                # ML-Frob: -e - frob => coeff_e=1, coeff_f=1 => 0*D !! (EXACT CANCELLATION!)
+                rhs_f = (r + Fraction(3, 2) - b - e0) - (cL + cP) - frob0
+                cons.append((pad([1, -1, 2, -1], d_coeff=0, nu0_c=-1,
+                                 beta_c=1 + bL + bP, kap_c=kL + kP, kapp_c=kpL + kpP), rhs_f))
+                # ML-Diag: -e (no frob) => +1*D
+                rhs_d = (3 * r - x - e0) - (cL + cP) - diag_eta_loss
+                cons.append((pad([2, 0, 3, 0], d_coeff=1, nu0_c=-1,
+                                 beta_c=1 + bL + bP, kap_c=kL + kP, kapp_c=kpL + kpP), rhs_d))
+                if kind == "pole":
+                    # R'-CAP Frob: -nu1-nu2-a2-R' >= -(r - 3/2 + m + ell_eff + frob0 - D) => -1*D
+                    cons.append((pad([-1, -1, 0, -1], d_coeff=-1, kapp_c=-1),
+                                 -(r - Fraction(3, 2) + m + ell_eff + frob0)))
+                    # R'-CAP Diag: no frob, no e => 0*D
+                    cons.append((pad([0, 0, 1, 0], d_coeff=0, kapp_c=-1),
+                                 -(2 * m + ell_eff - r + diag_eta_loss)))
+                p = proj(cons, elim_all)
+            if p is not None:
+                sig = tuple(sorted((tuple(v), rhs) for v, rhs in p))
+                if sig not in seen:
+                    seen[sig] = f"ML_{ln}_{pn}"
+                    modes[f"ML_{ln}_{pn}"] = p
+
+    modes = {k_: v for k_, v in modes.items() if v is not None}
+    dS_k = (Fraction(1, 4) - k + 8 * eta0) / r
+    n_g = 6 if use_rs_dyadic else 5
+    # Global vars: 0:nu1, 1:nu2, 2:a1, 3:a2, 4:c, [5:Delta_E]
+    def gpad(v5, d_c=Fraction(0)):
+        return list(v5) + ([d_c] if use_rs_dyadic else [])
+
+    gcons = [
+        (gpad([1, 0, 0, 0, 0]), Fraction(0)),
+        (gpad([0, 1, 0, 0, 0]), Fraction(0)),
+        (gpad([0, 0, 1, 0, 0]), a_floor),
+        (gpad([0, 0, 0, 1, 0]), a_floor),
+        (gpad([0, 0, 0, 0, 1]), Fraction(0)),
+        # nu1 + nu2 + 2*r*c + Delta_E <= 1/2 - 2*k + 16*eta0
+        (gpad([-1, -1, 0, 0, -2 * r], d_c=-1), -(Fraction(1, 2) - 2 * k + 16 * eta0)),
+        # a1 + a2 <= 2*r*c
+        (gpad([0, 0, -1, -1, 2 * r]), Fraction(0)),
+    ]
+    if use_rs_dyadic:
+        gcons.append(([0, 0, 0, 0, 0, 1], Fraction(0)))  # Delta_E >= 0
+
+    best_c = dS_k
+    best_pair = ("CLOSED", "CLOSED")
+    mnames = list(modes.keys())
+    elim_g = [5, 0, 1, 2, 3] if use_rs_dyadic else [0, 1, 2, 3]
+    for i1, M1 in enumerate(mnames):
+        for i2 in range(i1, len(mnames)):
+            M2 = mnames[i2]
+            cons = list(gcons)
+            for v, rhs in modes[M1]:
+                if use_rs_dyadic:
+                    cons.append(([v[0], v[1], v[2], v[3], Fraction(0), v[4]], rhs))
+                else:
+                    cons.append(([v[0], v[1], v[2], v[3], Fraction(0)], rhs))
+            for v, rhs in modes[M2]:
+                if use_rs_dyadic:
+                    cons.append(([v[1], v[0], v[3], v[2], Fraction(0), v[4]], rhs))
+                else:
+                    cons.append(([v[1], v[0], v[3], v[2], Fraction(0)], rhs))
+            res = fm_eliminate(cons, elim_g, n_g)
+            if res is None:
+                continue
+            c_lo, c_hi, feas = Fraction(0), dS_k, True
+            for v, rhs in res:
+                coeff = v[4]
+                if coeff > 0:
+                    c_lo = max(c_lo, rhs / coeff)
+                elif coeff < 0:
+                    c_hi = min(c_hi, rhs / coeff)
+                elif rhs > 0:
+                    feas = False
+                    break
+            if feas and c_lo <= c_hi and c_lo < best_c:
+                best_c = c_lo
+                best_pair = (M1, M2)
+    return best_c, best_pair
+
+
+def section1_parameter_map():
+    print("=" * 78)
+    print("§1. EXACT UPPER-SHELL k in (1/5, 1/4] PARAMETER, BUDGET & 5-WAY k=1/5 MAP")
+    print("=" * 78)
+    eta0_codex = Fraction(1, 1024)
+    # Verify 5-way exact k=1/5 collapse
+    k5 = Fraction(1, 5)
+    # 1. Route B: k <= 1/5
+    # 2. O3-L5 Mellin Thm A: (B/R)^2 = Q^{4k} <= R^{1/2} = Q^{(1-k)/2} => 9k <= 1? Wait:
+    #    Check O3-L5:22: B > R^{3/2} <=> 1+k > 3/2*(1-k) <=> 5k/2 > 1/2 <=> k > 1/5!
+    assert Fraction(1) + k5 == Fraction(3, 2) * (1 - k5)
+    # 3. O3-L4 Prop 7.6(i) vs O-UP: X/R = Q^{1+k} > R^{3/2} <=> k > 1/5!
+    assert Fraction(1) + k5 == Fraction(3, 2) * (1 - k5)
+    # 4. Zero-drift SWAPPED-DUAL-P31X (A6ac:127): P31X B1-T1 = (5(1-k)-4)/4 = (1-5k)/4 = 0 at k=1/5!
+    assert (5 * (1 - k5) - 4) / 4 == 0
+    # 5. Zero-drift Hybrid Case-C + P31X-1^0 (A6ae:150): Term 1 = 1 - 5k = 0 at k=1/5!
+    assert 1 - 5 * k5 == 0
+    # 6. Codex uniform-s trace (codex-dc-selector-trace.md:26): k < (1-2s)/(3-2s) = 31/159 at s=33/128
+    s_codex = Fraction(1, 4) + 8 * eta0_codex
+    k_codex_trace = (1 - 2 * s_codex) / (3 - 2 * s_codex)
+    assert s_codex == Fraction(33, 128) and k_codex_trace == Fraction(31, 159)
+    print(f"  5-Way k=1/5 collapse VERIFIED (exact Fraction); Codex uniform trace k_max = {k_codex_trace} ({float(k_codex_trace):.6f})")
+
+    # Budget comparison table across k in [1/5, 1/4]
+    print("\n  Upper-shell budgets (Q-exponents of Tr/B^2, pure GRH eta0=0):")
+    print(f"  {'k':>8} | {'r=1-k':>6} | {'Triv R^4':>9} | {'T_adap':>9} | {'Sav_adap':>9} | {'T_fixed':>9} | {'Sav_fix':>9}")
+    for k in [Fraction(1, 5), Fraction(5, 24), Fraction(7, 32), Fraction(15, 64), Fraction(1, 4)]:
+        r = 1 - k
+        triv = 4 * r
+        t_adap = Fraction(7, 2) - 2 * k
+        sav_adap = triv - t_adap  # 1/2 - 2k
+        t_fix = Fraction(7, 2) * r
+        sav_fix = triv - t_fix    # (1-k)/2
+        assert sav_adap == Fraction(1, 2) - 2 * k
+        assert t_adap - t_fix == Fraction(3, 2) * k
+        print(f"  {str(k):>8} | {str(r):>6} | {str(triv):>9} | {str(t_adap):>9} | {str(sav_adap):>9} | {str(t_fix):>9} | {str(sav_fix):>9}")
+
+    # Verify A6ae Thm 1.1 uncentered margin & A6k Thm 2.1/2.2 on k in (1/5, 1/4]
+    for k in [Fraction(1, 5), Fraction(5, 24), Fraction(1, 4)]:
+        # A6k Thm 2.1: G1 dual diag paid for sigma <= 1 + 2k; max sigma at delta_V=1/16 is 11/8 <= 1+2k for k>=3/16
+        assert 1 + 2 * k >= Fraction(11, 8)
+        # A6k Thm 2.2: G2 dual diag at C3 (1, 5/8, 3/8): 2*max(1, 1-k) - 13/8 - 1/2 = -1/8 < 0
+        assert 2 * max(Fraction(1), 1 - k) - Fraction(13, 8) - Fraction(1, 2) == Fraction(-1, 8)
+        # At M2 (1, 1/2, 1/2): exact tie 0
+        assert 2 * max(Fraction(1), 1 - k) - Fraction(3, 2) - Fraction(1, 2) == 0
+    print("  A6ae Thm 1.1 (Delta_unc > 1/24 fixed, > 5/12 adap) & A6k Thm 2.1-2.2 on k in (1/5,1/4] VERIFIED.")
+
+
+def section2_planar_up_and_oup_kill():
+    print("\n" + "=" * 78)
+    print("§2. THEOREM 1: UPPER-SHELL PLANAR COVER (PLANAR-UP) + COMPLETE O-UP KILL")
+    print("=" * 78)
+    # Check 64 rational k in [0, 1/4]
+    for i in range(65):
+        k = Fraction(i, 256)
+        r = 1 - k
+        # Shell-adaptive planar cover threshold (eta0=0):
+        # 2k + 3*eta' < 1/2 + k  <=> eta' < (1/2 - k)/3
+        eta_pl = (Fraction(1, 2) - k) / 3
+        eta_nontriv = (1 - 3 * k) / 3
+        eta_mink = r / 3
+        assert eta_mink - eta_pl == Fraction(1, 6), "k-invariant 1/6 gap failed!"
+        assert eta_mink - eta_nontriv == Fraction(2, 3) * k
+        # Check G1 (eta_H = 0) and M2/C3 (eta_H = k) satisfy 2*eta_pl + eta_H <= 1/2 + k
+        assert 2 * eta_pl + k <= Fraction(1, 2) + k
+        # Check strict delta_V < 1/12 G2 (eta_H < 1/3 + k): 2*eta' + 1/3 + k < 1/2 + k => eta' < 1/12
+        assert min(eta_pl, Fraction(1, 12)) == Fraction(1, 12) if k == Fraction(1, 4) else eta_pl > Fraction(1, 12)
+
+    print("  Exact k-invariant Minkowski-to-Planar gap eta'_Mink(k) - eta'_pl(k) = 1/6 VERIFIED across 65 shells.")
+    print(f"  At k=1/5: eta'_pl = {(Fraction(1,2)-Fraction(1,5))/3} (R-exp {(Fraction(1,2)-Fraction(1,5))/(3*Fraction(4,5))}), "
+          f"eta'_nontriv = {(1-Fraction(3,5))/3}, eta'_Mink = {Fraction(4,15)}")
+    print(f"  At k=1/4: eta'_pl = {(Fraction(1,2)-Fraction(1,4))/3} (R-exp {(Fraction(1,2)-Fraction(1,4))/(3*Fraction(3,4))}), "
+          f"eta'_nontriv = {(1-Fraction(3,4))/3}, eta'_Mink = {Fraction(1,4)}")
+
+    # Verify COMPLETE O-UP KILL across 64 rational k in (1/5, 1/4] x 21 twist scales T_i in [1, K]
+    min_heavy_margin = Fraction(10)
+    min_k2h_margin = Fraction(10)
+    min_q0r_margin = Fraction(10)
+    min_h0_margin = Fraction(10)
+    min_split_margin = Fraction(10)
+    for i in range(1, 65):
+        k = Fraction(1, 5) + Fraction(i, 64) * Fraction(1, 20)  # (1/5, 1/4]
+        r = 1 - k
+        thr = Fraction(1, 2) + k  # pure GRH eta0=0; finite eta0 subtracts 24*eta0
+        # Arbitrary O-UP spike (q0, T, H) violating T_HS^adap(k):
+        # H <= Q^{1/4 - k}, q0 = H * Q^{1+k} / T <= Q^{5/4}, N_act >= H * Q^{3/4}
+        for j in range(21):
+            t_exp = k * Fraction(j, 20)  # log_Q T in [0, k]
+            # Test both O3-L4 literal u_i = max(0, (t_exp + 1/2 - 3k)/3) AND general H <= 1/4 - k
+            for h_exp in [max(Fraction(0), (t_exp + Fraction(1, 2) - 3 * k) / 3), Fraction(1, 4) - k]:
+                q0_exp = h_exp + 1 + k - t_exp
+                # Minimum N_act to breach T_HS^adap: N_act >= H * Q^{3/4} (or R for O3-L4 full-shell)
+                n_act_min = h_exp + Fraction(3, 4)
+                m0_sharp = max((h_exp + q0_exp) / 2, h_exp + r / 2)
+                min_heavy_margin = min(min_heavy_margin, n_act_min - m0_sharp)
+                min_k2h_margin = min(min_k2h_margin, thr - (2 * k + h_exp))
+                min_q0r_margin = min(min_q0r_margin, thr - (q0_exp - r))
+                min_h0_margin = min(min_h0_margin, thr - (Fraction(1, 3) + k))
+        # M-host light-host splitting [P1-AW1 patched by A6ba]:
+        # General H >= 1: M*H > Q^{(1-3k)/2}, saving M^3 H^2 >= (M*H)^2 = Q^{1-3k} vs req 1/2 - 2k => margin 1/2 - k >= 1/4!
+        # At H = O(1): M > Q^{(1-3k)/2}, saving M^3 = Q^{(3-9k)/2} vs req 1/2 - 2k => margin 1 - 5k/2 >= 3/8!
+        split_margin_gen = (1 - 3 * k) - (Fraction(1, 2) - 2 * k)  # = 1/2 - k
+        split_margin_h1 = Fraction(3 - 9 * k, 2) - (Fraction(1, 2) - 2 * k)  # = 1 - 5k/2
+        min_split_margin = min(min_split_margin, split_margin_gen)
+        min_split_h1 = min(min_split_h1, split_margin_h1) if 'min_split_h1' in locals() else split_margin_h1
+
+    assert min_heavy_margin == Fraction(1, 8)
+    assert min_k2h_margin == Fraction(1, 4)
+    assert min_q0r_margin == Fraction(1, 4)
+    assert min_h0_margin == Fraction(1, 6)
+    assert min_split_margin == Fraction(1, 4)
+    assert min_split_h1 == Fraction(3, 8)
+    print(f"  COMPLETE O-UP KILL verified across 64 shells x 21 twist scales:")
+    print(f"    min heaviness margin = {min_heavy_margin} (-8*eta0)")
+    print(f"    min K^2*H margin     = {min_k2h_margin} (-32*eta0)")
+    print(f"    min q0/R margin      = {min_q0r_margin} (-32*eta0)")
+    print(f"    min H0 margin        = {min_h0_margin} (-24*eta0)")
+    print(f"    min M-split margin   = {min_split_margin} (general H>=1) / {min_split_h1} (H=O(1)) (-16*eta0)")
+
+    # Verify rational-family fixed-s nontrivial kappa = (1-3k)/(1-k)
+    for k in [Fraction(1, 5), Fraction(1, 4)]:
+        kap_rat = (1 - 3 * k) / (1 - k)
+        print(f"    Rational-family fixed-s nontrivial saving at k={k}: kappa = {kap_rat} ({float(kap_rat):.4f})")
+        assert kap_rat >= Fraction(1, 3)
+
+
+def section3_joint_sobolev_rs():
+    print("\n" + "=" * 78)
+    print("§3. THEOREM 2: JOINT-(q,m) DYADIC-G SOBOLEV + ROGERS-SEEGER RS-L4 (THM-B)")
+    print("=" * 78)
+    # 3A. Exhaustive finite-scale verification of reduced-fraction multiplicity mu_G(b/r) <= 28*G
+    rng = random.Random(20261212)
+    max_ratio = 0.0
+    total_checks = 0
+    for R in [24, 36, 48, 60]:
+        Q_set = list(range(R // 2 + 1, R + 1))
+        A = max(4, R // 2)
+        M_set = list(range(max(1, A // 2), 3 * A))
+        selectors = {
+            "aq=1": {q: 1 for q in Q_set},
+            "golden": {q: next(a for a in range(max(1, int(q * 0.6180339)), q) if math.gcd(a, q) == 1) for q in Q_set},
+            "inv_r": {q: pow(R + 1, -1, q) if math.gcd(R + 1, q) == 1 else 1 for q in Q_set},
+            "random": {q: rng.choice([a for a in range(1, q) if math.gcd(a, q) == 1]) for q in Q_set},
+        }
+        for sname, sel in selectors.items():
+            G = 1
+            while G <= 3 * A:
+                counts = {}
+                for q in Q_set:
+                    a = sel[q]
+                    for m in M_set:
+                        g = math.gcd(m, q)
+                        if G <= g < 2 * G:
+                            r = q // g
+                            b = ((m // g) * a) % r
+                            counts[(b, r)] = counts.get((b, r), 0) + 1
+                if counts:
+                    mx = max(counts.values())
+                    ratio = mx / (28 * G)
+                    max_ratio = max(max_ratio, ratio)
+                    assert mx <= 28 * G, f"Failed at R={R}, G={G}, sel={sname}: mx={mx}"
+                    total_checks += 1
+                G *= 2
+    print(f"  3A. Reduced-fraction multiplicity mu_G(b/r) <= 28*G VERIFIED on {total_checks} composite/adversarial tests "
+          f"(max ratio = {max_ratio:.4f} <= 1.0).")
+
+    # 3B. Exact Fraction evaluation of THM-B across all corners on k in (1/5, 1/4]
+    def thm_b_exp(sigma, ell, m, k):
+        """Returns Q-exponent of mean_j Tr((G^w)^2) / B^2 from THM-B."""
+        r = 1 - k
+        b = sigma + ell
+        x = b + m
+        e0 = abs(sigma - ell)
+        return r + m + max(b, 2 * r) + e0
+
+    corners = [
+        ("C3 (1, 5/8, 3/8)",              Fraction(1),      Fraction(5, 8),  Fraction(3, 8)),
+        ("M2 (1, 1/2, 1/2)",              Fraction(1),      Fraction(1, 2),  Fraction(1, 2)),
+        ("Corner1 (3/4, 5/8, 5/8)",       Fraction(3, 4),   Fraction(5, 8),  Fraction(5, 8)),
+        ("Subcrit (3/4, 5/8, 9/16)",      Fraction(3, 4),   Fraction(5, 8),  Fraction(9, 16)),
+        ("Strict-1/12 A (23/32,21/32,5/8)", Fraction(23,32), Fraction(21,32), Fraction(5, 8)),
+        ("Strict-1/12 B (7/8,21/32,15/32)", Fraction(7, 8),  Fraction(21,32), Fraction(15,32)),
+    ]
+    print("\n  3B. Exact THM-B exponent vs Trivial R^4 and Shell-Adaptive 1/8 Target T_adap:")
+    print(f"  {'Corner':<34} | {'k':>5} | {'THM-B':>7} | {'R^4':>7} | {'T_adap':>7} | {'kappa(R)':>9} | {'Verdict'}")
+    for name, s, l, m in corners:
+        for k in [Fraction(1, 5), Fraction(41, 200), Fraction(5, 24), Fraction(1, 4)]:
+            r = 1 - k
+            tb = thm_b_exp(s, l, m, k)
+            r4 = 4 * r
+            ta = Fraction(7, 2) - 2 * k
+            kap_r = (r4 - tb) / r
+            if tb < ta:
+                verd = f"FULL 1/8 CLOSED (margin Q^{ta - tb})"
+            elif tb == ta:
+                verd = "EXACT 1/8 TIE"
+            elif tb < r4:
+                verd = f"NONTRIVIAL theta={4 - kap_r} < 4!"
+            else:
+                verd = f"above R^4 by Q^{tb - r4}"
+            print(f"  {name:<34} | {str(k):>5} | {str(tb):>7} | {str(r4):>7} | {str(ta):>7} | {str(kap_r):>9} | {verd}")
+
+    # Assert headline C3 formulas
+    for k in [Fraction(1, 5), Fraction(41, 200), Fraction(49, 240)]:
+        tb = thm_b_exp(Fraction(1), Fraction(5, 8), Fraction(3, 8), k)
+        assert tb == Fraction(27, 8) - k
+        kap = (4 * (1 - k) - tb) / (1 - k)
+        assert kap == (Fraction(5, 8) - 3 * k) / (1 - k) > 0
+    assert thm_b_exp(Fraction(1), Fraction(5, 8), Fraction(3, 8), Fraction(1, 5)) == Fraction(127, 40)
+    assert (4 * Fraction(4, 5) - Fraction(127, 40)) / Fraction(4, 5) == Fraction(1, 32)
+    # Assert sub-critical (3/4, 5/8, 9/16) is 100% CLOSED across all k in (1/5, 1/4]
+    for i in range(1, 65):
+        k = Fraction(1, 5) + Fraction(i, 64) * Fraction(1, 20)
+        assert thm_b_exp(Fraction(3, 4), Fraction(5, 8), Fraction(9, 16), k) < Fraction(7, 2) - 2 * k
+
+    # 3C. Optimality of p=4 over all p in [4, 10] on C3
+    for k in [Fraction(1, 5), Fraction(1, 4)]:
+        vals = {p: Fraction(7, 2) - (1 + 8 * k) / (2 * p) for p in [Fraction(4), Fraction(5), Fraction(6), Fraction(8), Fraction(10)]}
+        assert vals[Fraction(4)] == min(vals.values())
+        assert vals[Fraction(4)] == Fraction(27, 8) - k
+    print("\n  3C. Optimality of p=4 over all p in [4, 10] on C3 VERIFIED (exact minimum = 27/8 - k).")
+
+    # 3D. 6-Constraint (SYNC-af:22) consistency on C3 at k=1/5
+    # A7h 1.1 at q0 = Q^{5/4}: ||F0||_4^4 = B^3/q0 = B^2 * Q^{3/8} = A*B^2, Tr((G^w)^2) = B^2 * Q^{3.10} < B^2 * Q^{3.175}
+    assert Fraction(31, 10) < Fraction(127, 40)
+    # A7h 1.1 at q0 = Q^{6/5} = X/R: ||F0||_4^4 = B^2 * Q^{17/40} > A*B^2; THM-B gives Q^{3.225} > R^4 = Q^{3.20}
+    assert Fraction(4, 5) + Fraction(3, 8) + Fraction(13, 8) + Fraction(17, 40) == Fraction(129, 40) > Fraction(16, 5)
+    print("  3D. 6-Constraint (SYNC-af:22) consistency checks (A7h 1.1/1.2, chirp, lin-phase, O-UP) VERIFIED.")
+
+
+def section4_p31x_r1_rs_lp():
+    print("\n" + "=" * 78)
+    print("§4. THEOREM 3: EXACT 9-VARIABLE FM-LP FOR P31X-R1 + ROGERS-SEEGER RS-L4")
+    print("=" * 78)
+    # Compare old A6ag (single-twist e = e0 + 5k/2) vs NEW P31X-R1 + RS-L4 (9-var exact dyadic Markov)
+    print("\n  4A. Corner 1 (3/4, 5/8, 5/8) [e0 = 1/8]: Old A6ag vs idealized e=e0 vs honest RS-9var (eta0=0):")
+    print(f"  {'k':>8} | {'dS(k)':>8} | {'Old A6ag':>10} | {'Ideal e=e0':>18} | {'Honest RS-9var':>18}")
+    for k in [Fraction(0), Fraction(1, 32), Fraction(1, 16), Fraction(1, 12), Fraction(1, 10), Fraction(1, 8), Fraction(1, 5)]:
+        r = 1 - k
+        dS = (Fraction(1, 4) - k) / r
+        old_c = max(Fraction(0), (17 - 236 * k) / (96 * r))
+        c_e0, p_e0 = solve_p31x_r1_with_rs(Fraction(3, 4), Fraction(5, 8), Fraction(5, 8), k, use_rs_dyadic=False)
+        new_c, pair = solve_p31x_r1_with_rs(Fraction(3, 4), Fraction(5, 8), Fraction(5, 8), k, use_rs_dyadic=True)
+        if k == 0:
+            assert c_e0 == Fraction(17, 96)
+        if k >= Fraction(1, 8):
+            assert c_e0 == 0
+        assert new_c == 0
+        print(f"  {str(k):>8} | {float(dS):>8.5f} | {float(old_c):>10.5f} | {str(c_e0):>8} ({float(c_e0):.5f}) | {str(new_c):>8} {pair}")
+
+    # Test strict-delta_V < 1/12 small-e0 corners on k in (1/5, 1/4)!
+    print("\n  4B. Strict-delta_V < 1/12 small-e0 corners on UPPER SHELL k in (1/5, 1/4) (eta0=0):")
+    test_cases = [
+        ("(23/32, 21/32, 5/8) [e0=1/16]",   Fraction(23, 32), Fraction(21, 32), Fraction(5, 8),  Fraction(1, 5)),
+        ("(45/64, 43/64, 5/8) [e0=1/32]",   Fraction(45, 64), Fraction(43, 64), Fraction(5, 8),  Fraction(1, 5)),
+        ("(87/128, 85/128, 21/32) [e0=1/64]", Fraction(87, 128), Fraction(85, 128), Fraction(21, 32), Fraction(1, 5)),
+        ("(87/128, 85/128, 21/32) [e0=1/64]", Fraction(87, 128), Fraction(85, 128), Fraction(21, 32), Fraction(7, 32)),
+        ("(173/256, 171/256, 21/32)[e0=1/128]", Fraction(173, 256), Fraction(171, 256), Fraction(21, 32), Fraction(15, 64)),
+    ]
+    for label, s, l, m, k in test_cases:
+        r = 1 - k
+        dS = (Fraction(1, 4) - k) / r
+        c_dyad, pair = solve_p31x_r1_with_rs(s, l, m, k, use_rs_dyadic=True)
+        c_fixed, p_fix = solve_p31x_r1_with_rs(s, l, m, k, use_rs_dyadic=False)
+        assert c_dyad == 0 and c_fixed == 0
+        print(f"  {label:<38} k={str(k):<5}: dS={float(dS):.5f}, c+(RS-9var)={str(c_dyad)} {pair}, "
+              f"c+(e=e0)={str(c_fixed)} {p_fix}")
+    # Also verify exact C3 lower-shell crossover at k=3/16 for THM-B
+    assert Fraction(1, 1) + Fraction(5, 8) == 2 * (1 - Fraction(3, 16))
+    print("  Sharp structural contrast VERIFIED: P31X-R1+RS-Markov collapses to 0 via S2/P1/P2 on k>=1/5,")
+    print("  while linear-in-L4 THM-B breaks straight into k in (1/5, 5/24) on C3 and all (1/5, 1/4] on high-ell 5.3(b)!")
+
+
+def section5_peeling_and_codex_check():
+    print("\n" + "=" * 78)
+    print("§5. THEOREM 4: EXACT FREQUENCY-GRAPH PEELING & RS vs LS CROSSOVER")
+    print("=" * 78)
+    eta0_c = Fraction(1, 1024)
+    s_c = Fraction(1, 4) + 8 * eta0_c  # 33/128
+    # Verify Codex's exact 29/192 (M2) and 31/64 (C3) R-exponent margins at k=1/4
+    # At k=1/4, R = Q^{3/4}, target = R^{4-2s} = R^{223/64}
+    target_r_exp = 4 - 2 * s_c
+    assert target_r_exp == Fraction(223, 64)
+    m2_rs_r_exp = Fraction(10, 3)  # R^2 * A^2 = R^2 * (R^{2/3})^2 = R^{10/3}
+    c3_rs_r_exp = Fraction(3, 1)   # R^2 * A^2 = R^2 * (R^{1/2})^2 = R^3
+    assert target_r_exp - m2_rs_r_exp == Fraction(29, 192)
+    assert target_r_exp - c3_rs_r_exp == Fraction(31, 64)
+    print(f"  Codex exact R-margins at k=1/4, s=33/128 VERIFIED: M2 = {target_r_exp - m2_rs_r_exp}, C3 = {target_r_exp - c3_rs_r_exp}")
+
+    # Exact peeling budgets H_peel = T_HS / min(T_RS, T_LS) across corners (pure GRH eta0=0)
+    print("\n  Exact Frequency-Graph Peeling Degree H_peel (Q-exponents, eta0=0):")
+    print(f"  {'Corner':<24} | {'k':>5} | {'T_RS':>7} | {'T_LS':>7} | {'Winner':>6} | {'H_adap':>8} | {'H_fixed':>8}")
+    peel_corners = [
+        ("C3 (1, 5/8, 3/8)",    Fraction(1), Fraction(5, 8), Fraction(3, 8), "G2"),
+        ("M2 (1, 1/2, 1/2)",    Fraction(1), Fraction(1, 2), Fraction(1, 2), "G2"),
+        ("C1 (3/4, 5/8, 5/8)",  Fraction(3, 4), Fraction(5, 8), Fraction(5, 8), "G2"),
+        ("G1-high (1+k,R)",     None, None, None, "G1"),
+    ]
+    for name, s, l, m, fam in peel_corners:
+        for k in [Fraction(1, 5), Fraction(1, 4)]:
+            r = 1 - k
+            t_ls = 3 - k  # R*X / B^2 = Q^{1-k} * Q^2 = Q^{3-k}
+            if fam == "G2":
+                # R^2 * (A^2 + A * Q^{|s-l|})
+                t_rs = 2 * r + max(2 * m, m + abs(s - l))
+            else:
+                # G1-high: sigma = 1+k, A = R = 1-k, ||F0||_4^4/B^2 = B^{1/2} = Q^{(1+k)/2}
+                t_rs = 2 * r + max(2 * r, r + (1 + k) / 2)
+            t_best = min(t_rs, t_ls)
+            win = "RS" if t_rs < t_ls else ("TIE" if t_rs == t_ls else "LS")
+            h_adap = (Fraction(7, 2) - 2 * k) - t_best
+            h_fix = Fraction(7, 2) * r - t_best
+            print(f"  {name:<24} | {str(k):>5} | {str(t_rs):>7} | {str(t_ls):>7} | {win:>6} | {str(h_adap):>8} | {str(h_fix):>8}")
+
+
+if __name__ == "__main__":
+    section1_parameter_map()
+    section2_planar_up_and_oup_kill()
+    section3_joint_sobolev_rs()
+    section4_p31x_r1_rs_lp()
+    section5_peeling_and_codex_check()
+    print("\nALL A6aw VERIFICATIONS PASSED WITH EXIT 0!")

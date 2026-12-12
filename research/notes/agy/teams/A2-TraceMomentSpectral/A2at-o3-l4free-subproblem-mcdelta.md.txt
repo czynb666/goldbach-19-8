@@ -1,0 +1,318 @@
+# `A2at` 攻关报告：O3 无 $L^4$ 子命题 `(MC_\delta)` 的独立审计、GRH 低频/优弧严格闭合、新障碍证书 3 与 $\eta$-平面型对首个幂省定理
+
+- **基线与红线声明**：
+  1. 项目 Dirichlet GRH（`New.grh`）视为真前提【源码】，并显式标明每条定理对 GRH（RH for $\zeta(s)$ vs 全模全高 GRH vs 无条件）的精确依赖；
+  3. 全文每条数学陈述严格标注 `【严】`（逐步可核严格证明）、`【推】`（启发式/条件推导）、`【实测】`（有限尺度数值核验，严守 Mertens 守则，标明 $R, \log R$，绝不作渐近证据）、`【源码】`（附精确 `[link]；
+     - `scratch/verify_exponents.py`：19 条纯 `fractions.Fraction` 有理指数恒等式零误差断言（`0.02s`，退出码 `0`）【实测】；
+     - `scratch/probe_mcdelta.cpp` 与 `scratch/probe_airy_c3.cpp`：核验 Cert 2 Airy 拐点、Cert 3 瓶颈特征饱和、核阵 $K_\theta$ 算子范数与 `(GRH-C)`（`0.15s`，退出码 `0`）【实测】。
+
+---
+
+## §0. 执行摘要与精确口径核对（Executive Verdict）
+
+### 0.1 `(MC_\delta)` 精确定义与记号校准【源码】【严】
+逐行核对 `O3-L1-l4knife.md:7-9, 36, 151, 218` [background/ideas/O3-L1-l4knife.md#L7-L9] 【源码】，明确关键记号（**防混淆校准**：$\theta$ 是**选择器元组**而非单个实数，圆周频率变量记为 $\alpha \in \mathbb{T}$）：
+- 平衡父块 `M2`：$A = B = R$，$\beta_n = \mu(n)\mathbf{1}_{[R, 2R)}(n)$，$F_\beta(\alpha) := \sum_{n \in [R, 2R)} \beta_n e(n\alpha)$，$c_\beta(h) := \sum_n \beta_n \overline{\beta_{n-h}}$（$0 \le |h| < R$，满足 $|F_\beta(\alpha)|^2 = \sum_{|h| < R} c_\beta(h) e(h\alpha)$ 与 $\|F_\beta\|_4^4 = \sum_{|h|<R} |c_\beta(h)|^2$，$c_\mu(0) = \sum_{n\in[R,2R)}\mu(n)^2 \asymp R$）。
+- 模集合 $\mathcal{Q} \subset (R/2, R]$（主情形取素数，$|\mathcal{Q}| \asymp R/\log R$；合数情形同样核算）。**选择器**为元组 $\theta = (\theta_q)_{q\in\mathcal{Q}}$，其中 $\theta_q = a_q/q$、$(a_q, q) = 1$（不同模自然 $1/R^2$-分离：$\|\theta_q - \theta_{q'}\|_{\mathbb{T}} \ge 1/(qq') \ge 1/R^2$）。
+- 选择器指数和 $S_\theta(N) := \sum_{q\in\mathcal{Q}} e(N\theta_q)$；光滑非负权 $w_0 \in C_c^\infty((1,2))$（记 $W(x) := w_0(x)^2$）。
+- Gram 阵 $G_{qq'} = \sum_m w_0(m/R) F_\beta(m\theta_q)\overline{F_\beta(m\theta_{q'})}$ 的 $m = m'$ 对角切片满足精确恒等式（`O3-L1:148-152` [background/ideas/O3-L1-l4knife.md#L148-L152] 【源码】）：
+  $$\mathrm{Tr}(G^2) \;\ge\; \mathfrak{S}_\theta(\beta) := \sum_{m \sim R} w_0\!\left(\frac{m}{R}\right)^2 \left(\sum_{q\in\mathcal{Q}} |F_\beta(m\theta_q)|^2\right)^2 = \sum_{m \sim R} w_0\!\left(\frac{m}{R}\right)^2 \bigl|c_\beta(0)|\mathcal{Q}| + \Phi_\theta(m)\bigr|^2, \tag{0.1}$$
+  其中涨落部分 $\Phi_\theta(m) := \sum_{0 < |h| < R} c_\beta(h) S_\theta(h m)$，均值项 $\sum_m w_0^2 c_\beta(0)^2 |\mathcal{Q}|^2 \ll R^5$。
+- **无 $L^4$ 子命题 `(MC_\delta)`**（`O3-L1:36, 218` [background/ideas/O3-L1-l4knife.md#L36] 【源码】）：
+  $$\mathbf{(MC_\delta):} \qquad \sup_{\theta}\; \mathcal{M}(\theta; \mu) \;:=\; \sup_{\theta} \sum_{m \sim R} w_0\!\left(\frac{m}{R}\right)^2 \left|\sum_{0 < |h| < R} c_\mu(h)\, S_\theta(h m)\right|^2 \;\ll\; R^{\frac{11}{2} - \delta} \qquad (\delta = 16\eta_0 \text{ 为 } 1/8 \text{ 所需}). \tag{0.2}$$
+
+### 0.2 核心成果总览（五大严格定理与战略判定）
+
+| 模块 | 核心定理 / 发现 | 状态与关键指数 |
+|---|---|---|
+| **Wing 1B (§2)** | **将 `O3-L1 §4.4` 低频带从 `【推】` 全面升级为 `【严】`（定理 2.1–2.3）**：以 10 行初等 Selberg–Perron–Gallagher 引理严证逐模均方 `(GRH-L2-avg)`，在**一切选择器 $\theta$** 上一致闭合：(i) $r_0 = 1$ 频带 $\|\alpha\| \le \Delta$ 得 $\min(\Delta^2 R^{6+\varepsilon}, \Delta R^{11/2+\varepsilon})$（整个啁啾带 $|\alpha| \le R^{-1/2}$ 直达随机地板 $R^{5+\varepsilon}$！）；(ii) 广义 Dirichlet 优弧 $\mathfrak{M}_{\le}(Q_0)$ 闭合全部 **$r_0 \le R^{1/2-\delta}$（$\alpha_{\rm low} = \frac{1}{2}-\delta$）**；(iii) 对偶 $h$-低频 $0 < |h| \le R^{1/2-\delta}$ **无条件（零 GRH）**闭合 | **精确截止 $\alpha_{\rm low} = \frac{1}{2}-\delta$；`(MC_\delta)` 严格归约为窄瓶颈壳 $\mathfrak{B}_\delta$【严】** |
+| **Wing 2A (§3)** | **核阵 $K_\theta(h_1, h_2)$ 谱紧性与过原点有理线膨胀闭合（定理 3.1–3.2）**：(i) 对一切频段 $H \in [1, R]$ 证出 $\sup_\theta \|K_\theta|_{|h|\le H}\|_{\rm op} \gg R^3/\log^2 R$，封死一切仅靠核阵谱范数的攻法；(ii) 沿 3D 格 $\Lambda_{q_1 q_2}$ 严证全部小高度有理伸缩比 $h_1/h_2 = b/a$（$\|(b,a,t)\|_\infty \le \sqrt{R}/3$）对一切选择器直落随机地板 **$R^{5+\varepsilon}$**（仅需 $\|F_\mu\|_4^4 \ll R^{5/2+\varepsilon}$） | **有理线闭合至 $R^{5+\varepsilon}$；纯 $K_\theta$ 谱范数路线封死【严】** |
+| **Wing 2B (§4)** | **首个 `(MC_\delta)` 严格幂省定理（全合数模 $\eta$-平面型对闭合，定理 4.1–4.2，已由 `A2ax`/`A2bc` 全面合数升级与锐化）**：严证 GRH 二元相关 Mellin 界 `(GRH-C)` $|C_\mu(\chi,t)| \ll_\varepsilon \sqrt{r(1+|t|)}\,R^{1+\varepsilon}$（经 `A2ax Thm 1.1` 全展开+二进边界隆起补证尖截断）；素数模基线得 $R^{21/4+11\eta/2+2\varepsilon}$（$\eta<\frac{1}{22}$），**全合数模升级版**由 `A2ax Thm 2.1/2.2`（$R^{21/4+5\eta/2}\to R^{21/4+2\eta}$，$\eta<\frac{1}{8}$）及 `A2bc Thm 2.1`（不交 Sobolev 界 **$R^{5+3\eta+\varepsilon}$，全合数模 $\eta<\frac{1}{6}$**）闭合，且以非乘性尖峰计数+Chernoff 严证 **Cert 1 之 $P$ 同样满足 `(2.2)` 与全部平面界**，精确归约为一般三维 GAP 对 `(MC_{\delta,\rm gen})` | **全合数模闭合（基线素数 $\eta<1/22 \to$ `A2ax` $\eta<1/8 \to$ `A2bc` $\eta<1/6$）；严格紧贴 Cert 2/3；`P0-61` & 全 P1 物理闭合【严】** |
+| **Wing 2C (§5)** | **6 条约束全量压力测试（`SYNC-af:22`）**：厘清 `(MC_\delta)` 与完整 $\mathrm{Tr}(G_{\rm off}^2)$（`WIT_gen`）的精确屏障分工——`A7h` 1.1/1.2 与 `O-UP` 均**不**破坏 `(MC_\delta)`（停在 $R^5$），而**啁啾、线性相位、新证书 3** 精确卡死 `(MC_\delta)` 的三个维面（$r=1,|t|\asymp\sqrt{R}$；$\sup|F|$；$r\asymp\sqrt{R}, t\approx 0$） | **全 6 约束 + Cert 3 精确账表完备【严】** |
+
+---
+
+## §1. Wing 1A：独立审计 `O3-L1` 障碍证书 1 & 2 与新障碍证书 3【严】【实测】
+
+### 1.1 障碍证书 1（CF 尖峰序列 $P$，`O3-L1:95-143` [background/ideas/O3-L1-l4knife.md#L95-L143]）逐项审计【严】
+回顾构造：$L = \log R$，$Q = \lfloor \sqrt{R}/(8L) \rfloor$，$\mathcal{P}$ 为 $[Q, 2Q)$ 中素数（故 $|\mathcal{P}| = \pi(2Q) - \pi(Q) \asymp \frac{Q}{\log Q} \asymp \frac{\sqrt{R}}{L^2}$），$\phi \in C_c^\infty((1,2))$，$0 \le \phi \le 1$，$\hat{\phi}(0) > 0$；对每个 $r \in \mathcal{P}$ 独立均匀取 $a_r \in (\mathbb{Z}/r\mathbb{Z})^\times$ 与 $\psi_r \in [0, 2\pi)$，令 $\theta_r = a_r/r + \beta_0(r)$（$\beta_0(r) = \frac{1}{2 r \lfloor\sqrt{R}\rfloor}$），$\varepsilon = R^{-1/4} L$，$P_n = \varepsilon \phi(n/R)\sum_{r\in\mathcal{P}} 2\cos(\psi_r - 2\pi n \theta_r)$。
+
+**审计结论：`PASS`（全部核心结论严格成立，但检出并修复 3 处非致命勘误）**：
+1. **勘误 E1（`O3-L1:23, 106, 113, 134`：$|\mathcal{P}|$ 与 $Q$ 混用导致 $L$ 幂次差 $1$）【严】**：
+   - `O3-L1:113` 写作 $\|F_P\|_4^4 \gg Q \varepsilon^4 R^3 = Q R^2 L^4 \gg R^{5/2} L^3$，实则求和项数为素数个数 $|\mathcal{P}| \asymp Q/L \asymp \sqrt{R}/L^2$，故正确下界为
+     $$\|F_P\|_4^4 \;\gg\; |\mathcal{P}| \cdot \varepsilon^4 R^3 \;\asymp\; \frac{\sqrt{R}}{L^2} \cdot (R^{-1} L^4) \cdot R^3 \;=\; \mathbf{R^{5/2} L^2} \qquad (\text{而非 } R^{5/2} L^3). \tag{1.1}$$
+   - 相应地，在 `(P0)` 中 $|\mathcal{P}| \varepsilon^2 \asymp \frac{\sqrt{R}}{L^2} \cdot R^{-1/2} L^2 = O(1)$，Hoeffding 加 $n \in [R, 2R)$ 并界实际给出更紧的 **$\max_n |P_n| \ll L^{1/2}$**（`O3-L1:106` 的 $\ll L$ 是用 $|\mathcal{P}| \le Q$ 放粗的保守界）。若重标为 $\varepsilon' = R^{-1/4} L^{1/2}$，甚至可得**严格 $O(1)$ 有界** $\max_n |P_n| \ll 1$ 且 $\|F_P\|_4^4 \asymp R^{5/2}$，仍彻底封死一切幂省 $R^{5/2-\delta}$！
+2. **勘误 E2（`O3-L1:108, 120`：分离常数、$\pm\theta_r$ 交叉间距及 $R\beta_0(r)$ 量级）【严】**：
+   - `O3-L1:108` 括号注称 $Q = \sqrt{R}/(8L)$ 时 $1/(4Q^2) \ge 64 L^2/R$，漏除以 $4$；正确值为 $1/(4Q^2) \ge 16 L^2/R$。此外，`(P2)` 中 $F_P(\alpha)$ 在 $+\theta_r$ 与 $-\theta_r$ 均有尖峰，需额外验明 $+\theta_r$ 与 $-\theta_{r'}$ 的分离：当 $r = r'$ 时 $\|2 a_r/r\| \ge 1/r \gg L/\sqrt{R}$；当 $r \neq r'$ 时 $\|a_r/r + a_{r'}/r'\| \ge 1/(rr') \ge 16 L^2/R$，而 $\beta_0(r) + \beta_0(r') \le \frac{1}{Q\lfloor\sqrt{R}\rfloor} \le \frac{9L}{R}$，故全部 $2|\mathcal{P}|$ 个尖峰确实两两相距 $\ge (16 L^2 - 9L)/R \ge 8 L^2/R$（$R$ 充分大）。
+   - `O3-L1:120` 称 $R\beta_0(r) \ll 1$，实则 $R\beta_0(r) = \frac{R}{2 r \lfloor\sqrt{R}\rfloor} \asymp \frac{\sqrt{R}}{2Q} \asymp \mathbf{4 L}$！因此 $g(n) = w(n/R)\phi(n/R)e(n\beta_0(r))$ 在尺度 $R/L$ 上光滑，Mellin 积分 $\int |\tilde{g}(\frac{1}{2}+i\tau)|\,d\tau \ll R^{1/2} L^{O(1)} \ll_\varepsilon R^{1/2+\varepsilon}$，主特征残数项（含 $r' = r, \psi = \overline{\chi'}$ 时 $|\tau(\chi')|\cdot R/r = R/\sqrt{r} \asymp R^{3/4} L^{1/2}$）仍严格满足 $M = \max_a |S_r(a)|^2 \ll_\varepsilon R^{3/2+\varepsilon}$。
+3. **勘误 E3（`O3-L1:129, 131`：Hoeffding 对数幂与非本原特征处理）【严】**：
+   - `(P3)(c)` 取 $\lambda = 4 A M L$ 得 $\sum_r (|S_r^+|^2 + |S_r^-|^2) \ll_\varepsilon R^{3/2+\varepsilon} A L$，再代入 `(P3)(d)` 对 $\operatorname{Re}, \operatorname{Im}$ 分别用 Hoeffding 得 $\varepsilon \sqrt{A L \cdot R^{3/2+\varepsilon} A L} = A R^{1/2+\varepsilon/2} L^2$（`O3-L1:129` 漏一因子 $\sqrt{L}$ 误作 $L^{3/2}$），仍 $\ll_\varepsilon R^{1/2+\varepsilon}$。
+   - `O3-L1:131` 称“非本原 $\chi'$ 归到本原特征再乘 Euler 因子”，表述不严（$P_n$ 非乘性，不可从 $\sum P_n \chi'(n) n^{it}$ 提出 Euler 因子！）。正确修补仅 2 行：直接在步骤 (a)–(e) 对**全体**特征 $\chi' \bmod r' \le R^C$（总数仍 $\le \sum_{r' \le R^C} \phi(r') \le R^{2C}$）统一执行，Euler 因子仅作用于步骤 (a) 中的 $L(s-it, \chi'\psi)$（模长 $\le \tau(r' r) \ll_\varepsilon R^\varepsilon$）。
+4. **`(P4)` 混合论证复核**：由平行四边形恒等式与 Cauchy–Schwarz，$|x+y|^4 + |x-y|^4 \ge \frac{1}{2}(|x+y|^2+|x-y|^2)^2 = 2(|x|^2+|y|^2)^2 \ge 2|y|^4$ 逐点精确成立，故 $\max_\pm \|F_{\mu\pm P}\|_4^4 \ge \|F_P\|_4^4 \gg R^{5/2} L^2$。**结论完好无损。**
+
+---
+
+### 1.2 障碍证书 2（有界啁啾 $b_n$，`O3-L1:159-224` [background/ideas/O3-L1-l4knife.md#L159-L224]）逐项审计、Airy 拐点与无平移啁啾定理【严】【实测】
+
+回顾构造：$b_n = \phi(n/R) e(-n^2/(2R^{3/2}))$（$\phi \in C_c^\infty((1,2))$，在 $[1.1,1.9]$ 上 $\phi \ge c_0 > 0$），选择器 $\lambda = \lfloor\sqrt{R}\rfloor$，素数 $q \in [0.95R, R]$ 取 $a_q \equiv \bar{\lambda} \pmod q$。
+
+**审计结论：`PASS`（主项下界 $\mathfrak{S}_\theta \gg R^{11/2}/\log^2 R$ 与 $\mathrm{Tr}(G_{\rm off}^2) \gg R^{11/2}/\log^2 R$ 严格成立），但检出 1 处余项算术错并彻底清算 `:183` 小模猜想**：
+1. **勘误 E4（`O3-L1:162, 166`：引理 4.3.1 余项为 $\Theta(R^{1/4})$，非 $O(1)$）【严】**：
+   - 在 $k = 0$ 驻相积分 $R^{3/4} e(\frac{\alpha^2 R^{3/2}}{2}) \int \phi(\frac{u_0}{R} + R^{-1/4} v) e(-\frac{v^2}{2})\,dv$ 中，振幅二阶 Taylor 项 $\frac{1}{2} R^{-1/2} \phi''(\frac{u_0}{R}) \int v^2 e(-v^2/2)\,dv$ 乘以 $R^{3/4}$ 精确给出
+     $$R^{3/4} \cdot \left(\frac{R^{3/4}}{R}\right)^2 \;=\; R^{3/4} \cdot R^{-1/2} \;=\; \mathbf{R^{1/4}} \;\neq\; O(1)! \tag{1.2}$$
+   - `O3-L1:166` 将 $R^{3/4}\cdot (R^{3/4}/R)^2$ 误算为 $\ll 1$。正确表述为 $F_b(\alpha) = R^{3/4} e(\frac{\alpha^2 R^{3/2}}{2} - \frac{1}{8}) \phi(\alpha R^{1/2}) + O(R^{1/4})$（仍 $\ll R^{3/4}$，主项下界、HS-F 与 $\mathfrak{S}_\theta \gg R^{11/2}/\log^2 R$ 全部保持严格成立）。
+2. **定理 1.1（证伪 `O3-L1:183` 小模 $R^{3/4}/\sqrt{r}$ 猜想 + 发现真 Airy 拐点轨 $r \asymp \sqrt{R}, t \asymp -\sqrt{R}$）【严】【实测】**：
+   对任意本原特征 $\chi \bmod r$（$r \ge 2$）与 $t \in \mathbb{R}$，由 Gauss 展开与 Poisson 求和得
+   $$S_b(\chi, t) = \frac{1}{\tau(\bar\chi)} \sum_{(a, r)=1} \bar\chi(a) \sum_{k \in \mathbb{Z}} \int_{\mathbb{R}} \phi\!\left(\frac{u}{R}\right) e(f_{a,k}(u))\,du, \qquad f_{a,k}(u) := -\frac{u^2}{2 R^{3/2}} + \frac{t}{2\pi}\log u + u\!\left(\frac{a}{r} - k\right).$$
+   在任意驻点 $u_0 \in [R, 2R]$（即 $f_{a,k}'(u_0) = 0 \implies \frac{t}{2\pi u_0} = \frac{u_0}{R^{3/2}} - (\frac{a}{r}-k)$）处，二阶导数精确为
+   $$f_{a,k}''(u_0) \;=\; -\frac{2}{R^{3/2}} + \frac{\frac{a}{r} - k}{u_0}. \tag{1.3}$$
+   - **(i) 证伪小模猜想（$2 \le r \le \frac{1}{10}\sqrt{R}$，$|t| \ll R/r$）**：因 $(a, r) = 1$ 且 $r \ge 2$，恒有 $|\frac{a}{r}-k| \ge \frac{1}{r} \ge \frac{10}{\sqrt{R}}$，从而 $\frac{|a/r-k|}{u_0} \ge \frac{5}{R^{3/2}} > \frac{2}{R^{3/2}}$，故 $|f_{a,k}''(u_0)| \asymp \frac{|a/r-k|}{R} \ge \frac{1}{r R}$！当 $|t| \ll R/r$ 时（含整个 `O3-L1:183` 范围），$u \in [R,2R]$ 上 $\frac{u}{R^{3/2}} - \frac{t}{2\pi u}$ 的变幅为 $O(\frac{1}{\sqrt{R}} + \frac{|t|}{R}) = O(1/r)$，故至多 $O(1)$ 对 $(a,k)$ 存在驻点；每个驻相积分 $\ll |f_{a,k}''(u_0)|^{-1/2} \ll \sqrt{r R}$，除以 $|\tau(\bar\chi)| = \sqrt{r}$ 恰得 **$\ll R^{1/2}$**（彻底证伪 `O3-L1:183` 猜测的 $R^{3/4}/\sqrt{r}$ 违背！在 $|t| \le 10\sqrt{R}$ 更无驻点，速降 $O_A(R^{-A})$）。
+   - **(ii) 真 Airy 拐点违背（$r \in [\frac{1}{4}\sqrt{R}, \frac{1}{2}\sqrt{R}]$，$t \asymp -\sqrt{R}$）**：当 $a = 1, k = 0$ 且 $u_0 = \frac{R^{3/2}}{2r} \in [1.1 R, 1.9 R]$（即 $r \in [\frac{1}{3.8}\sqrt{R}, \frac{1}{2.2}\sqrt{R}]$）且取负高度 $t = -\frac{2\pi u_0^2}{R^{3/2}} \asymp -\sqrt{R}$ 时，**$f_{1,0}'(u_0) = f_{1,0}''(u_0) = 0$ 同时成立**，且三阶导数 $|f_{1,0}'''(u_0)| = \frac{2}{u_0 R^{3/2}} \asymp R^{-5/2}$！对其余 $(a,k) \neq (1,0)$，在 $u \in [R,2R]$ 上 $\frac{u^2+u_0^2}{u R^{3/2}} = \frac{1}{2}(\frac{u}{u_0}+\frac{u_0}{u})\frac{1}{r} \in [\frac{1}{r}, \frac{5}{4r}] < \frac{2}{r}$，故全无驻点，二次分部积分得 $\ll \frac{r^2}{R(a-kr)^2}$，求和除以 $\sqrt{r}$ 仅 $O(R^{-1/4})$。主项 $(1,0)$ 之 Airy 驻相积分达 $\Theta(|f'''(u_0)|^{-1/3}) = \Theta(R^{5/6})$，除以 $|\tau(\bar\chi)| = \sqrt{r} \asymp R^{1/4}$ 得
+     $$|S_b(\chi, t)| \;\asymp\; \frac{R^{5/6}}{R^{1/4}} \;=\; \mathbf{R^{\frac{7}{12}} = R^{\frac{1}{2} + \frac{1}{12}}} \;\gg\; R^{\frac{1}{2}}. \tag{1.4}$$
+   - **实测核验（$R = 1024, \log R = 6.931$，Airy 带 $[\sqrt{R}/4, \sqrt{R}/2] = [8, 16]$）【实测】**：`probe_airy_c3.cpp` 精确扫频给出：$r = 1$ 于 $t/\sqrt{R} = +14.14$（$= 2\pi\cdot 1.5^2$）达 $\max|S|/R^{3/4} = 0.7069$（$= 1/\sqrt{2}$）；小模 $r = 3 \ll 8$ 在全频段仅 $\max|S|/R^{1/2} = 1.452$（**零违背**）；Airy 模 $r = 11 \in [8, 16]$ 于负高度 $t/\sqrt{R} = -13.14$ 骤升至 $\max|S|/R^{1/2} = 4.464$（$\max|S|/R^{7/12} = 2.505$），与定理 1.1 丝毫不差！
+
+3. **定理 1.2（无平移啁啾定理 — 任何频率平移都无法逃避 GRH，已按 `A2ax`/`A5bp2 P1-2` 修复 $r\equiv 2\pmod 4$）【严】**：
+   对**任意** $\alpha_0 \in \mathbb{T}$，令平移啁啾 $\tilde{b}_n := \phi(n/R) e(-n^2/(2R^{3/2}) + n\alpha_0)$。尽管当 $\|\alpha_0\| \ge c > 0$ 时 $\tilde{b}_n$ 满足 $r = 1$ 全高 RH（$|t| \ll R^{3/4}$ 速降，$|t| \ll R$ 亦 $\ll R^{1/2}$），但它**必违背**模 $r \le R^{1/4}$、高度 $|t| \ll R^{3/4}/r$ 处的 HS-1 至少 $R^{1/8}$ 倍（此处允许非本原特征，因为 $r \equiv 2 \pmod 4$ 如 $\alpha_0 = 1/2$ 时模 $r$ 无本原特征）：
+   $$\exists\, 1 \le r \le R^{1/4},\; \chi \bmod r \text{（}r\not\equiv 2\pmod 4\text{ 取本原，}r=2r'\equiv 2\pmod 4\text{ 取 }\chi_0^{(2)}\psi\text{）},\; |t| \ll \frac{R^{3/4}}{r} \quad\text{使}\quad |S_{\tilde{b}}(\chi, t)| \;\gg\; \mathbf{R^{\frac{5}{8}}}. \tag{1.5}$$
+   **证明【严】**：由 Dirichlet 逼近定理（参数 $Q' = \lfloor R^{1/4} \rfloor$），存在 $1 \le r \le R^{1/4}$ 与 $(a, r) = 1$ 使 $\eta_0 := \alpha_0 - a/r$ 满足 $|\eta_0| \le \frac{1}{r R^{1/4}}$。若 $r \not\equiv 2 \pmod 4$，取任意本原特征 $\chi \bmod r$ 并选 Gauss 展开中 $-a \pmod r$ 一项；若 $r = 2 r' \equiv 2 \pmod 4$（$r'$ 奇），则 $a$ 为奇，$\frac{a}{2r'} \equiv \frac{1}{2} + \frac{a'}{r'} \pmod 1$（$(a',r')=1$），取非本原特征 $\chi = \chi_0^{(2)}\psi \bmod r$（$\psi \bmod r'$ 本原），由 $\chi(n) = \frac{1 - e(n/2)}{2}\psi(n)$ 得 $-e(n/2)$ 项精确消去 $\frac{1}{2}$ 频移并留下 $-\frac{1}{2\tau(\bar\psi)}\bar\psi(-a')$（而 $+1$ 项偏移 $\|\frac{1}{2}+\frac{b+a'}{r'}\| \ge \frac{1}{2r'} \gg \frac{|t|}{R}$ 无驻点）。两种情形主项均具同一相位 $f(u) = -\frac{u^2}{2R^{3/2}} + u\eta_0 + \frac{t}{2\pi}\log u$。令 $u_0 = 1.5 R$，选取 $t = 2\pi u_0(\frac{u_0}{R^{3/2}} - \eta_0)$（$|t| \ll R^{1/2} + R|\eta_0| \ll \frac{R^{3/4}}{r}$），则 $f'(u_0) = 0$ 且 $f''(u_0) = -\frac{2}{R^{3/2}} + \frac{\eta_0}{u_0}$：
+   - 若 $|\eta_0| \le R^{-1/2}$：$|f''(u_0)| \asymp R^{-3/2}$（若恰近 $2 u_0 R^{-3/2}$ 则取 $u_0 = 1.3 R$ 避开零点），驻相积分 $\asymp R^{3/4}$，除以 $\sqrt{r}$ 或 $\sqrt{r'}$ 得 $\gg R^{5/8}$；
+   - 若 $R^{-1/2} < |\eta_0| \le \frac{1}{r R^{1/4}}$：$|f''(u_0)| \asymp \frac{|\eta_0|}{R} \le \frac{1}{r R^{5/4}}$，驻相积分 $\asymp \sqrt{R/|\eta_0|} \ge \sqrt{r} R^{5/8}$，除以 $\sqrt{r}$ 或 $\sqrt{r'}$ 仍得 $\gg R^{5/8}$！（其余项满足频距 $\ge \frac{1}{2r} \gg |\eta_0| + R^{-1/2}$，在该 $t$ 处无驻点，贡献 $O_A(R^{-A})$。）$\blacksquare$
+
+---
+
+### 1.3 新障碍证书 3（瓶颈壳特征 $\chi_{q_1}$ + 乘积逆选择器）与 `(MC_\delta)` 避开 $L^4$ 的机理【严】【实测】
+
+在审计 Cert 1–2 后，我们构造出**严格突破 $r = 1$ 与全部优弧约束的新障碍证书 3**，精准锁定 `(MC_\delta)` 在瓶颈壳 $r \asymp \sqrt{R}$ 处的独立方法约束：
+
+> **定理 1.3（新障碍证书 3：瓶颈壳特征 $\chi_{q_1}$）【严】**
+> 取素数 $q_1 \in [2\sqrt{R}, 3\sqrt{R}]$、模 $q_1$ 非主特征 $\chi_1$、光滑偶隆起 $w \in C_c^\infty((1.25, 1.75))$（满足 $\widehat{w}(\xi)$ 在 $|\xi| \le 1/2$ 上 $|\widehat{w}(\xi)| \ge c_1 > 0$），置 $\beta_n := \chi_1(n) w(n/R)$。取 $\lambda := \lfloor 2\sqrt{R} \rfloor$，对素数 $q \in [0.95R, R]$ 取选择器 $a_q \equiv \overline{q_1 \lambda} \pmod q$（其余 $q$ 任取）。则：
+> 1. **有界 + HS-F + 全优弧全高 HS-1**：$|\beta_n| \le 1$；$\sup_{\alpha \in \mathbb{T}} |F_\beta(\alpha)| \ll R/\sqrt{q_1} \asymp R^{3/4}$；在 GRH 下，对**一切** $r \le R^C$、**一切** $|t| \le R^C$ 与一切特征 $\chi \bmod r$（**含 $r = 1$ 全高 $\zeta$ 以及全部 $r < q_1$ 优弧模！**），仅除去 $q_1 \mid r$ 且 $\chi$ 由 $\overline{\chi_1}$ 诱导且 $|t| \ll R^\varepsilon$ 的情形外，均有 $|\sum_n \beta_n \chi(n) n^{it}| \ll_\varepsilon R^{1/2} (r R (1+|t|))^\varepsilon$。
+> 2. **饱和 `(MC_\delta)` 与 $\mathrm{Tr}(G_{\rm off}^2)$**：
+>    $$\mathfrak{S}_\theta(\beta) \;\gg\; \frac{R^{11/2}}{\log^2 R}, \qquad \mathcal{M}(\theta; \beta) \;\gg\; \frac{R^{11/2}}{\log^2 R}, \qquad \mathrm{Tr}(G_{\rm off}^2) \;\gg\; \frac{R^{11/2}}{\log^2 R}. \tag{1.6}$$
+
+**证明【严】**：
+1. 模 $q_1$ Poisson 求和得 $F_\beta(\alpha) = \frac{R\tau(\chi_1)}{q_1}\sum_{v\in\mathbb{Z}} \overline{\chi_1}(v)\widehat{w}\bigl(R(\frac{v}{q_1} - \alpha)\bigr)$。因 $q_1 \le 3\sqrt{R} \ll R$，任意 $\alpha$ 至多一个 $v$ 满足 $R|\frac{v}{q_1} - \alpha| \le R/(2q_1)$，其余项由 $\widehat{w}$ 速降贡献 $O_A(R^{-A})$，故 $\sup_\alpha |F_\beta(\alpha)| \ll R/\sqrt{q_1} \asymp R^{3/4}$；且对任意 $(r, \chi, t)$，只要 $\chi_1 \chi$ 非主特征，Perron 移线到 $\operatorname{Re} s = 1/2$配 GRH 立得 $R^{1/2+\varepsilon}$。
+2. 对素数 $q \in [0.95R, R]$，由 $q_1 \lambda a_q \equiv 1 \pmod q$ 写 $q_1 \lambda a_q = 1 + k_q q$，则 $k_q q \equiv -1 \pmod{q_1} \implies (k_q, q_1) = 1$，且 $\lambda \frac{a_q}{q} = \frac{k_q}{q_1} + \frac{1}{q q_1}$。
+3. 取一切整数 $c \in [0.6\sqrt{R}, 0.9\sqrt{R}]$（共 $\ge 0.25\sqrt{R}$ 个），令 $m = \lambda c \in [1.15R, 1.8R]$（其上 $w_0(m/R) \ge c_0 > 0$）。于是
+   $$m\theta_q = m \frac{a_q}{q} = \frac{c k_q}{q_1} + \frac{c}{q q_1}.$$
+   由于 $1 \le c \le 0.9\sqrt{R} < 2\sqrt{R} \le q_1$ 且 $q_1$ 为素数，有 $(c k_q, q_1) = 1 \implies |\overline{\chi_1}(c k_q)| = 1$；同时偏移量 $\eta := \frac{c}{q q_1}$ 满足 $R\eta \le \frac{0.9 R^{3/2}}{0.95 R \cdot 2\sqrt{R}} < 0.48 < \frac{1}{2}$，故 $|\widehat{w}(-R\eta)| \ge c_1 > 0$！于是对一切此类 $(m, q)$ 均有 $|F_\beta(m\theta_q)| \ge \frac{c_1}{2} R/\sqrt{q_1} \gg R^{3/4}$。
+4. 汇总得 $\mathfrak{S}_\theta(\beta) \gg \sqrt{R}\cdot \bigl(\frac{R}{\log R}\cdot R^{3/2}\bigr)^2 = \frac{R^{11/2}}{\log^2 R}$；因均值项与对角 $\sum_q G_{qq}^2$ 均为 $O(R^5)$，立得 `(1.6)`。$\blacksquare$
+
+- **实测对照（`probe_airy_c3.cpp`，`0.11s`）【实测】**：取 $[0.85R, R]$ 素数与 $w$ 支于 $[1.25, 1.75]$，在 $R \in \{128, 256, 512\}$（$\log R = 4.85, 5.55, 6.24$）上 $\mathcal{M}(\theta^{\rm c3}; \chi_{q_1}) / (R^{11/2}/\log^2 R)$ 分别为 `1.90e-6`, `2.67e-6`, `3.92e-6`，与理论常数 $(0.15)^2 (0.25)^4 \cdot 0.3 \cdot 0.5 / 4.3 \approx 3.1 \times 10^{-6}$ 精准吻合。
+- **`(MC_\delta)` 为何严格避开 $L^4$ 刀口【严】**：`O3-L1 §4.2` 的 $R^{3+\varepsilon}\|F_\mu\|_4^4$ 是在 $\sum_m w_0^2 |\sum_{h\neq 0} c_\mu(h) S_\theta(hm)|^2$ 中对 $h$ 暴力 Cauchy–Schwarz 的产物；`(MC_\delta)` 保留了 $c_\mu(h)$ 与 $S_\theta(hm)$ 的跨 $h$ 耦合（等价于排除跨 $q$ 的大值集膨胀相干）。下文定理 4.2 将**严格证明**：即便对 $\|F_P\|_4^4 \asymp R^{5/2} L^2$ 的 Cert 1 序列 $P$，`(MC_\delta)` 在一切 $\eta$-平面型对上依然严格成立（$\ll R^{11/2 - (1/4 - 11\eta/2)}$），从而在严格定理层面验证了 `(MC_\delta)` 与 $L^4$ 刀口的解耦！
+
+---
+
+## §2. Wing 1B：GRH 低频带与广义优弧闭合（`【推】 -> 【严】` 完整升级）【严】
+
+本节将 `O3-L1:195-201` [background/ideas/O3-L1-l4knife.md#L195-L201] 的低频带与小分母优弧闭合从 `【推】` 全面升级为 `【严】`，**精确算出 GRH 在一切选择器 $\theta$ 上能闭合的最大分母截止 $Q_0 = R^{1/2-\delta}$（$\alpha_{\rm low} = \frac{1}{2}-\delta$）与对偶 $h$-截止 $H_{\rm low} = R^{1/2-\delta}$**。
+
+### 2.1 初等 10 行 Selberg–Perron–Gallagher 均方引理【严 · 依 GRH】
+
+> **引理 2.1（GRH 短弧 $L^2$ 均方引理与逐模正交平均）【严 · 依 GRH】**
+> 在 GRH 下，对任意 $C \ge 2$、任意 $1 \le r_0 \le R^C$、任意特征 $\chi \bmod r_0$、任意 $X \in [1, 2R]$ 与任意 $\Delta \in [R^{-1}, 1/2]$，均成立
+> $$\int_{-\Delta}^{\Delta} \left|\sum_{n \in [X, 2X)} \mu(n)\chi(n) e(n\eta)\right|^2 d\eta \;\ll_\varepsilon\; \Delta X (r_0 R)^\varepsilon, \qquad \int_{-\Delta}^{\Delta} \left|\sum_{n \in [X, 2X)} n\mu(n)\chi(n) e(n\eta)\right|^2 d\eta \;\ll_\varepsilon\; \Delta X^3 (r_0 R)^\varepsilon. \tag{2.1}$$
+> 进而，对任意 $1 \le r_0 \le R^C$ 与任意 $\Delta \ge R^{-1}$（允许弧重迭！），对 $F_\mu(\alpha) = \sum_{n\in[R,2R)}\mu(n)e(n\alpha)$ 及其导数 $F_\mu'(\alpha)$ 成立：
+> $$\sum_{(a, r_0)=1} \int_{-\Delta}^{\Delta} \left|F_\mu\!\left(\frac{a}{r_0} + \eta\right)\right|^2 d\eta \;\ll_\varepsilon\; r_0 \Delta R^{1+\varepsilon}, \qquad \sum_{(a, r_0)=1} \int_{-\Delta}^{\Delta} \left|F_\mu'\!\left(\frac{a}{r_0} + \eta\right)\right|^2 d\eta \;\ll_\varepsilon\; r_0 \Delta R^{3+\varepsilon}. \tag{2.2}$$
+
+**证明（完全自包含）【严】**：
+1. **证明 `(2.1)`**：若 $\Delta \le \frac{1}{2X}$，由 GRH（Perron 移线至 $\sigma = \frac{1}{2}+\frac{1}{\log R}$）得 $\sup_{|\eta|\le \Delta}|\sum_{n\in[X,2X)}\mu\chi e(n\eta)| \ll_\varepsilon X^{1/2}(r_0 R)^\varepsilon$（分部求和因子 $1 + X\Delta \ll 1$），平方积分即得 $\ll_\varepsilon \Delta X (r_0 R)^\varepsilon$。下设 $\frac{1}{2X} < \Delta \le \frac{1}{2}$，置 $H := (2\Delta)^{-1} \in [1, X]$。取非负优函数 $\Phi_\Delta(\eta) := \frac{\pi^2}{4}\bigl(\frac{\sin(\pi\eta/(2\Delta))}{\pi\eta/(2\Delta)}\bigr)^2 \ge \mathbf{1}_{[-\Delta, \Delta]}(\eta)$，由 Gallagher $L^2$ 恒等式：
+   $$\int_{-\Delta}^{\Delta} \left|\sum_{n\in[X,2X)}\mu(n)\chi(n)e(n\eta)\right|^2 d\eta \;\le\; \pi^2\Delta^2 \int_{X-H}^{2X} \left|\sum_{n\in[X,2X)\cap(x, x+H]} \mu(n)\chi(n)\right|^2 dx.$$
+   两边缘段 $x \in [X-H, X] \cup [2X-H, 2X]$ 总长 $2H$，每点由 GRH 界为 $\ll_\varepsilon X^{1/2}(r_0 R)^\varepsilon$，贡献 $\ll_\varepsilon \Delta^2 H X(r_0 R)^\varepsilon \asymp \Delta X (r_0 R)^\varepsilon$。对内段 $x \in [X, 2X-H]$，用截断于 $T = R^3$ 的 Perron 公式移线至 $\sigma = \frac{1}{2} + \frac{1}{\log R}$（整数尖峰误差 $\min(1, \frac{X}{T\|x\|})$ 之 $L^2$ 积分 $\ll X^2/T \ll X H$）：
+   $$\sum_{x < n \le x+H} \mu(n)\chi(n) = \frac{1}{2\pi i}\int_{\sigma-iT}^{\sigma+iT} \frac{1}{L(s, \chi)} \frac{(x+H)^s - x^s}{s}\,ds + O\!\left(\frac{X\log R}{T} + \min\!\left(1, \frac{X}{T\|x\|}\right) + \min\!\left(1, \frac{X}{T\|x+H\|}\right)\right).$$
+   将积分拆为低频 $|t| \le X/H$ 与高频 $X/H < |t| \le T$ 两段：
+   - **低频段（$|t| \le X/H$）**：利用精确恒等式 $\frac{(x+H)^s - x^s}{s} = \int_0^H (x+u)^{s-1}\,du$，记 $K_{X/H}(y) := \frac{1}{2\pi}\int_{-X/H}^{X/H} \frac{y^{\sigma-1+it}}{L(\sigma+it,\chi)}\,dt$。由 $u$ 上 Cauchy–Schwarz 与精确 Mellin–Plancherel（$y = e^v$, $y^{2\sigma-1} \le e^2$），再代入 GRH 界 $|1/L(\sigma+it,\chi)| \ll_\varepsilon (r_0(1+|t|)R)^\varepsilon$：
+     $$\int_X^{2X-H} \left|\int_0^H K_{X/H}(x+u)\,du\right|^2 dx \;\le\; H^2 \int_X^{3X} |K_{X/H}(y)|^2\,dy \;\le\; \frac{3 e^2 H^2}{2\pi} \int_{-X/H}^{X/H} \frac{dt}{|L(\sigma+it,\chi)|^2} \;\ll_\varepsilon\; X H (r_0 R)^\varepsilon.$$
+   - **高频段（$X/H < |t| \le T$）**：保留 $(x+H)^s/s - x^s/s$，由 $|A-B|^2 \le 2|A|^2+2|B|^2$ 与 Mellin–Plancherel（$y^{2\sigma+1} \ll X^2$）：
+     $$\int_X^{3X}\left|\frac{1}{2\pi}\int_{X/H<|t|\le T}\frac{y^{\sigma+it}}{L(\sigma+it,\chi)(\sigma+it)}\,dt\right|^2 dy \;\ll\; X^2 \int_{X/H}^T \frac{dt}{|L(\sigma+it,\chi)|^2 t^2} \;\ll_\varepsilon\; X H (r_0 R)^\varepsilon.$$
+   乘以 $\Delta^2 = (2H)^{-2}$ 即证 `(2.1)` 第一式；第二式以 $\frac{1}{L(s-1,\chi)}$ 于 $\sigma' = \frac{3}{2}+\frac{1}{\log R}$ 同理立得（放大 $X^2$）。
+2. **证明 `(2.2)`**：若 $\Delta > 1/2$，单点周期积分 $\le (2\Delta+1)R$，对 $\phi(r_0)$ 个 $a$ 求和即得 $\ll r_0 \Delta R$。若 $R^{-1} \le \Delta \le 1/2$，按 $d = (n, r_0)$ 分组写 $n = d n'$、$r' = r_0/d$，利用 $\mu(dn') = \mu(d)\mu(n')\mathbf{1}_{(n',d)=1}$ 与 Gauss 展开 $e(n' a/r') = \phi(r')^{-1}\sum_{\psi \bmod r'}\tau(\bar\psi)\psi(a)\psi(n')$，得
+   $$F_\mu\!\left(\frac{a}{r_0} + \eta\right) = \sum_{d \mid r_0} \frac{\mu(d)}{\phi(r')} \sum_{\psi \bmod r'} \tau(\bar\psi)\psi(a)\, S_{d,\psi}(\eta), \qquad S_{d,\psi}(\eta) := \sum_{n' \in [R/d, 2R/d)} \mu(n')(\chi_0^{(d)}\psi)(n') e(d n'\eta),$$
+   其中 $\chi_0^{(d)}\psi$ 是模 $\operatorname{lcm}(d, r_0/d) \mid r_0$ 的 Dirichlet 特征。对 $d \mid r_0$ 用 Cauchy–Schwarz（损 $\tau(r_0) \ll_\varepsilon R^\varepsilon$），再对 $a \in (\mathbb{Z}/r_0)^\times$ 施特征正交（每个 $a \bmod r'$ 恰重现 $\phi(r_0)/\phi(r')$ 次）与 $|\tau(\bar\psi)|^2 \le r'$：
+   $$\sum_{(a, r_0)=1} \left|F_\mu\!\left(\frac{a}{r_0}+\eta\right)\right|^2 \;\le\; \tau(r_0) \sum_{d \mid r_0} \frac{\phi(r_0) r'}{\phi(r')^2} \sum_{\psi \bmod r'} |S_{d,\psi}(\eta)|^2.$$
+   对 $\eta \in [-\Delta, \Delta]$ 积分（作代换 $\eta' = d\eta$：当 $d \in (R, 2R]$ 时和至多含 $n'=1$ 单项，积分 $\le 2\Delta \ll \Delta R/d$；当 $d \le R$ 且 $d\Delta \le 1/2$ 用 `(2.1)` 得 $\Delta (R/d)(r_0 R)^\varepsilon$；若 $d\Delta > 1/2$ 用 Parseval 得 $\le 3 \Delta (R/d)$，统一为 $\ll_\varepsilon \Delta (R/d)(r_0 R)^\varepsilon$！），汇总得 $\ll_\varepsilon \tau(r_0)\sum_{d\mid r_0} \frac{\phi(r_0) r'}{\phi(r')} \Delta \frac{R}{d} (r_0 R)^\varepsilon \ll_\varepsilon r_0 \Delta R^{1+\varepsilon}$。导数 $F_\mu'$ 完全同理。$\blacksquare$
+
+### 2.2 圆周低频带与广义 Dirichlet 优弧闭合定理（精确最大截止 $\alpha_{\rm low} = \frac{1}{2}-\delta$）【严 · 依 GRH】
+
+对任意可测子集 $\mathfrak{M} \subset \mathbb{T}$，定义其对 $\mathfrak{S}_\theta(\mu)$ 的限制贡献 $\mathfrak{S}_\theta(\mathfrak{M}) := \sum_{m\sim R} w_0(m/R)^2 \bigl(\sum_{q\in\mathcal{Q}} \mathbf{1}_{\mathfrak{M}}(m\theta_q) |F_\mu(m\theta_q)|^2\bigr)^2$。由 $(X+Y)^2 \le 2X^2 + 2Y^2$，任意圆周二分 $\mathbb{T} = \mathfrak{M} \sqcup \mathfrak{m}$ 均严格满足 $\mathfrak{S}_\theta(\mu) \le 2\mathfrak{S}_\theta(\mathfrak{M}) + 2\mathfrak{S}_\theta(\mathfrak{m})$（零层间交叉损失）。
+
+> **定理 2.1（圆周低频带与广义 Dirichlet 优弧全选择器一致闭合定理）【严 · 依 GRH】**
+> 在 GRH 下，对**一切**选择器 $\theta = (a_q/q)_{q\in\mathcal{Q}}$（只需 $(a_q, q) = 1$，甚至无需 $1/R^2$-分离！）：
+> 1. **（$r_0 = 1$ 低频带 — 第一支 $\Delta^2 R^{6+\varepsilon}$ 仅需 $\zeta(s)$ 的 RH，第二支 $\Delta R^{11/2+\varepsilon}$ 用全模 GRH 之 Baker–Harman 界）** 对一切 $\Delta \in [R^{-1}, 1/2]$，
+>    $$\sup_{\theta}\; \mathfrak{S}_\theta\bigl(\{\alpha \in \mathbb{T} : \|\alpha\|_{\mathbb{T}} \le \Delta\}\bigr) \;\ll_\varepsilon\; \min\!\Bigl(\Delta^2 R^{6+\varepsilon},\; \Delta R^{\frac{11}{2}+\varepsilon}\Bigr), \tag{2.3}$$
+>    且 $\int_{\|\alpha\| \le \Delta} |F_\mu(\alpha)|^4\,d\alpha \ll_\varepsilon \min(\Delta^2 R^{3+\varepsilon}, \Delta R^{5/2+\varepsilon})$。特别地：
+>    - 在整个啁啾频带 $\Delta = R^{-1/2}$ 上，**直接压至随机地板 $R^{5+\varepsilon}$**（并严格证明 `O3-L1:198` [background/ideas/O3-L1-l4knife.md#L198] 的 $\int_{|\alpha|\le R^{-1/2}}|F_\mu|^4 \ll_\varepsilon R^{2+\varepsilon}$！）；
+>    - 即使放宽至 $\Delta = R^{-\delta}$（几乎覆盖半圆！），仍严格满足 $\ll_\varepsilon R^{11/2 - \delta + \varepsilon}$。
+> 2. **（广义 Dirichlet 优弧闭合 — 精确最大截止 $Q_0 = R^{\frac{1}{2}-\delta}$！）** 对任意 $1 \le Q_0 \le R^{1/2}$，定义 Dirichlet 优弧并
+>    $$\mathfrak{M}_{\le}(Q_0) := \bigcup_{1 \le r_0 \le Q_0} \bigcup_{(a, r_0)=1} \left\{\alpha \in \mathbb{T} : \left\|\alpha - \frac{a}{r_0}\right\|_{\mathbb{T}} \le \frac{1}{r_0 \lfloor\sqrt{R}\rfloor}\right\}.$$
+>    则在 GRH 下一致成立
+>    $$\sup_{\theta}\; \mathfrak{S}_\theta\bigl(\mathfrak{M}_{\le}(Q_0)\bigr) \;\ll_\varepsilon\; Q_0\, R^{5+\varepsilon}, \qquad \int_{\mathfrak{M}_{\le}(Q_0)} |F_\mu(\alpha)|^4\,d\alpha \;\ll_\varepsilon\; Q_0\, R^{2+\varepsilon}. \tag{2.4}$$
+>    故 GRH 严格闭合全部 **$r_0 \le R^{\frac{1}{2}-\delta}$（$\alpha_{\rm low} = \frac{1}{2}-\delta$）** 的广义优弧低于 $R^{11/2-\delta+\varepsilon}$！
+> 3. **（精确归约至窄瓶颈壳 $\mathfrak{B}_\delta$）** 由 Dirichlet 逼近定理，$\mathbb{T} = \mathfrak{M}_{\le}(R^{\frac{1}{2}-\delta}) \cup \mathfrak{B}_\delta$，故 `(MC_\delta)` 在 GRH 下**严格等价于**单一窄壳 $\mathfrak{B}_\delta := \{\alpha : \exists\, r_0 \in (R^{1/2-\delta}, R^{1/2}],\, (a,r_0)=1,\, \|\alpha - a/r_0\| \le \frac{1}{r_0\lfloor\sqrt{R}\rfloor}\}$ 上的 $\sup_\theta \mathfrak{S}_\theta(\mathfrak{B}_\delta) \ll R^{11/2-\delta}$。
+
+**证明【严】**：
+1. 对任意可测集 $\mathfrak{M} \subset \mathbb{T}$，提出外层 $\max_m \sum_q$ 因子：
+   $$\mathfrak{S}_\theta(\mathfrak{M}) \;\le\; \left(|\mathcal{Q}| \sup_{\alpha \in \mathfrak{M}} |F_\mu(\alpha)|^2\right) \cdot \sum_{m \sim R} \sum_{q\in\mathcal{Q}} \mathbf{1}_{\mathfrak{M}}(m\theta_q) |F_\mu(m\theta_q)|^2.$$
+   对每个 $q \in (R/2, R]$，因 $(a_q, q)=1$，$m \mapsto m a_q \bmod q$ 覆盖每个剩余类至多 $3$ 次；再对 $1/q$-分离的区间 $[x/q - 1/(2q), x/q + 1/(2q)]$ 施 Gallagher Sobolev 不等式 $|g(x/q)| \le q\int |g| + \int |g'|$（取 $g = |F_\mu|^2$, $|g'| \le 2|F_\mu||F_\mu'|$，记 $\mathfrak{M}^+ := \mathfrak{M} + [-1/R, 1/R]$）并施 Cauchy–Schwarz：
+   $$\sum_{m\sim R}\sum_{q\in\mathcal{Q}} \mathbf{1}_{\mathfrak{M}}(m\theta_q)|F_\mu(m\theta_q)|^2 \;\le\; 3\sum_{q\in\mathcal{Q}}\left(q\int_{\mathfrak{M}^+}|F_\mu|^2 + 2\left(\int_{\mathfrak{M}^+}|F_\mu|^2\right)^{1/2}\left(\int_{\mathfrak{M}^+}|F_\mu'|^2\right)^{1/2}\right). \tag{2.5}$$
+2. **逐点上界**：在 GRH 下，由 Baker–Harman / `O3-L3` 引理 S [background/ideas/O3-L3-inverse.md#L76-L81]（或按引理 2.1 的 Gauss 展开 + 光滑截断 Mellin 反演，用 van der Corput 二阶导检验得 $\int |\widehat{f}_\eta(t)|\,dt \ll (1+R|\eta|)^{1/2} + \log R$），成立
+   $$\left|F_\mu\!\left(\frac{a}{r_0} + \eta\right)\right| \;\ll_\varepsilon\; r_0^{1/2} R^{1/2} (1 + R|\eta|)^{1/2} R^\varepsilon, \qquad \sup_{\alpha \in \mathbb{T}} |F_\mu(\alpha)| \;\ll_\varepsilon\; R^{\frac{3}{4}+\varepsilon}. \tag{2.6}$$
+3. 代入引理 2.1 `(2.2)`：
+   - 对 $\mathfrak{M} = \{\|\alpha\| \le \Delta\}$（$r_0 = 1$, $\Delta \ge 1/R$）：$\int_{\mathfrak{M}^+} |F_\mu|^2 \ll_\varepsilon \Delta R^{1+\varepsilon}$，$\int_{\mathfrak{M}^+} |F_\mu'|^2 \ll_\varepsilon \Delta R^{3+\varepsilon}$，故 `(2.5)` $\ll_\varepsilon R \cdot \Delta R^{2+\varepsilon} = \Delta R^{3+\varepsilon}$；乘以 $|\mathcal{Q}|\cdot \sup_{\|\alpha\|\le \Delta} |F_\mu|^2 \ll_\varepsilon R \cdot \min(\Delta R^{2+\varepsilon}, R^{3/2+\varepsilon})$ 即得 `(2.3)`！
+   - 对 $\mathfrak{M} = \mathfrak{M}_{\le}(Q_0)$：每段宽 $\Delta(r_0) = \frac{1}{r_0\lfloor\sqrt{R}\rfloor} \ge \frac{1}{R}$，由 `(2.2)` 求和得
+     $$\int_{\mathfrak{M}_{\le}(Q_0)^+} |F_\mu|^2 \;\ll_\varepsilon\; \left(\sum_{1 \le r_0 \le Q_0} r_0 \cdot \frac{1}{r_0 \sqrt{R}}\right) R^{1+\varepsilon} \;=\; \frac{Q_0}{\sqrt{R}} R^{1+\varepsilon}, \qquad \int_{\mathfrak{M}_{\le}(Q_0)^+} |F_\mu'|^2 \;\ll_\varepsilon\; \frac{Q_0}{\sqrt{R}} R^{3+\varepsilon}.$$
+     代入 `(2.5)` 得 $\ll_\varepsilon Q_0 R^{5/2+\varepsilon}$，再乘 $|\mathcal{Q}|\sup |F_\mu|^2 \ll_\varepsilon R^{5/2+\varepsilon}$ 立得 `Q_0 R^{5+\varepsilon}` (`(2.4)`)！$L^4$ 界由 $\sup |F_\mu|^2 \cdot \int |F_\mu|^2$ 立得。$\blacksquare$
+
+### 2.3 对偶 $h$-低频带的**无条件**闭合（零 GRH）【严】
+
+> **定理 2.2（对偶 $h$-低频带无条件闭合）【严 · 零 GRH】**
+> 对任意 $1 \le H_{\rm low} < R$、任意满足 $|\beta_n| \le 1$ 的序列（含 $\mu_R$，无需 GRH）与一切 $1/R^2$-分离选择器 $\theta$：
+> $$\sup_{\theta} \sum_{m \sim R} w_0\!\left(\frac{m}{R}\right)^2 \left|\sum_{0 < |h| \le H_{\rm low}} c_\beta(h)\, S_\theta(h m)\right|^2 \;\ll_\varepsilon\; H_{\rm low}\, R^{5+\varepsilon}. \tag{2.7}$$
+> 故全部 $0 < |h| \le R^{\frac{1}{2}-\delta}$ 无条件闭合低于 $R^{11/2-\delta+\varepsilon}$；且该界在 $H_{\rm low} \asymp R^{1/2}$ 上被 Cert 2 啁啾紧致取到（$\sum_{|h|\le\sqrt{R}} |c_b(h)|^2 \asymp R^{5/2}$）。
+
+**证明【严】**：对 $h$ 施 Cauchy–Schwarz：LHS $\le \bigl(\sum_{0 < |h| \le H_{\rm low}} |c_\beta(h)|^2\bigr) \sum_{1 \le |N| \le 2R H_{\rm low}} \tau(N) |S_\theta(N)|^2$。平凡界 $|c_\beta(h)| \le R$ 给第一因子 $\le 2 H_{\rm low} R^2$；对偶大筛（$1/R^2$-分离）给第二因子 $\ll_\varepsilon R^\varepsilon (4 R H_{\rm low} + R^2)|\mathcal{Q}| \ll_\varepsilon R^{3+\varepsilon}$。相乘即证 `(2.7)`。$\blacksquare$
+
+---
+
+## §3. Wing 2A：二次型核阵 $K_\theta(h_1, h_2)$ 谱紧性与过原点有理线闭合【严】【实测】
+
+展开 `(MC_\delta)` 左端为关于 $c_\mu$ 的二次型：
+$$\mathcal{M}(\theta; \mu) \;=\; \|U_\theta c_\mu\|_2^2 \;=\; \sum_{0 < |h_1|, |h_2| < R} c_\mu(h_1)\overline{c_\mu(h_2)}\, K_\theta(h_1, h_2), \tag{3.1}$$
+其中 $(U_\theta)_{m, h} := w_0(m/R) S_\theta(h m)$，$K_\theta := U_\theta^* U_\theta$，且对偶大筛给出紧迹界 $\mathrm{Tr}(K_\theta) \ll_\varepsilon R^{3+\varepsilon}$。
+
+### 3.1 核阵 $K_\theta$ 算子范数在**全频段**的紧性禁行定理【严】【实测】
+
+> **定理 3.1（$K_\theta$ 算子范数全频段紧性 — 排除一切纯选择器谱界）【严】**
+> 对任意尺度 $\lambda \in [1, R/10]$，取选择器 $\theta^{(\lambda)}$：$a_q \equiv \bar{\lambda} \pmod q$（素数 $q \in [0.95R, R]$）。则 $U_{\theta^{(\lambda)}}$ 在行集 $M_\lambda = \{\lambda c \in [1.2R, 1.8R]\}$（$|M_\lambda| \asymp R/\lambda$）与列集 $H_\lambda = \{0 < |h| \le 0.05 \lambda\}$（$|H_\lambda| \asymp \lambda$）上构成常号近似秩-1 子块，每元实部 $\gg R/\log R$。因而对**每个**频率阈值 $H \in [1, R/20]$：
+> $$\sup_{\theta}\; \bigl\|K_\theta\big|_{|h| \ge H}\bigr\|_{\rm op} \;\ge\; \bigl\|K_{\theta^{(20H)}}\big|_{H \le |h| \le 2H}\bigr\|_{\rm op} \;\gg\; \frac{R^3}{\log^2 R}. \tag{3.2}$$
+
+**证明【严】**：对 $m = \lambda c \in M_\lambda$ 与 $h \in H_\lambda$，有 $h m \theta_q \equiv \frac{h c}{q} \pmod 1$，且 $\bigl|\frac{h c}{q}\bigr| \le \frac{0.05\lambda \cdot (1.8 R/\lambda)}{0.95 R} < 0.1$，故 $\operatorname{Re} e(hm\theta_q) \ge \cos(0.2\pi) > 0.8$ 对一切 $q \in [0.95R, R]$ 成立，得 $\operatorname{Re}(U_{\theta^{(\lambda)}})_{m,h} \gg R/\log R$。取单位检验向量 $v_h = |H_\lambda|^{-1/2}\mathbf{1}_{h \in H_\lambda}$（或限制于 $H \le |h| \le 2H$，取 $\lambda = 40H$），则 $\|U_{\theta^{(\lambda)}} v\|_2^2 \gg |M_\lambda| \cdot |H_\lambda| \cdot (R/\log R)^2 \asymp \frac{R}{\lambda}\cdot \lambda \cdot \frac{R^2}{\log^2 R} = \frac{R^3}{\log^2 R}$。$\blacksquare$
+
+- **实测核验（`probe_mcdelta.cpp` Part 3，$R = 64, \log R = 4.159$）【实测】**：在 $\lambda \in \{1, 4, 8, 16, 32\}$ 全五档上，$\|K_{\theta^{(\lambda)}}\|_{\rm op}/(R^3/\log^2 R)$ 稳定在 `0.0882`–`0.1053`，高通截断 $\|K_{|h|\ge \lambda/4}\|_{\rm op}/(R^3/\log^2 R)$ 同样高达 `0.0896`–`0.1053`！**战略含义**：任何将 $c_\mu$ 与 $K_\theta$ 分离、仅靠 $\|K_\theta\|_{\rm op}$（即便滤除低频 $h$）的谱界都不能省出任何幂次，必须将 $c_\mu$ 与 $K_\theta$ 的相位/格结构**耦合**处理！
+
+### 3.2 对偶 3D 格展开与过原点有理线膨胀（小高度 $h_1/h_2 = b/a$）直落地板 $R^{5+\varepsilon}$【严】
+
+对 `(3.1)` 的 $m$-和施 Poisson 求和（$W(x) = w_0(x)^2 \in C_c^\infty((1,2))$），将 $\mathcal{M}(\theta; \beta)$ 改写为跨模双和：
+$$\mathcal{M}(\theta; \beta) = \sum_{q_1, q_2 \in \mathcal{Q}} \mathcal{J}_{q_1, q_2}(\theta; \beta), \qquad \mathcal{J}_{q_1, q_2} := \sum_{m} W\!\left(\frac{m}{R}\right) \bigl(|F_\beta(m\theta_{q_1})|^2 - c_\beta(0)\bigr)\bigl(|F_\beta(m\theta_{q_2})|^2 - c_\beta(0)\bigr). \tag{3.3}$$
+- **对角 $q_1 = q_2$**：$\sum_{q\in\mathcal{Q}} \mathcal{J}_{q,q} \le 2(\sup|F_\beta|^2)\sum_q\sum_m W(m/R)|F_\beta(m\theta_q)|^2 \ll_\varepsilon R^{3/2+\varepsilon}\cdot R^3 = R^{9/2+\varepsilon} \ll R^5$（GRH）。
+- **非对角 $q_1 \neq q_2$（先设 $(q_1, q_2) = 1$）**：由 $m$ 上 Poisson 求和，与 `O3-L2:23-24` [background/ideas/O3-L2-refute.md#L23-L24] 和 `O3-L5:4` [background/ideas/O3-L5-wit.md#L4] 的**同一个 3D 格** $\Lambda_{q_1 q_2} := \{(x, y, z) \in \mathbb{Z}^3 : x a_{q_1} q_2 - y a_{q_2} q_1 \equiv z \pmod{q_1 q_2}\}$ 精确耦合：
+  $$\mathcal{J}_{q_1, q_2}(\theta; \beta) \;=\; R \sum_{\substack{(h_1, h_2, z) \in \Lambda_{q_1 q_2} \\ 0 < |h_1|, |h_2| < R}} \widehat{W}\!\left(-\frac{R z}{q_1 q_2}\right) c_\beta(h_1)\, \overline{c_\beta(h_2)}. \tag{3.4}$$
+
+按 `O3-L2 §2` 的格引理 L 与推论 L'，对每个 $q_1 \neq q_2$，盒 $\|v\|_\infty \le X_0 := \sqrt{R}/3$ 中的 $\Lambda_{q_1 q_2}$ 向量全落于至多一条过原点直线 $\mathbb{Z} v_0$（$v_0 = (b, a, t)$ 本原）。定义该有理线膨胀贡献 $\mathcal{J}_{q_1, q_2}^{\rm line}$ 为 `(3.4)` 中 $(h_1, h_2, z) = k v_0$（$k \neq 0, b \neq 0, a \neq 0$）的部分（即小高度有理伸缩比 $h_1/h_2 = b/a$）。
+
+> **定理 3.2（过原点有理线壳膨胀闭合至地板 $R^{5+\varepsilon}$ — 一切选择器、素数与合数 $\mathcal{Q}$ 均适用）【严】**
+> 对**任意**满足 $\|F_\beta\|_4^4 \ll_\varepsilon R^{5/2+\varepsilon}$ 的序列 $\beta$（含 GRH 下的 $\mu_R$，以及 Cert 1 的 $P$！）与**一切**选择器 $\theta = (a_q/q)_{q\in\mathcal{Q}}$（无论 $\mathcal{Q} \subset (R/2, R]$ 仅含素数还是全体整数）：
+> $$\sup_{\theta} \sum_{\substack{q_1 \neq q_2 \\ \exists v_0 \in \Lambda_{q_1 q_2},\, \|v_0\|_\infty \le \sqrt{R}/3}} \left|\mathcal{J}_{q_1, q_2}^{\rm line}(\theta; \beta)\right| \;\ll_\varepsilon\; R^{\frac{5}{2}+\varepsilon}\, \|F_\beta\|_4^4 \;\ll_\varepsilon\; \mathbf{R^{5 + \varepsilon}}. \tag{3.5}$$
+
+**证明（8 行自包含）【严】**：
+1. 对每对有本原短向量 $v_0 = (b, a, t) \in \Lambda_{q_1 q_2}$（$1 \le b \le X_0, 0 < |a| \le X_0, |t| \le X_0$，选定 $b > 0$ 定向消除 $\pm v_0$ 重复），由逐项 AM-GM：
+   $$|\mathcal{J}_{q_1, q_2}^{\rm line}| \;\le\; \frac{R \|\widehat{W}\|_\infty}{2} \left(\sum_{0 < |k| < R/b} |c_\beta(k b)|^2 + \sum_{0 < |k| < R/|a|} |c_\beta(k a)|^2\right).$$
+2. 对射 $(q_1, q_2, (b, a, t)) \mapsto (q_2, q_1, (a, b, -t))$ 保持 $\Lambda_{q_1 q_2}$ 对称，故两项求和相等：
+   $$\sum_{q_1 \neq q_2} |\mathcal{J}_{q_1, q_2}^{\rm line}| \;\le\; R \|\widehat{W}\|_\infty \sum_{\substack{q_1 \neq q_2 \\ v_0 = (b,a,t) \in \Lambda_{q_1 q_2},\, 1 \le b \le X_0,\, |t| \le X_0}} \sum_{0 < |k| < R/b} |c_\beta(k b)|^2.$$
+3. 固定 $(q_1, b, t)$：$b a_{q_1} q_2 \equiv t \pmod{q_1}$。记 $d := (b, q_1)$，必有 $d \mid (b, t)$（素数 $q_1$ 时 $d = 1$），从而 $q_2 \bmod (q_1/d)$ 唯一确定。因 $\mathcal{Q} \subset (R/2, R]$ 长度 $< q_1$，至多 $d \le (b, t)$ 个 $q_2 \in \mathcal{Q}$！
+4. 于是对 $(q_1, b, t)$ 求和并做除数塌缩 $\sum_{1 \le b \le X_0} \tau(b) \sum_{0 < |k| < R/b} |c_\beta(k b)|^2 \le \sum_{0 < |h| < R} \tau(h)^2 |c_\beta(h)|^2$（利用 $\sum_{|t|\le X_0} (b, t) \le (2 X_0 + b)\tau(b) \ll X_0 \tau(b)$）：
+   $$\sum_{q_1 \neq q_2} |\mathcal{J}_{q_1, q_2}^{\rm line}| \;\ll\; R \cdot |\mathcal{Q}| \cdot X_0 \sum_{0 < |h| < R} \tau(h)^2 |c_\beta(h)|^2 \;\ll_\varepsilon\; R^{2+\varepsilon} X_0\, \|F_\beta\|_4^4 \;\ll_\varepsilon\; R^{\frac{5}{2}+\varepsilon} \|F_\beta\|_4^4. \qquad \blacksquare$$
+
+---
+
+## §4. Wing 2B：首个 `(MC_\delta)` 严格幂省定理（$\eta$-平面型对闭合与一般 3D GAP 归约）【严】【实测】
+
+为何 Cert 2（啁啾，$u_3 = \sqrt{R}$）与 Cert 3（$\chi_{q_1}$，$u_3 = 4R$）都不被定理 3.2 排除？因为它们的 $(h_1, h_2, z)$ 并非落在单一有理线上，而是铺满 $\Lambda_{q_1 q_2}$ 的一个**余体积 $\asymp R$ 的秩-2 平面子格**！本节建立 GRH 二元相关 Mellin 界 `(GRH-C)`，并直接闭合 `(MC_\delta)` 的**全部 $\eta$-平面型对**。
+
+### 4.1 GRH 二元相关 Mellin 界 `(GRH-C)`【严 · 依 GRH】
+
+> **定理 4.1（二元相关系数 $c_\mu(h)$ 的 GRH Dirichlet–Mellin 界 `(GRH-C)`）【严 · 依 GRH】**
+> 在 GRH 下，对任意 $C \ge 2$、任意 $1 \le r \le R^C$、任意特征 $\chi \bmod r$（本原或非本原，含主特征）、任意 $|t| \le R^C$、任意 $d \ge 1$ 及任意二进尺 $1 \le H \le R$（光滑权 $w \in C_c^\infty((1/2, 4))$ 或尖截断 $\mathbf{1}_{[H, 2H)}$），均成立
+> $$C_\mu^{(H, d)}(\chi, t) \;:=\; \sum_{k \sim H/d} c_\mu(d k)\, \chi(k)\, k^{-it}\, w\!\left(\frac{d k}{H}\right) \;\ll_\varepsilon\; \mathbf{\sqrt{r (1 + |t|)}\, R^{1 + \varepsilon}}. \tag{4.1}$$
+> 特别在 `O3-L5` 平面导子范围 $r(1 + |t|) \le R^{1+\eta+\varepsilon}$ 上，`(4.1)` 给出 $|C_\mu^{(H,d)}(\chi, t)| \ll_\varepsilon R^{\frac{3}{2} + \frac{\eta}{2} + \varepsilon}$，相对平凡 Cauchy–Schwarz 界 $R^{7/4}$ 净省 **$R^{\frac{1}{4} - \frac{\eta}{2}}$**！
+
+**证明【严】**：
+1. 由 $c_\mu(d k) = \int_{\mathbb{T}} |F_\mu(\beta)|^2 e(-d k \beta)\,d\beta$ 得精确 Parseval 恒等式
+   $$C_\mu^{(H, d)}(\chi, t) \;=\; \int_{\mathbb{T}} |F_\mu(\beta)|^2\, E_{\chi, t}^{(H/d)}(-d\beta)\,d\beta, \qquad E_{\chi, t}^{(M)}(\gamma) := \sum_{k} w\!\left(\frac{k}{M}\right) \chi(k) k^{-it} e(k\gamma).$$
+2. 设 $\chi \bmod r$ 由本原特征 $\chi^* \bmod r^*$ 诱导（$r^* \mid r$），用 $\chi(k) = \chi^*(k)\sum_{e \mid (k, r/r^*)} \mu(e)$ 化归为 $M_e := H/(d e)$ 与倍数 $d e$（总 $\sum_{e \mid r/r^*} 1 \le \tau(r) \ll_\varepsilon R^\varepsilon$）。因此不失一般性设 $\chi = \chi^*$ 为模 $r^*$ 的本原特征（含 $r^* = 1$）。
+3. 对 $E_{\chi^*, t}^{(M)}(-d\beta)$（$M = H/d$）作模 $r^*$ 的 Gauss 展开与 Poisson 求和：
+   $$E_{\chi^*, t}^{(M)}(-d\beta) \;=\; \frac{1}{\tau(\overline{\chi^*})} \sum_{(a, r^*)=1} \overline{\chi^*}(a) \sum_{\ell \in \mathbb{Z}} I_t\!\left(-d\beta + \frac{a}{r^*} - \ell\right),$$
+   其中 $I_t(\xi) := \int_{\mathbb{R}} w(u/M) e\bigl(-\frac{t}{2\pi}\log u + u\xi\bigr)\,du$。由二阶导检验（驻相窗 $|\xi| \le \frac{2(1+|t|)}{M}$ 内 $|\Phi''(u)| \asymp \frac{|t|}{M^2}$）与分部积分（窗外 $|\Phi'(u)| \gg |\xi| + \frac{|t|}{M}$），对一切 $\xi \in \mathbb{R}$ 与任意 $A \ge 2$ 成立
+   $$|I_t(\xi)| \;\ll_A\; \frac{M}{\sqrt{1 + |t|}} \left(1 + \frac{M |\xi|}{1 + |t|}\right)^{-A}.$$
+4. **精确展开恒等式（按 `A2ax Thm 1.1` 修复 $\Delta_j > 1/2$ 卷绕）**：由 $1$-周期性 $|F_\mu(\beta+m)|^2 = |F_\mu(\beta)|^2$，将 $\ell \in \mathbb{Z}$ 唯一表为 $\ell = m d + \ell'$（$m \in \mathbb{Z},\, 0 \le \ell' < d$）并置 $x = \beta + m \in \mathbb{R}$、$\eta = \frac{a - \ell' r^*}{d r^*} - x$，得无误差展开：
+   $$\int_{\mathbb{T}} |F_\mu(\beta)|^2 \sum_{\ell \in \mathbb{Z}} \left|I_t\!\left(-d\beta + \frac{a}{r^*} - \ell\right)\right| d\beta \;=\; \sum_{\ell'=0}^{d-1} \int_{-\infty}^{\infty} \left|F_\mu\!\left(\frac{a - \ell' r^*}{d r^*} - \eta\right)\right|^2 \left|I_t(d\eta)\right| d\eta.$$
+   易验全部 $d\phi(r^*)$ 个中心点 $\frac{a-\ell' r^*}{d r^*} \bmod 1$ 两两互异，单射落入 $\bigsqcup_{r_1 \mid d r^*}\{b/r_1 \bmod 1 : (b, r_1)=1\}$（且 $d r^* \le H r \le R^{C+1}$）。将 $\eta$ 按二进壳 $\Delta_j := \frac{2^{j+2}(1+|t|)}{H} \ge \frac{1}{R}$ 分解并代入**引理 2.1 `(2.2)`**（全 $r_1 \le R^{C+1}$ 且覆盖 $\Delta_j > 1/2$！）：
+   $$\sum_{(a, r^*)=1} \sum_{\ell'=0}^{d-1} \int_{-\Delta_j}^{\Delta_j} \left|F_\mu\!\left(\frac{a-\ell' r^*}{d r^*} - \eta\right)\right|^2 d\eta \;\le\; \sum_{r_1 \mid d r^*} \sum_{(b, r_1)=1} \int_{-\Delta_j}^{\Delta_j} \left|F_\mu\!\left(\frac{b}{r_1}+\eta\right)\right|^2 d\eta \;\ll_\varepsilon\; (d r^*) \cdot \Delta_j \cdot R^{1+\varepsilon}.$$
+5. 乘以幅值 $\frac{1}{\sqrt{r^*}}\cdot \frac{M}{\sqrt{1+|t|}}\cdot 2^{-A j}$ 并对 $j \ge 0$ 求和，$H$ 与 $d$ **精确相消**：
+   $$|C_\mu^{(H, d)}(\chi^*, t)| \;\ll_\varepsilon\; \frac{H/d}{\sqrt{r^*}\sqrt{1+|t|}} \cdot (d r^*) \cdot \frac{1+|t|}{H} \cdot R^{1+\varepsilon} \;=\; \sqrt{r^*(1+|t|)}\, R^{1+\varepsilon} \;\le\; \sqrt{r(1+|t|)}\, R^{1+\varepsilon}.$$
+   **尖截断 $\mathbf{1}_{[H,2H)}(dk)$ 的严格补证（按 `A2ax Thm 1.1` 否决 Mellin $t$-积分，改用二进边界隆起）**：作光滑单位分解 $\mathbf{1}_{[H,2H)}(x) = w_0(x/H) + \sum_{1 \le m \le \log_2(H/d)} (w_m^-(x)+w_m^+(x)) + \text{(}O(1)\text{ 个端点整点)}$，其中 $w_m^\pm$ 支于距端点 $W_m = 2^{-m}H \ge d$ 处且宽 $W_m$。端点贡献 $\ll R$；对 $w_m^\pm$，若 $|t|(W_m/H)^2 \ge 1$ 则二阶导检验给 $|I_t| \ll \frac{H/d}{\sqrt{|t|}}$ 配 $\Delta_j^{(m)} = \frac{2^j(1+|t|)}{H}$；若 $|t|(W_m/H)^2 < 1$ 则 $|\Phi^{(j)}|\ll_j 1$（$j\ge 2$），分部积分给 $|I_t(\xi_0+\zeta)| \ll_A \frac{W_m}{d}(1+\frac{W_m}{d}|\zeta|)^{-A}$ 配 $\Delta_j^{(m)} = 2^j(\frac{|t|}{H}+\frac{1}{W_m})$，得 $\sqrt{r^*}(\frac{W_m|t|}{H}+1)R^{1+\varepsilon} \le \sqrt{r^*(1+|t|)}R^{1+\varepsilon}$；对 $O(\log R)$ 个 $m$ 求和仅损 $\log R$。（`probe_mcdelta.cpp` Part 4 在 $R=128$ 实测中，全部 $r \in \{1,5,11,23\}$ 上 $|C_\mu|/(\sqrt{r(1+|t|)} R) \in [0.055, 0.305]$【实测】。）$\blacksquare$
+
+### 4.2 首个 `(MC_\delta)` 严格幂省定理：全合数模 $\eta$-平面型对闭合与一般 3D GAP 精确归约【严 · 依 GRH】
+
+沿用 `O3-L5:8, 26-36` [background/ideas/O3-L5-wit.md#L8] 及 `A2aq Lemma 1.0` [agy/teams/A2-TraceMomentSpectral/A2aq-o3-witgen-3dgap-frobenius-m2c3.md#L54-L66] 全合数模记号：对**任意合数或素数模集合** $\mathcal{Q} \subset (R/2, R]$，称 $(q_1, q_2) \in \mathcal{Q}^2$ 为 **$\eta$-平面型**，若 $\Lambda_{q_1 q_2}$ 含余体积 $\mu_{\min} \le R^{1+\eta}$ 的秩-2 子格（等价于 $\lambda_3(\Lambda_{q_1 q_2}) \gg R^{1-\eta}$）；否则称为 **$\eta$-一般型**（$\lambda_3(\Lambda_{q_1 q_2}) \le R^{1-\eta}$）。
+
+> **定理 4.2（`(MC_\delta)` 的 $\eta$-平面型对严格幂省闭合定理 — 素数基线与全合数模升级版，闭合 `A5bp2 P0-61`）【严 · 依 GRH】**
+> 在 GRH 下，对**一切合数或素数模集合** $\mathcal{Q} \subset (R/2, R]$ 与**一切**选择器 $\theta = (a_q/q)_{q\in\mathcal{Q}}$：
+> - **（素数模基线证明，下文自包含）** 对素数模 $\mathcal{Q}$ 与 $\eta \in (0, \frac{1}{22})$，
+>   $$\sup_{\theta} \sum_{\substack{q_1 \neq q_2 \\ (q_1, q_2)\ \eta\text{-平面型}}} \left|\mathcal{J}_{q_1, q_2}(\theta; \mu)\right| \;\ll_\varepsilon\; \mathbf{R^{\frac{21}{4} + \frac{11}{2}\eta + 2\varepsilon}} \;=\; R^{\frac{11}{2} - \left(\frac{1}{4} - \frac{11}{2}\eta\right) + 2\varepsilon}. \tag{4.2}$$
+> - **（全合数模修复与三档锐化升级 — 彻底闭合 `A5bp2 P0-61`！）** 对**一切合数与素数模集合** $\mathcal{Q} \subset (R/2, R]$（无任何 $(u_3, q_1 q_2)=1$ 假定，完全独立于 `codex-af-planar-cover`）：
+>   1. 融合 `A2aq Thm 1.1` 全合数参数化 $c_1=(s_1+u_3a_{q_1})/q_1,\, c_2=(s_2-u_3a_{q_2})/q_2$ + `A2ar` $\sum_j$-合并 + 互斥指派 CS（`A2ax Thm 2.1` [agy/teams/A2-TraceMomentSpectral/A2ax-audit-a2at-composite-and-mcdelta-gen.md#L75-L98]）得 $\ll_\varepsilon R^{\frac{21}{4}+\frac{5}{2}\eta+3\varepsilon}$（闭合 **$\eta < \frac{1}{10}$**）；
+>   2. 将 `(GRH-C)` 注入 `Prop 3.1^+` 行覆盖（`A2ax Thm 2.2` [agy/teams/A2-TraceMomentSpectral/A2ax-audit-a2at-composite-and-mcdelta-gen.md#L106-L140]）得 $\ll_\varepsilon R^{\frac{21}{4}+2\eta+3\varepsilon}$（闭合 **$\eta < \frac{1}{8}$**）；
+>   3. **最强不交 Sobolev 界（`A2bc Thm 2.1` [agy/teams/A2-TraceMomentSpectral/A2bc-audit-a2ax-close-p061-and-break-eta18-mcdelta.md]）**：直接利用 $m\delta_q$ 之 $\frac{1}{R}$-分离与引理 2.1 `(2.2)` 证出 $\max_{m\sim R}\sum_{q\in N_r(\widetilde K)} |F_\mu(m\theta_q)|^2 \ll_\varepsilon R^{1+\varepsilon}(\widetilde K R + r)$，立得全合数模一致界
+>      $$\sup_{\theta} \sum_{\substack{q_1, q_2 \in \mathcal{Q} \\ (q_1, q_2)\ \eta\text{-平面型}}} \left|\mathcal{J}_{q_1, q_2}(\theta; \mu)\right| \;\ll_\varepsilon\; \mathbf{R^{5 + 3\eta + \varepsilon}} \;=\; R^{\frac{11}{2} - \left(\frac{1}{2} - 3\eta\right) + \varepsilon} \qquad \left(\text{闭合一切 }\mathbf{\eta < \frac{1}{6}}\text{，对齐 `WIT_gen`！}\right). \tag{4.2+}$$
+>
+> **三大直接推论**：
+> 1. **严格 $\delta > 0$**：对一切合数与素数模，`(4.2+)` 在 $\eta < \frac{1}{6} - \frac{1}{3}\delta$（素数基线 `(4.2)` 在 $\eta < \frac{1}{22} - \frac{2}{11}\delta$）时闭合全部 $\eta$-平面型对（含全部有理族选择器 $|u| \le R^{3/2-\delta-2\varepsilon},\, |s_q| \le R^{1/2-\delta-2\varepsilon}$！）。
+> 2. **精确归约 `(MC_\delta) <=> (MC_{\delta, \rm gen})`**：对 $\delta \in (0, \frac{1}{2})$ 与 $\eta < \frac{1}{6} - \frac{1}{3}\delta$（全合数模），
+>    $$\mathbf{(MC_\delta)} \quad\Longleftrightarrow\quad \mathbf{(MC_{\delta, \rm gen}):}\quad \sup_{\theta} \sum_{\substack{q_1 \neq q_2 \\ \lambda_3(\Lambda_{q_1 q_2}) \le R^{1-\eta}}} \mathcal{J}_{q_1, q_2}(\theta; \mu) \;\ll\; R^{\frac{11}{2} - \delta}. \tag{4.3}$$
+> 3. **Cert 1 严格解耦认证（按 `A5bp2 P1-1` & `A2ax Thm 4.1(1)` 补齐非乘性证明）& Cert 2/3 紧性验证**：因 `Lemma 2.1` `(2.2)` 用了 $\mu$ 的乘性，不能直接由黑箱 HS-1 推得 Cert 1 之 $P$ 满足 `(2.2)`；但由 `A2ax Thm 4.1(1)`（直接对 $F_P$ 的 $2|\mathcal{P}|$ 个 $8L^2/R$-分离尖峰作计数 + Chernoff 并界，不依赖乘性），以概率 $\ge 1 - R^{-10}$ 对一切 $r_0 \le R^C$ 与 $\Delta \ge R^{-1}$ 均成立 $\sum_{(a,r_0)=1}\int_{-\Delta}^\Delta |F_P(a/r_0+\eta)|^2 d\eta \ll_\varepsilon r_0\Delta R^{1+\varepsilon}$，从而 `(GRH-C)`、`(4.2)` 与全合数 `(4.2+)` 对 **Cert 1 的 $P$（含完全自适应选择器 $\theta(P)$）均严格成立**（严格绕开 $L^4$ 刀口！）。同时在 Cert 2（啁啾）与 Cert 3（$\chi_{q_1}$）上，`Lemma 2.1` `(2.2)` 与 `(4.1)` 恰于 $r_1=1$ 或 $r_1=q_1$ 处被违背 $\sqrt{R}$（$|C|$ 升 $R^{1/4}$），精准恢复 $R^{11/2}$！
+
+**素数模基线 `(4.2)` 自包含证明（逐步核验 $(r, H_2, g, d)$ 四重精确抵消；全合数升级 `(4.2+)` 见 `A2ax §2` 与 `A2bc §2`）【严】**：
+1. **退化对（$q_1 \mid u_3$ 或 $q_2 \mid u_3$）**：由 `O3-L5:33-35` [background/ideas/O3-L5-wit.md#L33-L35]，退化对总数 $\ll R^{1+2\eta}$；每对由 GRH sup 界得 $|\mathcal{J}_{q_1, q_2}| \le (\sup |F_\mu|^2) \sum_m W |F_\mu(m\theta_{q_1})|^2 \ll_\varepsilon R^{7/2+\varepsilon}$，合计 $\ll_\varepsilon R^{9/2 + 2\eta + \varepsilon} \ll R^5$。
+2. **正则 $\eta$-平面型对（素数模 $\mathcal{Q}$ 故 $(u_3, q_1 q_2) = 1$）**：固定 $q_1 \in \mathcal{Q}$ 与正则族 $(s_1, u_3, s_2)$（$|s_1|, |s_2| \le 2 R^\eta$, $1 \le r := |u_3| \le R^{1+\eta}$, $\gcd(s_1, s_2, u_3) = 1$, $(u_3, q_1 q_2) = 1$，固定 $q_1$ 时共有 $\ll R^{3\eta}$ 个族）及切片 $|j| \le J \ll R^{\eta+\varepsilon}$。由 `O3-L5` 引理 R（合数模改用 `A2aq Thm 1.1` 之 $c_1, c_2$ 与 `A2ax (2.2)`，无需 $(u_3, q_1 q_2)=1$）：
+   $$\mathcal{J}_{q_1, q_2}^{(j)} = R \sum_{\substack{0 < |h_1|, |h_2| < R \\ s_2 q_1 h_2 \equiv q_2 (j q_1 - s_1 h_1) \pmod r}} c_\mu(h_1)\overline{c_\mu(h_2)}\, \psi\!\left(X_j(h_1) - \kappa \frac{h_2}{q_2}\right), \qquad \kappa := \frac{R s_2}{u_3}.$$
+3. **二进拆 $h_2$ 与公因子分解（$g, d$ 记账）**：将 $\pm h_2$ 拆为 $O(\log R)$ 个光滑二进壳 $|h_2| \sim H_2 \in [1, R]$。令 $g := (s_2, r)$（注意 **$g \mid s_2 \implies g \le 2 R^\eta$**！），$r' := r/g$，要求 $g \mid (j q_1 - s_1 h_1)$。再按 $d := (h_2, r') \mid r'$ 分层（$\tau(r') \ll_\varepsilon R^\varepsilon$ 层），写 $h_2 = d k_2$，$(k_2, r_d) = 1$，$r_d := r'/d = r/(gd)$，并令 $j q_1 - s_1 h_1 = g d \tilde{L}(h_1)$，同余化为 $k_2 \equiv q_2 L_d(h_1) \pmod{r_d}$。
+4. **Mellin 分离与混合大筛**：因 $|h_2| \sim H_2$，写 $\frac{h_2}{q_2} = \pm \frac{H_2}{R} \tilde{z}$（$\tilde{z} \in [1, 4]$），故 $\kappa \frac{h_2}{q_2} = \pm \kappa_2 \tilde{z}$，其中 **$\kappa_2 := \frac{H_2 s_2}{u_3}$**，Mellin 截断为 **$T_2 := (1 + |\kappa_2|) R^\varepsilon$**。如 `O3-L5 §2.2–2.4` 作字符 $\chi \bmod r_d$ 与 $t \in [-T_2, T_2]$ 展开，并在 $q_2 \in \mathcal{Q}(s_1, u_3, s_2)$ 上施对偶混合大筛：
+   $$\sum_{q_2 \in \mathcal{Q}(s_1, u_3, s_2)} \left|\mathcal{J}_{q_1, q_2}^{(j, H_2, d)}\right|^2 \;\ll\; \frac{(\phi(r_d) T_2 + R) R^2}{\phi(r_d)^2} \cdot \left(\max_{\chi \bmod r_d,\, |t| \le T_2} |C_\mu^{(H_2, d)}(\chi, t)|^2\right) \cdot \sum_{\chi \bmod r_d} \int_{-T_2}^{T_2} |V_c(\bar\chi, t)|^2\,dt.$$
+5. **$V_c$ 均方**：$L_d(h_1) \equiv L_d(h_1') \pmod{r_d} \iff s_1(h_1 - h_1') \equiv 0 \pmod{r'}$（**与 $d$ 无关！**），间距 $|X_j(h_1) - X_j(h_1')| = \frac{R}{q_1} \frac{|s_1|}{(s_1, r')} \frac{|k|}{g} \ge \frac{|k|}{g}$，故每个 $h_1$ 至多 $O(g)$ 个伙伴；由 Mellin–Plancherel 与 Schur 检验得
+   $$\sum_{\chi \bmod r_d} \int_{-T_2}^{T_2} |V_c(\bar\chi, t)|^2\,dt \;\ll\; \phi(r_d) \min\!\left(1, \frac{1}{|\kappa_2|}\right) \cdot g\, \|F_\mu\|_4^4.$$
+6. **四重精确抵消（$(r, H_2, g, d)$ 全消！）**：合并大筛方括号 $B(r_d, H_2) := T_2 \min(1, 1/|\kappa_2|) + \frac{R}{\phi(r_d)\max(1, |\kappa_2|)}$：
+   - 若 $|\kappa_2| \ge 1$，则 $\phi(r_d) |\kappa_2| \ge (r/(gd))^{1-\varepsilon} \frac{H_2 |s_2|}{r} \gg_\varepsilon \frac{H_2}{g d} R^{-\varepsilon}$；若 $|\kappa_2| < 1$，则 $r > H_2 |s_2| \ge H_2$，故 $\phi(r_d) \gg_\varepsilon \frac{r}{g d} R^{-\varepsilon}$。统一有 $B(r_d, H_2) \ll_\varepsilon R^\varepsilon\bigl(1 + \frac{g d R}{\max(r, H_2)}\bigr)$！
+   - 同时由**定理 4.1 `(4.1)`**，因 $r_d (1 + T_2) = \frac{r}{g d}\bigl(1 + \frac{H_2 |s_2|}{r}\bigr) R^\varepsilon \ll \frac{\max(r, H_2)\, R^{\eta+\varepsilon}}{g d}$，故
+     $$B(r_d, H_2) \cdot \max_{\chi, |t| \le T_2} |C_\mu^{(H_2, d)}(\chi, t)|^2 \;\ll_\varepsilon\; \left(1 + \frac{g d R}{\max(r, H_2)}\right) \cdot \frac{\max(r, H_2) R^\eta}{g d} \cdot R^{2+2\varepsilon} \;=\; \left(\frac{\max(r, H_2)}{g d} + R\right) R^{2+\eta+2\varepsilon} \;\ll_\varepsilon\; \mathbf{R^{3 + 2\eta + 2\varepsilon}}! \tag{4.4}$$
+   - 代回步骤 4（用 $g \le 2 R^\eta$ 与 GRH $\|F_\mu\|_4^4 \ll_\varepsilon R^{5/2+\varepsilon}$）：
+     $$\sum_{q_2 \in \mathcal{Q}(s_1, u_3, s_2)} \left|\mathcal{J}_{q_1, q_2}^{(j, H_2, d)}\right|^2 \;\ll_\varepsilon\; R^2 \cdot \left(R^\eta \cdot R^{\frac{5}{2}}\right) \cdot R^{3+2\eta+3\varepsilon} \;=\; R^{\frac{15}{2} + 3\eta + 3\varepsilon}.$$
+7. **收口**：对 $q_2$ 施 Cauchy–Schwarz（$|\mathcal{Q}(\cdot)| \le R$）得 $\sum_{q_2} |\mathcal{J}^{(j, H_2, d)}| \ll_\varepsilon R^{1/2} \cdot R^{15/4 + 3\eta/2 + 2\varepsilon} = R^{17/4 + 3\eta/2 + 2\varepsilon}$。再对 $(H_2, d)$（$\ll R^\varepsilon$）、$|j| \le R^{\eta+\varepsilon}$、族数 $R^{3\eta}$ 与 $q_1 \in \mathcal{Q}$（$\le R$）求和即得 `(4.2)`！$\blacksquare$
+
+### 4.3 一般三维 GAP 对 `(MC_{\delta, \rm gen})` 的精确障碍分析【严】【推】
+1. **Minkowski $\eta = 1/3$ 退化【严】**：由 Minkowski 第二定理，每对 $(q_1, q_2)$ 均是 $\frac{1}{3}$-平面型；代入 `(4.2)` 得 $\frac{21}{4} + \frac{11}{6} = \frac{85}{12} > \frac{11}{2}$（与 `O3-L5:129` [background/ideas/O3-L5-wit.md#L129] 障碍 1 同源：单平面大筛丢弃不同 $u_3$ 族间的正交性）。
+2. **一般对上的线性相位饱和【严】**：线性相位 $\beta_n = e(n\varphi)\mathbf{1}_{[R,2R)}$（`O3-L3:35-46` [background/ideas/O3-L3-inverse.md#L35-L46]）仅靠单行 $m = m_0$ 即迫使 $\mathfrak{S}_\theta \gg R^6/\log^2 R$，且其饱和对全为 $\eta$-一般型（`O3-L5:123` [background/ideas/O3-L5-wit.md#L123]）；其 HS-1 违背仅出现于 $r \asymp \sqrt{R}$ 处 $R^{1/4}$。因此任何一般对攻法必须同时利用 $\sup |F_\mu| \ll R^{3/4+\varepsilon}$（排除单行机制）以及**瓶颈壳 $r_0 \in (R^{1/2-\delta}, R^{1/2}]$ 处跨 $q$ 的非平面双线性结构**（例如 `O3-L1:212` 的 $\sum_\psi A_q(\psi)\psi(a_q)\sum_{M^*}\psi$ 跨 $\chi$ 相位配对或跨 $r$ 耦合；注：双平面 $(\chi,\chi',t)$ 大筛已被 `A2aq Prop 2.2` / `A7ap Thm 2.3` 证伪并剪枝）。
+
+---
+
+## §5. Wing 2C：`SYNC-af:22` 六条证明方法约束的全量压力测试【严】【源码】
+
+逐条核对 `SYNC-af:22` [background/sync-Aaf.md#L22] 的 6 条方法约束及本文新证书 3 对 **`(MC_\delta)`（$m = m'$ 切片）** vs **完整 $\mathrm{Tr}(G_{\rm off}^2)$（`WIT_gen`）** 的精确作用：
+
+| # | 障碍构形 / 方法约束 | 违背 HS-1 位置 | 在 `M2` 上对 $\mathrm{Tr}(G_{\rm off}^2)$ 的值 | 在 `M2` 上对 **`(MC_\delta)`** 的值 | 在本文中的闭合 / 拦截状态 |
+|---|---|---|---|---|---|
+| **1** | **`A7h` Thm 1.1**（$\chi_{q_0}, q_0 \approx 1.03R, a_q \equiv \bar{q}_0$） | 壳外模 $q_0 > R, t \approx 0$ | $\gg R^6$（近秩一，$m\neq m'$ 相干） | **$O(R^5)$（不违背 `(MC_\delta)`！）**，因 $\sup |F| \ll R^{1/2}$ | `(MC_\delta)` 天然免疫（仅需 $\sup|F|\le R^{1/2}$）；完整 $\mathrm{Tr}(G^2)$ 由 `O3-L5` Thm A 闭合【严】 |
+| **2** | **`A7h` Thm 1.2**（$n^{iT}, T \asymp R, a_q \equiv 1$） | $r = 1, |t| \asymp R$ | $\gg R^6$（近秩一） | **$O(R^5)$（不违背 `(MC_\delta)`！）**，因 $\sup |F| \ll R^{1/2}$ | `(MC_\delta)` 天然免疫；完整 $\mathrm{Tr}(G^2)$ 由 `O3-L5` Thm A 闭合【严】 |
+| **3** | **啁啾（`O3-L1` Cert 2）**（$e(-n^2/(2R^{3/2})), a_q \equiv \bar{\lambda}$） | $r = 1, |t| \asymp \sqrt{R}$（+ Airy $r\asymp\sqrt{R}$） | $\gg R^{11/2}/\log^2 R$ | **$\gg R^{11/2}/\log^2 R$（精准卡死 `(MC_\delta)`！）** | **双路径严格杀灭**：定理 2.1(1)（$r_0 = 1$ RH 直达 $R^{5+\varepsilon}$）& 定理 4.2（$0$-平面型对）【严】 |
+| **4** | **线性相位（`O3-L3` §2）**（$e(n\varphi), a_q \equiv -\operatorname{round}(q\varphi)\bar{m}_0$） | Fibonacci $r \asymp \sqrt{R}$（$|S|\asymp R^{3/4}$）+ $\sup|F|=R$ | $\gg R^6/\log^2 R$（一般 3D GAP 对） | **$\gg R^6/\log^2 R$（单行 $m=m_0$ 击穿 `(MC_\delta)`！）** | 单行机制由 Baker–Harman $\sup|F_\mu|\ll R^{3/4+\varepsilon}$ 杀灭；剩余多行一般对即 `(MC_{\delta,\rm gen})`【严】 |
+| **5** | **`O-UP`（`O3-L4` §3）**（上壳 $k\in(1/5,1/4]$ 多特征叠加） | 导子 $\sim X/R$ | 上壳超目标 $Q^{1/6-2k/3}$ | 移植至 `M2` 后 $q_i > R \implies \sup|F|\le R^{1/2} \implies \mathbf{O(R^5)}$ | 上壳独有（$B \gg R$），在 `M2` 上不违背 `(MC_\delta)`【严】 |
+| **6** | **`O-D`（`O3-L6` §3）**（小 $A$ 对角 $\chi_{q_1}$） | 导子 $q_1 \in [\max(80X/R,\sqrt{B}), X Q^{-3/4}]$ | 小 $A$ 块对角超 $T$ | **移植至 `M2`（$q_1\asymp 2\sqrt{R}$ 配 $a_q\equiv\overline{q_1\lambda}$）即本文新证书 3：$\gg R^{11/2}/\log^2 R$！** | **新发现**：精准卡死瓶颈壳 $r\asymp\sqrt{R}, t\approx 0$；由定理 4.2（$0$-平面型对 + `(GRH-C)`）严格杀灭【严】 |
+| **7** | **CF 尖峰（`O3-L1` Cert 1）**（全模全高 GRH 兼容 $P$） | **无违背（全模全高 HS-1 + HS-F + `(2.2)`！）** | 未知（一般对开放） | **全部 $\eta$-平面型对（全合数模至 $\eta < 1/6$）与有理线均闭合（`A2ax Thm 4.1`, `A2bc Thm 2.1`）！** | **严格认证**：$L^4$ 刀口与平面支 `(MC_\delta)` 完全解耦；固定选择器均落 $R^5 L^6$，仅自适应一般对开放【严】 |
+
+---
+
+## §6. Wing 3：轻量有限尺度数值核验汇总（严守 Mertens 守则）【实测】
+
+脚本 `verify_exponents.py`、`probe_mcdelta.cpp` 与 `probe_airy_c3.cpp`（``，总计 `0.16s`）给出以下有限尺度核验（**注：严守 Mertens 守则，仅作有限 $R$ 代数恒等式、常数尺度与谱型检验，绝不作渐近幂省外推**）：
+1. **19 条纯有理指数恒等式**：全部 `assert` 零误差通过（含 E1/E4、Airy $7/12$、无平移啁啾 $5/8$、定理 2.1/3.2/4.2 全部指数与 $\eta < 1/22$ 阈值）。
+2. **Cert 2 Airy 拐点实测（$R = 1024, \log R = 6.931$）**：$r=1$ 达 $0.7069\, R^{3/4}$（于 $t/\sqrt{R} = +14.14$）；小模 $r=3$ 仅 $1.452\, R^{1/2}$（证伪 `:183`）；Airy 模 $r=11 \in [8,16]$ 于 $t/\sqrt{R}=-13.14$ 达 $4.464\,R^{1/2} = 2.505\, R^{7/12}$。
+3. **核阵 $K_\theta$ 算子范数实测（$R = 64, \log R = 4.159$）**：$\lambda \in \{1,4,8,16,32\}$ 全五档上 $\|K_{\theta^{(\lambda)}}\|_{\rm op}/(R^3/\log^2 R) \in [0.0882, 0.1053]$，高通截断 $\|K_{|h|\ge \lambda/4}\|_{\rm op}/(R^3/\log^2 R) \in [0.0896, 0.1053]$，精确印证定理 3.1。
+4. **`(GRH-C)` 与 Cert 3 非互素支对照（$R = 128, \log R = 4.852$）**：对 $\mu_R$，$r \in \{1,5,11,23\}$ 上 $|C_\mu(\chi, t)|/(\sqrt{r(1+|t|)} R) \le 0.305$，且 $d=23$ 支 $|\sum c_\mu(23k)|/R = 0.0781$；而 Cert 3（$\chi_{23}$）在 $d=23$ 支飙升至 $0.0430\, R^{3/2}$，与定理 4.1–4.2 的精确紧性完全一致。
+
+---
+
+## §7. 下一波接力钩子（Open Hooks for Next Wave）
+
+1. **钩子 H1（已剪枝 / 重定向：`[PRUNED]` 双平面大筛 $\to$ 跨 $r$ 耦合攻 `(MC_{\delta, \rm gen})`）**：`[PRUNED — A5bp2 P1-3 / A2ax A7]` 原“双平面 $(\chi, \chi', t)$ 混合大筛”路线已被 `A2aq Prop 2.2`、`A6au Thm 5(1)` 与 `A7ap Thm 2.3` 严格证伪（固定两独立对偶平面迫使 $q' \mid D = s_2 u'_3 - s'_2 u_3 \neq 0$，将 $q'$ 塌缩至 $\le \tau(|D|) \ll_\varepsilon R^\varepsilon$ 个，零大筛平均），**永久剪枝**。后续攻关已由 `A2ax`（$\eta < 1/8$）与 `A2bc`（不交 Sobolev 突破至全合数模 $\eta < 1/6$ 及 `C3`/上壳）接管，核心开放战线为跨越 $\eta = 1/6$ 攻入各向同性核心 $\mathcal{E}_{\mathrm{iso}}(\delta)$ 的跨 $r$ 耦合机制。
+2. **钩子 H2（`(GRH-C)` 注入 `O3-L5` 上壳/一般对）**：定理 4.1 的 `(GRH-C)` $|C_\mu(\chi,t)| \ll_\varepsilon \sqrt{r(1+|t|)} R^{1+\varepsilon}$ 及其 10 行 Selberg–Perron–Gallagher 均方证明可直接推广至任意 $B = Q^{1+k}$（上壳）与 `C3` 块，用于加强对角界与 $m=m'$ 切片的混合大筛分析。
+3. **钩子 H3（将新障碍证书 3 登记入第 6/7 条方法约束）**：在 `M2` 的 `(MC_\delta)` 口径下，`A7h` 1.1/1.2 与 `O-UP` 均停于 $R^5$，真正支配 `(MC_\delta)` 的三条硬约束是：**Cert 2 啁啾**（$r=1,|t|\asymp\sqrt{R}$）、**线性相位**（$\sup|F|$ + 一般对）与**本文 Cert 3**（瓶颈壳 $r\asymp\sqrt{R}, t\approx 0$）。任何未来 `(MC_\delta)` 证明必须显式经过此三关。

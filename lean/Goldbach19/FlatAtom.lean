@@ -31,10 +31,10 @@ private theorem factor_phase (x : AddCircle (1:ℝ)) (k m : ℕ) :
     fourier ((k*m:ℕ):ℤ) x = (fourier 1 (m • x))^k := by
   rw [fourier_apply,fourier_one,natCast_zsmul,mul_smul,toCircle_nsmul,Circle.coe_pow]
 
-private noncomputable def smooth (ψ : ℝ → ℝ) (X m k : ℕ) : ℝ :=
+noncomputable def smooth (ψ : ℝ → ℝ) (X m k : ℕ) : ℝ :=
   ψ ((k:ℝ)*m/(4*X))
 
-private theorem smooth_bounds (hψ : Cutoff ψ) (hm : AntitoneOn ψ (Set.Ici 0))
+theorem smooth_bounds (hψ : Cutoff ψ) (hm : AntitoneOn ψ (Set.Ici 0))
     (X m : ℕ) :
     Antitone (smooth ψ X m) ∧ (∀ k, 0 ≤ smooth ψ X m k) ∧ (∀ k, smooth ψ X m k ≤ 1) := by
   have hp (k : ℕ) : 0 ≤ (k:ℝ)*m/(4*X) := by positivity
@@ -48,7 +48,7 @@ private theorem smooth_bounds (hψ : Cutoff ψ) (hm : AntitoneOn ψ (Set.Ici 0))
     exact (hm (by simp : (0:ℝ) ∈ Set.Ici 0) (hp k) (hp k)).trans_eq
       (hψ.one 0 le_rfl (by norm_num))
 
-private theorem band_value {k : ℕ} (f : ArithmeticFunction ℝ)
+theorem band_value {k : ℕ} (f : ArithmeticFunction ℝ)
     (hk : k ∈ Ico (2^r) (2*2^r)) : band f r k = f k := by
   have h := mem_Ico.mp hk
   have he : Nat.log 2 k = r :=
@@ -62,7 +62,7 @@ theorem logCost_pos (hy : 0 < Y) : 0 < logCost Y := by
   have h : 1 ≤ (Y:ℝ) := by exact_mod_cast hy
   exact add_pos_of_pos_of_nonneg one_pos (Real.log_nonneg (by linarith))
 
-private theorem flat_values (hy : 0 < Y) (i : FlatIndex j) :
+theorem flat_values (hy : 0 < Y) (i : FlatIndex j) :
     Monotone (atom Y j (.inr i) : ℕ → ℝ) ∧
     (∀ k, 0 ≤ atom Y j (.inr i) k) ∧
     ∀ k : ℕ, k < 2*Y → atom Y j (.inr i) k ≤ logCost Y := by

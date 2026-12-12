@@ -1,0 +1,504 @@
+"""
+Verification script for A6bd:
+Solving Upstream sync-Ba (VRL5 S6) Uncovered #1 (Drifted Selectors & P31X Sampling Spacing)
+and #3 (General-beta M_eta(beta) Version), unified across ALL composite q, (u, q) > 1,
+and ALL shells k in [0, 1/4] strictly on original uncentered G^w (VRAGY10 S5 compliant).
+
+Strictly follows the Mertens rule:
+- Exact fractions.Fraction arithmetic verifies every asymptotic exponent, margin, and phase transition.
+- Finite-scale tests (R <= 256) verify combinatorial/geometric inequalities, greedy coloring,
+  host-counting, auxiliary-center denominator bounds, and VRL5 S2 / codex-af:11 counterexamples.
+  Finite checks are algebraic/geometric sanity checks, NEVER claimed as asymptotic proof.
+"""
+
+import math
+import random
+from fractions import Fraction
+
+
+def torus_dist(x: float, y: float) -> float:
+    d = abs((x - y) % 1.0)
+    return min(d, 1.0 - d)
+
+
+def torus_norm(x: float) -> float:
+    x_mod = x % 1.0
+    return min(x_mod, 1.0 - x_mod)
+
+
+def c_col_bound(R: int, delta: float) -> int:
+    """Exact theoretical coloring bound: min(|Q_K|, 1 + 2 * max(0, ceil(2 R^2 delta - 1/2)))."""
+    q_count = R - (R // 2)
+    val = 2.0 * (R * R) * delta - 0.5
+    m = max(0, math.ceil(val - 1e-12))
+    return min(q_count, 1 + 2 * m)
+
+
+def greedy_color_conflict_graph(thetas: list[float], sep: float) -> tuple[int, int]:
+    """Build conflict graph ||theta_i - theta_j|| < sep and return (max_deg, num_colors)."""
+    n = len(thetas)
+    adj = [[] for _ in range(n)]
+    for i in range(n):
+        ti = thetas[i]
+        for j in range(i + 1, n):
+            if torus_dist(ti, thetas[j]) < sep - 1e-15:
+                adj[i].append(j)
+                adj[j].append(i)
+    max_deg = max((len(nbrs) for nbrs in adj), default=0)
+    colors = [-1] * n
+    for i in range(n):
+        used = {colors[j] for j in adj[i] if colors[j] != -1}
+        c = 0
+        while c in used:
+            c += 1
+        colors[i] = c
+    num_colors = (max(colors) + 1) if colors else 0
+    # Verify every color class is strictly sep-separated
+    for i in range(n):
+        for j in adj[i]:
+            assert colors[i] != colors[j], "Coloring conflict!"
+    return max_deg, num_colors
+
+
+def test_1_drifted_coloring_and_spacing():
+    print("=== TEST 1: Exact Drifted P31X Sampling-Spacing & Coloring Lemma ===")
+    rng = random.Random(20261212)
+
+    for R in [32, 64, 128]:
+        qs = list(range(R // 2 + 1, R + 1))
+        sep = 1.0 / (2.0 * R * R)
+
+        # Test literal CT-M shells K = 1, 2, 4, 8 and super-Farey drifts
+        test_regimes = [
+            ("K=1 (literal CT-M, delta=2/R^2)", 2.0 / (R * R), 9),
+            ("K=2 (literal CT-M, delta=1/R^2)", 1.0 / (R * R), 5),
+            ("K=4 (literal CT-M, delta=1/(2R^2))", 0.5 / (R * R), 3),
+            ("K=8 (literal CT-M, delta=1/(4R^2))", 0.25 / (R * R), 1),
+            ("Super-Farey delta=4/R^2", 4.0 / (R * R), 17),
+            ("Super-Farey delta=8/R^2", 8.0 / (R * R), 33),
+        ]
+
+        # Adversarial selector: pick a_q/q as close as possible to phi = (sqrt(5)-1)/2
+        phi = (math.sqrt(5.0) - 1.0) / 2.0
+        a_adv = []
+        for q in qs:
+            best_a, best_d = 1, 2.0
+            center = round(q * phi)
+            for cand in range(center - 10, center + 11):
+                a = cand % q
+                if math.gcd(a, q) == 1:
+                    d = torus_dist(a / q, phi)
+                    if d < best_d:
+                        best_d, best_a = d, a
+            a_adv.append(best_a)
+
+        for label, delta, expected_c_bound in test_regimes:
+            theo_bound = c_col_bound(R, delta)
+            assert theo_bound == min(len(qs), expected_c_bound), (
+                f"Bound mismatch: {theo_bound} vs {expected_c_bound}"
+            )
+            # Strategy A: adversarial collapse toward phi
+            thetas_adv = []
+            for q, a in zip(qs, a_adv):
+                raw = a / q
+                diff = ((phi - raw + 0.5) % 1.0) - 0.5
+                beta = max(-delta, min(delta, diff))
+                thetas_adv.append((raw + beta) % 1.0)
+
+            max_deg_adv, ncol_adv = greedy_color_conflict_graph(thetas_adv, sep)
+            assert ncol_adv <= theo_bound, f"Violated coloring bound: {ncol_adv} > {theo_bound}"
+            assert max_deg_adv + 1 <= theo_bound, (
+                f"Violated max_deg+1 bound: {max_deg_adv+1} > {theo_bound}"
+            )
+
+            # Strategy B: random coprime selector with random extremal drifts
+            thetas_rand = []
+            for q in qs:
+                units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+                a = rng.choice(units)
+                beta = rng.uniform(-delta, delta)
+                thetas_rand.append((a / q + beta) % 1.0)
+            max_deg_r, ncol_r = greedy_color_conflict_graph(thetas_rand, sep)
+            assert ncol_r <= theo_bound
+
+            if R == 128:
+                print(
+                    f"  R={R:3d} | {label:36s} | bound={theo_bound:2d} | "
+                    f"adv(deg={max_deg_adv:2d}, col={ncol_adv:2d}) | "
+                    f"rand(deg={max_deg_r:2d}, col={ncol_r:2d})"
+                )
+
+    # Verify tightness of adversarial collapse at super-Farey drift delta = R^{-3/2}
+    R_big = 256
+    qs_big = list(range(R_big // 2 + 1, R_big + 1))
+    phi = (math.sqrt(5.0) - 1.0) / 2.0
+    delta_sf = R_big ** (-1.5)  # R^2 * delta = R^{1/2} = 16
+    collapsed_phi = 0
+    for q in qs_big:
+        a = round(q * phi) % q
+        if math.gcd(a, q) == 1 and torus_dist(a / q, phi) <= delta_sf:
+            collapsed_phi += 1
+    # Exact zero-discrepancy collapse witness: theta_* = 1/R, a_q = 1 (coprime to ALL q!)
+    collapsed_invR = sum(1 for q in qs_big if abs(1.0 / q - 1.0 / R_big) <= delta_sf + 1e-15)
+    expected_invR = 1 + int(0.5 * (R_big ** 2) * delta_sf)
+    assert collapsed_invR >= expected_invR, f"1/R collapse too small: {collapsed_invR} < {expected_invR}"
+    # Verify patched P1-BD1 upper bound 1 + 2*ceil(2R^2 delta - 1/2)_+ <= 2 + 4R^2 delta (incl. t=0.51)
+    for t_val in [0.0, 0.25, 0.5, 0.51, 0.99, 1.0, 1.51, 4.0]:
+        lhs = 1 + 2 * max(0, math.ceil(t_val - 0.5 - 1e-12))
+        assert lhs <= 2.0 + 2.0 * t_val + 1e-12, f"Patched bound failed at t={t_val}"
+    expected_scale = R_big ** 0.5
+    print(
+        f"  Adversarial collapse witness (R={R_big}, delta=R^(-3/2), R^2*delta={expected_scale:.1f}): "
+        f"theta*=1/R collapses {collapsed_invR} moduli (exact >= {expected_invR}); "
+        f"theta*=phi collapses {collapsed_phi} moduli (bound C_col={c_col_bound(R_big, delta_sf)})"
+    )
+    assert collapsed_phi >= 5, "Collapse witness should collapse Theta(R^2 delta) moduli!"
+    print("  [PASS] Test 1: 0 violations across all regimes; K>=8 gives C_col=1; P1-BD1 2+4R^2*delta verified.\n")
+
+
+def test_2_sharp_host_counting_and_rprime():
+    print("=== TEST 2: Sharp q-Block Drifted Host Counting (HC-drift-SHARP) & r' Lower Bound ===")
+    rng = random.Random(20261213)
+    R = 64
+    qs = list(range(R // 2 + 1, R + 1))
+    total_hc_checks = 0
+    max_hc_ratio = 0.0
+    max_naive_advantage = 0.0
+
+    for delta in [0.0, 0.25 / (R * R), 2.0 / (R * R), 6.0 / (R * R)]:
+        for H1 in [1, 2, 4]:
+            for U in [R, R * H1, int(R ** 1.5)]:
+                sharp_bound = (1.0 + 2.0 * H1 + 2.0 * R * R * delta) * (1.0 + 2.0 * U / R)
+                naive_bound = (1.0 + 2.0 * H1 + 2.0 * U * R * delta) * (1.0 + 2.0 * U / R)
+                if naive_bound > 0:
+                    max_naive_advantage = max(max_naive_advantage, naive_bound / sharp_bound)
+                for q in qs:
+                    # Pick deterministic coprime a_q and extremal beta_q
+                    units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+                    a_q = units[q % len(units)]
+                    for sign in (-1.0, 0.0, 1.0):
+                        theta_q = (a_q / q + sign * delta) % 1.0
+                        cnt = 0
+                        for r in range(1, U + 1):
+                            if torus_norm(r * theta_q) <= H1 / R + 1e-12:
+                                cnt += 1
+                        ratio = cnt / sharp_bound
+                        assert cnt <= sharp_bound + 1e-9, (
+                            f"HC-drift-SHARP violated: cnt={cnt} > {sharp_bound} "
+                            f"(q={q}, U={U}, H1={H1}, delta={delta})"
+                        )
+                        max_hc_ratio = max(max_hc_ratio, ratio)
+                        total_hc_checks += 1
+
+    # Verify drifted auxiliary-center denominator lower bound: r' >= min(R/2, r / (H2 + r*R*delta))
+    total_rp_checks = 0
+    min_rp_ratio = 999.0
+    for delta in [0.0, 0.25 / (R * R), 2.0 / (R * R), 5.0 / (R * R)]:
+        for H2 in [1, 2, 4]:
+            U = R * H2
+            for q in qs:
+                units = [a for a in range(1, q) if math.gcd(a, q) == 1]
+                a_q = rng.choice(units)
+                beta_q = rng.choice([-delta, delta, rng.uniform(-delta, delta)])
+                theta_q = (a_q / q + beta_q) % 1.0
+                for r in range(1, U + 1):
+                    if torus_norm(r * theta_q) <= H2 / R + 1e-12:
+                        b_q = round(r * theta_q)
+                        g_q = math.gcd(b_q, r)
+                        r_prime = r // g_q
+                        lb = min(R / 2.0, r / (H2 + r * R * delta))
+                        assert r_prime + 1e-9 >= lb, (
+                            f"r' lower bound violated: r'={r_prime} < {lb} "
+                            f"(q={q}, r={r}, H2={H2}, delta={delta})"
+                        )
+                        min_rp_ratio = min(min_rp_ratio, r_prime / lb)
+                        total_rp_checks += 1
+
+    print(
+        f"  (HC-drift-SHARP): {total_hc_checks} composite/prime checks, 0 violations, "
+        f"max(count/bound)={max_hc_ratio:.4f} <= 1.0, "
+        f"max(naive/sharp speedup at U=R^(3/2))={max_naive_advantage:.2f}x"
+    )
+    print(
+        f"  Drifted r' lower bound: {total_rp_checks} host hits checked, 0 violations, "
+        f"min(r'/lower_bound)={min_rp_ratio:.4f} >= 1.0"
+    )
+    print("  [PASS] Test 2.\n")
+
+
+def test_3_vrl5_s2_and_codex_af_counterexamples():
+    print("=== TEST 3: Explicit VRL5 S2, codex-af:11, s1=0, & VRL5 S7 Composite Counterexamples (WITH Drifts!) ===")
+    rng = random.Random(20261214)
+
+    # 3A: VRL5 S2 counterexample: 4 | q, a_q = q/2 - 1; q' odd, a_{q'} = (q'+1)/2; u_3 = -2
+    R = 128
+    delta_1 = 2.0 / (R * R)  # literal K=1 CT-M drift
+    qs_4 = [q for q in range(R // 2 + 1, R + 1) if q % 4 == 0]
+    qs_odd = [q for q in range(R // 2 + 1, R + 1) if q % 2 == 1]
+
+    vrl5_pairs = 0
+    vrl5_nonreg_nondeg = 0
+    vrl5_u_half_not_in_dual = 0
+    vrl5_covered_drifted = 0
+
+    for q in qs_4:
+        a_q = q // 2 - 1
+        assert math.gcd(a_q, q) == 1
+        beta_q = rng.uniform(-delta_1, delta_1)
+        theta_q = (a_q / q + beta_q) % 1.0
+        for qp in qs_odd:
+            a_qp = (qp + 1) // 2
+            assert math.gcd(a_qp, qp) == 1
+            beta_qp = rng.uniform(-delta_1, delta_1)
+            theta_qp = (a_qp / qp + beta_qp) % 1.0
+
+            u3 = -2
+            N = q * qp
+            # Verify VRL5 S2 exact congruences
+            s1 = (-u3 * a_q) % q
+            if s1 > q // 2:
+                s1 -= q
+            s2 = (u3 * a_qp) % qp
+            if s2 > qp // 2:
+                s2 -= qp
+            assert s1 == -2 and s2 == -1, f"Unexpected s1={s1}, s2={s2}"
+            # Verify (G1): 1 < gcd(u3, N), q does not divide u3, qp does not divide u3
+            g = math.gcd(abs(u3), N)
+            if g > 1 and (u3 % q != 0) and (u3 % qp != 0):
+                vrl5_nonreg_nondeg += 1
+            # Verify u = (qp*s1, q*s2, u3) has gcd=2 and u/2 is NOT in N*Lambda^*
+            # (second component of u/2 is -q/2, not a multiple of q!)
+            u_vec = (qp * s1, q * s2, u3)
+            assert math.gcd(math.gcd(abs(u_vec[0]), abs(u_vec[1])), abs(u_vec[2])) == 2
+            if (u_vec[1] // 2) % q != 0:
+                vrl5_u_half_not_in_dual += 1
+            # Verify drifted membership in N_2(5; delta_1)^2
+            r = 2
+            if torus_norm(r * theta_q) <= 5.0 / R and torus_norm(r * theta_qp) <= 5.0 / R:
+                vrl5_covered_drifted += 1
+            vrl5_pairs += 1
+
+    density = vrl5_pairs / ((R // 2) ** 2)
+    print(
+        f"  3A (VRL5 S2 counterexample, R={R}, literal drift 2/R^2): "
+        f"{vrl5_pairs} pairs (density={density:.4f} ~ 1/8=0.1250), "
+        f"100% non-regular non-degenerate ({vrl5_nonreg_nondeg}/{vrl5_pairs}), "
+        f"100% u/2 not in N*Lambda^* ({vrl5_u_half_not_in_dual}/{vrl5_pairs}), "
+        f"100% covered by N_2(5; delta_1)^2 ({vrl5_covered_drifted}/{vrl5_pairs})!"
+    )
+    assert vrl5_nonreg_nondeg == vrl5_pairs
+    assert vrl5_u_half_not_in_dual == vrl5_pairs
+    assert vrl5_covered_drifted == vrl5_pairs
+
+    # 3B: codex-af:11 counterexample: R = 4g, q = 3g, q' = 4g, u = lcm(q,q') = 12g = 3R, s1=s2=0
+    for g in [16, 32, 64]:
+        R_c = 4 * g
+        q, qp = 3 * g, 4 * g
+        delta_c = 2.0 / (R_c * R_c)
+        # Arbitrary units a_q, a_qp and drifts
+        a_q = 1 if math.gcd(1, q) == 1 else 5
+        a_qp = 1
+        beta_q, beta_qp = delta_c, -delta_c
+        theta_q = (a_q / q + beta_q) % 1.0
+        theta_qp = (a_qp / qp + beta_qp) % 1.0
+        u = math.lcm(q, qp)
+        assert u == 12 * g == 3 * R_c
+        # Verify BOTH q | u and q' | u (refuting L5 §1.1)
+        assert u % q == 0 and u % qp == 0
+        # Verify exact continuous lattice duality: w in W(theta_q, theta_qp) = R^2 * L(theta_q, theta_qp)^*
+        k1 = round(u * theta_q)
+        k2 = round(-u * theta_qp)
+        w1 = (R_c ** 2) * (k1 - u * theta_q)
+        w2 = (R_c ** 2) * (k2 + u * theta_qp)
+        # Basis of L: b1=(1,0,R^2 theta_q), b2=(0,1,-R^2 theta_qp), b3=(0,0,R^2)
+        dot1 = (w1 * 1.0 + w2 * 0.0 + u * (R_c ** 2) * theta_q) / (R_c ** 2)
+        dot2 = (w1 * 0.0 + w2 * 1.0 + u * (-(R_c ** 2) * theta_qp)) / (R_c ** 2)
+        dot3 = (u * (R_c ** 2)) / (R_c ** 2)
+        assert abs(dot1 - round(dot1)) < 1e-9
+        assert abs(dot2 - round(dot2)) < 1e-9
+        assert abs(dot3 - round(dot3)) < 1e-9
+        # Verify drifted host coverage: u=12g=3R_c, ||u theta_q|| <= 6/R_c
+        assert torus_norm(u * theta_q) <= 6.0 / R_c + 1e-12
+        assert torus_norm(u * theta_qp) <= 6.0 / R_c + 1e-12
+    print("  3B (codex-af:11 q=3g, q'=4g, u=12g, s1=s2=0, WITH drift 2/R^2): exact duality + N_12g(6) verified for g=16,32,64!")
+
+    # 3C: VRL5 S7 composite non-coprime rational family (u=2, 6, 12 hitting >= 50% of Q_K!)
+    R_s7 = 128
+    qs_s7 = list(range(R_s7 // 2 + 1, R_s7 + 1))
+    delta_s7 = 2.0 / (R_s7 * R_s7)
+    for u in [2, 6, 12]:
+        non_coprime = [q for q in qs_s7 if math.gcd(u, q) > 1]
+        # Construct explicit drifted selector in N_u(u + 4; delta_s7) covering 100% of BOTH (u,q)=1 and (u,q)>1!
+        covered_all = 0
+        for q in qs_s7:
+            d = math.gcd(u, q)
+            q1, u1 = q // d, u // d
+            # Solve u1 * a_q == 1 (mod q1) if q1 > 1, then lift to a_q coprime to q
+            a0 = pow(u1, -1, q1) if q1 > 1 else 1
+            a_q = None
+            for t in range(d):
+                cand = (a0 + t * q1) % q
+                if math.gcd(cand, q) == 1:
+                    a_q = cand
+                    break
+            assert a_q is not None
+            beta_q = rng.uniform(-delta_s7, delta_s7)
+            theta_q = (a_q / q + beta_q) % 1.0
+            # ||u a_q / q|| = ||u1 a_q / q1|| = 1/q1 = d/q <= 2d/R <= 2u/R
+            if torus_norm(u * theta_q) <= (2 * u + 1) / R_s7 + 1e-12:
+                covered_all += 1
+        assert covered_all == len(qs_s7)
+        print(
+            f"  3C (VRL5 S7 composite rational family u={u:2d}): "
+            f"(u,q)>1 hits {len(non_coprime)}/{len(qs_s7)} ({100*len(non_coprime)/len(qs_s7):.1f}%) of Q_K; "
+            f"100% ({covered_all}/{len(qs_s7)}) covered by single host N_{u}({2*u+1}; delta_1)!"
+        )
+    print("  [PASS] Test 3.\n")
+
+
+def test_4_exact_fraction_exponents_and_7_constraints():
+    print("=== TEST 4: Exact Fraction Audit of VRL5 S3 Margins, General-beta M_eta, k in [0,1/4], & 7 Constraints ===")
+
+    # 4A: VRL5 S3 exact k=0 margins (target B^2 R^{223/64} = B^2 R^{3 + 31/64})
+    target_above_3 = Fraction(31, 64)
+    printed_4eta0 = Fraction(1, 256)
+    eta_1_8 = Fraction(1, 8)
+
+    # D >= R^{29/40} => R/D <= R^{11/40}
+    rd_part3 = Fraction(11, 40)
+    rd_D0 = Fraction(3, 10)
+    rd_M2 = Fraction(0, 1)
+
+    m_part3 = target_above_3 - printed_4eta0 - max(3 * eta_1_8, eta_1_8 + rd_part3)
+    m_D0 = target_above_3 - printed_4eta0 - max(3 * eta_1_8, eta_1_8 + rd_D0)
+    m_M2 = target_above_3 - printed_4eta0 - max(3 * eta_1_8, eta_1_8 + rd_M2)
+
+    assert m_part3 == Fraction(103, 1280), f"Got {m_part3}"
+    assert m_D0 == Fraction(71, 1280), f"Got {m_D0}"
+    assert m_M2 == Fraction(135, 1280) == Fraction(27, 256), f"Got {m_M2}"
+
+    # Maximal drifted planar thresholds at k=0
+    eta_max_printed_all = min(
+        (target_above_3 - printed_4eta0) / 3,
+        target_above_3 - printed_4eta0 - rd_part3,
+    )
+    eta_max_eta0_0_M2 = target_above_3 / 3
+    assert eta_max_printed_all == Fraction(41, 256), f"Got {eta_max_printed_all}"
+    assert eta_max_eta0_0_M2 == Fraction(31, 192), f"Got {eta_max_eta0_0_M2}"
+
+    print(
+        f"  4A (k=0 Drifted VRL5 S3 margins at eta=1/8, printed 4eta0=1/256): "
+        f"all (II) D>=R^(29/40) => {m_part3}, D>D0 => {m_D0}, M2/C3 => {m_M2} = {Fraction(27,256)}"
+    )
+    print(
+        f"     Maximal k=0 drifted planar thresholds: printed={eta_max_printed_all} "
+        f"({float(eta_max_printed_all):.6f}), eta0->0 M2/C3={eta_max_eta0_0_M2} ({float(eta_max_eta0_0_M2):.6f})"
+    )
+
+    # 4B: Theorem 3 General-beta M_eta(beta) exact condition at k=0
+    # 3*eta + 2*mu < 31/64 => mu < 31/128 - (3/2)*eta
+    mu_max_at_1_8 = Fraction(31, 128) - Fraction(3, 2) * eta_1_8
+    theta_grh_tol = Fraction(1, 2) + mu_max_at_1_8
+    assert mu_max_at_1_8 == Fraction(7, 128)
+    assert theta_grh_tol == Fraction(71, 128)
+    # Chirp calibration: mu = 1/4, eta = 0 => exponent = 3 + 2*(1/4) = 7/2 (matches Witness 5A R^{11/2} = B^2 R^{7/2}!)
+    chirp_exp = 3 + 2 * Fraction(1, 4)
+    assert chirp_exp == Fraction(7, 2)
+    # Archimedean twist n^{i t0}: mu = 1/2, eta = 0 => exponent = 3 + 2*(1/2) = 4 (exact tie with B^2 R^4!)
+    arch_exp = 3 + 2 * Fraction(1, 2)
+    assert arch_exp == Fraction(4, 1)
+    print(
+        f"  4B (Theorem 3 General-beta M_eta): at eta=1/8 pays 1/8 for all mu < {mu_max_at_1_8} "
+        f"(tolerates GRH zero-free abscissa up to {theta_grh_tol} = {float(theta_grh_tol):.6f})!"
+    )
+    print(
+        f"     Sharp calibrations: Chirp (mu=1/4) => B^2 R^{chirp_exp} (EXACT Witness 5A match); "
+        f"Archimedean (mu=1/2) => B^2 R^{arch_exp} (EXACT tie)."
+    )
+
+    # 4C: Unified k in [0, 1/4] drifted thresholds (both small-drift lambda=1 and full un-decomposed lambda=K)
+    # Plus super-Farey phase transition delta = R^{-2 + gamma} (gamma > 0)
+    print("  4C (Unified k in [0, 1/4] Drifted Planar Thresholds, eta0 -> 0, Q-exponents):")
+    for k in [Fraction(0, 1), Fraction(1, 16), Fraction(1, 8), Fraction(1, 5), Fraction(7, 32), Fraction(1, 4)]:
+        eta_mink = (1 - k) / 3
+        eta_small_drift = (Fraction(1, 2) - k) / 3  # |beta_q| <= 1/X (or B12-2 averaged chain)
+        eta_full_undecomp = (Fraction(1, 2) - 2 * k) / 3  # un-decomposed literal |beta_q| <= 2K/Q^2
+        # Check exact k-invariant Minkowski gap for small drift
+        assert eta_mink - eta_small_drift == Fraction(1, 6)
+        print(
+            f"     k={str(k):4s} | Mink={str(eta_mink):5s} | "
+            f"small-drift/B12-2={str(eta_small_drift):5s} (gap=1/6) | "
+            f"full-undecomp-CTM={str(eta_full_undecomp):5s}"
+        )
+
+    # Super-Farey phase transition at k=0: delta = R^{-2 + gamma} (gamma in [0, 1])
+    # Factors: (1 + X delta) = R^gamma, C_col = R^gamma, host = R^{max(eta, gamma)}, op = R^{max(eta, ...)}
+    # Total planar cost above B^2 R^3: 2*gamma + max(eta, gamma) + 2*eta = 2*gamma + 2*eta + max(eta, gamma)
+    # Wait: let's check both eta >= gamma (3*eta + 2*gamma) and eta < gamma (2*eta + 3*gamma):
+    # Beats 31/64 iff 3*eta + 2*gamma < 31/64 (for eta >= gamma) => dies completely (eta -> 0) at 3*gamma = 31/64 => gamma = 31/192!
+    # Wait: at eta = 0, host count is R^gamma, C_col is R^gamma, trace is R^gamma => total is 3*gamma!
+    gamma_crit_k0 = target_above_3 / 3
+    gamma_crit_1_8 = (target_above_3 - 3 * eta_1_8) / 2  # valid when gamma <= 1/8
+    assert gamma_crit_k0 == Fraction(31, 192)
+    assert gamma_crit_1_8 == Fraction(7, 128) < eta_1_8
+    print(
+        f"     Super-Farey phase transition at k=0 (delta = R^(-2+gamma)): "
+        f"eta=1/8 survives up to gamma < {gamma_crit_1_8} (delta < R^(-249/128)); "
+        f"any eta > 0 survives up to gamma < {gamma_crit_k0} (delta < R^(-353/192))."
+    )
+
+    # 4D: Exact 7-Constraint Audit (SYNC-af:22 6 constraints + A2aq O-GEN 7th constraint)
+    print("  4D (7-Constraint Rational Consistency Check):")
+    # O-GEN: r_0 = R^{1+alpha}, (s1, s2, u) = (-1, 1, r_0) => Psi_drift ~ R^{2*alpha}
+    for alpha in [Fraction(1, 8), Fraction(1, 4), Fraction(3, 8), Fraction(1, 2)]:
+        psi_exp = 2 * alpha
+        in_hc_1_8 = psi_exp < target_above_3  # beats 31/64 => alpha < 31/128
+        in_hc_nontriv = psi_exp < 1  # beats 1 => alpha < 1/2
+        print(
+            f"     O-GEN alpha={str(alpha):3s}: Psi_drift ~ R^{str(psi_exp):3s} | "
+            f"paid at 1/8 (<31/64): {str(in_hc_1_8):5s} | paid for kappa>0 (<1): {str(in_hc_nontriv):5s}"
+        )
+    assert Fraction(2, 1) * Fraction(1, 4) > target_above_3  # alpha=1/4 gives R^{1/2} > R^{31/64} (needs 16eta0!)
+    assert Fraction(2, 1) * Fraction(1, 4) == Fraction(1, 2)  # codex-af:28 exact R^{7/2}
+
+    # 4E: Explicit P0-BD1 (A5bp2 P0-60) Golden-Ratio Refutation Check: optimal r ~ R^{1/2} gives Psi ~ R^1 (ZERO saving!)
+    phi = (math.sqrt(5.0) - 1.0) / 2.0
+    print("  4E (P0-BD1 / A5bp2 P0-60 Golden-Ratio Refutation Check — Psi_drift ~ R^1, ZERO saving!):")
+    for R_gr in [64, 128, 256]:
+        # Pick representative generic pair q1, q2 in (R/2, R] with closest coprime to q*phi
+        def closest_coprime(q: int) -> int:
+            c0 = round(q * phi)
+            for off in range(0, 20):
+                for sgn in (1, -1):
+                    cand = (c0 + sgn * off) % q
+                    if math.gcd(cand, q) == 1:
+                        return cand
+            return 1
+        q1 = int(0.63 * R_gr)
+        q2 = int(0.87 * R_gr)
+        a1, a2 = closest_coprime(q1), closest_coprime(q2)
+        t1, t2 = a1 / q1, a2 / q2
+        u_max = int(R_gr ** 1.5)
+        best_psi = 1e30
+        best_r = 1
+        for r in range(1, u_max + 1):
+            h1 = R_gr * torus_norm(r * t1)
+            h2 = R_gr * torus_norm(r * t2)
+            v = r / R_gr
+            psi = (1.0 + h1) * (1.0 + v) * (1.0 + h2 + v)
+            if psi < best_psi:
+                best_psi, best_r = psi, r
+        print(
+            f"     R={R_gr:3d} (q1={q1}, q2={q2}): min_r Psi = {best_psi:7.2f} "
+            f"(Psi/R = {best_psi / R_gr:.3f}, best_r = {best_r:3d} ~ R^{math.log(best_r)/math.log(R_gr):.2f})"
+        )
+        assert best_psi >= 0.25 * R_gr, f"Unexpected sub-R Psi={best_psi} for golden ratio!"
+    print("  [PASS] Test 4.\n")
+
+
+if __name__ == "__main__":
+    test_1_drifted_coloring_and_spacing()
+    test_2_sharp_host_counting_and_rprime()
+    test_3_vrl5_s2_and_codex_af_counterexamples()
+    test_4_exact_fraction_exponents_and_7_constraints()
+    print("ALL A6bd VERIFICATION TESTS PASSED (EXIT 0).")

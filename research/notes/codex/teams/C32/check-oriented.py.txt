@@ -1,0 +1,113 @@
+"""CRT density and signed continuous flat transform in oriented-area.md."""
+from math import pi, sin, gcd, lcm
+from cmath import exp
+from fractions import Fraction as F
+from functools import cache
+from itertools import product
+
+
+@cache
+def div(n):
+    return tuple(k for k in range(1,n+1) if not n%k)
+
+
+@cache
+def mu(n):
+    return 1 if n==1 else -sum(mu(k) for k in div(n) if k<n)
+
+
+def ordp(n,p):
+    j=0
+    while n%p==0:
+        n//=p
+        j+=1
+    return j
+
+
+def density(q,w,f):
+    r=F(1)
+    for p in div(q):
+        if len(div(p))!=2: continue
+        k=ordp(w,p)
+        if k==ordp(q,p): continue
+        if ordp(f,p)>k: return F(0)
+        r*=1-F(1,p**(k+1-ordp(f,p)))
+    return r
+
+
+@cache
+def mob(q0,q,g0,g,f):
+    z=F(0)
+    for a0,a in product(div(q0//g0),div(q//g)):
+        e=lcm(g0*a0,g*a)
+        z+=mu(a0)*mu(a)*F(gcd(e,f),e)
+    return z
+
+
+def check_density():
+    cases=zero=0
+    for q0,q in [(12,18),(16,20),(25,30),(36,48),(49,42),(60,72),(77,84),(96,108)]:
+        for w,f in product(div(q),range(1,65)):
+            expanded=F(0)
+            for g0,g in product(div(q0),div(w)):
+                v=mob(q0,q,g0,g,f)
+                if gcd(g0,q)!=gcd(g,q0): assert not v
+                expanded+=v
+            actual=F(sum(w%gcd(t*f,q)==0 for t in range(q)),q)
+            assert actual==density(q,w,f)==expanded
+            cases+=1
+            zero+=actual==0
+    print("CRT, Möbius and direct",cases,"zero density",zero)
+
+
+def phase(x):
+    return exp(2j*pi*x)
+
+
+def tri(x,center,width):
+    return max(0.,1.-abs(x-center)/width)
+
+
+def transformed(z,center,width):
+    x=pi*z*width
+    return width*phase(center*z)*(sin(x)/x if x else 1.)**2
+
+
+def check_signed():
+    worst=0.
+    cases=positive=0
+    # Compact triangular flat amplitudes with complex modulations at both ends.
+    cs,ct,ws,wt=1.2,1.4,.36,.42
+    ms,mt=.13,-.23
+    for u,v,xi,t,beta in product([-.85,-1.,1.,1.15],[.8,1.],[.13,-.7],[1.31],[0.,.29]):
+        Z=xi*t
+        left=0j
+        # Midpoint integration in X. Both triangular transforms decay quadratically.
+        for k in range(-8192,8192):
+            X=(k+.5)/16
+            Y=(Z-u*X)/v
+            left+=transformed(X+beta+ms,cs,ws).conjugate()*transformed(Y+mt,ct,wt)
+        left/=16*v
+        slope=-u/v
+        right=0j
+        if u<0:
+            pts=sorted({ct-wt,ct,ct+wt,(cs-ws)/slope,cs/slope,(cs+ws)/slope})
+            def integrand(w):
+                return (tri(slope*w,cs,ws)*tri(w,ct,wt)*
+                        phase(w*(Z/v+mt-slope*(ms+beta))))/v
+            for a,b in zip(pts,pts[1:]):
+                for j in range(64):
+                    x=a+(b-a)*j/64
+                    h=(b-a)/64
+                    right+=(integrand(x)+4*integrand(x+h/2)+integrand(x+h))*h/6
+        else:
+            positive+=1
+        worst=max(worst,abs(left-right))
+        cases+=1
+    print("continuous signed kernels",cases,"positive slopes",positive,"max error",worst)
+    assert worst<5e-8
+
+
+if __name__=='__main__':
+    check_density()
+    check_signed()

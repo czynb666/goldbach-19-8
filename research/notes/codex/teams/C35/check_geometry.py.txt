@@ -1,0 +1,72 @@
+"""Exact arithmetic checks for the determinants, local tangent and inverse."""
+from fractions import Fraction as F
+from math import gcd, isqrt
+
+
+def verify_fractions(R, L, a, h, quadratic):
+    D = isqrt(R) * 2 if quadratic else isqrt(L) // 2
+    scale = R * (L**2 if quadratic else L)
+    theta = F(a, h) + F(1, 3 * scale * R)
+    hits = tangents = 0
+    common = set()
+    for m in range(R // 64, R // 2):
+        for d in range(1, D):
+            b = round(d * m * theta)
+            if gcd(d, b) != 1:
+                continue
+            error = abs(d * m * theta - b)
+            if error * scale + (0 if quadratic else d) >= D:
+                continue
+            frac = F(b, d * m)
+            hits += 1
+            common.add(frac)
+            assert frac.denominator % d == 0
+            assert m % (frac.denominator // d) == 0
+            if not quadratic:
+                for j in (1, 3, L - 1, L):
+                    assert abs(j * (theta - frac)) * d * R**2 <= 64 * D
+                continue
+            width = isqrt(L**2 * d // D)
+            for i in (1, L // 2, L - width + 1):
+                step = 2 * frac.denominator
+                for u in (0, 1, width // step):
+                    j = i + u * step
+                    if j - i > width:
+                        continue
+                    v = (theta * (j*j - i*i) / 2
+                         - i * (theta - frac) * (j - i))
+                    assert abs(v - round(v)) * R**2 <= 32
+                    tangents += 1
+    assert hits > 0 and common == {F(a, h)}
+    return hits, tangents
+
+
+def verify_inverse(R, r):
+    hits = 0
+    for m in range(R // 64, R // 2):
+        for q in range(R // 2 + 1, R + 1):
+            if gcd(r, q) > 1:
+                continue
+            nearest = round(F(m * r * R, q))
+            k, y = divmod(nearest, R)
+            assert abs(F(m * r, q) - k - F(y, R)) * R <= F(1, 2)
+            assert abs(q - F(m * r * R, nearest)) * r <= 64
+            hits += 1
+    return hits
+
+
+if __name__ == "__main__":
+    for quad in (False, True):
+        results = [verify_fractions(256, 256, a, h, quad)
+                   for a, h in [(0, 1), (2, 5), (7, 12), (31, 77), (-9, 40)]]
+        print("quadratic" if quad else "linear", results)
+    print("reciprocal", verify_inverse(256, 23), verify_inverse(512, 37))
+    for s in (F(1, 32), F(1, 22)):
+        length = F(3, 4) + F(11, 2) * s
+        min_length = length - (F(1, 2) + 2*s) - 2*s
+        assert min_length == F(1, 4) + F(3, 2) * s
+        assert F(2, 3) * min_length - F(1, 6) == s <= min_length / 4
+    for bound in (F(15, 32), F(31, 64)):
+        theta = (7 * bound - 1) / 4
+        assert theta - F(1, 6) < bound
+        print("reciprocal threshold", bound, theta)

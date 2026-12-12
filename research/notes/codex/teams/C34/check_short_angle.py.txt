@@ -1,0 +1,86 @@
+"""Short-angle descent constants and exact degree thresholds."""
+from fractions import Fraction as Q
+from math import factorial, comb
+from itertools import product
+
+hmax, slope = Q(1414,1000), Q(42,100)
+gmax, rho0 = Q(989,1000), Q(999,1000)
+split = Q(582,1000)
+assert (hmax-rho0)/slope < gmax
+assert hmax*Q(4,6) <= Q(943,1000)
+assert (hmax+split)/2 <= Q(998,1000)
+for g in (0,gmax):
+    h, s = hmax-slope*g,Q(5,2)-g
+    assert 2*h-rho0<s
+    for t in (split,Q(943,1000)):
+        delta=max(Q(0),2*(h-t)-s/2+Q(1,1000))
+        assert t+delta <= Q(997,1000)
+        assert 4*(h-t)-2*delta < s
+        assert s-h+t+delta+2*(rho0-t-delta)>Q(3,2)
+    for t in (Q(248,1000),Q(998,1000)):
+        for lam in (Q(0),h-t-s/3+Q(1,1000)):
+            tau=rho0-t-lam
+            assert rho0-t>Q(33,16)*lam
+            assert tau>=Q(1,1000)
+            assert 2*(h-t)-3*(tau-Q(1,2000))<s/2
+            assert s-h+t+2*tau>Q(3,2)
+print("angle, covering and multiplier thresholds passed")
+
+eta = Q(1,100000)
+t0 = Q(99995,100000)
+
+
+def leading(l, r):
+    terms=[r**i*comb(l-1,i)*Q(factorial(i)*factorial(l-1),factorial(l+i))
+           for i in range(l)]
+    I=sum(terms)
+    J=sum(i*w for i,w in enumerate(terms))
+    return l*(1-I)-J,r*((l-1)*(1-I)+J)
+
+
+def interval(l, r, threshold, reciprocal=False):
+    P1,P2=leading(l,r)
+    assert (l-1)/(r*l)<=1 and (l-1)*r/l<=1
+    assert (1+(l-1)*r/l)/2>2*slope
+    assert (1+(l-1)/(r*l))/2>2*slope
+    def values(t):
+        A=1+eta-t/l
+        B=1+eta-(2*hmax-t)/l
+        Lx=l*A+(l-1)*B/r-Q(5,2)*P1
+        Ly=(l-1)*r*A+l*B-Q(5,2)*P2
+        offset = Q(5,4) if reciprocal else Q(3,2)-eta+t/2
+        return tuple(offset+threshold*L+Q(1,1000) for L in (Lx,Ly))
+
+    start,end=t0,hmax
+    for f0,f1 in zip(values(Q(0)),values(Q(1))):
+        b=f1-f0
+        if b>0:
+            end=min(end,-f0/b)
+        elif b<0:
+            start=max(start,-f0/b)
+        elif f0>0:
+            return None
+    return (start,end) if start<=end else None
+
+
+for l, threshold in [(4,10),(5,10),(6,9),(7,7)]:
+    pure=2*l*(1+eta)-2*hmax-Q(5,2)*leading(l,Q(l-1,l))[0]
+    assert pure < Q(-42,100)
+    intervals=[interval(l,Q(i,1000),threshold) for i in range(940,1001)]
+    cover=t0
+    for lo,hi in sorted(p for p in intervals if p):
+        if lo<=cover:
+            cover=max(cover,hi)
+    print("rank",l,"no pure, pure cost",round(float(pure),6),
+          "excluded mixed r >=", threshold, "coverage to",float(cover))
+    assert cover==hmax
+
+
+for l, threshold in [(4,6),(5,6),(6,5),(7,4)]:
+    intervals=[interval(l,Q(i,1000),threshold,True) for i in range(940,1001)]
+    cover=t0
+    for lo,hi in sorted(p for p in intervals if p):
+        if lo<=cover:
+            cover=max(cover,hi)
+    print("reciprocal rank",l,"excluded mixed r >=", threshold, "coverage to",float(cover))
+    assert cover==hmax

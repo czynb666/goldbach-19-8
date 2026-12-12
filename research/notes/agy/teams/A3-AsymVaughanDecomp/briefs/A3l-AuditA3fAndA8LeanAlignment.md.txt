@@ -1,0 +1,39 @@
+# Brief A3l-AuditA3fAndA8LeanAlignment（Wave 3 — 独立红队审定 + `A8` Lean 只读对齐）
+
+- **交付文件**：
+  - 主报告：`agy/teams/A3-AsymVaughanDecomp/A3l-AuditA3fAndA8LeanAlignment.md`
+  - 精确复核脚本：`agy/teams/A3-AsymVaughanDecomp/scripts/audit_a3f_and_lean.py`（<10s）
+
+## 任务目标
+1. **对 `A3f-OpencodeAuditAndSyncK.md` 做零容忍独立红队审计**（重点核查 Legendre 增长阶数 $J_0 = \lceil 105\log Q/\log\log Q\rceil$ 的矩匹配剥离是否真正无漏洞，以及 `SYNC-k` 壳自适应 `G-OBM-sh` 格余量 $\ge 0$ 与 `DIT>0` 100% 是否 100% 精确！）；
+
+1. `agy/teams/A3-AsymVaughanDecomp/A3f-OpencodeAuditAndSyncK.md`（全文精读）
+2. `agy/teams/A3-AsymVaughanDecomp/A3g-Beyond16AndLeanSpec.md`（精读 Task 2 的 21 条定理规范）
+3. `shared/redteam-verdicts.md`（精读 `RT-11`, `RT-16`）
+4. `agy/lean/AsymVaughanIdentity18.lean`（静态只读）
+5. `agy/lean/ShellAdaptiveVaughan18.lean`（若存在，静态只读；可先 `ls agy/lean/` 查看精确文件名）
+
+## 四大核心审计任务（逐条给【PASS / PASS-WITH-PATCH / FAIL-NEEDS-FIX】及【严】/【源码】/【实测】证据）
+
+### 任务 1：红队严审 `A3f` 定理 2.1–2.3（增长阶数 Legendre 矩匹配剥离 Mode B）
+重点轰炸以下 4 处最易藏雷的技术细节：
+1. **探针 1.1（Gram 矩阵条件数与多项式范数/全变差增长）**：当 $J_0 = \lceil 105 \log Q / \log\log Q\rceil$ 随 $Q$ 增长时，核查正交勒让德基底下 $\|G^{(A)} - I\|_{\rm op} \le 8(J_0+1)^4 / A$（要求 $A \gg (\log Q)^4$，残余块 $A \ge Q^{1/4}$ 充裕满足！）、以及 $\|P_{J_0}\|_\infty \ll L^2$、$\operatorname{TV}_{[1,4]}(P_{J_0} w_1) \ll L^4$ 的**精确证明**（特别是勒让德多项式 $L_r(u)$ 在端点 $u=\pm 1$ 有 $|L_r(\pm 1)| = \sqrt{2r+1}, |L'_r(\pm 1)| \asymp r^{5/2}$，核查 $\sum_{r=0}^{J_0} |c_r| \|L_r\|_\infty$ 与 $\sum_{r=0}^{J_0} |c_r| \|L'_r\|_{L^1}$ 经 Cauchy-Schwarz 后的精确 $J_0$ 幂次——注意 $\|L_r\|_\infty = \sqrt{2r+1}$ 给 $\sqrt{\sum (2r+1)} \asymp J_0$，$\|L'_r\|_{L^1}$ 给 $J_0^3$ 还是 $J_0^2$？！请逐式精确重算！）。
+2. **探针 1.2（$1/J_0!$ 阶乘衰减与常数比 $N_0 = 100 X/Q_K$ 压至 $O(Q^{-100})$）**：核查复指数 $e(z) = \sum_{j=0}^{J_0} \frac{(2\pi i z)^j}{j!} + R_{J_0}(z)$ 中 $|2\pi z| \le 2\pi \cdot \frac{4 X_\lambda}{N_0 Q_K} \le \frac{8\pi}{100} \approx 0.2513$，检验 $|R_{J_0}(z)| \le \frac{(2\pi |z|)^{J_0+1}}{(J_0+1)!}$ 在 $J_0 = \lceil 105 \log Q / \log\log Q\rceil$ 下是否对一切充分大 $Q$ 严格 $\le Q^{-100}$（用 Stirling 公式给出精确显式阈值 $Q \ge Q_0$ 与精确数值验证！）。
+3. **探针 1.3（对 `A2a` 定理 1、3 与非主特征的零劣化核查）**：
+   - 特别检查：`A2a` 定理 1、3 的界含 factor $\|\alpha^\circ\|_\infty^8$（`tstar-spectral-trace-18.md:25,28`）！若 $\|P_{J_0}\|_\infty \ll J_0 \mathfrak{L} \ll L^2 / \log\log Q$，则 $\|\alpha^\circ\|_\infty^8 \ll L^{16}$（纯对数幂，**零 $Q^\varepsilon$ 损失**，完全吸收进 $Q^{o(1)}$！）；请核实是否有任何隐蔽指数因子（如 $2^{J_0}$）混入！
+   - 核查非主特征 $\chi \bmod q'$ 步（`A3f` Thm 2.3）的 $(J_0+1)^4$ 幂次是否同样仅为 $(\log Q)^4$ 对数幂且对 `IS-2(r)` ($r\ge 2$) 独立复核无误。
+4. **探针 1.4（对 `A2d` `(DELOC-q)` + `Q_gen` 路由接口核查）**：核实 `A3f` 给出的全壳 $k\in[0,1/4]$ `A2a` $\mathcal{T}_2$ 余量 $\ge Q^{1/4}$ 是否对标准壳自适应 `5.3(a)`（含 $k=1/4, D=Q^{3/2}, R=Q^{3/4}, M=Q^{1/2}$！）严格成立（核对 7 项中的每一项！）。
+
+### 任务 2：红队严审 `A3f` 任务 3（`SYNC-k` `G-OBM-sh` 格余量与 `DIT > 0` 100%）
+- 逐式重算 `A3f` 宣称的：
+  1. `SYNC-k` 正式 `WP-TI` 精确 $\varepsilon$ 记账（`4\eta_0 + 9\varepsilon` vs `UV=2Y` 零 $\tau_6$ 的 `4\eta_0 + 3\varepsilon`）；
+  2. 包 II 纯 $\beta=\mu_D$ 面积占比 $1 - \left(\frac{2-8k}{5-4k}\right)^2$（核验 $k=0 \implies 21/25 = 84.00\%$，$k=1/4 \implies 100.00\%$ vs 静态 $15/16 = 93.75\%$）；
+  3. `5.3(a)` `DIT` 余量 $\frac{3}{4} - m - \ell$ 占比从 $3/7$ (`42.86%`) 升至 $100.00\%$（$k=1/4$），以及 `G-OBM-sh` 格余量 $\frac{3}{4} - m - \ell - k$ 在壳自适应下是否真的恒 $\ge 0$（核验最坏顶点，特别是 $m + \ell \le \frac{5}{4} - k$ 与 `5.3(a)` 约束 $m + \ell \le 1 - k$ 的交集——**注意检查 $\frac{3}{4} - (1 - k) - k = -\frac{1}{4}$ 是否为负！立即查明 `A3f` 说“stays >= 0 (1/8 - k/2)”指的是 `max` 还是 `min`！！**）。
+
+1. 列出 `agy/lean/` 中所有与 `A3` 相关的 `.lean` 文件及其全部 `theorem`/`lemma`/`def`/`structure` 声明清单；
+2. 逐条对照 `A5i` `RT-11` 红线检查：
+   - 是否存在落入 G1 禁带（$c_1 + 3\delta_{\rm BC} \ge 1$）或漏标 `¬R0` 的参数见证？
+   - 是否把超临界纯 `5.3(a)` 错误陈述为替代标准 $u_K^{\max}$ 的主定理？
+   - 是否存在任何 `sorry` / `admit` / `axiom` / 空真 DI 导入（`SYNC-j`）？
+
+### 任务 4：运行精确脚本 `scripts/audit_a3f_and_lean.py`（<10s，纯 `Fraction` + 精度数值验证）并汇总清晰 `PASS / PATCH` 裁决表。

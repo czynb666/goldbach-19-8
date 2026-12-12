@@ -1,0 +1,429 @@
+"""Certified finite S4 heights and masses. Standard library, no file output."""
+
+import argparse
+from collections import defaultdict
+from dataclasses import dataclass, field
+from decimal import Decimal as D, getcontext
+from fractions import Fraction as F
+from functools import cache
+from math import factorial, gcd, isqrt
+
+
+getcontext().prec = 80
+Q, L, R, T = 256, 16, 32, 2
+S, N = Q * L, isqrt(Q * L)
+ETA, VPAR = F(1, 1024), F(3, 40)
+DELTAS = (F(1, 64), F(31, 256), F(1, 8))
+J, H, B = 24, 1 << 84, 1 << 60
+BB = B * B
+ZERO = (F(0), F(0))
+
+
+def atan_inv(k):
+    x = D(1) / k
+    term, total = x, x
+    for j in range(1, 72):
+        term *= -x * x
+        total += term / (2*j + 1)
+    return total
+
+
+PI = 16 * atan_inv(5) - 4 * atan_inv(239)
+
+
+def quant(x, scale=H):
+    return int((x * scale).to_integral_value())
+
+
+def phase(x):
+    """Integer phasor, unit H. All input angles here have |x| < 9."""
+    assert abs(x) < 9
+    x -= (x / (2 * PI)).to_integral_value() * (2 * PI)
+    neg = -x*x
+    c, s, ct, st = D(1), x, D(1), x
+    for j in range(1, 46):
+        ct *= neg / ((2*j-1)*(2*j))
+        st *= neg / ((2*j)*(2*j+1))
+        c += ct
+        s += st
+    return quant(c), quant(s)
+
+
+@cache
+def root(r, q):
+    return phase((2 * PI * (r % q)) / q)
+
+
+def mu_table(n):
+    mu, marked = [1] * n, bytearray(n)
+    for p in range(2, n):
+        if not marked[p]:
+            for d in range(p, n, p):
+                marked[d] = 1
+                mu[d] *= -1
+            for d in range(p*p, n, p*p):
+                mu[d] = 0
+    return mu
+
+
+def sharp(erase=0):
+    mu = mu_table(2*Q)
+    coef = defaultdict(int)
+    for d in range(Q, 2*Q):
+        if erase and d % erase == 0:
+            continue
+        for l in range(L, 2*L):
+            coef[d*l] += mu[d]
+    return {n: m for n, m in coef.items() if m}, mu
+
+
+def direct_probe(mu, erase, twist, q, a, z):
+    # Separate physical (d,l) loops; unit average here does not use Ramanujan sums.
+    us = [u for u in range(1, q) if gcd(u, q) == 1]
+    raw = [[0, 0] for _ in us]
+    pref = {}
+    for d in range(Q, 2*Q):
+        if not mu[d] or (erase and d % erase == 0):
+            continue
+        for l in range(L, 2*L):
+            n = d*l
+            if n not in pref:
+                cycles = (n*z/S) % 1
+                pref[n] = phase(2*PI*cycles.numerator/cycles.denominator
+                                - twist*(D(n)/S).ln())
+            x, y = pref[n]
+            for u, v in zip(us, raw):
+                rx, ry = root(u*n % q, q)
+                v[0] += mu[d]*(x*rx-y*ry)
+                v[1] += mu[d]*(x*ry+y*rx)
+    gr = [len(us)*raw[us.index(a)][j]-sum(v[j] for v in raw) for j in (0, 1)]
+    mid = F(sum(v*v for v in gr), len(us)**2 * H**4)
+    ae = F(12*S, H)
+    eps = ae*(4*S+ae)
+    return max(F(0), mid-eps), mid+eps
+
+
+def cell(q, a):
+    b = pow(a, -1, q)
+    qm = N - (N-b) % q
+    qp = N - (N+b) % q
+    assert a*qm % q == 1 and a*qp % q == q-1
+    return -F(S, q*(q+qm)), F(S, q*(q+qp))
+
+
+def rows(mu):
+    result = {}
+    for q in range(R//2+1, R+1):
+        units = [a for a in range(1, q) if gcd(a, q) == 1]
+        phi = len(units)
+        ram = [sum(d*mu[q//d] for d in range(1, q+1) if q%d == r%d == 0)
+               for r in range(q)]
+        kernels = []
+        for a in units:
+            kern = []
+            for r, cr in enumerate(ram):
+                x, y = root(a*r % q, q)
+                kern.append((phi*x-cr*H, phi*y))
+            kernels.append((a, kern, cell(q, a)))
+        for r, cr in enumerate(ram):
+            # Independent unit enumeration of the integer trace, not all residues.
+            assert abs(sum(root(a*r % q, q)[0] for a in units)-cr*H) <= phi
+            assert abs(sum(root(a*r % q, q)[1] for a in units)) <= phi
+        result[q] = kernels
+    return result
+
+
+def moment_weights(coef):
+    out = {}
+    for n, m in coef.items():
+        f2 = 2*n - 5*S
+        omega = PI*f2/(4*S)
+        c, w = D(1), [m*H]
+        for j in range(1, J+1):
+            c *= omega/j
+            w.append(m*quant(c))
+        out[n] = (f2, w, (D(n)/S).ln())
+    return out
+
+
+def nearest(a, b):
+    return (2*a+b)//(2*b)
+
+
+def polynomials(k, weights, allrows, twist):
+    # z=S*gamma, c=(2k+1)/4, u=4(z-c). Remove e(5z/2) from all units.
+    terms = []
+    for n, (f2, w, logn) in weights.items():
+        r = f2*(2*k+1) % (8*S)
+        x, y = phase(2*PI*r/(8*S)-twist*logn) if twist else root(r, 8*S)
+        terms.append((n, [x*v for v in w], [y*v for v in w]))
+    for q, data in allrows.items():
+        xx, yy = [[0]*(J+1) for _ in range(q)], [[0]*(J+1) for _ in range(q)]
+        for n, xc, yc in terms:
+            r = n % q
+            xx[r] = [a+b for a, b in zip(xx[r], xc)]
+            yy[r] = [a+b for a, b in zip(yy[r], yc)]
+        divisor = len(data)*H**3
+        for a, kernel, cut in data:
+            re, im = [0]*(J+1), [0]*(J+1)
+            for (x, y), xs, ys in zip(kernel, xx, yy):
+                for j, (xr, yr) in enumerate(zip(xs, ys)):
+                    re[j] += x*xr-y*yr
+                    im[j] += x*yr+y*xr
+            for j, (x, y) in enumerate(zip(re, im)):
+                x, y = ((x, y), (-y, x), (-x, -y), (y, -x))[j % 4]
+                re[j], im[j] = nearest(x*B, divisor), nearest(y*B, divisor)
+            yield q, a, cut, re, im
+
+
+def square(c):
+    ans = [0]*(2*len(c)-1)
+    for j, x in enumerate(c):
+        ans[2*j] += x*x
+        for i in range(j):
+            ans[i+j] += 2*x*c[i]
+    return ans
+
+
+def horner(poly, x):
+    a, b = x.numerator, x.denominator
+    val = 0
+    for c in reversed(poly):
+        val = c + val*a//b
+    return val
+
+
+def primitive(c):
+    return [0] + [x//(i+1) for i, x in enumerate(c)]
+
+
+def ceil(x):
+    return -(-x.numerator//x.denominator)
+
+
+def add(v, w):
+    return v[0]+w[0], v[1]+w[1]
+
+
+def mult(v, w):
+    return v[0]*w[0], v[1]*w[1]
+
+
+def cap_for(coef):
+    mass = sum(map(abs, coef.values()))
+    eta = (2*mass*F(59, 25)**(J+1)/factorial(J+1)
+           + F(mass*(100+4*(J+1)), H) + F(2*(J+1), B))
+    err = (4*mass+eta)*eta
+    assert err < F(1, 10**7)
+    return mass, ceil(BB*err)
+
+
+def bounds_for_power(power):
+    x = (D(Q).ln()*D(power.numerator)/power.denominator).exp()
+    base = int(x*D(10**14))
+    return F(base-1, 10**14), F(base+2, 10**14)
+
+
+def levels():
+    old = F(2**26, R*R*T)  # Q^(13/4)/(R^2 T)
+    return {delta: tuple(mult((old, old), bounds_for_power(-d)) for d in
+                         (delta+4*ETA, delta, F(0))) for delta in DELTAS}
+
+
+@dataclass
+class Stat:
+    peak: tuple = ZERO  # squared height
+    m: tuple = ZERO
+    e: tuple = ZERO
+    point: tuple = ZERO
+    volume: F = F(0)
+    units: dict = field(default_factory=dict)
+
+
+def update(st, a, peak, m, e, point, volume):
+    st.peak = tuple(map(max, zip(st.peak, peak)))
+    st.m, st.e = add(st.m, m), add(st.e, e)
+    st.point = add(st.point, point)
+    st.volume += volume
+    if a not in st.units:
+        st.units[a] = (peak, e)
+    else:
+        pk, en = st.units[a]
+        st.units[a] = (tuple(map(max, zip(pk, peak))), add(en, e))
+
+
+class Segment:
+    def __init__(self, re, im, mass, err, grid):
+        self.p = list(map(sum, zip(square(re), square(im))))
+        self.curv = sum(i*(i-1)*abs(v) for i, v in enumerate(self.p))
+        self.p2 = None
+        self.a1 = primitive(self.p)
+        self.a2 = None
+        self.e1 = err
+        self.e2 = err*(2*(2*mass)**2*BB+err)
+        self.grid = grid
+        self.values = {}
+
+    def value(self, x):
+        if x not in self.values:
+            self.values[x] = horner(self.p, x)
+        return self.values[x]
+
+    def mesh(self, l, r):
+        return [l] + [F(i, self.grid) for i in range(int(l*self.grid//1)+1,
+                                                      ceil(r*self.grid))] + [r]
+
+    def heights(self, nodes):
+        h = max(self.value(x) for x in nodes)
+        # On each grid gap, the secant of p has error <= |gap|^2 sup |p''|/8.
+        eps = self.e1+len(self.p)
+        return F(max(0, h-eps), BB), F(h+eps+ceil(F(self.curv, 8*self.grid**2)), BB)
+
+    def integral(self, l, r, fourth):
+        if fourth and self.a2 is None:
+            self.p2 = square(self.p)
+            self.a2 = primitive(self.p2)
+        ant, scale, err = (self.a2, BB**2, self.e2) if fourth else (self.a1, BB, self.e1)
+        val = horner(ant, r)-horner(ant, l)
+        # Rounding the primitive's coefficients and evaluating at both endpoints.
+        pad = 4*len(ant)+(r-l)*err
+        return max(F(0), (val-pad)/(4*S*scale)), (val+pad)/(4*S*scale)
+
+    def clipped(self, l, r, hlow, hhigh, depth=0):
+        yl, yr = self.value(l), self.value(r)
+        rad = self.e1+len(self.p)+ceil(self.curv*(r-l)**2/8)
+        lo, hi = F(min(yl, yr)-rad, BB), F(max(yl, yr)+rad, BB)
+        if hi < hlow[0] or lo > hhigh[1]:
+            return ZERO
+        if lo >= hlow[1] and hi <= hhigh[0]:
+            return self.integral(l, r, True)
+        if depth == 12:
+            return F(0), max(F(0), min(hi, hhigh[1]))**2*(r-l)/(4*S)
+        m = (l+r)/2
+        return add(self.clipped(l, m, hlow, hhigh, depth+1),
+                   self.clipped(m, r, hlow, hhigh, depth+1))
+
+
+def dec_interval(iv, digits=2, sqrt=False):
+    scale = 10**digits
+    if sqrt:
+        left = isqrt(iv[0].numerator*scale**2//iv[0].denominator)
+        right = isqrt(iv[1].numerator*scale**2//iv[1].denominator)+1
+    else:
+        left, right = iv[0]*scale//1, ceil(iv[1]*scale)
+    def fmt(n):
+        return f'{n//scale}.{n%scale:0{digits}d}' if digits else str(n)
+    return '['+fmt(left)+','+fmt(right)+']'
+
+
+def above(st, threshold):
+    if st.peak[0] > threshold[1]:
+        return True
+    if st.peak[1] < threshold[0]:
+        return False
+    raise ArithmeticError('unresolved height; increase --grid')
+
+
+def summed(items):
+    total = ZERO
+    for item in items:
+        total = add(total, item)
+    return total
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('--twist', type=int, choices=(0, 1), default=1)
+    cli.add_argument('--grid', type=int, default=32)
+    cli.add_argument('--erase-multiples-of', type=int, choices=(0, 37), default=0,
+                     help='comparison field only; drop the same long columns on all rows')
+    args = cli.parse_args()
+    assert args.grid >= 8
+    erase = args.erase_multiples_of
+    coef, mu = sharp(erase)
+    allrows, weights = rows(mu), moment_weights(coef)
+    mass, err = cap_for(coef)
+    thresholds = levels()
+    test_delta = F(31, 256)
+    lower, pure, upper = thresholds[test_delta]
+    s = {(q, mode): Stat() for q in allrows for mode in ('box', 'cell', 'band')}
+    print(f'Q={Q} L={L} S={S} N={N} R={R} T={T} v={VPAR} eta={ETA} common t={args.twist} '
+          f'erase={erase}; '
+          f'nonzero outputs={len(coef)} l1={mass}; square uniform error <= {float(F(err, BB)):.3g}', flush=True)
+    if erase:
+        p = [d for d in range(Q, 2*Q) if d % erase == 0]
+        print('erased long columns:', p, 'nonzero:', [(d, mu[d]) for d in p if mu[d]])
+    print('exact squared coefficient norm', sum(c*c for c in coef.values()))
+    probe_z = F(117, 64)
+    probe = direct_probe(mu, erase, args.twist, 27, 25, probe_z)
+    for k in range(-4*T, 4*T):
+        off = 2*k+1
+        for q, a, (ll, rr), re, im in polynomials(k, weights, allrows, args.twist):
+            seg = Segment(re, im, mass, err, args.grid)
+            if (q, a) == (27, 25) and abs(4*probe_z-off) < 1:
+                val = seg.value(4*probe_z-off)
+                lo, hi = F(val-err-len(seg.p), BB), F(val+err+len(seg.p), BB)
+                assert lo <= probe[0] <= probe[1] <= hi
+                print('independent physical |D(25/27+117/(64S))|:', dec_interval(probe, 7, True))
+            nodes = seg.mesh(F(-1), F(1))
+            pk = seg.heights(nodes)
+            st = s[q, 'box']
+            st.peak = tuple(map(max, zip(st.peak, pk)))
+            left, right = max(F(-1), 4*ll-off), min(F(1), 4*rr-off)
+            if left >= right:
+                continue
+            nodes = seg.mesh(left, right)
+            pk = seg.heights(nodes)
+            m, e = seg.integral(left, right, False), seg.integral(left, right, True)
+            vol = (right-left)/(4*S)
+            update(s[q, 'cell'], a, pk, m, e, ZERO, vol)
+            # Bin endpoints include all annulus boundaries; no cell is split there.
+            if 4*(T-1) < abs(off) < 4*(2*T-1):
+                point = ZERO
+                if pk[1] >= lower[0]:
+                    point = summed(seg.clipped(l, r, lower, upper)
+                                   for l, r in zip(nodes, nodes[1:]))
+                update(s[q, 'band'], a, pk, m, e, point, vol)
+    # Check coverage against exact rational widths for every row and unit.
+    for q, data in allrows.items():
+        expected = sum(rr-ll for _, _, (ll, rr) in data)/S
+        assert s[q, 'cell'].volume == expected
+        expected = sum(max(0, min(side, 2*T-1)-(T-1))
+                       for _, _, (ll, rr) in data for side in (-ll, rr))/S
+        assert s[q, 'band'].volume == expected
+    for delta, thrs in thresholds.items():
+        print('delta', delta, 'height brackets (printed, pure, old)',
+              *(dec_interval(h, 3, True) for h in thrs))
+        for name, h in zip(('printed', 'pure', 'old'), thrs):
+            print(' ', name, {mode: [q for q in allrows if above(s[q, mode], h)]
+                              for mode in ('box', 'cell', 'band')})
+    print('height 120=(1-1/16)*128',
+          {mode: [q for q in allrows if above(s[q, mode], (120**2, 120**2))]
+           for mode in ('box', 'cell', 'band')})
+    print('q | Vbox, Vcell, Vband | Mband, Eband | pointwise band fourth')
+    for q in allrows:
+        band = s[q, 'band']
+        print(q, *(dec_interval(s[q, mode].peak, 2, True) for mode in ('box','cell','band')),
+              dec_interval(band.m), dec_interval(band.e), dec_interval(band.point))
+    for mode in ('box', 'cell', 'band'):
+        ids = [q for q in allrows if above(s[q, mode], lower) and not above(s[q, mode], upper)]
+        bands = [s[q, 'band'] for q in ids]
+        proxy = summed(mult(s[q, mode].peak, s[q, 'band'].m) for q in ids)
+        print(mode, 'new-height denominators:', ids, 'M E V^2M', dec_interval(summed(x.m for x in bands)),
+              dec_interval(summed(x.e for x in bands)), dec_interval(proxy))
+    for mode in ('cell', 'band'):
+        print(mode, 'all M E', dec_interval(summed(s[q, mode].m for q in allrows)),
+              dec_interval(summed(s[q, mode].e for q in allrows)))
+    print('pointwise new-height fourth, all denominators',
+          dec_interval(summed(s[q, 'band'].point for q in allrows)))
+    for q in allrows:
+        st = s[q, 'band']
+        if above(st, lower):
+            us = [a for a, (pk, _) in st.units.items() if pk[1] >= lower[0]]
+            assert all(st.units[a][0][0] > lower[1] for a in us)
+            print('physical high units, complete-arc E:', q, us,
+                  dec_interval(summed(st.units[a][1] for a in us)))
+
+
+if __name__ == '__main__':
+    main()

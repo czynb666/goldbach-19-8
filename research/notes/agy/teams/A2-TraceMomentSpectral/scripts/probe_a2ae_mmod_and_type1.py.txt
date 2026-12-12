@@ -1,0 +1,401 @@
+"""
+A2ae Exact Fraction Verification & Real Farey M^{mod} Signed vs Unsigned 4th-Trace Probe.
+100% pure Python stdlib (no numpy dependency).
+Strict compliance:
+  - , runtime < 15s.
+  - Mertens rule: records exact Q, M, L', R0, log(Y)=2*log(Q); NO asymptotic power-saving claims from finite Q.
+"""
+import cmath
+import math
+import random
+import time
+from fractions import Fraction
+
+t0 = time.time()
+
+print("=" * 72)
+print("PART 1: EXACT RATIONAL (Fraction) VERIFICATION OF MODULE 1 EXPONENTS")
+print("=" * 72)
+
+for name, a in [("a=11/12 (G-slope left)", Fraction(11, 12)),
+                ("a=15/16 (B1/B2 crossover)", Fraction(15, 16)),
+                ("a=1 (M2 balanced parent)", Fraction(1, 1))]:
+    m = a - Fraction(1, 2)
+    target_Sigma = Fraction(17, 4) - 2 * a
+    triv_Sigma = Fraction(3, 2) + a
+    diag_Sigma = 1 + a
+    target_Vmu = target_Sigma - (a + Fraction(1, 2))
+    triv_Vmu = triv_Sigma - (a + Fraction(1, 2))
+
+    # A2y (2.5) true Type I threshold from max(7/2+2m+2u, 5/2+4m+4u) < 19/4: u < 1/16 + (1-a)
+    # (note: A2y:169 had a minor typo writing (1-a)/4 instead of (1-a), though its values 7/48 and 1/16 are exact!)
+    u_A2y = Fraction(1, 16) + (1 - a)
+    # New Method B1: Sigma_I^{B1} = Q^{2+u} < Q^{17/4 - 2a} <=> u < 9/4 - 2a
+    u_B1 = Fraction(9, 4) - 2 * a
+    # New Method B2: Sigma_I^{B2} = Q^{max(1+a+u, 5/4+a+u/2, 2)} < Q^{17/4 - 2a}
+    u_B2 = min(Fraction(13, 4) - 3 * a, 6 - 6 * a)
+    u_new = max(u_B1, u_B2)
+
+    # Gallagher-Sobolev + r-Cauchy reduction:
+    # I_4^0 << Q^{5a/2 + 3/4} * E_2^{1/2}; at E_2 = Q^{7/2 - delta4}: 5a/2 + 5/2 - delta4/2 < 19/4
+    delta4_req = 5 * a - Fraction(9, 2)
+    E2_target = Fraction(7, 2) - delta4_req
+
+    print(f"\n[{name}] a={a}, m={m}:")
+    print(f"  Sigma(q): diag={diag_Sigma}, triv={triv_Sigma}, target={target_Sigma} (triv-target={triv_Sigma - target_Sigma})")
+    print(f"  V_mu(a):  triv={triv_Vmu}, target={target_Vmu}")
+    print(f"  Type I closure: A2y u < {u_A2y} ({float(u_A2y):.4f}) -> NEW u < {u_new} ({float(u_new):.4f}) [B1={u_B1}, B2={u_B2}, ratio={float(u_new/u_A2y):.2f}x]")
+    print(f"  E_2 reduction: need E_2 << Q^{E2_target} (delta4 > {delta4_req} below A6h Q^{Fraction(7,2)}; Wick floor Q^3)")
+
+assert Fraction(17, 4) - 2 * Fraction(11, 12) == Fraction(29, 12)
+assert Fraction(3, 2) + Fraction(11, 12) == Fraction(29, 12)
+assert Fraction(9, 4) - 2 * Fraction(1, 1) == Fraction(1, 4)
+assert min(Fraction(13, 4) - 3 * Fraction(11, 12), 6 - 6 * Fraction(11, 12)) == Fraction(1, 2)
+assert 5 * Fraction(11, 12) - Fraction(9, 2) == Fraction(1, 12)
+assert 5 * Fraction(1, 1) - Fraction(9, 2) == Fraction(1, 2)
+assert (Fraction(17, 4) - 2 * Fraction(1, 1)) - (Fraction(1, 1) + Fraction(1, 2)) == Fraction(3, 4)
+print("\n[OK] All exact Fraction assertions PASSED!")
+
+print("\n" + "=" * 72)
+print("PART 2: MACHINE-PRECISION CHECK OF 2D POISSON MOD q IDENTITY")
+print("=" * 72)
+
+def bump_phi(x):
+    """Smooth C_c^infty bump supported strictly on (0.5, 2.5), phi(0)=0."""
+    t = (x - 0.5) * 0.5
+    if t <= 1e-12 or t >= 1.0 - 1e-12:
+        return 0.0
+    return math.exp(-1.0 / (t * (1.0 - t)))
+
+# Trapezoidal quadrature on (0.5, 2.5) for C_c^infty function: exponentially accurate!
+_N_QUAD = 240
+_DX = 2.0 / _N_QUAD
+_QUAD_PTS = [0.5 + (i + 0.5) * _DX for i in range(_N_QUAD)]
+_QUAD_WTS = [_DX * bump_phi(x) for x in _QUAD_PTS]
+
+_HAT_CACHE = {}
+
+def hat_phi(xi):
+    key = round(xi, 12)
+    val = _HAT_CACHE.get(key)
+    if val is not None:
+        return val
+    # e(-x*xi) = cos(2*pi*x*xi) - i*sin(2*pi*x*xi)
+    # Factor out center x=1.5: hat_phi(xi) = e(-1.5*xi) * real_even_transform(xi)
+    # Since phi(1.5 + u) is EVEN in u in (-1, 1), integral is purely real times e(-1.5*xi)!
+    c = -2.0 * math.pi * xi
+    re_even = 0.0
+    for x, w in zip(_QUAD_PTS, _QUAD_WTS):
+        re_even += w * math.cos(c * (x - 1.5))
+    val = cmath.exp(complex(0.0, c * 1.5)) * re_even
+    _HAT_CACHE[key] = val
+    return val
+
+# Verify 2D Poisson mod q for prime q=97 and composite q=90
+for q_test, b_test, L0_test, Lp_test in [(97, 23, 18.0, 9.5), (90, 17, 16.0, 9.0)]:
+    b_inv = pow(b_test, -1, q_test)
+    p0 = [(l0, bump_phi(l0 / L0_test)) for l0 in range(1, int(3 * L0_test) + 2)]
+    p0 = [(l0, v) for l0, v in p0 if v > 0.0]
+    pp = [(lp, bump_phi(lp / Lp_test)) for lp in range(1, int(3 * Lp_test) + 2)]
+    pp = [(lp, v) for lp, v in pp if v > 0.0]
+    lhs = 0j
+    inv_q = 2.0 * math.pi / q_test
+    for l0, v0 in p0:
+        for lp, vp in pp:
+            ang = inv_q * ((b_test * l0 * lp) % q_test)
+            lhs += (v0 * vp) * complex(math.cos(ang), math.sin(ang))
+
+    H0_max = int(20 * q_test / L0_test) + 4
+    Hp_max = int(20 * q_test / Lp_test) + 4
+    hp0 = [(h0, hat_phi(L0_test * h0 / q_test)) for h0 in range(-H0_max, H0_max + 1)]
+    hpp = [(hp, hat_phi(Lp_test * hp / q_test)) for hp in range(-Hp_max, Hp_max + 1)]
+    hp0 = [(h0, v) for h0, v in hp0 if abs(v) > 1e-16]
+    hpp = [(hp, v) for hp, v in hpp if abs(v) > 1e-16]
+    rhs = 0j
+    for h0, v0 in hp0:
+        for hp, vp in hpp:
+            ang = -inv_q * ((b_inv * h0 * hp) % q_test)
+            rhs += (v0 * vp) * complex(math.cos(ang), math.sin(ang))
+    rhs *= (L0_test * Lp_test / q_test)
+    rel_err = abs(lhs - rhs) / max(1.0, abs(lhs))
+
+    # Discrete zero mean check: sum_{c in Z} hat_phi(L'*c/q) = (q/L') sum_m phi(m*q/L') = 0
+    zero_mean_full = abs(sum(hat_phi(Lp_test * c / q_test) for c in range(-Hp_max, Hp_max + 1)))
+    zero_mean_halfq = abs(sum(hat_phi(Lp_test * c / q_test) for c in range(-(q_test // 2), (q_test + 1) // 2)))
+    print(f"  q={q_test:3d} (b={b_test:2d}): 2D-Poisson rel_err={rel_err:.3e}, zero_mean(full)={zero_mean_full:.3e}, (|c|<=q/2)={zero_mean_halfq:.3e}")
+    assert rel_err < 1e-11
+    assert zero_mean_full < 1e-11
+
+print("[OK] 2D Poisson & discrete zero-mean identities verified to machine precision!")
+
+print("\n" + "=" * 72)
+print("PART 3: REAL FAREY M^{mod}_{q,d} SIGNED vs UNSIGNED 4TH TRACE PROBE")
+print("=" * 72)
+
+def sieve_mangoldt(N):
+    lam = [0.0] * (N + 1)
+    is_prime = [True] * (N + 1)
+    is_prime[0] = is_prime[1] = False
+    for p in range(2, N + 1):
+        if is_prime[p]:
+            lp = math.log(p)
+            pk = p
+            while pk <= N:
+                lam[pk] = lp
+                pk *= p
+            for m in range(p * p, N + 1, p):
+                is_prime[m] = False
+    return lam, is_prime
+
+def compute_row(q_int, aq, d_vals, sqrt_w0, r_vals, r_weights, Lp, Hq):
+    n_d = len(d_vals)
+    row_sig = [0j] * n_d
+    row_abs = [0.0] * n_d
+    half_q = q_int // 2
+    inv_q = Lp / float(q_int)
+    # Precompute hat_phi(Lp * c / q) for |c| <= Hq
+    hlim = min(half_q, int(math.ceil(Hq)))
+    hp_tab = {c: hat_phi(c * inv_q) for c in range(-hlim, hlim + 1)}
+    for r, w in zip(r_vals, r_weights):
+        ra = (r * aq) % q_int
+        for j, d in enumerate(d_vals):
+            rem = (ra * d) % q_int
+            if rem > half_q:
+                rem -= q_int
+            if -hlim <= rem <= hlim:
+                hv = hp_tab[rem]
+                row_sig[j] += w * hv
+                row_abs[j] += abs(w) * abs(hv)
+    for j in range(n_d):
+        s = Lp * sqrt_w0[j]
+        row_sig[j] *= s
+        row_abs[j] *= s
+    return row_sig, row_abs
+
+def build_and_analyze(Q, a_exp, mode, rng):
+    Lp = math.sqrt(Q)
+    M = Q ** (a_exp - 0.5)
+    R0 = max(2, int(round(Q ** (0.875 - 0.5 * a_exp))))
+    R1 = max(R0 + 1, int(math.floor(2.0 * M)))
+    lam, is_prime = sieve_mangoldt(R1 + 2)
+    r_vals = [r for r in range(R0, R1 + 1) if lam[r] > 0.0]
+    r_weights = [lam[r] for r in r_vals]
+
+    q_vals = list(range(Q // 2 + 1, Q + 1))
+    d_vals = []
+    sqrt_w0 = []
+    for d in range(Q // 2 + 1, int(2.5 * Q) + 1):
+        w = bump_phi(d / float(Q))
+        if w > 1e-12:
+            d_vals.append(d)
+            sqrt_w0.append(math.sqrt(w))
+
+    n_q = len(q_vals)
+    n_d = len(d_vals)
+    rows_sig = []
+    rows_abs = []
+    primes_r = [r for r in r_vals if is_prime[r]] or [r_vals[0]]
+    phi_g = (math.sqrt(5.0) - 1.0) / 2.0
+
+    for idx, q in enumerate(q_vals):
+        Hq = 4.0 * q / Lp
+        if mode == "rand":
+            units = [u for u in range(1, q) if math.gcd(u, q) == 1]
+            aq = rng.choice(units)
+            rs, ra = compute_row(q, aq, d_vals, sqrt_w0, r_vals, r_weights, Lp, Hq)
+        elif mode == "golden":
+            target = int(round(phi_g * q))
+            aq = 1
+            for delta in range(q):
+                found = False
+                for cand in (target + delta, target - delta):
+                    if 1 <= cand < q and math.gcd(cand, q) == 1:
+                        aq = cand
+                        found = True
+                        break
+                if found:
+                    break
+            rs, ra = compute_row(q, aq, d_vals, sqrt_w0, r_vals, r_weights, Lp, Hq)
+        elif mode == "host_assign":
+            p = primes_r[idx % len(primes_r)]
+            if math.gcd(p, q) != 1:
+                p = 1
+            aq = pow(p, -1, q) if p > 1 else 1
+            rs, ra = compute_row(q, aq, d_vals, sqrt_w0, r_vals, r_weights, Lp, Hq)
+        elif mode == "const_1":
+            rs, ra = compute_row(q, 1, d_vals, sqrt_w0, r_vals, r_weights, Lp, Hq)
+        elif mode == "greedy_adv":
+            units = [u for u in range(1, q) if math.gcd(u, q) == 1]
+            cands = rng.sample(units, min(16, len(units)))
+            best_score = -1.0
+            rs = ra = None
+            for cand in cands:
+                cs, ca = compute_row(q, cand, d_vals, sqrt_w0, r_vals, r_weights, Lp, Hq)
+                if idx == 0:
+                    sc = sum((z.real * z.real + z.imag * z.imag) for z in cs)
+                else:
+                    sc = 0.0
+                    for prev in rows_sig:
+                        ip = 0j
+                        for a_z, b_z in zip(prev, cs):
+                            ip += a_z * b_z.conjugate()
+                        sc += ip.real * ip.real + ip.imag * ip.imag
+                if sc > best_score:
+                    best_score = sc
+                    rs, ra = cs, ca
+        else:
+            raise ValueError(mode)
+        rows_sig.append(rs)
+        rows_abs.append(ra)
+
+    # Compute Tr((M M^*)^2) = sum_{q1, q2} |<row_{q1}, row_{q2}>|^2
+    # And D_d = sum_d (sum_q |M_{q,d}|^2)^2
+    tr_sig = 0.0
+    tr_sig_qdiag = 0.0
+    tr_unsig_entry = 0.0
+    tr_unsig_entry_qdiag = 0.0
+    tr_unsig_sum = 0.0
+    tr_unsig_sum_qdiag = 0.0
+
+    for i in range(n_q):
+        ri = rows_sig[i]
+        ai = rows_abs[i]
+        # Diagonal i == i
+        d_sig = sum(z.real * z.real + z.imag * z.imag for z in ri)
+        d_abs = sum(x * x for x in ai)
+        tr_sig += d_sig * d_sig
+        tr_sig_qdiag += d_sig * d_sig
+        tr_unsig_entry += d_sig * d_sig
+        tr_unsig_entry_qdiag += d_sig * d_sig
+        tr_unsig_sum += d_abs * d_abs
+        tr_unsig_sum_qdiag += d_abs * d_abs
+        for j in range(i + 1, n_q):
+            rj = rows_sig[j]
+            aj = rows_abs[j]
+            ip_sig = 0j
+            ip_ent = 0.0
+            ip_sum = 0.0
+            for z1, z2, x1, x2 in zip(ri, rj, ai, aj):
+                ip_sig += z1 * z2.conjugate()
+                ip_ent += abs(z1) * abs(z2)
+                ip_sum += x1 * x2
+            v_sig = ip_sig.real * ip_sig.real + ip_sig.imag * ip_sig.imag
+            tr_sig += 2.0 * v_sig
+            tr_unsig_entry += 2.0 * (ip_ent * ip_ent)
+            tr_unsig_sum += 2.0 * (ip_sum * ip_sum)
+
+    diag_d = 0.0
+    for j in range(n_d):
+        col_norm2 = sum(rows_sig[i][j].real ** 2 + rows_sig[i][j].imag ** 2 for i in range(n_q))
+        diag_d += col_norm2 * col_norm2
+    off_d = tr_sig - diag_d
+
+    qoff_sig = tr_sig - tr_sig_qdiag
+    qoff_ent = tr_unsig_entry - tr_unsig_entry_qdiag
+    qoff_sum = tr_unsig_sum - tr_unsig_sum_qdiag
+    return {
+        "tr_sig": tr_sig,
+        "tr_ent": tr_unsig_entry,
+        "tr_sum": tr_unsig_sum,
+        "sig_over_ent": tr_sig / max(1e-30, tr_unsig_entry),
+        "sig_over_sum": tr_sig / max(1e-30, tr_unsig_sum),
+        "qoff_sig_over_sum": qoff_sig / max(1e-30, qoff_sum),
+        "Od_over_Dd": off_d / max(1e-30, diag_d),
+        "n_r": len(r_vals),
+    }
+
+rng = random.Random(20261211)
+
+for a_name, a_exp in [("a=11/12", 11.0 / 12.0), ("M2 a=1", 1.0)]:
+    print(f"\n--- Regime: {a_name} ---")
+    for Q in [64, 128]:
+        logY = 2.0 * math.log(Q)
+        Lp = math.sqrt(Q)
+        M = Q ** (a_exp - 0.5)
+        R0 = max(2, int(round(Q ** (0.875 - 0.5 * a_exp))))
+        R1 = max(R0 + 1, int(math.floor(2.0 * M)))
+        print(f"  Q={Q:3d}, logY={logY:.2f}, L'={Lp:.2f}, M={M:.2f}, r in [{R0},{R1}], Q^(1-2a)={Q**(1-2*a_exp):.4f}:")
+        for mode in ["rand", "golden", "host_assign", "greedy_adv", "const_1"]:
+            st = build_and_analyze(Q, a_exp, mode, rng)
+            print(
+                f"    mode={mode:11s} | Tr_sig={st['tr_sig']:9.3e} | Tr_abs={st['tr_sum']:9.3e} | "
+                f"sig/ent={st['sig_over_ent']:.4f} | sig/abs={st['sig_over_sum']:.4f} | "
+                f"qoff/abs={st['qoff_sig_over_sum']:.4f} | O_d/D_d={st['Od_over_Dd']:.3f}"
+            )
+
+print(f"\n" + "=" * 72)
+print("PART 4: VERIFICATION OF THE d=0 PHANTOM / W_pos >= w_0 THEOREM (t=0)")
+print("=" * 72)
+
+# Build W_pos(x) = (1 - |x|/3)_+ (Fejer/triangle majorant: W_pos(0)=1, hat{W_pos}(xi) = 3*sinc^2(3*xi) >= 0!)
+# Compare Tr((G^{w0})^2) vs Tr((G^{W_pos})^2) on the EXACT same real Farey rand selector at M2 (a=1)
+for Q in [64, 128]:
+    Lp = math.sqrt(Q)
+    M = Q ** 0.5
+    R0 = max(2, int(round(Q ** 0.375)))
+    R1 = max(R0 + 1, int(math.floor(2.0 * M)))
+    lam, _ = sieve_mangoldt(R1 + 2)
+    r_vals = [r for r in range(R0, R1 + 1) if lam[r] > 0.0]
+    r_weights = [lam[r] for r in r_vals]
+    q_vals = list(range(Q // 2 + 1, Q + 1))
+    # Random Farey selector
+    rng4 = random.Random(20261211 + Q)
+    a_sel = []
+    for q in q_vals:
+        units = [u for u in range(1, q) if math.gcd(u, q) == 1]
+        a_sel.append(rng4.choice(units))
+    # Full d range [-3Q+1, 3Q-1] for W_pos(d/Q) = max(0, 1 - |d|/(3Q)) (contains d=0!)
+    # Compute F^{sm}(d * a_q / q) directly using physical sum over m = r * l
+    # Wait: even faster, use exact M^{mod} formula for d != 0 and exact F^{sm}(0) = Lp * hat_phi(0) * sum Lambda(r) at d=0!
+    d_pos = list(range(-3 * Q + 1, 3 * Q))
+    sqrt_wpos = [math.sqrt(max(0.0, 1.0 - abs(d) / (3.0 * Q))) for d in d_pos]
+    d_w0 = []
+    sqrt_w0 = []
+    norm_w0 = math.exp(4.0)  # makes max w_0(x) = w_0(1.5) = 1.0 <= W_pos(x) on [0.5, 2.5] (Wait: W_pos(2.5) = 1/6, so scale W_pos by 6 or keep W_pos(x) = (1-|x|/3)_+ >= w_0_scaled(x) = 0.5*norm_w0*bump_phi(x)!)
+    for d in range(Q // 2 + 1, int(2.5 * Q) + 1):
+        w = 0.35 * norm_w0 * bump_phi(d / float(Q))
+        assert w <= max(0.0, 1.0 - abs(d) / (3.0 * Q)) + 1e-12
+        if w > 1e-12:
+            d_w0.append(d)
+            sqrt_w0.append(math.sqrt(w))
+
+    rows_w0 = []
+    rows_wpos = []
+    for q, aq in zip(q_vals, a_sel):
+        Hq = 4.0 * q / Lp
+        rs0, _ = compute_row(q, aq, d_w0, sqrt_w0, r_vals, r_weights, Lp, Hq)
+        rsp, _ = compute_row(q, aq, d_pos, sqrt_wpos, r_vals, r_weights, Lp, Hq)
+        rows_w0.append(rs0)
+        rows_wpos.append(rsp)
+
+    def tr4_and_od(rows):
+        nq = len(rows)
+        nd = len(rows[0])
+        tr = 0.0
+        for i in range(nq):
+            ri = rows[i]
+            d_val = sum(z.real * z.real + z.imag * z.imag for z in ri)
+            tr += d_val * d_val
+            for j in range(i + 1, nq):
+                rj = rows[j]
+                ip = 0j
+                for z1, z2 in zip(ri, rj):
+                    ip += z1 * z2.conjugate()
+                tr += 2.0 * (ip.real * ip.real + ip.imag * ip.imag)
+        dd = 0.0
+        for j in range(nd):
+            cn = sum(rows[i][j].real ** 2 + rows[i][j].imag ** 2 for i in range(nq))
+            dd += cn * cn
+        return tr, dd, (tr - dd) / max(1e-30, dd)
+
+    tr0, dd0, ratio0 = tr4_and_od(rows_w0)
+    trp, ddp, ratiop = tr4_and_od(rows_wpos)
+    # Also compute pure d=0 rank-1 spike contribution: |Q_sp|^2 * (W_pos(0) * |M_{q,0}|^2)^2
+    d0_idx = d_pos.index(0)
+    spike_d0 = sum(rows_wpos[i][d0_idx].real ** 2 + rows_wpos[i][d0_idx].imag ** 2 for i in range(len(q_vals))) ** 2
+    print(
+        f"  Q={Q:3d} (M2, rand Farey): w0(0)=0 -> Tr={tr0:9.3e}, O_d/D_d={ratio0:.3f} | "
+        f"W_pos(0)=1 -> Tr={trp:9.3e}, O_d/D_d={ratiop:.3f}, d=0_spike/Tr_Wpos={spike_d0/trp:.4f}"
+    )
+
+print(f"\nTotal elapsed: {time.time() - t0:.2f}s")
