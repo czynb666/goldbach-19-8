@@ -13,7 +13,7 @@ open GoldbachDensityCircle AddCircle Finset
 
 private instance : Fact (0 < (1 : ℝ)) := ⟨zero_lt_one⟩
 
-private theorem chord {b : ℝ} (hb : |b| ≤ 1 / 2) :
+theorem chord {b : ℝ} (hb : |b| ≤ 1 / 2) :
     4 * |b| ≤ ‖fourier 1 (b : AddCircle (1 : ℝ)) - 1‖ := by
   have hpi := Real.pi_pos
   have h := Real.mul_abs_le_abs_sin (x := Real.pi * b) (by

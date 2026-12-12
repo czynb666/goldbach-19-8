@@ -39,9 +39,11 @@ $$
 现在有两条推论可供核对，两条都需要额外解析输入。
 
 1. [第一条](../verification/lean/scope.log#L186-L209)仍需 $\int|D|^4$ 与 $\int|M_0D|^2$ 的界。二者使用同一权、同一分区及同一尺度。
-2. [第二条](../verification/lean/scope.log#L228-L286)令 $H=X^{65/96}$。若选中分数满足 $q\le X^{1/3}$ 且 $q|\beta|\le X^{-2/3}$，需证明 $|D|\ll H$。在没有任何这种既约分数且 $|S|>H$ 的点集上，需证明 $|S|^4$ 的积分为 $O_\varepsilon(X^{19/8+\varepsilon})$。请特别检查从 GRH 的指数权估计到本文光滑权的过渡，以及图计数所用观测点是否来自同一批大值点。
+2. [第二条](../verification/lean/scope.log#L351-L362)采用本原 Dirichlet GRH，包含导子 1。对论文的光滑非增权，令 $H=X^{65/96}$。在选中分数满足 $q\le X^{1/3}$ 且 $q|\beta|\le X^{-2/3}$ 时，Lean 已证明 $|D|\ll H$。[换权证明](../lean/Goldbach19/DampedShort.lean)从指数权出发，用几何级数恢复部分和，再做分部求和。请检查去掉零频、跨越圆周接缝和 $4X$ 处的截止值。
 
-Lean 已证明整数尺度到实尺度的覆盖。直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。[依赖清单](../verification/lean/dependencies.log#L152)显示，图计数与实际素数和之间的环节仍缺证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
+第二条仍缺 [HighFourth](../verification/lean/scope.log#L241-L254)。在没有任何这种既约分数且 $|S|>H$ 的点集上，需要证明 $|S|^4$ 的积分为 $O_\varepsilon(X^{19/8+\varepsilon})$。请核对正文构造图时是否始终使用同一批大值点，以及它们是否足以控制这个具体集合。
+
+Lean 已证明整数尺度到实尺度的覆盖。直接取整可能遗漏 $2\lfloor x\rfloor+1$。详见[形式化说明](../lean/STATUS.md)。[依赖清单](../verification/lean/dependencies.log#L303)显示，图计数与实际素数和之间的环节仍缺证明。另可检查 [频率 5 的例子](../lean/checks/CheckAtFive.lean)。取 $X=3$、$Q=3$，则 $\widehat G(5)=-1$ 而 $R(5)\ge0$。这能帮助核对两个误差界的左端。
 
 复核 v1.0.0 时，可以直接看 [Lean 输出](../verification/lean/integration.log) 中的 `CombinedAudit.paper_transfer`。其中 `hMS` 明确要求上述整数尺度均方估计。证明该估计的解析步骤、从素数和构造图、保证路径数以及保证所有假设能同时成立，仍需阅读正文。三个标准逻辑公理的报告不能消除定理的数学前提。
 

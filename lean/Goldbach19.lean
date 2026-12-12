@@ -21,6 +21,13 @@ import Goldbach19.PrimeEnergy
 import Goldbach19.ShortArcs
 import Goldbach19.LocalEnergy
 import Goldbach19.HighMinor
+import Goldbach19.DampedArc
+import Goldbach19.DampedKernel
+import Goldbach19.DampedShift
+import Goldbach19.DampedEnergy
+import Goldbach19.DampedPrefix
+import Goldbach19.DampedAbel
+import Goldbach19.DampedShort
 
 /-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 
@@ -113,6 +120,21 @@ theorem paper_bounds_of_high {ψ : ℝ → ℝ} (hψ : ExtendedModel.Cutoff ψ)
       ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
   paper_bounds_of_two hψ hm hε (ArcChoice.two_of_short hψ hm hε
     (ArcChoice.fourth_of_high hψ hm hε hs hh) hs)
+
+/-- With a continuously differentiable monotone cutoff and primitive Dirichlet
+GRH, the remaining estimate is a single fourth moment for high values of
+the prime sum away from all short arcs. This estimate is an explicit input. -/
+theorem paper_bounds_of_grh_and_high {ψ : ℝ → ℝ}
+    (hg : Goldbach19.DirichletGRH) (hψ : ExtendedModel.Cutoff ψ)
+    (hm : AntitoneOn ψ (Set.Ici 0)) (hreg : ContDiffOn ℝ 1 ψ (Set.Icc 0 1))
+    {ε : ℝ} (hε : 0 < ε) (hh : ArcChoice.HighFourth ψ ε) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) :=
+  paper_bounds_of_high hψ hm hε (Damped.short_error hg hψ hreg) hh
 
 open Goldbach19.GraphBounds
 

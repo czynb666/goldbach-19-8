@@ -38,3 +38,15 @@ import Goldbach19
 #check Goldbach19.ArcChoice.fourth_of_high
 #check Goldbach19.ArcChoice.two_of_short
 #check CombinedAudit.paper_bounds_of_high
+#print Goldbach19.DirichletGRH
+#print Goldbach19.ExtendedModel.Cutoff
+#check Goldbach19.Damped.exponential_arc
+#check Goldbach19.Damped.pole_error
+#check Goldbach19.Damped.shifted
+#check Goldbach19.Damped.weighted_integral
+#check Goldbach19.Damped.prefix_coeff
+#check Goldbach19.Damped.cutoff_bound
+#check Goldbach19.Damped.atom_sum
+#check Goldbach19.Damped.short_error_lipschitz
+#check Goldbach19.Damped.short_error
+#check CombinedAudit.paper_bounds_of_grh_and_high

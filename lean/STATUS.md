@@ -1,6 +1,6 @@
 # What remains to prove in Lean
 
-**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The numerical value 19/8 occurs both in an exponent calculation and in mathematical hypotheses. It is important to inspect the full types.
+**There is no Lean proof here that Dirichlet GRH implies the 19/8 mean-square estimate.** The [combined theorem](Goldbach19.lean#L127) takes primitive Dirichlet GRH, a cutoff with the stated monotonicity and regularity, a positive $\varepsilon$, and one [additional fourth-moment bound](../verification/lean/scope.log#L351-L362). The missing argument must supply that bound for a suitable cutoff.
 
 ## The original implication and the unrestricted Fourier transfer
 
@@ -58,7 +58,7 @@ For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count 
 
 ## Fixed cells and real scales
 
-The [two-moment theorem](Goldbach19.lean#L92) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
+The [two-moment theorem](Goldbach19.lean#L99) gives the mean square on all real scales and the exceptional count. Its inputs appear in the [Lean output](../verification/lean/scope.log#L186-L209).
 
 1. [ArcChoice](Goldbach19/ArcChoice.lean) chooses a reduced fraction $a/q$ with $1\le q\le Q=\lfloor\sqrt{4X}\rfloor$ minimizing $q|\beta|$, where $\beta$ is the signed circular displacement. A tie is resolved by minimizing $\beta$, then by a fixed enumeration. The map is measurable. The chosen label satisfies $q|\beta|\le 1/(Q+1)$ and every other label satisfies $q|\beta|\ge 1/(2Q)$. These geometric inequalities are verified separately. Identifying the selection point for point with the paper's mediant convention has not been formalized.
 2. [FiniteCells](Goldbach19/FiniteCells.lean) proves square integrability of $D^2,MD,M^2-G$ for every finite measurable partition. The original [three estimates](Goldbach19/ArcChoice.lean#L133) ask for numerical bounds at the same scales. The structure named Cutoff fixes just two constant ranges of the weight. The new theorem adds monotonicity on the nonnegative half-line, as in the paper.
@@ -82,12 +82,30 @@ $$
 
 [Lean prints this theorem](../verification/lean/scope.log#L171-L185) without a GRH or prime-sum hypothesis. Thus the [remaining two inputs](Goldbach19/TwoBounds.lean) are bounds of order $X^{19/8+\varepsilon}$ for $\int|D|^4$ and $\int|MD|^2$.
 
-## Alternative test on short arcs and large values
+## The short arcs and the remaining fourth moment
 
-The [second theorem](Goldbach19.lean#L105) has two different **unproved** inputs. Read [their definitions](../verification/lean/scope.log#L228-L254) and the [dependency list](../verification/lean/dependencies.log#L203). Put $H=X^{65/96}$. A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$.
+Write $H=X^{65/96}$. The [two local conditions](../verification/lean/scope.log#L228-L254) enter [an intermediate theorem](Goldbach19.lean#L112). A label is short at $t$ if $q\le X^{1/3}$ and $q|\beta|\le X^{-2/3}$. For $X>4096$ any short label is necessarily the selected one.
 
-* **ShortError** requires $|D(t)|\ll H$ when the selected label is short. For $X>4096$ any short label is necessarily the selected label.
-* **HighFourth** requires $\int_E |S|^4\ll_\varepsilon X^{19/8+\varepsilon}$. Here $E$ consists of points where $|S|>H$ and no reduced label of order at most $Q$ is short. The set depends only on the prime sum and explicit rational distances.
+* **ShortError is proved under GRH** for the cutoff used here. It gives $|D(t)|\ll H$ when the selected label is short. The proof needs only Lipschitz continuity on $[0,1]$ in addition to the two constant ranges.
+* **HighFourth remains a hypothesis.** For each $\varepsilon>0$ the required bound is $\int_E |S|^4\ll_\varepsilon X^{19/8+\varepsilon}$ for all sufficiently large integer $X$. Here $E$ consists of points where $|S|>H$ and no reduced label of order at most $Q$ is short. The set depends only on the prime sum and explicit rational distances.
+
+### How Lean changes the weight
+
+[DirichletGRH](../verification/lean/scope.log#L287-L290) concerns zeros in the open critical strip for every primitive character, including conductor one. Fix a short label $i=(q,a)$, write $b=\beta$ and $e(u)=\exp(2\pi i u)$. The [sequence](Goldbach19/DampedShort.lean#L13-L17) has $a_0=0$ and
+
+$$
+a_n=\Lambda(n)e(n(b+a/q))-\frac{\mu(q)}{\varphi(q)}e(nb),\qquad n\ge1.
+$$
+
+Let $r=\exp(-1/X)$, $U(s)=\sum_{n\ge1}r^n a_n e(ns)$ and $J(s)=(1-r e(s))^{-1}$.
+
+1. [DampedArc](Goldbach19/DampedArc.lean) keeps the factor $\sqrt{qXT}$ with $T=X|z|$ and $z=X^{-1}-2\pi i(s+b)$ in the exponential estimate. [DampedKernel](Goldbach19/DampedKernel.lean) bounds $|(e^z-1)^{-1}-z^{-1}|$ by 2 for $0<|z|\le 1/2$. The positive-frequency sum is $J(s+b)-1$. [DampedShift](Goldbach19/DampedShift.lean) treats $|s|\le1/64$ and its complement separately. For $X\ge4096$ it obtains $|U(s)|\le A\sqrt{1+X|s|}$ for every real $s$, with $A=C X^{2/3}X^{1/144}$.
+2. [DampedEnergy](Goldbach19/DampedEnergy.lean) integrates over $[-1/2,1/2]$ using $|J(s)|\le4X/(1+X|s|)$. It gives $\int|UJ|^2\le4608 A^2 X X^{1/144}$. [DampedPrefix](Goldbach19/DampedPrefix.lean) identifies coefficient $m$ of $UJ$ with $r^m\sum_{j=0}^m a_j$. Bessel therefore bounds the sum of squared partial sums for $m<4X$ by $e^8\int|UJ|^2$.
+3. [DampedAbel](Goldbach19/DampedAbel.lean) uses $\psi(1)=0$ and the Lipschitz constant $K$ on $[0,1]$. Summation by parts and Cauchy–Schwarz bound the squared weighted sum by $K^2/X$ times that sum of squares. The exponent is $4/3+3/144=2(65/96)$. [DampedShort](Goldbach19/DampedShort.lean) identifies the weighted sum with the actual discrepancy, including the circular displacement and zero frequency. Continuous differentiability on $[0,1]$ supplies a Lipschitz constant.
+
+The [printed types](../verification/lean/scope.log#L298-L362) and [dependency traversal](../verification/lean/dependencies.log#L272-L394) show where GRH and the extra fourth moment enter.
+
+### From high values to the mean square
 
 [ShortArcs](Goldbach19/ShortArcs.lean) proves $|M|\ll H$ outside the short arcs. Choose $B\ge H$ dominating the two pointwise bounds. Then $\min(|D|,|M|)\le B$, so $|MD|^2\le2(|D|^4+B^2|S|^2)$. At $|D|>2B$ one must have $t\in E$ and $|D|\le2|S|$. At all other points $|D|^4\le8B^2(|S|^2+|M|^2)$. [HighMinor](Goldbach19/HighMinor.lean) integrates these estimates using the checked second moments of [the prime sum](Goldbach19/PrimeEnergy.lean) and [the model](Goldbach19/LocalEnergy.lean). The exponents meet exactly at $2(65/96)+1+1/48=19/8$. This suffices for the mean square. The sharper estimate for the mixed term in §7 is a separate question.
 
@@ -99,7 +117,7 @@ The [second theorem](Goldbach19.lean#L105) has two different **unproved** inputs
 | §§3–4 | Pass from the finite identity to the decomposition with common coefficients. Prove the bilinear bound, grouping, prime extraction and sample estimates on that same set. |
 | §§5–6 | Produce a graph from those actual incidences. Supply the degree, lattice, rational approximation and path multiplicity bounds for that graph. Verify the five estimates and the remaining limiting inequalities on a common sequence of scales. |
 | Proposition 6.2 | Deduce the integral fourth-moment estimate for the Farey discrepancy from the preceding argument. |
-| §7 | Prove the mixed estimate for the same partition, or supply ShortError and HighFourth via the alternative route. |
+| §7 | Prove the mixed estimate for the same partition, or prove HighFourth for the GRH route above. |
 
 In particular, [EndpointPowers.Params.fourth_bound](Goldbach19/EndpointPowers.lean#L317) concerns a real-valued expression in the limiting exponents. Its input includes a comparison on a row. No function on the circle occurs in its conclusion. [PathArithmetic](Goldbach19/PathArithmetic.lean) and [GraphBounds](Goldbach19/GraphBounds.lean) prove integer and finite graph lemmas under their own hypotheses. They are not used to prove the existence of the functions or estimates in `HasFourierBounds`.
 
