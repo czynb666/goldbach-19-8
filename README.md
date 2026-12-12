@@ -6,13 +6,16 @@
 
 **AI tools**  GPT, Claude, Gemini
 
-**Co-authors with equal standing**, in display order
+**Authors** in display order. The first three share equal authorship.
 
-| Co-author | Affiliation |
+| Author | Affiliation |
 |---|---|
 | [Tianbao Zhou](https://orcid.org/0009-0003-8457-0296) | Peking University, Jiandu Tech |
 | Lutong Zou | Harvard University, Jiandu Tech |
 | [Kairui Yang](https://orcid.org/0009-0005-6853-9998) | Peking University, Jiandu Tech |
+| [Tong Yang](https://orcid.org/0000-0003-2402-5854) | Peking University |
+
+**Corresponding author** [Tong Yang](mailto:yangtong@pku.edu.cn) · yangtong@pku.edu.cn
 
 ## What is claimed
 
@@ -32,7 +35,7 @@ For the smooth nonincreasing cutoff, Lean proves the [short-arc estimate](lean/G
 
 [An explicit check](verification/lean/concrete.log#L1-L66) fixes a smooth cutoff and writes both the prime sum and the principal term as finite polynomials. Removing the count from this proof leaves [exactly one missing argument](verification/lean/without-count.log).
 
-**Verification status.** AI systems generated the arguments and the manuscript. The human authors have not checked any part of the proof for mathematical correctness. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. The original exceptional-set implication assumes the displayed mean-square bound. Lean proves the Fourier transfer from four analytic bounds. With unrestricted witnesses their existence is [equivalent to the original hypothesis](lean/Goldbach19/FourierScope.lean) up to constants. Lean also checks the finite Heath-Brown identity, the aggregation of row counts and the Fourier coefficients of the extended model. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
+**Verification status.** AI systems generated the arguments and the manuscript. Human review of the mathematical arguments is pending. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. The original exceptional-set implication assumes the displayed mean-square bound. Lean proves the Fourier transfer from four analytic bounds. With unrestricted witnesses their existence is [equivalent to the original hypothesis](lean/Goldbach19/FourierScope.lean) up to constants. Lean also checks the finite Heath-Brown identity, the aggregation of row counts and the Fourier coefficients of the extended model. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
 
 ## Bibliography
 
