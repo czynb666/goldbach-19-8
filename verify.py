@@ -40,10 +40,10 @@ def sources():
     print(f"Matched all {len(items)} bibliography entries to citations in the text.", flush=True)
 
 
-def finite():
-    paths = sorted((PAPER / "anc").glob("*.py"))
-    if len(paths) != 6:
-        raise SystemExit("Expected six finite checks")
+def finite(directory, count):
+    paths = sorted(directory.glob("*.py"))
+    if len(paths) != count:
+        raise SystemExit(f"Expected {count} checks in {directory}")
     env = dict(os.environ)
     env.pop("PYTHONOPTIMIZE", None)
     for path in paths:
@@ -78,8 +78,11 @@ def build():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paper", action="store_true", help="also rebuild the paper")
+    parser.add_argument("--stress", action="store_true", help="run the nine additional stress tests")
     args = parser.parse_args()
     sources()
-    finite()
+    finite(PAPER / "anc", 6)
+    if args.stress:
+        finite(ROOT / "verification/stress", 9)
     if args.paper:
         build()

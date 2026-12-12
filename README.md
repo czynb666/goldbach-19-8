@@ -26,7 +26,7 @@ The estimate would imply $O_\varepsilon(X^{3/8+\varepsilon})$ exceptions to bina
 
 **Lean does not prove the 19/8 estimate from Dirichlet GRH.** The [formalization status](lean/STATUS.md) lists the missing steps and the precise hypotheses of both conditional implications.
 
-**Verification status.** AI systems generated the arguments and the manuscript. The human authors have not checked any part of the proof for mathematical correctness. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. The original exceptional-set implication assumes the displayed mean-square bound. A later Lean module proves the Fourier transfer from four explicitly assumed analytic bounds. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
+**Verification status.** AI systems generated the arguments and the manuscript. The human authors have not checked any part of the proof for mathematical correctness. Independent mathematical review is welcome. The analytic proof is written in the manuscript. Selected implications and finite lemmas have been checked in Lean. The original exceptional-set implication assumes the displayed mean-square bound. Lean proves the Fourier transfer from four analytic bounds. With unrestricted witnesses their existence is [equivalent to the original hypothesis](lean/Goldbach19/FourierScope.lean) up to constants. Lean also checks the finite Heath-Brown identity, the aggregation of row counts and the Fourier coefficients of the extended model. The repository makes no claim of a fully formalized proof of the main theorem, an unconditional result, or a solution of the binary Goldbach conjecture.
 
 ## Bibliography
 
@@ -35,6 +35,7 @@ The [source index](paper/anc/references.tsv) follows the 57 references in citati
 ## Reproducing the checks
 
 * Run `python3 verify.py` to reproduce the integer and rational test cases with Python's standard library. The [finite test log](verification/finite.log) records the tested ranges.
+* Run `python3 verify.py --stress` for [nine additional tests](verification/stress/README.md) of grid, graph and transfer arguments.
 * Run `python3 verify.py --paper` with a standard pdfLaTeX installation to compile the paper in a fresh directory and check its references. From inside the source archive the document entry point is `main.tex`.
 * See the [Lean build and theorem inventory](lean/README.md) for the pinned toolchain, the exact dependency source and how to reproduce the checks. See [verification](verification/README.md) for the scope of the evidence.
 

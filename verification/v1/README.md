@@ -23,3 +23,7 @@ lake env lean -DautoImplicit=false -DrelaxedAutoImplicit=false --tstack=131072 A
 ```
 
 These comparisons test reproducibility. The analytic proof, including the passage from the large values to the hypotheses used in the Lean files, still needs mathematical review. See the [reading guide in Chinese](../../review/READING-zh.md).
+
+## Separate finite checks on the frozen version
+
+With the complete ZIP from the release, run `python3 verification/v1/logic.py /path/to/goldbach-19-8-complete.zip`. The script verifies the archive digest and checks the recorded declaration names. It also tests the sign of the phase, artificial prime sets, the full-row cap and the exponent inequality near equality. [Output](logic.log) is included. The script reads the ZIP without executing any code from it.

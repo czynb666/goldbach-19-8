@@ -75,7 +75,7 @@ private theorem ramanujanMass_nonSquarefree (n : ℕ) {q : ℕ} (h : ¬Squarefre
     ramanujanMass n q = 0 := by
   simp [ramanujanMass,moebius_eq_zero_of_not_squarefree h]
 
-private theorem sum_by_support (n P : ℕ) (f : ℂ → ℝ) (hf : f 0 = 0) :
+theorem sum_by_support (n P : ℕ) (f : ℂ → ℝ) (hf : f 0 = 0) :
     (∑ q ∈ range (P + 1), f (ramanujanMass n q)) =
     ∑ s ∈ (primesThrough P).powerset,
       if modulusOf s ≤ P then f (localProduct n s : ℂ) else 0 := by
@@ -153,6 +153,16 @@ theorem singularSeries_hasSum {n : ℕ} (hn : 0 < n) :
     · simp [ramanujanMass_nonSquarefree n hq]
   rw [heq]
   exact (ramanujanMass_summable hn).hasSum
+
+/-- The finite product truncation is also the complex Ramanujan sum
+over all denominators up through P, with the negative phase. -/
+theorem sum_ramanujanMass (n P : ℕ) :
+    ∑ q ∈ range (P + 1), ramanujanMass n q = (truncatedSingular n P : ℂ) := by
+  apply Complex.ext
+  · rw [Complex.re_sum, sum_by_support n P Complex.re (by simp)]
+    simp only [Complex.ofReal_re, truncatedSingular]
+  · rw [Complex.im_sum, sum_by_support n P Complex.im (by simp)]
+    simp
 
 /-- The finite denominator truncations tend to the exact singular series. -/
 theorem truncatedSingular_tendsto {n : ℕ} (hn : 0 < n) :

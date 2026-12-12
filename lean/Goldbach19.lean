@@ -1,8 +1,12 @@
 import Goldbach19.GoldbachTransfer
 import Goldbach19.FourierTransfer
+import Goldbach19.FourierScope
+import Goldbach19.ExtendedModel
 import Goldbach19.EndpointPowers
 import Goldbach19.PathArithmetic
 import Goldbach19.GraphBounds
+import Goldbach19.HeathBrown
+import Goldbach19.RowFamily
 
 /-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 

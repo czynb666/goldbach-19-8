@@ -67,3 +67,24 @@ import Goldbach19
 #print axioms Goldbach19.FourierTransfer.dyadic_fourier_bound
 #print axioms Goldbach19.FourierTransfer.mean_square_of_fourier_bounds
 #print axioms Goldbach19.FourierTransfer.exceptionalCount_of_fourier_bounds
+
+#print axioms Goldbach19.HeathBrown.truncatedMoebius_apply
+#print axioms Goldbach19.HeathBrown.defect_eq_zero
+#print axioms Goldbach19.HeathBrown.defect_pow_eq_zero
+#print axioms Goldbach19.HeathBrown.expansion
+#print axioms Goldbach19.HeathBrown.identity
+#print axioms Goldbach19.HeathBrown.paperMoebius_apply
+#print axioms Goldbach19.HeathBrown.defect_pow_forty
+#print axioms Goldbach19.HeathBrown.scale_lt
+#print axioms Goldbach19.HeathBrown.identity_forty
+#print axioms Goldbach19.RowFamily.sum_bound
+#print axioms Goldbach19.RowFamily.exponent_bound
+#print axioms Goldbach19.RowFamily.limiting_bound
+#print axioms Goldbach19.RowFamily.no_excess
+#print axioms Goldbach19.sum_by_support
+#print axioms Goldbach19.sum_ramanujanMass
+#print axioms Goldbach19.FourierTransfer.fourier_bounds_of_mean_square
+#print axioms Goldbach19.FourierTransfer.eventual_fourier_bounds_iff
+#print axioms Goldbach19.ExtendedModel.square_coeff
+#print axioms Goldbach19.ExtendedModel.model_integrable
+#print axioms Goldbach19.ExtendedModel.model_coeff
