@@ -45,9 +45,9 @@ $$
 
 [ModelError](Goldbach19/ModelError.lean) combines these estimates on $X<n\le 2X$ when $X\le P^2$. The error per coefficient is at most $6CX^{11/16}$. Summing the squares over $X$ integers gives exponent $1+2(11/16)=19/8$. The paper proves a sharper bound for this term. [The Lean result](Goldbach19/FareyTransfer.lean#L21) requires no GRH. Its left side involves the Fourier coefficients of $G$, **not** the Mangoldt convolution $R(n)$.
 
-In [FareyTransfer](Goldbach19/FareyTransfer.lean), $P=\lfloor\sqrt{4X}\rfloor$ and the weights of $T$ and $S$ are formed with the same cutoff, which equals one on $[0,1/2]$ and vanishes on $[1,\infty)$. Given a cell map taking $t$ to a pair $(q,a)$, Lean uses the local term $\mu(q)T(t-a/q)/\varphi(q)$ and the discrepancy $S-M$. No geometry of the map is needed for the transfer. In particular, the file does not construct the paper's mediant partition.
+In [FareyTransfer](Goldbach19/FareyTransfer.lean), $P=\lfloor\sqrt{4X}\rfloor$ and the weights of $T$ and $S$ are formed with the same cutoff, which equals one on $[0,1/2]$ and vanishes on $[1,\infty)$. Given a cell map taking $t$ to a pair $(q,a)$, Lean uses the local term $\mu(q)T(t-a/q)/\varphi(q)$ and the discrepancy $S-M$. No geometry of the map is needed for the transfer. The later file ArcChoice specifies one measurable map.
 
-The [remaining hypothesis](Goldbach19/FareyTransfer.lean#L93) requires square integrability of the three functions $D^2,MD,M^2-G$ and upper bounds $B$ for their squared norms. It implies
+The [general hypothesis](Goldbach19/FareyTransfer.lean#L93) requires square integrability of the three functions $D^2,MD,M^2-G$ and upper bounds $B$ for their squared norms. It implies
 
 $$
 \sum_{X<n\le2X}|R(n)-n\mathfrak S(n)|^2
@@ -55,6 +55,15 @@ $$
 $$
 
 For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count follow. The [actual Lean output](../verification/lean/scope.log) shows both the definition of the assumption and where it enters these theorems. The existence of cell assignments satisfying the three estimates at every sufficiently large integer scale is open in this development.
+
+## Fixed cells and real scales
+
+Start with the [actual remaining assumption](../verification/lean/scope.log#L122) and the [combined theorem](Goldbach19.lean#L70). Here is what enters them.
+
+1. [ArcChoice](Goldbach19/ArcChoice.lean) chooses a reduced fraction $a/q$ with $1\le q\le Q=\lfloor\sqrt{4X}\rfloor$ minimizing $q|\beta|$, where $\beta$ is the signed circular displacement. A tie is resolved by minimizing $\beta$, then by a fixed enumeration. The map is measurable. The chosen label satisfies $q|\beta|\le 1/(Q+1)$ and every other label satisfies $q|\beta|\ge 1/(2Q)$. These geometric inequalities are verified separately. Identifying the selection point for point with the paper's mediant convention has not been formalized.
+2. [FiniteCells](Goldbach19/FiniteCells.lean) proves square integrability of $D^2,MD,M^2-G$ for every finite measurable partition. The [fixed choice](Goldbach19/ArcChoice.lean#L133) now needs only **numerical estimates** for the three integrals at the same scales. The cutoff conditions in this transfer only fix its two constant ranges. The proof in the paper also uses smoothness and monotonicity.
+3. [RealScales](Goldbach19/RealScales.lean) gives the same exponent for every real $x\ge2$ using two consecutive integer blocks and a larger constant for small scales. The integer block with $m=\lfloor x\rfloor$ alone can omit $2m+1$. This argument applies after returning to the fixed sequence of actual convolution errors.
+4. The [dependency report](../verification/lean/dependencies.log#L104) lists the inspected theorems used by the combined result. In particular the finite graph and endpoint estimates have not been used to prove the three missing bounds. The [example at frequency five](../verification/lean/at-five.log) distinguishes the coefficient of $G$ from the actual convolution.
 
 ## Missing analytic and combinatorial steps
 
@@ -64,7 +73,7 @@ For $B=AX^{19/8+\varepsilon}$ the conditional mean square and exceptional count 
 | §§3–4 | Pass from the finite identity to the decomposition with common coefficients. Prove the bilinear bound, grouping, prime extraction and sample estimates on that same set. |
 | §§5–6 | Produce a graph from those actual incidences. Supply the degree, lattice, rational approximation and path multiplicity bounds for that graph. Verify the five estimates and the remaining limiting inequalities on a common sequence of scales. |
 | Proposition 6.2 | Deduce the integral fourth-moment estimate for the Farey discrepancy from the preceding argument. |
-| §7 | Supply the paper's cell map and prove the mixed and model-extension estimates with uniform constants. Match the integer-scale formal statement to the full range of the paper. |
+| §7 | Prove the mixed and model-extension estimates with uniform constants on the same partition. Use the checked width bounds or verify the identification with the mediant partition. |
 
 In particular, [EndpointPowers.Params.fourth_bound](Goldbach19/EndpointPowers.lean#L317) concerns a real-valued expression in the limiting exponents. Its input includes a comparison on a row. No function on the circle occurs in its conclusion. [PathArithmetic](Goldbach19/PathArithmetic.lean) and [GraphBounds](Goldbach19/GraphBounds.lean) prove integer and finite graph lemmas under their own hypotheses. They are not used to prove the existence of the functions or estimates in `HasFourierBounds`.
 

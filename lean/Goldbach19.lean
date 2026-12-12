@@ -10,6 +10,9 @@ import Goldbach19.PathArithmetic
 import Goldbach19.GraphBounds
 import Goldbach19.HeathBrown
 import Goldbach19.RowFamily
+import Goldbach19.RealScales
+import Goldbach19.FiniteCells
+import Goldbach19.ArcChoice
 
 /-! Matching conventions and interfaces for the dyadic Goldbach problem. -/
 
@@ -49,6 +52,32 @@ theorem paper_transfer {ε : ℝ} (hε : 0 < ε)
       ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε) := by
   apply exceptionalCount_of_meanSquare19_8 hε
   simpa only [positive_summands, sq_abs] using hMS
+
+/-- The manuscript's full range of real scales, still conditional on the three
+integer-scale estimates for the same cutoff and a choice of cells. -/
+theorem paper_mean_square_of_three_moments {ψ : ℝ → ℝ} (hψ : ExtendedModel.Cutoff ψ)
+    {ε : ℝ} (hε : 0 < ε) (h : ExtendedModel.MomentInput ψ ε) :
+    ∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε) := by
+  simp only [positive_summands, sq_abs]
+  exact RealScales.all_real _ (fun _ => sq_nonneg _) (by linarith)
+    (ExtendedModel.mean_square_of_three_moments hψ hε h)
+
+/-- All real scales and the actual prime-pair exceptional count from the same
+three estimates for a specified measurable partition. The estimates are inputs. -/
+theorem paper_bounds_of_arc_estimates {ψ : ℝ → ℝ} (hψ : ExtendedModel.Cutoff ψ)
+    {ε : ℝ} (hε : 0 < ε) (h : ArcChoice.Bounds ψ ε) :
+    (∃ C : ℝ, 0 < C ∧ ∀ x : ℝ, 2 ≤ x →
+      ∑ n ∈ Finset.Ioc ⌊x⌋₊ ⌊2 * x⌋₊,
+        |(∑ k ∈ Finset.Ico 1 n, vonMangoldt k * vonMangoldt (n - k)) -
+          (n : ℝ) * singularSeries n| ^ 2 ≤ C * x ^ (19 / 8 + ε)) ∧
+    (∃ C : ℝ, 0 < C ∧ ∀ X : ℕ, 1 ≤ X →
+      ((exceptionSet X).card : ℝ) ≤ C * (X : ℝ) ^ (3 / 8 + ε)) := by
+  have hm := ArcChoice.momentInput_of_bounds hψ h
+  exact ⟨paper_mean_square_of_three_moments hψ hε hm,
+    ExtendedModel.exceptionalCount_of_three_moments hψ hε hm⟩
 
 open Goldbach19.GraphBounds
 
