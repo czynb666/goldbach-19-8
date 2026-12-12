@@ -10,9 +10,9 @@
 
 | Author | Affiliation |
 |---|---|
-| [Tianbao Zhou](https://orcid.org/0009-0003-8457-0296) | Peking University, Jiandu Tech |
-| Lutong Zou | Harvard University, Jiandu Tech |
-| [Kairui Yang](https://orcid.org/0009-0005-6853-9998) | Peking University, Jiandu Tech |
+| [Tianbao Zhou](https://orcid.org/0009-0003-8457-0296) | Peking University |
+| Lutong Zou | Harvard University |
+| [Kairui Yang](https://orcid.org/0009-0005-6853-9998) | Peking University |
 | [Tong Yang](https://orcid.org/0000-0003-2402-5854) | Peking University |
 
 **Corresponding author** [Tong Yang](mailto:yangtong@pku.edu.cn) · yangtong@pku.edu.cn
